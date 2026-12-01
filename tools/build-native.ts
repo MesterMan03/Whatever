@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { copyFileSync, readdirSync } from "node:fs";
+import { copyFileSync, mkdirSync, readdirSync, renameSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 const root = resolve(import.meta.dirname, "..");
@@ -61,10 +61,17 @@ run(
   false,
   launcherEnvironment,
 );
+const outputs = [join(target, profile), join(target, profile, "deps")];
+for (const directory of outputs) mkdirSync(directory, { recursive: true });
 for (const file of readdirSync(runtime)) {
   if (/^(?:lib)?std-[\w-]+\.(?:dll|so|dylib)$/.test(file)) {
-    copyFileSync(join(runtime, file), join(target, profile, file));
-    copyFileSync(join(runtime, file), join(target, profile, "deps", file));
+    for (const directory of outputs) {
+      // Restored Cargo outputs can contain links to a previous runner's toolchain.
+      const destination = join(directory, file);
+      const temporary = `${destination}.${process.pid}.tmp`;
+      copyFileSync(join(runtime, file), temporary);
+      renameSync(temporary, destination);
+    }
   }
 }
 if (process.argv.includes("--test")) {

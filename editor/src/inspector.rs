@@ -456,6 +456,25 @@ impl Editor {
                     &["obj", "glb", "gltf", "json"],
                     false,
                 );
+                if data["mesh"]
+                    .as_str()
+                    .is_some_and(|path| matches!(path.rsplit('.').next(), Some("glb" | "gltf")))
+                    || data["scene"].is_string()
+                {
+                    ui.label("Model scene");
+                    let mut name = data["scene"].as_str().unwrap_or_default().to_owned();
+                    if ui
+                        .add(egui::TextEdit::singleline(&mut name).hint_text("Default scene"))
+                        .changed()
+                    {
+                        data["scene"] = if name.is_empty() {
+                            Value::Null
+                        } else {
+                            Value::String(name)
+                        };
+                        changed = true;
+                    }
+                }
                 changed |= self.resource_field(ui, data, "shader", "Shader", &["wgsl"], false);
                 changed |= self.resource_field(ui, data, "texture", "Texture", &["png"], true);
             }
