@@ -36,6 +36,13 @@ function Assert-Installation([string]$ExpectedVersion) {
     if ($entries.Count -ne 1 -or $entries[0].DisplayVersion -ne $ExpectedVersion) {
         throw "Expected one installed editor at version $ExpectedVersion. Found $($entries.DisplayVersion -join ', ')"
     }
+    # A system-wide VC runtime could otherwise hide a missing private DLL on a CI runner.
+    $libraries = Get-Content -Raw -LiteralPath (Join-Path $bin 'native-libraries.json') | ConvertFrom-Json
+    $expectedDlls = @($libraries.player; foreach ($program in $libraries.programs.PSObject.Properties) { $program.Value }) |
+        Sort-Object -Unique
+    $installedDlls = Get-ChildItem -LiteralPath $bin -Filter '*.dll' -File | Select-Object -ExpandProperty Name
+    $difference = Compare-Object @($expectedDlls) @($installedDlls)
+    if ($difference) { throw "Installed DLLs differ from the package manifest: $($difference.InputObject -join ', ')" }
     $actual = & $cli --version
     if ($LASTEXITCODE -ne 0 -or $actual -ne "wmod $ExpectedVersion") {
         throw "Expected wmod $ExpectedVersion at $bin, got '$actual' with exit code $LASTEXITCODE"
