@@ -1,10 +1,10 @@
-use super::mesh::{CpuMesh, load_mesh_from_vfs};
-use super::texture::{GpuTexture, create_from_pixels, load_from_vfs};
+use super::mesh::{CpuMesh, load_mesh_scene};
+use super::texture::{GpuTexture, load_from_vfs, upload_rgba};
 use crate::ecs::{MeshRenderer, SpriteRenderer, Transform};
 use crate::vfs::{Vfs, VfsPath};
 use bytemuck::{Pod, Zeroable};
 use glam::{Quat, Vec3};
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 use wgpu::util::DeviceExt;
 
 #[repr(C)]
@@ -13,13 +13,15 @@ pub struct Vertex {
     pub position: [f32; 3],
     pub tex_coords: [f32; 2],
     pub normal: [f32; 3],
+    pub color: [f32; 4],
 }
 
 impl Vertex {
-    const ATTRIBS: [wgpu::VertexAttribute; 3] = wgpu::vertex_attr_array![
+    const ATTRIBS: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![
         0 => Float32x3,
         1 => Float32x2,
         2 => Float32x3,
+        3 => Float32x4,
     ];
 
     pub fn desc() -> wgpu::VertexBufferLayout<'static> {
@@ -44,12 +46,26 @@ pub struct TexturedQuad {
 pub struct MeshDrawable {
     pub vertex_buffer: wgpu::Buffer,
     pub index_buffer: wgpu::Buffer,
-    pub index_count: u32,
-    pub bind_group: wgpu::BindGroup,
-    /// `None` means the fallback 1×1 white texture was used.
+    pub batches: Arc<[MeshBatch]>,
+    pub materials: Arc<[wgpu::BindGroup]>,
+    pub texture_override: Option<wgpu::BindGroup>,
+    mirrored: bool,
     pub texture_path: Option<String>,
     pub mesh_path: String,
+    pub scene_name: Option<String>,
     pub shader_path: String,
+}
+
+pub struct MeshBatch {
+    pub indices: std::ops::Range<u32>,
+    pub material: usize,
+    pub back_cull: bool,
+}
+
+struct CachedMesh {
+    cpu: CpuMesh,
+    batches: Arc<[MeshBatch]>,
+    materials: Arc<[wgpu::BindGroup]>,
 }
 
 pub struct Scene {
@@ -58,7 +74,7 @@ pub struct Scene {
     /// Entity index → GPU mesh resources.
     pub entity_meshes: HashMap<u32, MeshDrawable>,
     /// VFS path → parsed CPU-side mesh (avoids re-parsing on every transform change).
-    mesh_cpu_cache: HashMap<String, CpuMesh>,
+    mesh_cpu_cache: HashMap<(String, Option<String>), CachedMesh>,
 }
 
 pub struct RenderContext<'a> {
@@ -165,10 +181,9 @@ impl Scene {
             mesh_renderer,
         } = target;
 
-        let mesh_changed = self
-            .entity_meshes
-            .get(&entity_idx)
-            .is_none_or(|d| d.mesh_path != mesh_renderer.mesh);
+        let mesh_changed = self.entity_meshes.get(&entity_idx).is_none_or(|d| {
+            d.mesh_path != mesh_renderer.mesh || d.scene_name != mesh_renderer.scene
+        });
 
         let texture_changed = self
             .entity_meshes
@@ -176,22 +191,65 @@ impl Scene {
             .is_none_or(|d| d.texture_path.as_deref() != mesh_renderer.texture.as_deref());
 
         // Ensure the CPU mesh is cached.
-        if mesh_changed || !self.mesh_cpu_cache.contains_key(&mesh_renderer.mesh) {
-            let cpu = load_mesh_from_vfs(vfs, &mesh_renderer.mesh)
-                .map_err(|e| anyhow::anyhow!("load mesh '{}': {e}", mesh_renderer.mesh))?;
-            self.mesh_cpu_cache.insert(mesh_renderer.mesh.clone(), cpu);
+        let key = (mesh_renderer.mesh.clone(), mesh_renderer.scene.clone());
+        if !self.mesh_cpu_cache.contains_key(&key) {
+            let cpu = load_mesh_scene(vfs, &mesh_renderer.mesh, mesh_renderer.scene.as_deref())
+                .map_err(|e| anyhow::anyhow!("load mesh '{}': {e:#}", mesh_renderer.mesh))?;
+            let limit = device.limits().max_buffer_size;
+            anyhow::ensure!(
+                (cpu.vertices.len() as u64) * std::mem::size_of::<Vertex>() as u64 <= limit
+                    && (cpu.indices.len() as u64) * 4 <= limit,
+                "model geometry exceeds device buffer limit"
+            );
+            let mut materials = Vec::new();
+            for m in &cpu.materials {
+                let (width, height) = m.color.dimensions();
+                anyhow::ensure!(
+                    width.max(height) <= device.limits().max_texture_dimension_2d,
+                    "base-color image exceeds GPU texture limit"
+                );
+                let texture = upload_rgba(
+                    device,
+                    queue,
+                    &m.color,
+                    width,
+                    height,
+                    wgpu::TextureFormat::Rgba8UnormSrgb,
+                    m.wrap,
+                    wgpu::FilterMode::Linear,
+                );
+                materials.push(make_bind_group(device, bgl, &texture));
+            }
+            let batches = cpu
+                .primitives
+                .iter()
+                .map(|p| MeshBatch {
+                    indices: p.indices.clone(),
+                    material: p.material,
+                    back_cull: !cpu.materials[p.material].double_sided,
+                })
+                .collect();
+            self.mesh_cpu_cache.insert(
+                key.clone(),
+                CachedMesh {
+                    cpu,
+                    batches,
+                    materials: materials.into(),
+                },
+            );
         }
 
-        let cpu = self
-            .mesh_cpu_cache
-            .get(&mesh_renderer.mesh)
-            .expect("just inserted");
+        let cached = self.mesh_cpu_cache.get(&key).expect("just inserted");
+
+        let cpu = &cached.cpu;
+        let mirrored = transform.scale.iter().product::<f32>() < 0.0;
 
         // Apply transform to every vertex on the CPU (position + normal).
         let transformed: Vec<Vertex> = cpu
             .vertices
             .iter()
             .map(|v| Vertex {
+                color: v.color,
                 position: apply_transform(v.position, transform),
                 tex_coords: v.tex_coords,
                 normal: apply_transform_normal(v.normal, transform),
@@ -202,6 +260,7 @@ impl Scene {
         if !mesh_changed
             && !texture_changed
             && let Some(drawable) = self.entity_meshes.get_mut(&entity_idx)
+            && drawable.mirrored == mirrored
         {
             queue.write_buffer(
                 &drawable.vertex_buffer,
@@ -218,39 +277,40 @@ impl Scene {
             contents: bytemuck::cast_slice(&transformed),
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         });
+        let mut reversed;
+        let indices = if mirrored {
+            reversed = cpu.indices.clone();
+            for tri in reversed.chunks_exact_mut(3) {
+                tri.swap(1, 2);
+            }
+            &reversed
+        } else {
+            &cpu.indices
+        };
         let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("mesh_ib"),
-            contents: bytemuck::cast_slice(&cpu.indices),
+            contents: bytemuck::cast_slice(indices),
             usage: wgpu::BufferUsages::INDEX,
         });
-        let index_count = cpu.indices.len() as u32;
-
-        let (bind_group, texture_path) = match &mesh_renderer.texture {
-            Some(tex_path) => {
-                let tex = load_texture(device, queue, vfs, tex_path)?;
-                (make_bind_group(device, bgl, &tex), Some(tex_path.clone()))
-            }
-            None => {
-                // Clone the bind group reference — we store a fresh bind group
-                // built from the fallback texture that was created at renderer init.
-                // Since we can't clone wgpu::BindGroup, we keep using the renderer's
-                // fallback directly; store None in texture_path as a sentinel.
-                //
-                // Build a 1×1 opaque-white fallback texture inline.
-                let white = create_from_pixels(device, queue, &[255, 255, 255, 255], 1, 1);
-                (make_bind_group(device, bgl, &white), None)
-            }
-        };
-
+        let texture_override = mesh_renderer
+            .texture
+            .as_ref()
+            .map(|path| {
+                load_texture(device, queue, vfs, path).map(|tex| make_bind_group(device, bgl, &tex))
+            })
+            .transpose()?;
         self.entity_meshes.insert(
             entity_idx,
             MeshDrawable {
                 vertex_buffer,
                 index_buffer,
-                index_count,
-                bind_group,
-                texture_path,
+                batches: cached.batches.clone(),
+                materials: cached.materials.clone(),
+                texture_override,
+                mirrored,
+                texture_path: mesh_renderer.texture.clone(),
                 mesh_path: mesh_renderer.mesh.clone(),
+                scene_name: mesh_renderer.scene.clone(),
                 shader_path: mesh_renderer.shader.clone(),
             },
         );
@@ -286,21 +346,25 @@ fn build_vertices(transform: &Transform) -> [Vertex; 4] {
 
     [
         Vertex {
+            color: [1.; 4],
             position: corners[0],
             tex_coords: [0.0, 1.0],
             normal: baked_normal,
         },
         Vertex {
+            color: [1.; 4],
             position: corners[1],
             tex_coords: [1.0, 1.0],
             normal: baked_normal,
         },
         Vertex {
+            color: [1.; 4],
             position: corners[2],
             tex_coords: [1.0, 0.0],
             normal: baked_normal,
         },
         Vertex {
+            color: [1.; 4],
             position: corners[3],
             tex_coords: [0.0, 0.0],
             normal: baked_normal,

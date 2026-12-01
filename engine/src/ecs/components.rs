@@ -59,15 +59,17 @@ pub const COMPONENT_MESH_RENDERER: &str = "core:mesh_renderer";
 /// The mesh file format is detected from the file extension:
 /// - `.json` — `{"vertices":[[x,y,z,u,v],...], "indices":[...]}`
 /// - `.obj`  — Wavefront OBJ (materials are ignored)
-/// - `.glb` / `.gltf` — glTF 2.0 (first mesh/primitive; materials and animations ignored;
-///   only GLB and self-contained GLTF with embedded buffers are supported)
+/// - Self-contained GLB / glTF 2.0 static scenes, including embedded base colors.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MeshRenderer {
     /// VFS path to the mesh file.
     pub mesh: String,
     /// VFS path to a WGSL shader that satisfies the engine shader contract.
     pub shader: String,
-    /// Optional VFS path to a texture.  When absent the engine binds a 1×1 white fallback.
+    /// Optional glTF scene name. The default scene is used when omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scene: Option<String>,
+    /// Optional texture override for every primitive. Otherwise use its imported base color.
     #[serde(default)]
     pub texture: Option<String>,
 }

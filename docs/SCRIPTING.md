@@ -834,6 +834,7 @@ const entity = await Scene.spawnMesh(
   [0, 0, -5],                       // world position
   {
     texture: "my_mod://textures/crate.png",  // optional
+    scene:   "Crate",                       // optional named glTF scene
     scale:   [2, 2, 2],                      // optional, defaults to [1, 1, 1]
   },
 ).get();
@@ -996,11 +997,14 @@ Live components and mutable drafts for `editComponent("core:mesh_renderer")`. Re
 |---|---|---|---|
 | `mesh` | `string` | — | VFS path to mesh file (`.json`, `.obj`, `.glb`, `.gltf`) |
 | `shader` | `string` | `"core://shaders/mesh_lit.wgsl"` | VFS path to a WGSL shader |
-| `texture` | `string \| null` | `null` | VFS path to texture; `null` uses a 1×1 white fallback |
+| `texture` | `string \| null` | `null` | Optional base-color override for every primitive. Clear to use the model's materials. |
+| `scene` | `string \| null` | `null` | Named glTF scene. The default loads the asset's default scene, or its first scene. |
 
 | Method | Returns | Description |
 |---|---|---|
 | `getMesh()` | `string` | Current mesh VFS path |
+| `getScene()` | `string \| null` | Current glTF scene selection |
+| `setScene(name)` | `this` | Select a named glTF scene or pass `null` to restore the default |
 | `setMesh(path)` | `this` | Change the mesh |
 | `getShader()` | `string` | Current shader VFS path |
 | `setShader(path)` | `this` | Change the shader |

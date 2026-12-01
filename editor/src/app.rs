@@ -194,7 +194,7 @@ struct Editor {
     tool: viewport::Tool,
     gizmo_drag: Option<viewport::Drag>,
     viewport_press: Option<egui::Pos2>,
-    mesh_cache: std::collections::HashMap<String, engine::renderer::CpuMesh>,
+    mesh_cache: std::collections::HashMap<(String, Option<String>), engine::renderer::CpuMesh>,
     preview_dirty: bool,
     dragging_entity: Option<Vec<usize>>,
     hierarchy_press: Option<egui::Pos2>,

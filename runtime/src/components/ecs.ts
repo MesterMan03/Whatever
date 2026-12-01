@@ -301,7 +301,7 @@ export namespace BuiltInComponents {
    * Supported mesh formats (detected by file extension):
    * - `.json`        — `{"vertices":[[x,y,z,u,v],...], "indices":[...]}`
    * - `.obj`         — Wavefront OBJ (materials ignored)
-   * - `.glb`/`.gltf` — glTF 2.0, first mesh/primitive, geometry only
+   * - `.glb`/`.gltf` — self-contained static glTF 2.0 scenes with per-primitive base colors
    */
   export class MeshRenderer implements NativeComponentData {
     readonly id = MESH_RENDERER_ID;
@@ -309,15 +309,30 @@ export namespace BuiltInComponents {
     mesh: string;
     /** VFS path to a WGSL shader that satisfies the engine shader contract. */
     shader: string;
-    /** Optional VFS path to a texture.  Omit to use the 1×1 white fallback. */
+    /** Optional name of a scene in a glTF asset. */
+    scene: string | null;
+    /** Optional override for the model's base-color textures. */
     texture: string | null;
 
-    constructor(init: { mesh?: string; shader: string; texture?: string | null }) {
+    constructor(init: {
+      mesh?: string;
+      shader: string;
+      texture?: string | null;
+      scene?: string | null;
+    }) {
       this.mesh = init.mesh ?? "";
+      this.scene = init.scene ?? null;
       this.shader = init.shader;
       this.texture = init.texture ?? null;
     }
 
+    getScene(): string | null {
+      return this.scene;
+    }
+    setScene(scene: string | null): this {
+      this.scene = scene;
+      return this;
+    }
     getMesh(): string {
       return this.mesh;
     }
@@ -1220,7 +1235,11 @@ export const Scene = {
     mesh: string,
     shader: string,
     position: [number, number, number],
-    options: { texture?: string | null; scale?: [number, number, number] } = {},
+    options: {
+      texture?: string | null;
+      scene?: string | null;
+      scale?: [number, number, number];
+    } = {},
   ): PendingEntity {
     return Scene.createEntity()
       .setComponent(
@@ -1235,6 +1254,7 @@ export const Scene = {
           mesh,
           shader,
           texture: options.texture ?? null,
+          scene: options.scene ?? null,
         }),
       );
   },

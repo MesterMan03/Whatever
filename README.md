@@ -92,6 +92,8 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
       library_tests.rs  Archive, import, prefab and official-content integration checks
       workflow_tests.rs Project, asset, SDK and dependency regression tests
     renderer/           wgpu, cameras, meshes, sprites, text and shared world rendering
+      model.rs          Static glTF scene, geometry and base-color material import
+      model_tests.rs    Binary glTF fixtures and importer regression checks
       render.rs         Renderer, pipelines and render passes
       world.rs          Shared ECS-to-render updates for player and editor
     schema/             Shared value schemas and native validation

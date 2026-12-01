@@ -2,6 +2,7 @@ mod camera;
 mod context;
 mod lighting;
 mod mesh;
+mod model;
 mod scene;
 mod text;
 mod texture;
@@ -13,7 +14,9 @@ pub use camera::view_proj_from_entity;
 pub use context::WgpuContext;
 pub(crate) use context::{AcquiredFrame, FrameAcquirer};
 pub use lighting::{GpuDirectionalLight, GpuLightingData, GpuPointLight};
-pub use mesh::{CpuMesh, load_mesh_from_vfs};
+pub use mesh::{
+    CpuMesh, MeshMaterial, MeshPrimitive, ModelNode, load_mesh_from_vfs, load_mesh_scene,
+};
 pub use scene::{MeshUpdateTarget, RenderContext, Scene, SpriteUpdateTarget, Vertex};
 pub use text::GlyphonText;
 

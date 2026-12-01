@@ -405,12 +405,11 @@ impl Renderer {
                 .values()
                 .map(|q| (q.shader_path.clone(), false))
                 .chain(self.text.quads().map(|q| (q.shader_path.clone(), false)))
-                .chain(
-                    self.scene
-                        .entity_meshes
-                        .values()
-                        .map(|d| (d.shader_path.clone(), true)),
-                )
+                .chain(self.scene.entity_meshes.values().flat_map(|d| {
+                    d.batches
+                        .iter()
+                        .map(|b| (d.shader_path.clone(), b.back_cull))
+                }))
                 .collect();
             pipeline_keys.sort_unstable();
             pipeline_keys.dedup();
@@ -494,41 +493,38 @@ impl Renderer {
                 }
 
                 // --- Meshes grouped by shader -------------------------------------
-                let mut mesh_by_shader: Vec<(&str, u32)> = self
+                let mut meshes: Vec<_> = self
                     .scene
                     .entity_meshes
-                    .iter()
-                    .map(|(&idx, d)| (d.shader_path.as_str(), idx))
+                    .values()
+                    .flat_map(|d| d.batches.iter().map(move |batch| (d, batch)))
                     .collect();
-                mesh_by_shader.sort_unstable_by_key(|(s, _)| *s);
-
-                current_shader = None;
-                for (shader, idx) in &mesh_by_shader {
-                    if current_shader != Some(shader) {
-                        match self.pipeline_cache.get(&(shader.to_string(), true)) {
-                            Some(pipeline) => {
-                                rpass.set_pipeline(pipeline);
-                                current_shader = Some(shader);
-                            }
-                            None => {
-                                current_shader = None;
-                                continue;
-                            }
-                        }
+                meshes.sort_unstable_by(|(a, pa), (b, pb)| {
+                    (&a.shader_path, pa.back_cull).cmp(&(&b.shader_path, pb.back_cull))
+                });
+                let mut active_pipeline = None;
+                for (drawable, batch) in meshes {
+                    let key = (drawable.shader_path.as_str(), batch.back_cull);
+                    if active_pipeline != Some(key) {
+                        let Some(pipeline) = self.pipeline_cache.get(&(key.0.to_owned(), key.1))
+                        else {
+                            continue;
+                        };
+                        rpass.set_pipeline(pipeline);
+                        active_pipeline = Some(key);
                     }
-                    if current_shader.is_none() {
-                        continue;
-                    }
-                    if let Some(drawable) = self.scene.entity_meshes.get(idx) {
-                        rpass.set_bind_group(1, &drawable.bind_group, &[]);
-                        rpass.set_vertex_buffer(0, drawable.vertex_buffer.slice(..));
-                        rpass.set_index_buffer(
-                            drawable.index_buffer.slice(..),
-                            wgpu::IndexFormat::Uint16,
-                        );
-                        draws += 1;
-                        rpass.draw_indexed(0..drawable.index_count, 0, 0..1);
-                    }
+                    let material = drawable
+                        .texture_override
+                        .as_ref()
+                        .unwrap_or(&drawable.materials[batch.material]);
+                    rpass.set_bind_group(1, material, &[]);
+                    rpass.set_vertex_buffer(0, drawable.vertex_buffer.slice(..));
+                    rpass.set_index_buffer(
+                        drawable.index_buffer.slice(..),
+                        wgpu::IndexFormat::Uint32,
+                    );
+                    rpass.draw_indexed(batch.indices.clone(), 0, 0..1);
+                    draws += 1;
                 }
 
                 // --- Text quads grouped by shader (no back-cull) ------------------
