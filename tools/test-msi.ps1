@@ -37,7 +37,9 @@ function Assert-Installation([string]$ExpectedVersion) {
         throw "Expected one installed editor at version $ExpectedVersion. Found $($entries.DisplayVersion -join ', ')"
     }
     $actual = & $cli --version
-    if ($LASTEXITCODE -ne 0 -or $actual -ne "wmod $ExpectedVersion") { throw "Unexpected CLI at $bin ($actual)" }
+    if ($LASTEXITCODE -ne 0 -or $actual -ne "wmod $ExpectedVersion") {
+        throw "Expected wmod $ExpectedVersion at $bin, got '$actual' with exit code $LASTEXITCODE"
+    }
     $registered = @(Get-MachinePath)
     if (@($registered | Where-Object { $_ -eq $bin }).Count -ne 1) { throw 'Expected one editor PATH entry' }
     foreach ($entry in $before) { if ($entry -notin $registered) { throw "Missing PATH entry $entry" } }
