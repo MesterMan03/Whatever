@@ -76,6 +76,9 @@ export function windowsInstallerSource(source: string, version: string): string 
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
   <Package UpgradeCode="DD68297A-0F4C-4414-9234-89A516A6C194" Name="Whatever Editor" Manufacturer="Whatever Engine" Version="${xml(version)}" Language="1033" Scope="perMachine">
     <MajorUpgrade AllowSameVersionUpgrades="yes" Schedule="afterInstallInitialize" DowngradeErrorMessage="A newer Whatever Editor version is already installed."/>
+    <!-- The released 0.8.0 MSI registered distribution.json in the installation root. -->
+    <Property Id="PREVIOUSEDITORFOLDER" Secure="yes"><ComponentSearch Id="FindEditorRoot" Guid="ABC239E0-8099-5C85-B710-2229AA3DA4DB" Type="file"/></Property>
+    <SetProperty Id="INSTALLFOLDER" Value="[PREVIOUSEDITORFOLDER]" After="AppSearch" Sequence="both" Condition="PREVIOUSEDITORFOLDER AND NOT INSTALLFOLDER"/>
     <MediaTemplate EmbedCab="yes" CompressionLevel="high"/>
     <StandardDirectory Id="ProgramFiles64Folder"><Directory Id="INSTALLFOLDER" Name="Whatever Editor">${files}</Directory></StandardDirectory>
     <DirectoryRef Id="BINFOLDER">

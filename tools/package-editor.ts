@@ -94,7 +94,7 @@ if (process.platform === "darwin") {
   const app = join(output, "Whatever Editor.app");
   writeFileSync(
     join(app, "Contents/Info.plist"),
-    `<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>engine.whatever.editor</string><key>CFBundleName</key><string>Whatever Editor</string><key>CFBundleExecutable</key><string>whatever-editor</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleShortVersionString</key><string>${releaseVersion}</string><key>LSMinimumSystemVersion</key><string>13.0</string><key>NSHighResolutionCapable</key><true/></dict></plist>`,
+    `<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>engine.whatever.editor</string><key>CFBundleName</key><string>Whatever Editor</string><key>CFBundleExecutable</key><string>whatever-editor</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleVersion</key><string>${releaseVersion}</string><key>CFBundleShortVersionString</key><string>${releaseVersion}</string><key>LSMinimumSystemVersion</key><string>13.0</string><key>NSHighResolutionCapable</key><true/></dict></plist>`,
   );
   run(["codesign", "--force", "--deep", "--sign", "-", "--preserve-metadata=entitlements", app]);
 }

@@ -203,7 +203,7 @@ impl Importer<'_> {
         );
         let mut indices = match p.mode() {
             Mode::Triangles => {
-                ensure!(original.len() % 3 == 0, "incomplete triangle");
+                ensure!(original.len().is_multiple_of(3), "incomplete triangle");
                 original
             }
             Mode::TriangleStrip => original
@@ -226,7 +226,7 @@ impl Importer<'_> {
         let basis = Mat3::from_mat4(world);
         let det = basis.determinant();
         if det < 0.0 {
-            for tri in indices.chunks_exact_mut(3) {
+            for tri in indices.as_chunks_mut::<3>().0 {
                 tri.swap(1, 2);
             }
         }
@@ -273,7 +273,7 @@ impl Importer<'_> {
             let limit = base
                 .checked_add(end - start)
                 .context("model exceeds u32 vertices")?;
-            for tri in indices.chunks_exact(3) {
+            for tri in indices.as_chunks::<3>().0 {
                 let [a, b, c] = [tri[0], tri[1], tri[2]]
                     .map(|i| world.transform_point3(Vec3::from(positions[i as usize])));
                 let n = (b - a).cross(c - a).normalize_or_zero();

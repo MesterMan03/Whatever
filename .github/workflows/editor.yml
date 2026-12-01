@@ -21,18 +21,25 @@ jobs:
           - os: windows-2025
             platform: windows
             architecture: x86_64
+            package: msi
+            previous_digest: b70b4ddd93dc3f29e7d07797c52e184aa0977d744fd6b4ac3fb39976e031e6af
           - os: ubuntu-24.04
             platform: linux
             architecture: x86_64
+            package: deb
+            previous_digest: aa60b92abfc06f0fef7ff2efbb20cbadaf76611b6d7e5fb0926d1b12c4f090dd
           - os: macos-15
             platform: macos
             architecture: arm64
+            package: pkg
+            previous_digest: e1f9611d4113aee78a11dedaff87b734e73958b504f6498090d367e21efc8db5
     runs-on: ${{ matrix.os }}
     timeout-minutes: 180
     env:
       CARGO_TERM_COLOR: always
       CARGO_BUILD_JOBS: 2
       WHATEVER_TEST_PROFILE: release
+      PREVIOUS_VERSION: 0.8.0
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -116,31 +123,62 @@ jobs:
       - name: Build the platform installer
         shell: bash
         run: bun run package:installers -- --source "dist/WhateverEditor-${{ matrix.platform }}-${{ matrix.architecture }}"
-      - name: Verify Windows installation, PATH registration and removal
+      - name: Fetch and verify the previous published installer
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        env:
+          ASSET: WhateverEditor-${{ matrix.platform }}-${{ matrix.architecture }}.${{ matrix.package }}
+          DIGEST: ${{ matrix.previous_digest }}
+        run: |
+          file=previous.${ASSET##*.}
+          curl --retry 3 -fsSL "https://github.com/MesterMan03/Whatever/releases/download/v$PREVIOUS_VERSION/$ASSET" -o "$file"
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            echo "$DIGEST  $file" | shasum -a 256 -c -
+          else
+            echo "$DIGEST  $file" | sha256sum -c -
+          fi
+      - name: Verify Windows upgrade, repair, downgrade rejection and removal
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $upgrade = Join-Path $env:RUNNER_TEMP 'WhateverEditor-upgrade.msi'
           bun tools/package-installers.ts --source dist/WhateverEditor-windows-x86_64 --output $upgrade
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          ./tools/test-msi.ps1 -Package dist/WhateverEditor-windows-x86_64.msi -UpgradePackage $upgrade
-      - name: Verify Linux installation and command registration
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          ./tools/test-msi.ps1 -Package dist/WhateverEditor-windows-x86_64.msi -PreviousPackage "$env:RUNNER_TEMP/previous.msi" -PreviousVersion $env:PREVIOUS_VERSION -Version $version -RebuiltPackage $upgrade
+      - name: Verify Linux package upgrade and command registration
         if: runner.os == 'Linux'
         shell: bash
         run: |
+          version=$(bun -p 'require("./package.json").version')
+          sudo dpkg -i "$RUNNER_TEMP/previous.deb"
+          test "$(env -u LD_LIBRARY_PATH /usr/bin/wmod --version)" = "wmod $PREVIOUS_VERSION"
+          /usr/bin/wmod project create "$RUNNER_TEMP/upgrade-project" --id upgrade_fixture
           sudo dpkg -i dist/WhateverEditor-linux-x86_64.deb
+          test "$(dpkg-query -W -f='${Status} ${Version}' whatever-editor)" = "install ok installed $version"
           test "$(command -v whatever-editor)" = /usr/bin/whatever-editor
-          env -u LD_LIBRARY_PATH wmod --version
+          test "$(env -u LD_LIBRARY_PATH wmod --version)" = "wmod $version"
+          env -u LD_LIBRARY_PATH whatever-editor "$RUNNER_TEMP/upgrade-project" --check
           sudo dpkg -r whatever-editor
-          test ! -e /usr/bin/whatever-editor
-          test ! -e /usr/bin/wmod
-      - name: Verify macOS installation and command registration
+          test ! -L /usr/bin/whatever-editor
+          test ! -L /usr/bin/wmod
+          test ! -e /opt/whatever-editor/bin/wmod
+          test -f "$RUNNER_TEMP/upgrade-project/whatever.wproject"
+      - name: Verify macOS package upgrade and command registration
         if: runner.os == 'macOS'
         shell: bash
         run: |
+          version=$(bun -p 'require("./package.json").version')
+          app='/Applications/Whatever Editor.app'
+          sudo installer -pkg "$RUNNER_TEMP/previous.pkg" -target /
+          test "$(env -u DYLD_LIBRARY_PATH "$app/Contents/MacOS/wmod" --version)" = "wmod $PREVIOUS_VERSION"
+          "$app/Contents/MacOS/wmod" project create "$RUNNER_TEMP/upgrade-project" --id upgrade_fixture
           sudo installer -pkg dist/WhateverEditor-macos-arm64.pkg -target /
+          test "$(pkgutil --pkgs | grep -Fxc engine.whatever.editor)" = 1
+          test "$(pkgutil --pkg-info engine.whatever.editor | sed -n 's/^version: //p')" = "$version"
           test "$(cat /etc/paths.d/whatever-engine)" = '/Applications/Whatever Editor.app/Contents/MacOS'
-          env -u DYLD_LIBRARY_PATH /bin/zsh -lc 'command -v whatever-editor && wmod --version'
+          test "$(env -u DYLD_LIBRARY_PATH /bin/zsh -lc 'wmod --version')" = "wmod $version"
+          env -u DYLD_LIBRARY_PATH "$app/Contents/MacOS/whatever-editor" "$RUNNER_TEMP/upgrade-project" --check
       - uses: actions/upload-artifact@v4
         with:
           name: WhateverEditor-${{ matrix.platform }}-${{ matrix.architecture }}

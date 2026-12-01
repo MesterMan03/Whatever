@@ -212,8 +212,7 @@ impl Scene {
                     device,
                     queue,
                     &m.color,
-                    width,
-                    height,
+                    (width, height),
                     wgpu::TextureFormat::Rgba8UnormSrgb,
                     m.wrap,
                     wgpu::FilterMode::Linear,
@@ -280,7 +279,7 @@ impl Scene {
         let mut reversed;
         let indices = if mirrored {
             reversed = cpu.indices.clone();
-            for tri in reversed.chunks_exact_mut(3) {
+            for tri in reversed.as_chunks_mut::<3>().0 {
                 tri.swap(1, 2);
             }
             &reversed

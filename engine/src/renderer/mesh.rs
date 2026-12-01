@@ -35,7 +35,7 @@ pub struct MeshMaterial {
 impl CpuMesh {
     fn plain(vertices: Vec<Vertex>, indices: Vec<u32>) -> anyhow::Result<Self> {
         anyhow::ensure!(
-            !indices.is_empty() && indices.len() % 3 == 0,
+            !indices.is_empty() && indices.len().is_multiple_of(3),
             "expected indexed triangles"
         );
         anyhow::ensure!(
