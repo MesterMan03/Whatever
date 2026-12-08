@@ -8,6 +8,8 @@
       <sourceFolder url="file://$MODULE_DIR$/engine/src" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/launcher/src" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/player/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/render-deps/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/script-vm/src" isTestSource="false" />
       <excludeFolder url="file://$MODULE_DIR$/target" />
     </content>
     <orderEntry type="inheritedJdk" />
