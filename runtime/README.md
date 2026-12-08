@@ -237,7 +237,8 @@ Methods (all setters chainable, return `this`):
 
 - `getMesh()`, `setMesh(path)` — VFS mesh path (`.json`, `.obj`, `.glb`, `.gltf`)
 - `getShader()`, `setShader(path)` — explicit VFS shader path (see `docs/SHADER.md`)
-- `getTexture()`, `setTexture(path | null)` — VFS texture path; `null` = 1×1 white fallback
+- `getTexture()`, `setTexture(path | null)` — optional texture override. Clear to use the mesh materials.
+- `getScene()`, `setScene(name | null)` — select a named glTF scene or restore the default. Also available as the `scene` option on `Scene.spawnMesh`.
 
 ### `BuiltInComponents.TextRenderer`
 

@@ -223,12 +223,17 @@ impl Editor {
                 continue;
             };
             let distance = if let Some(mesh) = self.world.mesh_renderers.get(&id.index) {
-                if !self.mesh_cache.contains_key(&mesh.mesh)
-                    && let Ok(data) = engine::renderer::load_mesh_from_vfs(&self.vfs, &mesh.mesh)
+                let key = (mesh.mesh.clone(), mesh.scene.clone());
+                if !self.mesh_cache.contains_key(&key)
+                    && let Ok(data) = engine::renderer::load_mesh_scene(
+                        &self.vfs,
+                        &mesh.mesh,
+                        mesh.scene.as_deref(),
+                    )
                 {
-                    self.mesh_cache.insert(mesh.mesh.clone(), data);
+                    self.mesh_cache.insert(key.clone(), data);
                 }
-                let Some(mesh) = self.mesh_cache.get(&mesh.mesh) else {
+                let Some(mesh) = self.mesh_cache.get(&key) else {
                     continue;
                 };
                 let model = matrix(&transform);

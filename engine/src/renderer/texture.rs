@@ -17,53 +17,15 @@ pub fn load_from_vfs(
         .with_context(|| format!("reading {}", path.as_string()))?;
     let img = image::load_from_memory(&bytes).context("decode image")?;
     let rgba = img.to_rgba8();
-    let (width, height) = rgba.dimensions();
-
-    let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some(&path.as_string()),
-        size: wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8UnormSrgb,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        view_formats: &[],
-    });
-
-    queue.write_texture(
-        wgpu::ImageCopyTexture {
-            texture: &texture,
-            mip_level: 0,
-            origin: wgpu::Origin3d::ZERO,
-            aspect: wgpu::TextureAspect::All,
-        },
+    Ok(upload_rgba(
+        device,
+        queue,
         &rgba,
-        wgpu::ImageDataLayout {
-            offset: 0,
-            bytes_per_row: Some(4 * width),
-            rows_per_image: Some(height),
-        },
-        wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        },
-    );
-
-    let view = texture.create_view(&Default::default());
-    let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-        address_mode_u: wgpu::AddressMode::ClampToEdge,
-        address_mode_v: wgpu::AddressMode::ClampToEdge,
-        mag_filter: wgpu::FilterMode::Nearest,
-        min_filter: wgpu::FilterMode::Linear,
-        ..Default::default()
-    });
-
-    Ok(GpuTexture { view, sampler })
+        rgba.dimensions(),
+        wgpu::TextureFormat::Rgba8UnormSrgb,
+        [wgpu::AddressMode::ClampToEdge; 2],
+        wgpu::FilterMode::Nearest,
+    ))
 }
 
 /// Upload a pre-rasterized RGBA bitmap as a GPU texture.
@@ -74,8 +36,28 @@ pub fn create_from_pixels(
     width: u32,
     height: u32,
 ) -> GpuTexture {
+    upload_rgba(
+        device,
+        queue,
+        pixels,
+        (width, height),
+        wgpu::TextureFormat::Rgba8Unorm,
+        [wgpu::AddressMode::ClampToEdge; 2],
+        wgpu::FilterMode::Linear,
+    )
+}
+
+pub(super) fn upload_rgba(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    pixels: &[u8],
+    (width, height): (u32, u32),
+    format: wgpu::TextureFormat,
+    wrap: [wgpu::AddressMode; 2],
+    mag_filter: wgpu::FilterMode,
+) -> GpuTexture {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("text_texture"),
+        label: Some("rgba_texture"),
         size: wgpu::Extent3d {
             width,
             height,
@@ -84,7 +66,7 @@ pub fn create_from_pixels(
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8Unorm,
+        format,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });
@@ -111,9 +93,9 @@ pub fn create_from_pixels(
 
     let view = texture.create_view(&Default::default());
     let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-        address_mode_u: wgpu::AddressMode::ClampToEdge,
-        address_mode_v: wgpu::AddressMode::ClampToEdge,
-        mag_filter: wgpu::FilterMode::Linear,
+        address_mode_u: wrap[0],
+        address_mode_v: wrap[1],
+        mag_filter,
         min_filter: wgpu::FilterMode::Linear,
         ..Default::default()
     });

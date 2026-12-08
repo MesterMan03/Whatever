@@ -1,37 +1,94 @@
-param([Parameter(Mandatory=$true)][string]$Package, [string]$UpgradePackage)
+param(
+    [Parameter(Mandatory=$true)][string]$Package,
+    [Parameter(Mandatory=$true)][string]$PreviousPackage,
+    [Parameter(Mandatory=$true)][string]$Version,
+    [Parameter(Mandatory=$true)][string]$PreviousVersion,
+    [string]$RebuiltPackage
+)
 $ErrorActionPreference = 'Stop'
-$packagePath = (Resolve-Path -LiteralPath $Package).Path
-if ([string]::IsNullOrWhiteSpace($env:RUNNER_TEMP)) { throw 'Run installer mutation tests on a disposable CI runner' }
+if (!$env:RUNNER_TEMP) { throw 'Run this test in a disposable Windows environment' }
 $destination = Join-Path $env:RUNNER_TEMP 'Whatever MSI Test'
-$expectedBin = Join-Path $destination 'bin'
-$before = [Environment]::GetEnvironmentVariable('Path','Machine')
-function Invoke-Msi([string[]]$Arguments) {
-    $process = Start-Process -FilePath msiexec.exe -ArgumentList $Arguments -PassThru -Wait -WindowStyle Hidden
-    if ($process.ExitCode -notin @(0,3010)) { throw "Windows Installer failed with $($process.ExitCode)" }
+$bin = Join-Path $destination 'bin'
+$cli = Join-Path $bin 'wmod.exe'
+$project = Join-Path $env:RUNNER_TEMP 'MSI upgrade project'
+$shortcut = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'Whatever Engine\Whatever Editor.lnk'
+$uninstallKeys = @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
+                   'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*')
+function Get-EditorEntries {
+    Get-ItemProperty $uninstallKeys -ErrorAction SilentlyContinue | Where-Object DisplayName -eq 'Whatever Editor'
 }
-$installed = $false
-$activePackage = $packagePath
+function Get-MachinePath {
+    [Environment]::GetEnvironmentVariable('Path','Machine') -split ';' |
+        Where-Object { $_ } | ForEach-Object { $_.TrimEnd('\') }
+}
+function Invoke-Msi($Action, $File, [string[]]$Extra = @(), [int[]]$Expected = @(0,3010)) {
+    $filePath = (Resolve-Path -LiteralPath $File).Path
+    $log = Join-Path $env:RUNNER_TEMP ("msi-{0}.log" -f [Guid]::NewGuid())
+    $arguments = @($Action, ('"' + $filePath + '"'), '/qn', '/norestart', '/l*v', ('"' + $log + '"')) + $Extra
+    $proc = Start-Process msiexec.exe -ArgumentList $arguments -WindowStyle Hidden -Wait -PassThru
+    if ($proc.ExitCode -notin $Expected) {
+        Get-Content $log | Select-String 'Return value 3' -Context 6,1 | Out-Host
+        throw "Unexpected Windows Installer exit $($proc.ExitCode). See $log"
+    }
+}
+function Assert-Installation([string]$ExpectedVersion) {
+    $entries = @(Get-EditorEntries)
+    if ($entries.Count -ne 1 -or $entries[0].DisplayVersion -ne $ExpectedVersion) {
+        throw "Expected one installed editor at version $ExpectedVersion. Found $($entries.DisplayVersion -join ', ')"
+    }
+    # A system-wide VC runtime could otherwise hide a missing private DLL on a CI runner.
+    $libraries = Get-Content -Raw -LiteralPath (Join-Path $bin 'native-libraries.json') | ConvertFrom-Json
+    $expectedDlls = @($libraries.player; foreach ($program in $libraries.programs.PSObject.Properties) { $program.Value }) |
+        Sort-Object -Unique
+    $installedDlls = Get-ChildItem -LiteralPath $bin -Filter '*.dll' -File | Select-Object -ExpandProperty Name
+    $difference = Compare-Object @($expectedDlls) @($installedDlls)
+    if ($difference) { throw "Installed DLLs differ from the package manifest: $($difference.InputObject -join ', ')" }
+    $actual = & $cli --version
+    if ($LASTEXITCODE -ne 0 -or $actual -ne "wmod $ExpectedVersion") {
+        throw "Expected wmod $ExpectedVersion at $bin, got '$actual' with exit code $LASTEXITCODE"
+    }
+    $registered = @(Get-MachinePath)
+    if (@($registered | Where-Object { $_ -eq $bin }).Count -ne 1) { throw 'Expected one editor PATH entry' }
+    foreach ($entry in $before) { if ($entry -notin $registered) { throw "Missing PATH entry $entry" } }
+    if (!(Test-Path -LiteralPath $shortcut)) { throw 'Missing Start menu shortcut' }
+    $target = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut).TargetPath
+    if ($target -ne (Join-Path $bin 'whatever-editor.exe')) { throw "Unexpected shortcut target $target" }
+}
+if (@(Get-EditorEntries).Count -or (Test-Path $destination) -or (Test-Path $project)) {
+    throw 'This test requires a clean machine and unused fixture paths'
+}
+$before = @(Get-MachinePath)
+$active = $null
 try {
-    Invoke-Msi @('/i', ('"' + $packagePath + '"'), '/qn', '/norestart', ('INSTALLFOLDER="' + $destination + '"'))
-    $installed = $true
-    $registered = [Environment]::GetEnvironmentVariable('Path','Machine') -split ';' | ForEach-Object { $_.TrimEnd('\') }
-    if ($registered -notcontains $expectedBin.TrimEnd('\')) { throw 'Editor bin directory was not appended to machine PATH' }
-    foreach ($part in ($before -split ';' | Where-Object { $_ })) {
-        if ($registered -notcontains $part.TrimEnd('\')) { throw 'Installation changed an existing PATH entry' }
+    Invoke-Msi '/i' $PreviousPackage @(('INSTALLFOLDER="' + $destination + '"'))
+    $active = $PreviousPackage
+    Assert-Installation $PreviousVersion
+    & $cli project create $project --id upgrade_fixture --name 'Upgrade Fixture'
+    if ($LASTEXITCODE -ne 0) { throw 'Previous CLI could not create the project' }
+
+    # A user launching the new MSI does not supply their previous custom folder.
+    Invoke-Msi '/i' $Package
+    $active = $Package
+    Assert-Installation $Version
+    $manifest = Join-Path $project 'whatever.wproject'
+    & (Join-Path $bin 'whatever-editor.exe') $manifest --check | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw 'Upgraded editor could not open the previous project' }
+
+    Remove-Item -LiteralPath $cli
+    Invoke-Msi '/fomus' $Package
+    Assert-Installation $Version
+    Invoke-Msi '/i' $PreviousPackage @() @(1603)
+    Assert-Installation $Version
+    if ($RebuiltPackage) {
+        Invoke-Msi '/i' $RebuiltPackage
+        $active = $RebuiltPackage
+        Assert-Installation $Version
     }
-    & (Join-Path $expectedBin 'wmod.exe') --version
-    if ($LASTEXITCODE -ne 0) { throw 'Installed CLI failed' }
-    # Exercise repair without duplicating the registered PATH segment.
-    Invoke-Msi @('/i', ('"' + $packagePath + '"'), '/qn', '/norestart', 'REINSTALL=ALL', 'REINSTALLMODE=vomus')
-    if ($UpgradePackage) {
-        $upgradePath = (Resolve-Path -LiteralPath $UpgradePackage).Path
-        Invoke-Msi @('/i', ('"' + $upgradePath + '"'), '/qn', '/norestart', ('INSTALLFOLDER="' + $destination + '"'))
-        $activePackage = $upgradePath
-    }
-    $registered = @([Environment]::GetEnvironmentVariable('Path','Machine') -split ';' | Where-Object { $_.TrimEnd('\') -eq $expectedBin.TrimEnd('\') })
-    if ($registered.Count -ne 1) { throw 'Repair or upgrade duplicated the PATH entry' }
 } finally {
-    if ($installed) { Invoke-Msi @('/x', ('"' + $activePackage + '"'), '/qn', '/norestart') }
+    if ($active) { Invoke-Msi '/x' $active }
 }
-$after = [Environment]::GetEnvironmentVariable('Path','Machine') -split ';' | ForEach-Object { $_.TrimEnd('\') }
-if ($after -contains $expectedBin.TrimEnd('\')) { throw 'Uninstall left the editor directory on PATH' }
+if (@(Get-EditorEntries).Count -or (Test-Path $cli) -or (Test-Path $shortcut) -or ($bin -in @(Get-MachinePath))) {
+    throw 'Uninstall left editor registration, files, shortcut or PATH entry behind'
+}
+if (!(Test-Path $manifest)) { throw 'Uninstall removed the project' }
+Write-Output "Verified $PreviousVersion to $Version, custom folder, single registration, project, repair, downgrade rejection and uninstall."

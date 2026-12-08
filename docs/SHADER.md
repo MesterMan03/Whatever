@@ -59,12 +59,11 @@ struct VertexInput {
     @location(0) position:   vec3<f32>,  // world-space (transform baked in on CPU)
     @location(1) tex_coords: vec2<f32>,
     @location(2) normal:     vec3<f32>,  // world-space normal (transform baked in)
+    @location(3) color:      vec4<f32>,  // linear vertex color, white by default
 }
 ```
 
-All three locations are **always** present in the vertex buffer. Shaders that don't
-use normals must still declare `@location(2)` in `VertexInput` (even if they ignore
-the value) so the pipeline layout matches.
+The engine supplies all four attributes. Shaders can declare the ones they use.
 
 ### Required entry points
 
@@ -187,7 +186,7 @@ The format is detected automatically from the file extension.
 
 - `vertices` — each entry is `[x, y, z, tex_u, tex_v]` (5 values) or `[x, y, z, tex_u, tex_v, nx, ny, nz]` (8 values with normals). Normals default to `[0, 0, 1]` when omitted.
 - `indices`  — triangle list; every three indices form one triangle
-- Index type is `u16` — maximum **65 535** unique vertices per mesh
+- Mesh indices use unsigned 32-bit integers.
 
 ### `.obj` — Wavefront OBJ
 
@@ -198,11 +197,11 @@ The format is detected automatically from the file extension.
 
 ### `.glb` / `.gltf` — glTF 2.0
 
-- GLB (binary glTF) and self-contained GLTF with base64-embedded buffers are supported
-- The **first mesh** and its **first `TRIANGLES` primitive** are loaded
-- `POSITION` (vec3) and `TEXCOORD_0` (vec2) accessors are read; others are ignored
-- Materials, animations, skins, and cameras are ignored — geometry only
-- **External `.bin` buffer references are not resolved** — export as GLB instead
+- Export a self-contained model with embedded buffers and PNG or JPEG base-color images.
+- The importer traverses the default scene (or the first scene if none is designated). Set the mesh renderer's `scene` field to select a glTF scene by name.
+- Node matrices compose through the hierarchy. Mesh instances preserve their placement, including reflections. Triangle lists, strips and fans support indexed and non-indexed geometry.
+- Each primitive retains its material. The starter shaders combine the embedded base-color texture, linear base-color factor and `COLOR_0`. The importer uses the material's UV set and wrap modes, respects double-sided materials and generates flat normals where needed.
+- An explicit mesh renderer `texture` overrides the base-color texture and factor on all primitives. Clear the override to restore the model materials.
 
 ---
 
@@ -296,10 +295,7 @@ fn vs_main(in: VertexInput) -> VertexOutput {
   with that shader path is registered. This may cause a brief stall. Use the test
   mod's `spawnmesh` command to trigger compilation before gameplay starts.
 - **No hot-reload** — shader edits require an engine restart.
-- **glTF** — only the first mesh and first primitive are loaded; external `.bin`
-  buffers are not supported (use GLB); materials and animations are ignored.
-- **Index limit** — all mesh formats use `u16` indices: maximum 65 535 unique
-  vertices per mesh.
+- **Static glTF** — transforms and base color are imported. Skin deformation, animation playback, morph weights and additional PBR texture channels are outside the static importer.
 
 ---
 

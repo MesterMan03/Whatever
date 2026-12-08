@@ -4,10 +4,60 @@ use anyhow::Context;
 use serde::Deserialize;
 
 /// Geometry ready to upload to the GPU.
+#[derive(Default)]
 pub struct CpuMesh {
     pub vertices: Vec<Vertex>,
-    /// Triangle indices.  `u16` — maximum 65 535 unique vertices per mesh.
-    pub indices: Vec<u16>,
+    pub indices: Vec<u32>,
+    pub primitives: Vec<MeshPrimitive>,
+    pub materials: Vec<MeshMaterial>,
+    /// Preorder hierarchy of the selected scene, including empty attachment frames.
+    pub nodes: Vec<ModelNode>,
+}
+
+pub struct ModelNode {
+    pub name: String,
+    pub parent: Option<usize>,
+    pub local_transform: glam::Mat4,
+    pub primitives: std::ops::Range<usize>,
+}
+
+pub struct MeshPrimitive {
+    pub indices: std::ops::Range<u32>,
+    pub material: usize,
+}
+
+pub struct MeshMaterial {
+    pub color: image::RgbaImage,
+    pub double_sided: bool,
+    pub wrap: [wgpu::AddressMode; 2],
+}
+
+impl CpuMesh {
+    fn plain(vertices: Vec<Vertex>, indices: Vec<u32>) -> anyhow::Result<Self> {
+        anyhow::ensure!(
+            !indices.is_empty() && indices.len().is_multiple_of(3),
+            "expected indexed triangles"
+        );
+        anyhow::ensure!(
+            indices.iter().all(|&i| (i as usize) < vertices.len()),
+            "index outside vertex array"
+        );
+        let count = u32::try_from(indices.len()).context("too many triangle indices")?;
+        Ok(Self {
+            vertices,
+            indices,
+            primitives: vec![MeshPrimitive {
+                indices: 0..count,
+                material: 0,
+            }],
+            materials: vec![MeshMaterial {
+                color: image::RgbaImage::from_pixel(1, 1, image::Rgba([255; 4])),
+                double_sided: false,
+                wrap: [wgpu::AddressMode::ClampToEdge; 2],
+            }],
+            nodes: Vec::new(),
+        })
+    }
 }
 
 /// Load a mesh from the VFS, dispatching on file extension.
@@ -15,15 +65,22 @@ pub struct CpuMesh {
 /// Supported formats:
 /// - `.json`        — `{"vertices":[[x,y,z,u,v],...], "indices":[...]}`
 /// - `.obj`         — Wavefront OBJ; materials are silently ignored
-/// - `.glb`/`.gltf` — glTF 2.0 (first mesh / first `TRIANGLES` primitive);
-///   only GLB and self-contained (base64-embedded) GLTF are supported;
-///   materials and animations are ignored
+/// - Self-contained glTF 2.0 scenes with static triangle geometry and base colors.
 pub fn load_mesh_from_vfs(vfs: &dyn Vfs, path: &str) -> anyhow::Result<CpuMesh> {
+    load_mesh_scene(vfs, path, None)
+}
+
+pub fn load_mesh_scene(vfs: &dyn Vfs, path: &str, scene: Option<&str>) -> anyhow::Result<CpuMesh> {
     let ext = path.rsplit('.').next().unwrap_or("").to_lowercase();
+    anyhow::ensure!(
+        scene.is_none() || matches!(ext.as_str(), "glb" | "gltf"),
+        "scene selection requires a glTF asset"
+    );
     match ext.as_str() {
         "json" => load_json(vfs, path),
         "obj" => load_obj(vfs, path),
-        "glb" | "gltf" => load_gltf(vfs, path),
+        "glb" | "gltf" => super::model::load(&read_vfs(vfs, path)?, scene)
+            .with_context(|| format!("importing model {path}")),
         other => {
             anyhow::bail!("unsupported mesh format '.{other}'; supported: .json, .obj, .glb, .gltf")
         }
@@ -37,7 +94,7 @@ struct MeshJson {
     /// Each element is either `[x, y, z, u, v]` (5 floats, normal defaults to
     /// `[0, 0, 1]`) or `[x, y, z, u, v, nx, ny, nz]` (8 floats with explicit normal).
     vertices: Vec<Vec<f32>>,
-    indices: Vec<u16>,
+    indices: Vec<u32>,
 }
 
 fn load_json(vfs: &dyn Vfs, path: &str) -> anyhow::Result<CpuMesh> {
@@ -57,16 +114,14 @@ fn load_json(vfs: &dyn Vfs, path: &str) -> anyhow::Result<CpuMesh> {
             let ny = v.get(6).copied().unwrap_or(0.0);
             let nz = v.get(7).copied().unwrap_or(1.0);
             Ok(Vertex {
+                color: [1.; 4],
                 position: [v[0], v[1], v[2]],
                 tex_coords: [v[3], v[4]],
                 normal: [nx, ny, nz],
             })
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
-    Ok(CpuMesh {
-        vertices,
-        indices: json.indices,
-    })
+    CpuMesh::plain(vertices, json.indices)
 }
 
 // --- OBJ ---------------------------------------------------------------------
@@ -86,8 +141,8 @@ fn load_obj(vfs: &dyn Vfs, path: &str) -> anyhow::Result<CpuMesh> {
         .with_context(|| format!("parsing OBJ '{path}'"))?;
 
     let mut vertices: Vec<Vertex> = Vec::new();
-    let mut indices: Vec<u16> = Vec::new();
-    let mut index_offset: u16 = 0;
+    let mut indices: Vec<u32> = Vec::new();
+    let mut index_offset: u32 = 0;
 
     for model in &models {
         let mesh = &model.mesh;
@@ -120,6 +175,7 @@ fn load_obj(vfs: &dyn Vfs, path: &str) -> anyhow::Result<CpuMesh> {
                 mesh.normals[i * 3 + 2]
             };
             vertices.push(Vertex {
+                color: [1.; 4],
                 position: [
                     mesh.positions[i * 3],
                     mesh.positions[i * 3 + 1],
@@ -132,78 +188,17 @@ fn load_obj(vfs: &dyn Vfs, path: &str) -> anyhow::Result<CpuMesh> {
         for &idx in &mesh.indices {
             indices.push(
                 index_offset
-                    .checked_add(u16::try_from(idx).context("OBJ index exceeds u16")?)
-                    .context("OBJ index sum exceeds u16")?,
+                    .checked_add(idx)
+                    .context("OBJ index sum exceeds u32")?,
             );
         }
         index_offset = index_offset
-            .checked_add(u16::try_from(vert_count).context("OBJ vertex count exceeds u16")?)
-            .context("OBJ vertex count sum exceeds u16")?;
+            .checked_add(u32::try_from(vert_count).context("OBJ vertex count exceeds u32")?)
+            .context("OBJ vertex count sum exceeds u32")?;
     }
 
     anyhow::ensure!(!vertices.is_empty(), "OBJ '{path}' contains no geometry");
-    Ok(CpuMesh { vertices, indices })
-}
-
-// --- glTF / GLB --------------------------------------------------------------
-
-fn load_gltf(vfs: &dyn Vfs, path: &str) -> anyhow::Result<CpuMesh> {
-    let bytes = read_vfs(vfs, path)?;
-    let (doc, buffers, _images) =
-        gltf::import_slice(&bytes).with_context(|| format!("parsing glTF/GLB '{path}'"))?;
-
-    // Take the first mesh and the first TRIANGLES primitive.
-    let mesh = doc
-        .meshes()
-        .next()
-        .with_context(|| format!("glTF '{path}' has no meshes"))?;
-
-    let prim = mesh
-        .primitives()
-        .find(|p| p.mode() == gltf::mesh::Mode::Triangles)
-        .with_context(|| format!("glTF '{path}' has no TRIANGLES primitive"))?;
-
-    let reader = prim.reader(|buf| buffers.get(buf.index()).map(|b| b.0.as_slice()));
-
-    // Positions — required.
-    let positions: Vec<[f32; 3]> = reader
-        .read_positions()
-        .with_context(|| format!("glTF '{path}' primitive has no POSITION accessor"))?
-        .collect();
-
-    // Texture coordinates — optional, default to [0, 0].
-    let tex_coords: Vec<[f32; 2]> = reader
-        .read_tex_coords(0)
-        .map(|iter| iter.into_f32().collect())
-        .unwrap_or_else(|| vec![[0.0, 0.0]; positions.len()]);
-
-    // Surface normals — optional, default to [0, 0, 1].
-    let normals: Vec<[f32; 3]> = reader
-        .read_normals()
-        .map(|iter| iter.collect())
-        .unwrap_or_else(|| vec![[0.0, 0.0, 1.0]; positions.len()]);
-
-    let vertices: Vec<Vertex> = positions
-        .iter()
-        .zip(tex_coords.iter())
-        .zip(normals.iter())
-        .map(|((pos, uv), n)| Vertex {
-            position: *pos,
-            tex_coords: *uv,
-            normal: *n,
-        })
-        .collect();
-
-    // Indices — required for TRIANGLES.
-    let indices: Vec<u16> = reader
-        .read_indices()
-        .with_context(|| format!("glTF '{path}' primitive has no index accessor"))?
-        .into_u32()
-        .map(|i| u16::try_from(i).expect("glTF index exceeds u16 — mesh has > 65535 vertices"))
-        .collect();
-
-    anyhow::ensure!(!vertices.is_empty(), "glTF '{path}' contains no geometry");
-    Ok(CpuMesh { vertices, indices })
+    CpuMesh::plain(vertices, indices)
 }
 
 // --- helpers -----------------------------------------------------------------

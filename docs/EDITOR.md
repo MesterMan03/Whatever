@@ -368,9 +368,12 @@ WiX 5.0.2 with `WixToolset.UI.wixext/5.0.2` on Windows, `dpkg-deb` on Linux, or
 | macOS | `.pkg`, `/Applications/Whatever Editor.app` | `/etc/paths.d/whatever-engine` exposes the app's command directory to login shells. |
 
 Open a new terminal after installation, then run `whatever-editor` or `wmod`.
-Windows supports repair and major upgrades, including rebuilding the same release.
-CI checks install, repair, upgrade and PATH cleanup on a disposable Windows runner,
-plus command registration on Linux/macOS. The macOS package has no uninstaller;
+Run the new platform installer to update an existing installation. The Windows MSI
+recovers the installed folder from Windows Installer, including custom locations
+chosen in 0.8.0. It supports repair and same-version rebuilds, and rejects downgrades.
+The DEB uses the existing package name and the PKG uses the existing application path and receipt.
+CI upgrades the published 0.8.0 packages and opens an existing project with the new editor.
+The macOS package has no uninstaller;
 remove the app and `/etc/paths.d/whatever-engine`, then use
 `sudo pkgutil --forget engine.whatever.editor` to discard its receipt.
 MSI/PKG signing is not configured by default. macOS maintainers may set

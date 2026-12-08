@@ -1,5 +1,8 @@
 [target.'cfg(not(target_arch = "wasm32"))']
 rustflags = ["-C", "prefer-dynamic"]
 
-[target.'cfg(any(target_os = "linux", target_os = "macos"))']
-rustflags = ["-C", "rpath=yes"]
+[target.'cfg(target_os = "linux")']
+rustflags = ["-C", "rpath=yes", "-C", "link-arg=-Wl,-rpath,$ORIGIN"]
+
+[target.'cfg(target_os = "macos")']
+rustflags = ["-C", "rpath=yes", "-C", "link-arg=-Wl,-rpath,@loader_path"]
