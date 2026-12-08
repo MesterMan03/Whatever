@@ -35,8 +35,8 @@
           }
         },
         "core:mesh_renderer": {
-          "mesh": "physics_demo://meshes/cube.obj",
-          "shader": "physics_demo://shaders/floor.wgsl"
+          "mesh": "core://meshes/cube.obj",
+          "shader": "core://shaders/floor.wgsl"
         },
         "core:rigid_body": {
           "type": "fixed",
@@ -152,8 +152,8 @@
           "script_id": "model",
           "components": {
             "core:mesh_renderer": {
-              "mesh": "physics_demo://meshes/bean.obj",
-              "shader": "physics_demo://shaders/bean.wgsl"
+              "mesh": "core://meshes/bean.obj",
+              "shader": "core://shaders/bean.wgsl"
             },
             "core:transform": {
               "position": [
@@ -180,8 +180,8 @@
               "script_id": "left_eye",
               "components": {
                 "core:mesh_renderer": {
-                  "mesh": "physics_demo://meshes/sphere.obj",
-                  "shader": "physics_demo://shaders/eye.wgsl"
+                  "mesh": "core://meshes/sphere.obj",
+                  "shader": "core://shaders/eye.wgsl"
                 },
                 "core:transform": {
                   "position": [
@@ -208,8 +208,8 @@
               "script_id": "left_pupil",
               "components": {
                 "core:mesh_renderer": {
-                  "mesh": "physics_demo://meshes/sphere.obj",
-                  "shader": "physics_demo://shaders/pupil.wgsl"
+                  "mesh": "core://meshes/sphere.obj",
+                  "shader": "core://shaders/pupil.wgsl"
                 },
                 "core:transform": {
                   "position": [
@@ -236,8 +236,8 @@
               "script_id": "right_eye",
               "components": {
                 "core:mesh_renderer": {
-                  "mesh": "physics_demo://meshes/sphere.obj",
-                  "shader": "physics_demo://shaders/eye.wgsl"
+                  "mesh": "core://meshes/sphere.obj",
+                  "shader": "core://shaders/eye.wgsl"
                 },
                 "core:transform": {
                   "position": [
@@ -264,8 +264,8 @@
               "script_id": "right_pupil",
               "components": {
                 "core:mesh_renderer": {
-                  "mesh": "physics_demo://meshes/sphere.obj",
-                  "shader": "physics_demo://shaders/pupil.wgsl"
+                  "mesh": "core://meshes/sphere.obj",
+                  "shader": "core://shaders/pupil.wgsl"
                 },
                 "core:transform": {
                   "position": [
@@ -427,8 +427,8 @@
                   }
                 },
                 "core:mesh_renderer": {
-                  "mesh": "physics_demo://meshes/cube.obj",
-                  "shader": "physics_demo://shaders/pupil.wgsl"
+                  "mesh": "core://meshes/cube.obj",
+                  "shader": "core://shaders/pupil.wgsl"
                 },
                 "core:transform": {
                   "position": [
@@ -473,8 +473,8 @@
                   }
                 },
                 "core:mesh_renderer": {
-                  "mesh": "physics_demo://meshes/cube.obj",
-                  "shader": "physics_demo://shaders/pupil.wgsl"
+                  "mesh": "core://meshes/cube.obj",
+                  "shader": "core://shaders/pupil.wgsl"
                 },
                 "core:transform": {
                   "position": [
@@ -519,8 +519,8 @@
                   }
                 },
                 "core:mesh_renderer": {
-                  "mesh": "physics_demo://meshes/cube.obj",
-                  "shader": "physics_demo://shaders/pupil.wgsl"
+                  "mesh": "core://meshes/cube.obj",
+                  "shader": "core://shaders/pupil.wgsl"
                 },
                 "core:transform": {
                   "position": [
@@ -593,8 +593,8 @@
               "type": "revolute"
             },
             "core:mesh_renderer": {
-              "mesh": "physics_demo://meshes/cube.obj",
-              "shader": "physics_demo://shaders/cube.wgsl"
+              "mesh": "core://meshes/cube.obj",
+              "shader": "core://shaders/cube.wgsl"
             },
             "core:rigid_body": {
               "angularDamping": 0.3,
@@ -673,8 +673,8 @@
           }
         },
         "core:mesh_renderer": {
-          "mesh": "physics_demo://meshes/cube.obj",
-          "shader": "physics_demo://shaders/cube.wgsl"
+          "mesh": "core://meshes/cube.obj",
+          "shader": "core://shaders/cube.wgsl"
         },
         "core:rigid_body": {
           "ccd": true,

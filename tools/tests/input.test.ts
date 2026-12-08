@@ -119,3 +119,32 @@ test("mouse snapshots preserve quick clicks and clear when capture is lost", () 
   expect(Input.mouseButtons).toEqual([]);
   expect(Input.mouseButtonsPressed).toEqual([]);
 });
+
+test("controllers, hotplug and actions share immutable per-tick snapshots",()=>{
+  const move=Input.vector2(Input.stick("left",{deadzone:0.2}),Input.keys2D({up:"KeyW",down:"KeyS",left:"KeyA",right:"KeyD"}));
+  const controls=Input.defineActions({move,jump:Input.button(Input.key("Space"),Input.padButton("south")),brake:Input.axis(Input.trigger("left"))});
+  const second=Input.defineActions({jump:Input.button(Input.padButton("south"))},{gamepadId:"other"});
+  const frame:import("../../runtime/src/controllers.ts").ControllerFrame={pads:{"0":{id:"one",xbox:true,down:[],pressed:["south"],released:["south"],leftStick:[0.6,0],rightStick:[0,0],leftTrigger:0.3,rightTrigger:0}},keysDown:[],keysUp:[],connected:["one"],disconnected:[]};
+  _updateInput([], [0,0],false,[],[],frame);
+  const old=Input.gamepads[0];
+  expect(controls.move.value[0]).toBeCloseTo(0.5);
+  expect(controls.brake.value).toBeCloseTo(0.3);
+  expect(controls.jump.wasPressed).toBe(true);
+  expect(controls.jump.wasReleased).toBe(true);
+  expect(controls.jump.value).toBe(false);
+  expect(controls.jump.prompt()?.label).toBe("A");
+  expect(second.jump.wasPressed).toBe(false);
+  expect(Input.connectedGamepads).toEqual(["one"]);
+  expect(Object.isFrozen(old.leftStick)).toBe(true);
+  _updateInput(["KeyD","KeyW"],[0,0],false,[],[],{pads:{},keysDown:["Space"],keysUp:["Space"],connected:[],disconnected:["one"]});
+  expect(Input.disconnectedGamepads).toEqual(["one"]);
+  expect(Input.wasKeyReleased("Space")).toBe(true);
+  expect(controls.jump.wasPressed).toBe(true);
+  expect(controls.jump.prompt()?.label).toBe("Space");
+  expect(Math.hypot(...controls.move.value)).toBeCloseTo(1);
+  controls.jump.rebind(Input.key("KeyD"));
+  expect(controls.jump.value).toBe(true);
+  expect(controls.jump.wasPressed).toBe(false);
+  expect(old.wasPressed("south")).toBe(true);
+  _updateInput([], [0,0],false);
+});

@@ -117,6 +117,7 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
     debug.rs            Debug switches and category logging
     logging.rs          Log files, rotation and tracing setup
     input.rs            Keyboard/mouse accumulator
+    gamepad.rs          Controller snapshots, hotplug events and rumble
     cursor.rs           Embedded player cursor confinement and visibility
     watchdog.rs         Slow-tick diagnostics
   resources/RUNTIME-LICENSES.md  Embedded scripting third-party notices
@@ -157,9 +158,10 @@ wmod/                   CLI companion using the same shared project tooling
 games/                  Ordinary game mod collections
   test/                 Development/test game; default player project in source builds
     whatever.wproject   Test project identity, mod selection and build settings
-    mods/               Its own core, debug, markbench, network_example and physics_demo mods
+    mods/               Its own core, debug, markbench and network_example mods
     mods/markbench/     Deterministic workloads, scoring and reports
     mods_user/          User-local development mods (gitignored)
+  physics_demo/         Standalone Rapier playground with an authored startup scene
   coinwatch/            Starter-library FPS survival game with script navigation
     whatever.wproject   Editable single-core game project
     mods/core/          Arena, game components and imported Whatever Starter assets
@@ -175,6 +177,8 @@ runtime/                @whatever-engine/api TypeScript package
     dispatch.ts         Engine delivery and component/tick scheduling
     live.ts             Checked nested component field handles
     input.ts            Current tick input, physical key codes and immutable keyboard snapshots
+    actions.ts          Typed button, scalar and vector bindings
+    controllers.ts      Immutable gamepad snapshots and device activity
     time.ts             Read-only simulation tick number and interval
     schema.ts           Shared Type descriptors and value validation
     component.ts        Custom Component classes and lifecycle scheduling

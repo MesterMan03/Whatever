@@ -1,0 +1,13 @@
+initial_scene = "core://playground"
+
+[mod]
+id = "core"
+name = "Rapier Physics Playground"
+version = "0.1.0"
+description = "Components-first physics playground: a bean, orbit camera, cubes and a hinged gate"
+
+[script]
+client = "scripts/client.ts"
+
+[assets]
+root = "assets"

@@ -34,12 +34,14 @@ struct LightingUniform {
 @group(2) @binding(0) var<uniform> lighting: LightingUniform;
 
 struct VertexInput {
+    @location(3) color: vec4<f32>,
     @location(0) position:   vec3<f32>,
     @location(1) tex_coords: vec2<f32>,
     @location(2) normal:     vec3<f32>,
 }
 
 struct VertexOutput {
+    @location(3) color: vec4<f32>,
     @builtin(position) clip_position: vec4<f32>,
     @location(0)       tex_coords:    vec2<f32>,
     @location(1)       world_pos:     vec3<f32>,
@@ -49,6 +51,7 @@ struct VertexOutput {
 @vertex
 fn vs_main(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
+    out.color = in.color;
     out.clip_position = camera.view_proj * vec4<f32>(in.position, 1.0);
     out.tex_coords   = in.tex_coords;
     out.world_pos    = in.position;
@@ -61,7 +64,7 @@ fn vs_main(in: VertexInput) -> VertexOutput {
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
-    let base = vec4<f32>(0.96, 0.98, 1.0, 1.0);
+    let base = vec4<f32>(0.24, 0.85, 0.48, 1.0);
     let N = normalize(in.world_normal);
     let V = normalize(camera.position - in.world_pos);
 

@@ -5,6 +5,6 @@
     "../../games/test/mods/markbench/scripts/index.ts",
     "../../games/test/mods/debug/scripts/client.ts",
     "../../games/test/mods/debug/scripts/server.ts",
-    "../../games/test/mods/physics_demo/scripts/client.ts"
+    "../../games/physics_demo/mods/core/scripts/client.ts"
   ]
 }

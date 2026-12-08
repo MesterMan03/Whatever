@@ -84,6 +84,8 @@ export function _send(msg: any): void {
  *  `mod_message` is absent — it is dispatched specially and needs no Subscribe. */
 export const _EVENT_SUBSCRIBE: Partial<Record<EventName, string>> = {
   init: "Init",
+  suspending: "Suspending",
+  resumed: "Resumed",
   exit: "Shutdown",
   tick: "Tick",
   physics: "PhysicsEvent",

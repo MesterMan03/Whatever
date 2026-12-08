@@ -7,6 +7,7 @@ pub mod cursor;
 pub mod debug;
 pub mod ecs;
 pub mod engine;
+pub mod gamepad;
 pub mod input;
 pub mod logging;
 pub mod mods;

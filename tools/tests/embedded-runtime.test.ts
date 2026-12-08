@@ -129,3 +129,13 @@ test("a runaway mod exhausts fuel while another mod keeps running", async () => 
   expect(output).toContain("HEALTHY_RUNNING");
   expect(output).toContain("simulation stopped");
 });
+
+test("an embedded mod can atomically replace a save and read empty server input",async()=>{
+  await run(`import {Engine,File,Input} from "@whatever-engine/api";
+    Engine.on("init",async()=>{
+      await File.writeAtomic("checks/atomic.txt","one");
+      await File.writeAtomic("checks/atomic.txt","two");
+      if(await File.read("checks/atomic.txt")!=="two" || Input.gamepads.length)throw Error("save or input");
+      await File.delete("checks/atomic.txt");Engine.log("info","PORTABLE_OK");
+    });`);
+});

@@ -45,6 +45,7 @@ zip            = { version = "6", default-features = false, features = ["deflate
 glyphon        = "0.7"
 tobj           = "4"
 gltf           = { version = "1", default-features = false, features = ["utils", "import", "names"] }
+gilrs = "0.11"
 
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 libc = "0.2"

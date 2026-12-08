@@ -1,0 +1,5 @@
+[game]
+default_mode = "client"
+id = "physics_demo"
+name = "Physics Playground"
+tick_rate = 60

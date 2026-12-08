@@ -1,3 +1,7 @@
+import { actionBindings } from "./actions.ts";
+import * as controllers from "./controllers.ts";
+import { _command } from "./transport.ts";
+import { _requireClient } from "./environment.ts";
 /**
  * Physical keyboard codes emitted by the engine (winit 0.30 KeyCode names).
  * These describe key positions, independent of the active keyboard layout.
@@ -287,7 +291,12 @@ export function _updateInput(
   mouseCaptured: boolean,
   mouseButtons: readonly MouseButtonCode[] = [],
   mouseButtonsPressed: readonly MouseButtonCode[] = [],
+  frame?: controllers.ControllerFrame,
 ): void {
+  controllers.refresh(
+    frame,
+    mouseCaptured && (mouseButtonsPressed.length > 0 || Math.hypot(...mouseDelta) > 1),
+  );
   currentKeys = new PressedKeys(keys);
   currentMouseDelta = Object.freeze(mouseCaptured ? [mouseDelta[0], mouseDelta[1]] : [0, 0]);
   currentMouseCaptured = mouseCaptured;
@@ -299,6 +308,39 @@ export function _updateInput(
 
 /** Read-only input for the latest engine tick, available throughout the mod. */
 export const Input = Object.freeze({
+  ...actionBindings,
+  get gamepads() {
+    return controllers.pads;
+  },
+  get connectedGamepads() {
+    return controllers.connected;
+  },
+  get disconnectedGamepads() {
+    return controllers.disconnected;
+  },
+  wasKeyPressed(key: KeyCode): boolean {
+    return controllers.keyDown.has(key);
+  },
+  wasKeyReleased(key: KeyCode): boolean {
+    return controllers.keyUp.has(key);
+  },
+  rumble(
+    id: string,
+    { low, high, durationMs }: { low: number; high: number; durationMs: number },
+  ): void {
+    _requireClient("Input.rumble");
+    if (
+      ![low, high, durationMs].every(Number.isFinite) ||
+      low < 0 ||
+      low > 1 ||
+      high < 0 ||
+      high > 1 ||
+      durationMs < 0 ||
+      durationMs > 5000
+    )
+      throw new RangeError("Invalid rumble intensity or duration");
+    _command({ type: "Rumble", id, low, high, duration_ms: Math.round(durationMs) });
+  },
   /** Held physical mouse buttons, empty while uncaptured. */
   get mouseButtons(): readonly MouseButtonCode[] {
     return currentMouseButtons;

@@ -30,6 +30,9 @@ pub struct Engine {
     simulation: SimulationHandle,
     editor_link: Option<crate::runtime::EditorClient>,
     input: InputState,
+    gamepads: crate::gamepad::Gamepads,
+    suspended: bool,
+    focused: bool,
     #[cfg(windows)]
     embedded_cursor: Arc<crate::cursor::EmbeddedCursor>,
     last_frame: Instant,
@@ -72,6 +75,9 @@ impl Engine {
             registry,
             simulation,
             input: InputState::new(),
+            gamepads: crate::gamepad::Gamepads::new(),
+            suspended: false,
+            focused: true,
             #[cfg(windows)]
             embedded_cursor: Arc::default(),
             last_frame: Instant::now(),
@@ -449,6 +455,17 @@ impl Engine {
                 continue;
             }
             match command {
+                ScriptMessage::Rumble {
+                    id,
+                    low,
+                    high,
+                    duration_ms,
+                } if self.focused && !self.suspended && !self.console.is_open => {
+                    if let Ok(input) = self.simulation.shared.input.lock() {
+                        self.gamepads
+                            .rumble(&input.controllers, &id, low, high, duration_ms);
+                    }
+                }
                 ScriptMessage::SetWindowTitle { title } => {
                     if let Some(window) = &self.window {
                         window.set_title(&title);
@@ -488,7 +505,7 @@ impl Engine {
     }
     fn sync_input(&mut self) {
         if let Ok(mut input) = self.simulation.shared.input.lock() {
-            input.keys = if self.console.is_open {
+            let keys: Vec<String> = if self.console.is_open || self.suspended || !self.focused {
                 vec![]
             } else {
                 self.input
@@ -497,7 +514,7 @@ impl Engine {
                     .map(|key| format!("{key:?}"))
                     .collect()
             };
-            input.keys.sort_unstable();
+            input.update_keys(keys);
             input.mouse_captured = self.input.mouse_captured && !self.console.is_open;
             if input.mouse_captured {
                 input.mouse_buttons = self
@@ -648,7 +665,34 @@ fn embedded_window_attributes(
 }
 
 impl ApplicationHandler for Engine {
+    fn suspended(&mut self, _: &ActiveEventLoop) {
+        if self.suspended {
+            return;
+        }
+        self.suspended = true;
+        self.set_cursor_captured(false);
+        self.input = Default::default();
+        if let Ok(mut input) = self.simulation.shared.input.lock() {
+            self.gamepads.poll(&mut input.controllers, false);
+            let controllers = std::mem::take(&mut input.controllers);
+            *input = Default::default();
+            input.controllers = controllers;
+            input.controllers.keys_down.clear();
+            input.controllers.keys_up.clear();
+        }
+        self.simulation.set_suspended(true);
+    }
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.suspended {
+            if let Ok(mut input) = self.simulation.shared.input.lock() {
+                self.gamepads.poll(&mut input.controllers, false);
+            }
+            self.suspended = false;
+            self.simulation.set_suspended(false);
+            if let Some(window) = &self.window {
+                window.request_redraw();
+            }
+        }
         if std::env::var_os("WHATEVER_EDITOR_EMBEDDED").is_some() {
             event_loop.listen_device_events(winit::event_loop::DeviceEvents::Always);
         }
@@ -777,6 +821,9 @@ impl ApplicationHandler for Engine {
                 }
             }
         }
+        if self.suspended && !matches!(event, WindowEvent::CloseRequested) {
+            return;
+        }
         // F2 avoids the Windows Alt+Enter fullscreen shortcut.
         if let WindowEvent::KeyboardInput { ref event, .. } = event
             && let PhysicalKey::Code(code) = event.physical_key
@@ -840,10 +887,12 @@ impl ApplicationHandler for Engine {
                 {
                     return;
                 }
+                self.focused = false;
                 self.set_cursor_captured(false);
                 self.input.keys_pressed.clear();
                 self.input.mouse_delta = (0.0, 0.0);
             }
+            WindowEvent::Focused(true) => self.focused = true,
             WindowEvent::CloseRequested => {
                 self.debug.window("window close requested");
                 if let Err(error) = self.simulation.shutdown() {
@@ -900,8 +949,14 @@ impl ApplicationHandler for Engine {
                     .mouse_button(button, state == ElementState::Pressed);
             }
             WindowEvent::KeyboardInput { event, .. } => {
+                if self.suspended {
+                    return;
+                }
                 if let PhysicalKey::Code(code) = event.physical_key {
                     if event.state == ElementState::Pressed {
+                        if event.repeat {
+                            return;
+                        }
                         self.input.press(code);
                         // Escape releases the mouse cursor when captured.
                         if code == KeyCode::Escape && self.input.mouse_captured {
@@ -944,12 +999,28 @@ impl ApplicationHandler for Engine {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if self.suspended {
+            event_loop.set_control_flow(ControlFlow::Wait);
+            return;
+        }
+        if let Ok(mut input) = self.simulation.shared.input.lock() {
+            self.gamepads.poll(
+                &mut input.controllers,
+                self.focused
+                    && !self.console.is_open
+                    && !self
+                        .editor_link
+                        .as_ref()
+                        .is_some_and(|link| link.inspecting()),
+            );
+        }
         let Some(acquirer) = self.frame_acquirer.as_mut() else {
             return;
         };
+        let poll_deadline = Instant::now() + std::time::Duration::from_millis(8);
         if acquirer.pending {
             // The acquire worker requests a redraw once its result is ready.
-            event_loop.set_control_flow(ControlFlow::Wait);
+            event_loop.set_control_flow(ControlFlow::WaitUntil(poll_deadline));
         } else if self.frame_clock.ready(Instant::now()) {
             event_loop.set_control_flow(ControlFlow::Wait);
             if self.vsync {
@@ -961,7 +1032,7 @@ impl ApplicationHandler for Engine {
                 window.request_redraw();
             }
         } else if let Some(deadline) = self.frame_clock.deadline() {
-            event_loop.set_control_flow(ControlFlow::WaitUntil(deadline));
+            event_loop.set_control_flow(ControlFlow::WaitUntil(deadline.min(poll_deadline)));
         }
     }
 }

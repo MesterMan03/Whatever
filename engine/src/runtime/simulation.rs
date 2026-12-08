@@ -52,6 +52,7 @@ pub struct Simulation {
     editor_sequence: u64,
     editor_published: Instant,
     ready: bool,
+    suspended: bool,
     watchdog: Watchdog,
     shared: Arc<Shared>,
     commands: mpsc::Receiver<RuntimeCommand>,
@@ -157,6 +158,7 @@ impl Simulation {
             editor_sequence: 0,
             editor_published: Instant::now() - Duration::from_secs(1),
             ready: false,
+            suspended: false,
             watchdog: Watchdog::new(Duration::from_millis(500)),
             shared,
             commands,
@@ -181,6 +183,50 @@ impl Simulation {
     fn controls(&mut self) {
         while let Ok(command) = self.commands.try_recv() {
             match command {
+                RuntimeCommand::Suspended(value, ack) => {
+                    if self.suspended == value {
+                        if let Some(done) = ack {
+                            let _ = done.send(());
+                        }
+                        continue;
+                    }
+                    self.suspended = value;
+                    if self.scripts_initialized {
+                        let event = if value {
+                            EngineMessage::Suspending
+                        } else {
+                            EngineMessage::Resumed
+                        };
+                        let ids: Vec<_> = self
+                            .registry
+                            .iter()
+                            .map(|m| m.manifest.meta.id.clone())
+                            .collect();
+                        for id in ids {
+                            if !self.script_host.is_ready(&id) {
+                                continue;
+                            }
+                            self.script_host.send(&id, &event, &mut self.debug);
+                            if let Err(error) = self.run_script(&id, false) {
+                                tracing::warn!(%id,%error,"lifecycle handler failed");
+                            }
+                        }
+                    }
+                    // A long-running save or resume callback must not create simulation debt.
+                    self.clock.next = Instant::now() + self.clock.interval;
+                    self.client_commands
+                        .retain(|c| !matches!(c, ScriptMessage::Rumble { .. }));
+                    if let Ok(mut slot) = self.shared.presentation.lock()
+                        && let Some(frame) = slot.as_mut()
+                    {
+                        frame
+                            .client_commands
+                            .retain(|c| !matches!(c, ScriptMessage::Rumble { .. }));
+                    }
+                    if let Some(done) = ack {
+                        let _ = done.send(());
+                    }
+                }
                 RuntimeCommand::Ready => {
                     if !self.ready {
                         self.ready = true;
@@ -197,11 +243,11 @@ impl Simulation {
     pub fn run(mut self) -> anyhow::Result<()> {
         while !self.stopped() {
             self.controls();
-            if self.ready && Instant::now() >= self.clock.next {
+            if self.ready && !self.suspended && Instant::now() >= self.clock.next {
                 self.tick();
                 self.clock.complete(Instant::now());
             }
-            let wait = if self.ready {
+            let wait = if self.ready && !self.suspended {
                 self.clock
                     .next
                     .saturating_duration_since(Instant::now())
@@ -483,7 +529,7 @@ impl Simulation {
                     self.script_host.send(&mod_id, &message, &mut self.debug);
                 }
                 RuntimeCommand::Editor(edit) => self.editor_edits.push(edit),
-                RuntimeCommand::Ready => {}
+                RuntimeCommand::Ready | RuntimeCommand::Suspended(..) => {}
             }
         }
         self.network_events();
@@ -494,12 +540,18 @@ impl Simulation {
                 &mut self.debug,
             );
         }
-        let (keys_pressed, mouse_delta, mouse_captured, mouse_buttons, mouse_buttons_pressed) =
-            if let Ok(mut input) = self.shared.input.lock() {
-                input.take_tick()
-            } else {
-                (vec![], (0.0, 0.0), false, vec![], vec![])
-            };
+        let (
+            keys_pressed,
+            mouse_delta,
+            mouse_captured,
+            mouse_buttons,
+            mouse_buttons_pressed,
+            controllers,
+        ) = if let Ok(mut input) = self.shared.input.lock() {
+            input.take_tick()
+        } else {
+            Default::default()
+        };
         let tick = EngineMessage::Tick {
             tick_number: self.tick_number,
             delta_seconds: tick_delta,
@@ -508,6 +560,7 @@ impl Simulation {
             mouse_captured,
             mouse_buttons,
             mouse_buttons_pressed,
+            controllers,
         };
         // The registry supplies dependency/load order.
         let order: Vec<String> = self
@@ -918,6 +971,61 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "uses the embedded client VM"]
+    fn physics_playground_project_starts_and_moves_from_analog_input() -> anyhow::Result<()> {
+        use crate::{debug::DebugConfig, runtime::LaunchOptions};
+        let root = crate::development_root().join("games/physics_demo");
+        let log =
+            std::env::temp_dir().join(format!("whatever-playground-{}.log", std::process::id()));
+        let writer = Arc::new(std::sync::Mutex::new(std::io::BufWriter::new(
+            std::fs::File::create(&log)?,
+        )));
+        let game = LoadedGame::load(
+            &LaunchOptions {
+                project: Some(root.join("whatever.wproject")),
+                ..Default::default()
+            },
+            &DebugConfig::from_args(&[]),
+            &root,
+            writer,
+        )?;
+        let shared = Arc::new(Shared {
+            input: Default::default(),
+            presentation: Default::default(),
+            stop: false.into(),
+            editor_snapshot: Default::default(),
+            frame_timings: Default::default(),
+        });
+        let (_tx, rx) = mpsc::channel();
+        let mut sim = Simulation::with_audio(game, shared.clone(), rx, AudioManager::headless())?;
+        let initial = sim
+            .initial_scene
+            .as_ref()
+            .context("startup scene missing")?;
+        let player = EntityId::parse(&initial.script_ids["player"]).context("missing player")?;
+        sim.tick();
+        anyhow::ensure!(sim.main_camera.is_some() && !sim.stopped());
+        let before = sim.world.transforms[&player.index].position[0];
+        shared
+            .input
+            .lock()
+            .expect("input")
+            .controllers
+            .set_test_stick([0.575, 0.0]);
+        for _ in 0..15 {
+            sim.tick();
+        }
+        let distance = sim.world.transforms[&player.index].position[0] - before;
+        assert!(
+            (0.3..0.7).contains(&distance),
+            "half-speed analog movement: {distance}"
+        );
+        drop(sim);
+        std::fs::remove_file(log)?;
+        Ok(())
+    }
+
+    #[test]
     #[ignore = "requires the bundled host; run in editor/runtime CI"]
     fn editor_controls_apply_before_physics_and_publish_live_values() {
         use crate::{debug::DebugConfig, runtime::LaunchOptions};
@@ -1061,13 +1169,16 @@ mod tests {
         .expect("manifest");
         std::fs::write(directory.join("core/index.ts"),r#"
 import {Engine,Scene,BuiltInComponents} from "@whatever-engine/api";
-let entity;
+let entity, ticks=0, pausedAt;
+Engine.on("suspending",()=>{pausedAt=ticks;});
+Engine.on("resumed",()=>{if(pausedAt===ticks)Engine.setFpsCap(17);});
 Engine.setFpsCap(1);
 Engine.on("init",async()=>{
     entity=await Scene.createEntity().get();
     entity.setComponent(new BuiltInComponents.SpriteRenderer({texture:"core://unused.png",shader:"core://unused.wgsl"}));
 });
 Engine.on("tick",({tick_number})=>{
+    ticks++;
     if(entity)entity.setComponent(new BuiltInComponents.Transform({position:[tick_number,0,0],rotation:[0,0,0,1],scale:[1,1,1]}));
 });
 "#).expect("script");
@@ -1129,6 +1240,11 @@ Engine.on("tick",({tick_number})=>{
             }
             std::thread::sleep(Duration::from_millis(10));
         }
+        tx.send(RuntimeCommand::Suspended(true, None))
+            .expect("suspend");
+        std::thread::sleep(Duration::from_millis(100));
+        tx.send(RuntimeCommand::Suspended(false, None))
+            .expect("resume");
         tx.send(RuntimeCommand::LoadScene {
             path: "core://console".into(),
             request_id: "console_load_test".into(),
@@ -1191,6 +1307,13 @@ Engine.on("tick",({tick_number})=>{
                 .client_commands
                 .iter()
                 .any(|command| matches!(command, ScriptMessage::SetFpsCap { fps: Some(1.0) }))
+        );
+        assert!(
+            frame
+                .client_commands
+                .iter()
+                .any(|command| matches!(command, ScriptMessage::SetFpsCap { fps: Some(17.0) })),
+            "resume handler ran with no intervening ticks"
         );
         assert_eq!(frame.world.transforms[&1].position, [1.0, 2.0, 3.0]);
 

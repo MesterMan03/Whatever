@@ -4,6 +4,7 @@ import {
   Console,
   Engine,
   Input,
+  Time,
   Physics,
   type Entity,
 } from "@whatever-engine/api";
@@ -15,7 +16,19 @@ let generation = 0;
 let starting = false;
 let yaw = 0;
 let pitch = -0.3;
-let resetHeld = false;
+const controls = Input.defineActions({
+  move: Input.vector2(
+    Input.keys2D({ up: "KeyW", down: "KeyS", left: "KeyA", right: "KeyD" }),
+    Input.stick("left"),
+  ),
+  orbit: Input.vector2(Input.stick("right")),
+  sprint: Input.button(
+    Input.key("ShiftLeft"),
+    Input.key("ShiftRight"),
+    Input.padButton("leftThumb"),
+  ),
+  reset: Input.button(Input.key("KeyR"), Input.padButton("south")),
+});
 const distance = 6;
 
 function updateCamera(): void {
@@ -39,7 +52,6 @@ async function start(seed?: number): Promise<string> {
     previousCamera = camera;
     yaw = 0;
     pitch = -0.3;
-    resetHeld = false;
     const loaded = await createDemoScene(seed);
     if (token !== generation) {
       destroyDemoScene(loaded);
@@ -51,7 +63,7 @@ async function start(seed?: number): Promise<string> {
     Engine.setMainCamera(scene.camera);
 
     if (token !== generation) return "Physics playground start cancelled.";
-    return `Physics playground ready (${seed === undefined ? "authored layout" : `seed ${seed}`}). WASD walk, Shift sprint, mouse orbit, R respawn. Click the window to capture the mouse; Escape releases it. physicsdemo cubes [count] adds cubes; physicsdemo stop restores the previous camera.`;
+    return `Physics playground ready (${seed === undefined ? "authored layout" : `seed ${seed}`}). WASD walk, Shift sprint, mouse orbit, R respawn. Controller: left stick walks, right stick orbits, left stick click sprints, south button respawns. Click the window to capture the mouse; Escape releases it. physicsdemo cubes [count] adds cubes; physicsdemo stop restores the previous camera.`;
   } finally {
     if (token === generation) starting = false;
   }
@@ -99,37 +111,35 @@ Console.register({
 });
 Engine.on("tick", () => {
   if (!scene || starting) return;
-  yaw -= Input.mouseDelta[0] * 0.002;
-  pitch = Math.max(-1.1, Math.min(-0.08, pitch - Input.mouseDelta[1] * 0.002));
-  const forward = (Input.isPressed("KeyW") ? 1 : 0) - (Input.isPressed("KeyS") ? 1 : 0);
-  const strafe = (Input.isPressed("KeyD") ? 1 : 0) - (Input.isPressed("KeyA") ? 1 : 0);
-  let x = -Math.sin(yaw) * forward + Math.cos(yaw) * strafe;
-  let z = -Math.cos(yaw) * forward - Math.sin(yaw) * strafe;
+  const [lookX, lookY] = controls.orbit.value;
+  yaw -= Input.mouseDelta[0] * 0.002 + lookX * 2.4 * Time.deltaSeconds;
+  pitch = Math.max(
+    -1.1,
+    Math.min(-0.08, pitch - Input.mouseDelta[1] * 0.002 + lookY * 1.6 * Time.deltaSeconds),
+  );
+  const [strafe, forward] = controls.move.value;
+  const x = -Math.sin(yaw) * forward + Math.cos(yaw) * strafe;
+  const z = -Math.cos(yaw) * forward - Math.sin(yaw) * strafe;
   const length = Math.hypot(x, z);
   if (length > 0) {
-    x /= length;
-    z /= length;
     scene.model.setComponent(
       new BuiltInComponents.Transform().setEulerRadians(0, Math.atan2(-x, -z), 0),
     );
   }
-  const speed = Input.isShiftPressed() ? 7 : 4;
+  const speed = controls.sprint.value ? 7 : 4;
   Physics.body(scene.player).setLinearVelocity([x * speed, 0, z * speed], { axes: ["x", "z"] });
-  const reset = Input.isPressed("KeyR");
-  if (reset && !resetHeld)
+  if (controls.reset.wasPressed)
     Physics.body(scene.player)
       .teleport([0, 1.1, 6])
       .setLinearVelocity([0, 0, 0])
       .setAngularVelocity([0, 0, 0]);
-  resetHeld = reset;
   updateCamera();
 });
 Engine.on("init", () => {
   const initial = Scene.initialScene();
   if (
     initial &&
-    initial.path.replace("://scenes/", "://").replace(/\.wscene$/, "") ===
-      "physics_demo://playground"
+    initial.path.replace("://scenes/", "://").replace(/\.wscene$/, "") === "core://playground"
   ) {
     void start()
       .then((message) => Engine.log("info", message))

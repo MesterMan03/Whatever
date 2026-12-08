@@ -61,7 +61,7 @@ jobs:
         shell: bash
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends pkg-config patchelf libxkbcommon-dev libwayland-dev libx11-dev libxrandr-dev libxi-dev libxinerama-dev libxcursor-dev libasound2-dev libgl1 libegl1 libvulkan1
+          sudo apt-get install -y --no-install-recommends pkg-config patchelf libxkbcommon-dev libwayland-dev libx11-dev libxrandr-dev libxi-dev libxinerama-dev libxcursor-dev libasound2-dev libudev-dev libgl1 libegl1 libvulkan1
       - name: Install Open Watcom for the DOS launcher stub
         if: runner.os == 'Windows'
         uses: open-watcom/setup-watcom@v1

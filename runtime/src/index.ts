@@ -14,6 +14,8 @@ export type { ComponentClass, ComponentData, FieldEditor } from "./component.ts"
 export { Type, DataType, defineStruct as Struct } from "./schema.ts";
 export type { Schema, SchemaValue as Infer } from "./schema.ts";
 export { Engine } from "./components/engine.ts";
+export type { PadButton, GamepadSnapshot } from "./controllers.ts";
+export type { BindingPrompt } from "./actions.ts";
 export { Input, PressedKeys } from "./input.ts";
 export type { KeyCode, MouseButtonCode } from "./input.ts";
 export { Time } from "./time.ts";

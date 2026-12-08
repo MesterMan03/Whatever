@@ -31,6 +31,8 @@ export type ModManifest = {
 
 /** Payload types for each public event name. */
 export type EventPayloads = {
+  suspending: {};
+  resumed: {};
   /** Collision and force events, delivered after the native physics phase. */
   physics: { event: import("./physics-options.ts").PhysicsEventData };
   /** Fired once after the runtime is ready; client mode also waits for its window. */

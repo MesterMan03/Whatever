@@ -44,7 +44,7 @@ Prefab JSON and library imports: [`docs/ASSETS.md`](../docs/ASSETS.md).
 ### `Engine`
 
 - `Engine.mode` — read-only `"client" | "server"`, available before top-level evaluation
-- `Engine.on(event, handler)` — subscribe to an engine event (`init`, `exit`, `tick`, `mod_message`, `physics`)
+- `Engine.on(event, handler)` — subscribe to an engine event (`init`, `exit`, `suspending`, `resumed`, `tick`, `mod_message`, `physics`)
 - `Engine.log(level, message)` — log through the engine logger (`"info"`, `"warn"`, `"error"`)
 - `Engine.setTickRate(ticks_per_second)` — override the game tick rate at runtime
 - `Engine.setFpsCap(fps | null)` — set FPS cap; `null` = uncapped
@@ -70,6 +70,16 @@ function without a tick listener.
 - `Input.isAltPressed()` / `Input.isSuperPressed()` → `boolean`
 - `Input.mouseDelta` → `readonly [number, number]`
 - `Input.mouseCaptured` → `boolean`
+
+- `Input.gamepads`, `Input.connectedGamepads`, `Input.disconnectedGamepads`
+- `pad.isDown(button)`, `pad.wasPressed(button)`, `pad.wasReleased(button)`
+- `pad.leftStick`, `pad.rightStick`, `pad.leftTrigger`, `pad.rightTrigger`, `pad.id`, `pad.layout`
+- `Input.wasKeyPressed(key)`, `Input.wasKeyReleased(key)`
+- `Input.rumble(id, { low, high, durationMs })`
+- `Input.defineActions(definitions, { gamepadId? }?)`
+- `Input.button(...bindings)`, `Input.axis(...bindings)`, `Input.vector2(...bindings)`
+- `Input.key(code)`, `Input.padButton(button)`, `Input.trigger(side)`, `Input.keys2D(directions)`, `Input.stick(side, { deadzone? }?)`
+- `action.value`, `button.wasPressed`, `button.wasReleased`, `action.rebind(...bindings)`, `action.prompt()`
 
 ### `Time`
 
@@ -113,6 +123,7 @@ provides autocomplete for supported key names. Existing `.includes()` checks wor
 Sandboxed per-mod file I/O. Paths must not contain `..`.
 
 - `File.write(path, data)` → `Promise<void>`
+- `File.writeAtomic(path, data)` → `Promise<void>`
 - `File.read(path)` → `Promise<string>`
 - `File.delete(path)` → `Promise<void>`
 

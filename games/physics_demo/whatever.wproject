@@ -1,0 +1,9 @@
+version = 1
+name = "Physics Playground"
+id = "physics_demo"
+mods = ["mods/core"]
+
+[build]
+exclude_mods = []
+company = ""
+version = "0.1.0"

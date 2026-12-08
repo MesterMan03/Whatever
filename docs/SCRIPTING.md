@@ -217,6 +217,44 @@ Engine.clearCamera();
 
 ---
 
+## Controllers and actions
+
+Each client tick includes a `controllers` snapshot. `Input.gamepads` contains connected devices with
+opaque connection IDs. `connectedGamepads` and `disconnectedGamepads` list IDs since the last tick.
+Snapshots can be retained across awaits. Keyboard `wasKeyPressed/wasKeyReleased` and pad
+`wasPressed/wasReleased` report edges once per tick, including a press followed by a release.
+Readers do not consume them. `Input.isPressed(key)` and `pad.isDown(button)` query held state.
+Mouse capture does not gate controllers. A headless server has no local controllers.
+
+```ts
+const controls = Input.defineActions({
+  move: Input.vector2(Input.keys2D({up:"KeyW", down:"KeyS", left:"KeyA", right:"KeyD"}), Input.stick("left")),
+  jump: Input.button(Input.key("Space"), Input.padButton("south")),
+  brake: Input.axis(Input.trigger("left")),
+});
+```
+
+Sticks are signed pairs with positive Y up. Analog triggers range from zero to one. Vector bindings
+apply a radial deadzone and rescale the remaining range. The strongest vector wins, and diagonal
+keyboard movement has unit length. Multiply stick look speed by tick delta. Mouse motion is already
+a per-tick delta. An action map belongs to its mod. Pass `{gamepadId: pad.id}` to limit pad bindings
+to one connection. Keyboard bindings remain available. Button edges indicate a transition on any
+bound input. Use `action.rebind(...bindings)` to replace bindings and `action.prompt()` for a device,
+text label and optional glyph key for the last active input type. An unbound action returns null.
+`Input.rumble(id, {low, high, durationMs})` sends a client-only `Rumble` command with strengths
+from zero to one and duration from zero to 5000 ms. Unsupported and disconnected pads ignore it.
+
+## Application lifecycle and saves
+
+`Engine.on("suspending", callback)` runs on a host suspend notification before the simulation
+stops ticking. `Engine.on("resumed", callback)` runs on return before the next tick.
+Merely switching focus is separate. A host without suspend notifications may never deliver either
+event. Input is reset and the tick deadline is restarted. Suspended time does not advance physics
+or tick-based timers. Save during play as well; the OS can terminate the process without a callback.
+`File.writeAtomic(path, data)` uses the ordinary per-game, per-mod sandbox and resolves after
+replacement. The native `FileWrite` command accepts `atomic: true` to stage the UTF-8 data beside
+the destination and rename it after writing. This protects the last complete file on write failure.
+
 ## `Input`
 
 Import `Input` from `@whatever-engine/api` to read the latest tick's keyboard and

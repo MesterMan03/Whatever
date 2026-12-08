@@ -26,7 +26,7 @@ const sceneKey = (path: string) => path.replace("://scenes/", "://").replace(/\.
 /** Adopt the preloaded scene or load it, then instantiate the authored cube template. */
 export async function createDemoScene(
   seed?: number,
-  path = "physics_demo://playground",
+  path = "core://playground",
 ): Promise<DemoScene> {
   const startup = Scene.initialScene();
   const adopt = !adoptedStartup && startup && sceneKey(startup.path) === sceneKey(path);
