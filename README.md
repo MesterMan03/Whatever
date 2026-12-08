@@ -207,6 +207,7 @@ docs/
   releases/             Curated GitHub release notes
   EDITOR.md             Projects, native editor, CLI and branded deployment layout
   PACKING.md            Built-game archive format, routing and wmod commands
+  XBOX_UWP.md           Xbox Dev Mode port plan and x64 UWP cross-compilation checks
   ASSETS.md             .wasset libraries, independent prefabs and official starter content
   EMBEDDED_SCRIPTING.md Embedded VM/compiler, live calls and component references
   SCRIPTING.md          Public API, scene format and IPC reference
