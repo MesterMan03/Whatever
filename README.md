@@ -160,7 +160,6 @@ games/                  Ordinary game mod collections
     mods/               Its own core, debug, markbench, network_example and physics_demo mods
     mods/markbench/     Deterministic workloads, scoring and reports
     mods_user/          User-local development mods (gitignored)
-  graviton/             Separate game collection
   coinwatch/            Starter-library FPS survival game with script navigation
     whatever.wproject   Editable single-core game project
     mods/core/          Arena, game components and imported Whatever Starter assets
