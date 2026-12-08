@@ -10,9 +10,35 @@ use zeroize::Zeroizing;
 #[error("this build requires a pack password")]
 pub struct PasswordRequired;
 #[derive(Debug, thiserror::Error)]
+#[error("password entry cancelled")]
+pub struct PasswordCancelled;
+#[derive(Debug, thiserror::Error)]
 #[error("incorrect pack password or damaged encrypted data")]
 pub struct UnlockFailed;
 
+/// Capture the native owner on the event-loop thread and keep it alive while a dialog is open.
+pub struct PromptWindow {
+    _window: Arc<winit::window::Window>,
+    #[cfg(windows)]
+    hwnd: std::num::NonZeroIsize,
+}
+impl PromptWindow {
+    pub(crate) fn new(window: Arc<winit::window::Window>) -> Result<Self> {
+        #[cfg(windows)]
+        let hwnd = {
+            use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            let RawWindowHandle::Win32(raw) = window.window_handle()?.as_raw() else {
+                anyhow::bail!("expected Windows game window");
+            };
+            raw.hwnd
+        };
+        Ok(Self {
+            _window: window,
+            #[cfg(windows)]
+            hwnd,
+        })
+    }
+}
 #[derive(Clone)]
 pub struct PackPassword(Arc<Zeroizing<String>>);
 impl fmt::Debug for PackPassword {
@@ -52,11 +78,21 @@ impl PackPassword {
         Self::new(std::str::from_utf8(&line)?.to_owned())
     }
     pub fn prompt(retry: bool) -> Result<Self> {
-        request(if retry {
+        Self::prompt_for_window(retry, None)
+    }
+    pub fn prompt_for_window(retry: bool, window: Option<&PromptWindow>) -> Result<Self> {
+        let message = if retry {
             "Incorrect password or damaged pack. Try again, or cancel."
         } else {
             "Enter the password for this game build."
-        })
+        };
+        if use_dialog(
+            cfg!(windows) && std::env::var_os("WHATEVER_DESKTOP_LAUNCH").is_some(),
+            std::io::stdin().is_terminal(),
+        ) {
+            return desktop_dialog(message, window);
+        }
+        request(message)
     }
     pub fn for_build(stdin: bool) -> Result<Self> {
         Self::choose(stdin, request)
@@ -75,6 +111,10 @@ impl PackPassword {
     }
 }
 
+fn use_dialog(desktop_launch: bool, terminal: bool) -> bool {
+    desktop_launch || !terminal
+}
+
 fn request(message: &str) -> Result<PackPassword> {
     if std::io::stdin().is_terminal() {
         return PackPassword::new(rpassword::prompt_password(format!("{message} "))?);
@@ -82,14 +122,20 @@ fn request(message: &str) -> Result<PackPassword> {
     dialog(message)
 }
 
-#[cfg(windows)]
 fn dialog(message: &str) -> Result<PackPassword> {
+    desktop_dialog(message, None)
+}
+
+#[cfg(windows)]
+fn desktop_dialog(message: &str, window: Option<&PromptWindow>) -> Result<PackPassword> {
     use windows::{
         Win32::Security::Credentials::*,
         core::{PCWSTR, w},
     };
     let message: Vec<u16> = message.encode_utf16().chain([0]).collect();
+    let owner = window.map(|w| windows::Win32::Foundation::HWND(w.hwnd.get() as _));
     let ui = CREDUI_INFOW {
+        hwndParent: owner.unwrap_or_default(),
         cbSize: std::mem::size_of::<CREDUI_INFOW>() as u32,
         pszCaptionText: w!("Whatever game build"),
         pszMessageText: PCWSTR(message.as_ptr()),
@@ -116,7 +162,9 @@ fn dialog(message: &str) -> Result<PackPassword> {
                 | CREDUI_FLAGS_KEEP_USERNAME,
         )
     };
-    ensure!(result.0 != 1223, "password entry cancelled");
+    if result.0 == 1223 {
+        return Err(PasswordCancelled.into());
+    }
     ensure!(
         result.0 == 0,
         "could not open password dialog (Windows error {})",
@@ -130,7 +178,7 @@ fn dialog(message: &str) -> Result<PackPassword> {
 }
 
 #[cfg(not(windows))]
-fn dialog(message: &str) -> Result<PackPassword> {
+fn desktop_dialog(message: &str, _window: Option<&PromptWindow>) -> Result<PackPassword> {
     use std::process::Command;
     #[cfg(target_os="macos")]
     let output = Command::new("/usr/bin/osascript").args(["-e", "on run argv", "-e",
@@ -156,6 +204,14 @@ fn dialog(message: &str) -> Result<PackPassword> {
     let output = output.context(
         "no password dialog available; use --password-stdin with a pipe for headless use",
     )?;
+    #[cfg(target_os = "macos")]
+    if !output.status.success() && String::from_utf8_lossy(&output.stderr).contains("(-128)") {
+        return Err(PasswordCancelled.into());
+    }
+    #[cfg(not(target_os = "macos"))]
+    if output.status.code() == Some(1) && output.stderr.is_empty() {
+        return Err(PasswordCancelled.into());
+    }
     ensure!(
         output.status.success(),
         "password entry cancelled or no display available; headless users can use --password-stdin"
@@ -163,4 +219,15 @@ fn dialog(message: &str) -> Result<PackPassword> {
     let bytes = Zeroizing::new(output.stdout);
     let value = std::str::from_utf8(&bytes)?;
     PackPassword::new(value.strip_suffix('\n').unwrap_or(value).to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn branded_launch_never_reads_from_a_hidden_console() {
+        assert!(super::use_dialog(true, true));
+        assert!(super::use_dialog(true, false));
+        assert!(super::use_dialog(false, false));
+        assert!(!super::use_dialog(false, true));
+    }
 }

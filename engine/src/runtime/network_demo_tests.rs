@@ -37,6 +37,7 @@ impl Node {
         )
         .expect("load shipped mods");
         let shared = Arc::new(Shared {
+            startup: Default::default(),
             input: Default::default(),
             presentation: Default::default(),
             stop: std::sync::atomic::AtomicBool::new(false),

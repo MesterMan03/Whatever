@@ -399,6 +399,6 @@ visibility uses `ShowWindowAsync`, and repeated focus/layout calls are avoided.
 Live document cloning/diffing runs only on editing input and actual dirty changes.
 See [Microsoft's ShowWindowAsync documentation](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-showwindowasync).
 
-Enable **Password-protect game packs** in **Project & Build Settings** to create a private test build. **Build Game** asks you to enter and confirm the password. Share it separately with testers. The editor saves only the checkbox setting.
+Enable **Password-protect game packs** in **Project & Build Settings** to create a private test build. **Build Game** asks you to enter and confirm the password. Share it separately with testers. The editor saves only the checkbox setting. Both prompts are graphical. macOS uses AppleScript dialogs with hidden text, and Linux tries Zenity, then KDialog if Zenity is missing. A Linux editor build needs one of these helpers for protected exports.
 
 Game exports keep bootstrap manifests loose and route mod content into shared WPAK archives. See [asset packing](PACKING.md) for per-mod routing, build inspection and recovery of editable files.

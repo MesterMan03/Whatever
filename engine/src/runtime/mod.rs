@@ -1,11 +1,13 @@
 mod bridge;
+mod startup;
+pub use startup::StartupProgress;
 mod config;
 mod mode;
 mod scheduler;
 mod server;
 mod simulation;
 pub use bridge::SimulationHandle;
-pub use config::{LaunchOptions, LoadedGame, installation_root};
+pub use config::{GameSource, LaunchOptions, LoadedGame, installation_root};
 pub use mode::RuntimeMode;
 pub use server::run_server;
 

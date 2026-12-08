@@ -119,26 +119,31 @@ impl LoadedGame {
         writer: SharedLogWriter,
         password: Option<&crate::packing::PackPassword>,
     ) -> anyhow::Result<Self> {
-        let mut debug = DebugLogger::new(debug_config, writer);
-        let mut project = if let Some(path) = &options.project {
+        GameSource::open(options, cwd)?.load(debug_config, writer, password, &Default::default())
+    }
+}
+
+/// Loose bootstrap metadata determines whether this process needs a window before opening any archive.
+pub struct GameSource {
+    pub mode: RuntimeMode,
+    pub meta: GameMeta,
+    project: Option<crate::project::Project>,
+    directories: Vec<PathBuf>,
+    network: crate::network::NetworkSettings,
+}
+impl GameSource {
+    pub fn open(options: &LaunchOptions, cwd: &Path) -> anyhow::Result<Self> {
+        let project = if let Some(path) = &options.project {
             Some(crate::project::Project::open(path)?)
         } else if options.mods.is_none() && cwd.join("whatever.wproject").is_file() {
             Some(crate::project::Project::open(cwd)?)
         } else {
             None
         };
-        if let Some(p) = &mut project {
-            p.build.password = password.cloned();
-        }
-        let packs = project
-            .as_ref()
-            .map(|p| p.pack_catalog())
-            .transpose()?
-            .unwrap_or_default();
         let identity = project
             .as_ref()
             .map(|project| (project.game_id(), project.name.clone()));
-        let (directories, meta_path) = if let Some(project) = project {
+        let (directories, meta_path) = if let Some(project) = &project {
             let directories = project.roots()?;
             let core = project
                 .manifests()?
@@ -170,6 +175,38 @@ impl LoadedGame {
         }
         let mode = options.mode.unwrap_or(meta.game.default_mode);
         super::scheduler::TickClock::new(meta.game.tick_rate)?;
+        Ok(Self {
+            mode,
+            meta,
+            project,
+            directories,
+            network: options.network.clone(),
+        })
+    }
+    pub fn load(
+        &self,
+        debug_config: &DebugConfig,
+        writer: SharedLogWriter,
+        password: Option<&crate::packing::PackPassword>,
+        progress: &super::StartupProgress,
+    ) -> anyhow::Result<LoadedGame> {
+        let mode = self.mode;
+        let meta = self.meta.clone();
+        let mut debug = DebugLogger::new(debug_config, writer);
+        let mut project = self.project.clone();
+        if let Some(p) = &mut project {
+            p.build.password = password.cloned();
+        }
+        progress.set(if password.is_some() {
+            "Unlocking asset packs"
+        } else {
+            "Opening asset packs"
+        });
+        let packs = project
+            .as_ref()
+            .map(|p| p.pack_catalog())
+            .transpose()?
+            .unwrap_or_default();
         tracing::info!(%mode, game=%meta.game.id, "loading game");
         let mut vfs = LayeredVfs::new();
         vfs.set_log(
@@ -179,13 +216,14 @@ impl LoadedGame {
         );
         let mut registry = ModRegistry::new();
         registry.packs = packs;
-        let roots: Vec<&Path> = directories.iter().map(PathBuf::as_path).collect();
+        let roots: Vec<&Path> = self.directories.iter().map(PathBuf::as_path).collect();
+        progress.set("Discovering and mounting mods");
         discover_and_load(&roots, mode, &mut vfs, &mut registry, &mut debug)?;
-        let mut network = options.network.clone();
+        let mut network = self.network.clone();
         if network.directory.as_os_str().is_empty() {
             network.directory = crate::network::NetworkSettings::for_game(&meta.game.id)?.directory;
         }
-        Ok(Self {
+        Ok(LoadedGame {
             mode,
             network,
             meta,

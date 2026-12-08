@@ -69,6 +69,7 @@ impl Simulation {
         shared: Arc<Shared>,
         commands: mpsc::Receiver<RuntimeCommand>,
     ) -> anyhow::Result<Self> {
+        shared.startup.set("Preparing audio");
         let audio = if game.mode == RuntimeMode::Client {
             AudioManager::new()?
         } else {
@@ -91,6 +92,7 @@ impl Simulation {
             debug,
         } = game;
         let clock = TickClock::new(meta.game.tick_rate)?;
+        shared.startup.set("Starting the script runtime");
         let mut script_host = ScriptHost::new()?;
         for loaded_mod in registry.iter() {
             let Some(ref script_cfg) = loaded_mod.manifest.script else {
@@ -100,6 +102,7 @@ impl Simulation {
                 continue;
             };
             let mod_id = &loaded_mod.manifest.meta.id;
+            shared.startup.set(format!("Loading scripts · {mod_id}"));
             let package = crate::script::compile_with_packs(
                 &loaded_mod.root,
                 mod_id,
@@ -114,6 +117,7 @@ impl Simulation {
             }
         }
 
+        shared.startup.set("Preparing the opening scene");
         let initial_scene = if let Some(path) = registry.startup_scene()? {
             Some(
                 crate::scene::SceneDocument::load_checked(
@@ -596,6 +600,7 @@ impl Simulation {
             if !self.script_host.contains_mod(&id) {
                 continue;
             }
+            self.shared.startup.set(format!("Initializing mod · {id}"));
             let result = self.run_script(&id, true);
             if let Err(error) = result {
                 tracing::error!(mod_id=%id,%error,"mod initialization failed");
@@ -617,6 +622,7 @@ impl Simulation {
                 self.script_host.terminate(&id);
             }
         }
+        self.shared.startup.set("Preparing the first frame");
         self.scripts_initialized = true;
     }
 
@@ -994,6 +1000,7 @@ mod tests {
             writer,
         )?;
         let shared = Arc::new(Shared {
+            startup: Default::default(),
             input: Default::default(),
             presentation: Default::default(),
             stop: false.into(),
@@ -1007,8 +1014,18 @@ mod tests {
             .as_ref()
             .context("startup scene missing")?;
         let player = EntityId::parse(&initial.script_ids["player"]).context("missing player")?;
+        assert!(shared.presentation.lock().expect("presentation").is_none());
         sim.tick();
         anyhow::ensure!(sim.main_camera.is_some() && !sim.stopped());
+        assert_eq!(
+            shared
+                .presentation
+                .lock()
+                .expect("presentation")
+                .as_ref()
+                .and_then(|frame| frame.main_camera),
+            sim.main_camera
+        );
         let before = sim.world.transforms[&player.index].position[0];
         shared
             .input
@@ -1066,6 +1083,7 @@ mod tests {
         )
         .expect("game");
         let shared = Arc::new(Shared {
+            startup: Default::default(),
             input: Default::default(),
             presentation: Default::default(),
             stop: std::sync::atomic::AtomicBool::new(false),
@@ -1210,6 +1228,7 @@ Engine.on("tick",({tick_number})=>{
         )
         .expect("game");
         let shared = Arc::new(Shared {
+            startup: Default::default(),
             input: Default::default(),
             presentation: Default::default(),
             stop: std::sync::atomic::AtomicBool::new(false),

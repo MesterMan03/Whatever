@@ -1,7 +1,7 @@
 use anyhow::Context;
 use std::env;
 use std::sync::{Arc, Mutex};
-use whatever_engine::{debug::DebugConfig, engine::Engine, logging, runtime};
+use whatever_engine::{debug::DebugConfig, engine::ClientBootstrap, logging, runtime};
 use winit::event_loop::EventLoop;
 
 fn main() -> anyhow::Result<()> {
@@ -18,32 +18,36 @@ fn main() -> anyhow::Result<()> {
     let stdin = args.iter().any(|arg| arg == "--password-stdin");
     // With an explicit pipe, consume the secret even for a plain game. It must
     // never fall through to the headless console as a command.
-    let mut password = stdin.then(PackPassword::from_stdin).transpose()?;
-    let game = loop {
-        match runtime::LoadedGame::load_with_password(
-            &options,
-            &debug_config,
-            &cwd,
-            log_writer.clone(),
-            password.as_ref(),
-        ) {
-            Ok(game) => break game,
-            Err(error)
-                if !stdin && (error.is::<PasswordRequired>() || error.is::<UnlockFailed>()) =>
-            {
-                password = Some(PackPassword::prompt(password.is_some())?);
+    let password = stdin.then(PackPassword::from_stdin).transpose()?;
+    let source = runtime::GameSource::open(&options, &cwd)?;
+    let mode = source.mode;
+    let name = source.meta.game.name.clone();
+    let load = move |progress: runtime::StartupProgress,
+                     window: Option<&whatever_engine::packing::PromptWindow>| {
+        let mut password = password;
+        loop {
+            match source.load(
+                &debug_config,
+                log_writer.clone(),
+                password.as_ref(),
+                &progress,
+            ) {
+                Ok(game) => return Ok(game),
+                Err(e) if !stdin && (e.is::<PasswordRequired>() || e.is::<UnlockFailed>()) => {
+                    progress.set("Waiting for the build password");
+                    password = Some(PackPassword::prompt_for_window(password.is_some(), window)?);
+                }
+                Err(e) => return Err(e),
             }
-            Err(error) => return Err(error),
         }
     };
-    drop(password);
-    if game.mode == runtime::RuntimeMode::Server {
-        return runtime::run_server(game);
+    if mode == runtime::RuntimeMode::Server {
+        return runtime::run_server(load(Default::default(), None)?);
     }
-    let mut engine = Engine::new(game, log_mirror)?;
-
+    let mut client = ClientBootstrap::new(name, log_mirror, move |progress, window| {
+        load(progress, Some(&window))
+    });
     let event_loop = EventLoop::new().context("create event loop")?;
-    event_loop.run_app(&mut engine).context("event loop")?;
-
-    Ok(())
+    event_loop.run_app(&mut client).context("event loop")?;
+    client.finish()
 }

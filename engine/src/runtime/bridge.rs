@@ -102,6 +102,7 @@ impl Presentation {
     }
 }
 pub struct Shared {
+    pub startup: super::StartupProgress,
     pub input: Mutex<RuntimeInput>,
     pub presentation: Mutex<Option<Presentation>>,
     pub stop: AtomicBool,
@@ -115,7 +116,14 @@ pub struct SimulationHandle {
 }
 impl SimulationHandle {
     pub fn spawn(game: LoadedGame) -> anyhow::Result<Self> {
+        Self::spawn_with_progress(game, Default::default())
+    }
+    pub(crate) fn spawn_with_progress(
+        game: LoadedGame,
+        startup: super::StartupProgress,
+    ) -> anyhow::Result<Self> {
         let shared = Arc::new(Shared {
+            startup,
             input: Mutex::new(RuntimeInput::default()),
             presentation: Mutex::new(None),
             stop: AtomicBool::new(false),

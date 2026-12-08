@@ -2,7 +2,7 @@ mod archive;
 mod catalog;
 mod crypto;
 mod password;
-pub use password::{PackPassword, PasswordRequired, UnlockFailed};
+pub use password::{PackPassword, PasswordCancelled, PasswordRequired, PromptWindow, UnlockFailed};
 mod layer;
 mod paths;
 mod routing;

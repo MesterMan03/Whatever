@@ -1,3 +1,4 @@
+mod bootstrap;
 use crate::console::{ConsoleAction, DevConsole, command_node_from_spec};
 use crate::debug::DebugLogger;
 use crate::ecs::{EntityId, World};
@@ -11,6 +12,8 @@ use crate::renderer::{
 use crate::runtime::{LoadedGame, SimulationHandle};
 use crate::script::ipc::ScriptMessage;
 use crate::vfs::VfsHandle;
+pub use bootstrap::ClientBootstrap;
+use bootstrap::ClientSurface;
 use std::{sync::Arc, time::Instant};
 use winit::{
     application::ApplicationHandler,
@@ -25,6 +28,7 @@ pub struct Engine {
     debug_mirror: Arc<std::sync::Mutex<Vec<String>>>,
     log_mirror: LogMirror,
     game_name: String,
+    has_snapshot: bool,
     vfs: VfsHandle,
     registry: Arc<ModRegistry>,
     simulation: SimulationHandle,
@@ -57,12 +61,19 @@ pub struct Engine {
 }
 impl Engine {
     pub fn new(game: LoadedGame, log_mirror: LogMirror) -> anyhow::Result<Self> {
+        Self::with_progress(game, log_mirror, Default::default())
+    }
+    fn with_progress(
+        game: LoadedGame,
+        log_mirror: LogMirror,
+        progress: crate::runtime::StartupProgress,
+    ) -> anyhow::Result<Self> {
         let debug = game.debug.clone();
         let debug_mirror = debug.console_mirror();
         let game_name = game.meta.game.name.clone();
         let vfs = Arc::clone(&game.vfs);
         let registry = Arc::clone(&game.registry);
-        let simulation = SimulationHandle::spawn(game)?;
+        let simulation = SimulationHandle::spawn_with_progress(game, progress)?;
         let editor_link =
             crate::runtime::EditorClient::connect(simulation.commands.clone(), &simulation.shared)?;
         Ok(Self {
@@ -71,6 +82,7 @@ impl Engine {
             debug_mirror,
             log_mirror,
             game_name,
+            has_snapshot: false,
             vfs,
             registry,
             simulation,
@@ -100,6 +112,24 @@ impl Engine {
             egui_state: None,
             should_quit: false,
         })
+    }
+    fn attach(&mut self, surface: ClientSurface) -> anyhow::Result<()> {
+        let ClientSurface {
+            window,
+            renderer,
+            ctx,
+            state,
+        } = surface;
+        self.frame_acquirer = Some(FrameAcquirer::spawn(&renderer.ctx)?);
+        self.egui_ctx = ctx;
+        self.egui_state = Some(state);
+        self.renderer = Some(renderer);
+        self.window = Some(window.clone());
+        self.set_cursor_captured(false);
+        self.focused = window.has_focus();
+        self.debug.window("player ready");
+        window.request_redraw();
+        Ok(())
     }
     fn next_frame(&mut self) -> anyhow::Result<Option<AcquiredFrame>> {
         let (Some(renderer), Some(acquirer)) = (&mut self.renderer, &mut self.frame_acquirer)
@@ -198,6 +228,15 @@ impl Engine {
             let overlay_vsync = self.vsync;
             let mut console_action = ConsoleAction::None;
             let full_output = egui_ctx.run(raw_input, |ctx| {
+                if !self.has_snapshot {
+                    bootstrap::splash(
+                        ctx,
+                        &self.game_name,
+                        &self.simulation.shared.startup.label(),
+                        false,
+                    );
+                    return;
+                }
                 console_action = self.console.render(
                     ctx,
                     &self.registry,
@@ -383,6 +422,7 @@ impl Engine {
         let Some(update) = self.simulation.take_presentation() else {
             return;
         };
+        self.has_snapshot = true;
         self.world = update.world;
         self.motion = update.motion;
         self.main_camera = update.main_camera;
@@ -700,102 +740,15 @@ impl ApplicationHandler for Engine {
             return;
         }
 
-        let icon = crate::runtime::installation_root()
-            .ok()
-            .and_then(|root| image::open(root.join("branding/icon.png")).ok())
-            .and_then(|image| {
-                let image = image.to_rgba8();
-                let (width, height) = image.dimensions();
-                winit::window::Icon::from_rgba(image.into_raw(), width, height).ok()
-            });
-        let attrs = Window::default_attributes()
-            .with_title(&self.game_name)
-            .with_window_icon(icon)
-            .with_visible(false);
-        #[cfg(windows)]
-        let attrs = match embedded_window_attributes(attrs) {
-            Ok(attrs) => attrs,
-            Err(error) => {
-                tracing::error!("embedded player window: {error:#}");
-                event_loop.exit();
-                return;
-            }
-        };
-        let window = match event_loop.create_window(attrs) {
-            Ok(w) => Arc::new(w),
-            Err(e) => {
-                tracing::error!("create window: {e}");
-                event_loop.exit();
-                return;
-            }
-        };
-        self.debug.window("window created");
-
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build();
-        let rt = match rt {
-            Ok(r) => r,
-            Err(e) => {
-                tracing::error!("{e}");
-                event_loop.exit();
-                return;
-            }
-        };
-
-        let ctx = rt.block_on(WgpuContext::new(Arc::clone(&window)));
-        let ctx = match ctx {
-            Ok(c) => c,
-            Err(e) => {
-                tracing::error!("wgpu init: {e}");
-                event_loop.exit();
-                return;
-            }
-        };
-
-        // egui_winit state needs a display handle source (event_loop satisfies HasDisplayHandle)
-        self.egui_state = Some(egui_winit::State::new(
-            self.egui_ctx.clone(),
-            egui::ViewportId::ROOT,
-            event_loop,
-            None,
-            None, // theme
-            None, // max_texture_side
-        ));
-
-        let renderer = rt.block_on(Renderer::new(ctx));
-        let renderer = match renderer {
-            Ok(r) => r,
-            Err(e) => {
-                tracing::error!("renderer init: {e}");
-                event_loop.exit();
-                return;
-            }
-        };
-        let acquirer = match FrameAcquirer::spawn(&renderer.ctx) {
-            Ok(acquirer) => acquirer,
-            Err(error) => {
-                tracing::error!("start frame acquisition: {error:#}");
-                event_loop.exit();
-                return;
-            }
-        };
-
-        self.renderer = Some(renderer);
-        self.frame_acquirer = Some(acquirer);
-        self.window = Some(Arc::clone(&window));
-        self.set_cursor_captured(false);
-        window.set_visible(true);
-        if std::env::var_os("WHATEVER_EDITOR_EMBEDDED").is_none() {
-            window.focus_window();
-            self.debug.window(&format!(
-                "player ready; startup focus={}",
-                window.has_focus()
-            ));
+        let result = ClientSurface::new(event_loop, &self.game_name)
+            .and_then(|surface| self.attach(surface));
+        if result.is_ok() {
+            self.simulation.ready();
         }
-        self.simulation.ready();
-
-        window.request_redraw();
+        if let Err(error) = result {
+            tracing::error!("client window: {error:#}");
+            event_loop.exit();
+        }
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {

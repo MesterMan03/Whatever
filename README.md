@@ -72,6 +72,7 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
   src/
     lib.rs              Shared engine services and tooling
     engine.rs           Client window, graphics, input and world snapshots
+    engine/bootstrap.rs Client loading screen and handoff to the first game frame
     runtime/            Simulation worker, tick clock, modes and headless runner
       editor.rs         Atomic runtime edits and hierarchy projection
       editor_transport.rs  Private authenticated editor/player connection
