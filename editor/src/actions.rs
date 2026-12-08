@@ -622,7 +622,7 @@ impl Editor {
     pub(super) fn start_build(&mut self) -> anyhow::Result<()> {
         self.component_reload.ensure_ready()?;
         self.save_if_dirty()?;
-        let project = self.project.clone().context("open a project")?;
+        let mut project = self.project.clone().context("open a project")?;
         project.save()?;
         if self.build_destination.is_none() {
             self.build_destination = self.file_dialog("Choose game build folder").pick_folder();
@@ -630,6 +630,9 @@ impl Editor {
         let Some(destination) = self.build_destination.clone() else {
             return Ok(());
         };
+        if project.build.encrypt_packs {
+            project.build.password = Some(engine::packing::PackPassword::for_editor_build()?);
+        }
         self.stop();
         let (sender, receiver) = mpsc::channel();
         self.job = Some(receiver);

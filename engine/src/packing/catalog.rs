@@ -24,6 +24,9 @@ impl Files {
     pub(super) fn entries(&self) -> &BTreeMap<String, (Arc<Archive>, usize)> {
         &self.0
     }
+    pub fn encrypted(&self) -> bool {
+        self.0.values().any(|(a, _)| a.encrypted())
+    }
     pub fn paths(&self) -> impl Iterator<Item = &str> {
         self.0.keys().map(String::as_str)
     }
@@ -50,7 +53,11 @@ impl Files {
     }
 }
 impl Catalog {
-    pub fn open(root: &Path) -> Result<Self> {
+    pub fn open(
+        root: &Path,
+        password: Option<&super::PackPassword>,
+        require_encryption: bool,
+    ) -> Result<Self> {
         let path = crate::sandbox::resolve_contained(root, "packs/manifest.json")?;
         let mut bytes = Vec::new();
         fs::File::open(&path)
@@ -62,10 +69,18 @@ impl Catalog {
         ensure!(m.version == 1, "unsupported pack catalog");
         let mut owners: BTreeMap<String, Files> = BTreeMap::new();
         let mut names = Names::default();
+        ensure!(
+            !require_encryption || !m.packs.is_empty(),
+            "protected build has no packs"
+        );
         for (name, expected) in m.packs {
             pack_name(&name)?;
             let path = crate::sandbox::resolve_contained(root, &format!("packs/{name}.wpak"))?;
-            let a = Arc::new(Archive::open(&path)?);
+            let a = Arc::new(Archive::unlock(&path, password)?);
+            ensure!(
+                !require_encryption || a.encrypted(),
+                "expected encrypted pack {name}"
+            );
             ensure!(
                 a.index_digest == expected,
                 "pack '{name}' does not match this build"
@@ -103,7 +118,13 @@ pub fn plan(project: &Project) -> Result<Vec<Route>> {
             names.add(&format!("{id}/{path}"))?;
             result.push(Route {
                 owner: id.clone(),
-                pack: router.route(&id, &path).map(str::to_owned),
+                pack: router
+                    .route(&id, &path)
+                    .or_else(|| {
+                        (project.build.encrypt_packs && !super::routing::bootstrap(&id, &path))
+                            .then(|| super::routing::default_pack(&path))
+                    })
+                    .map(str::to_owned),
                 path,
             });
         }
@@ -126,9 +147,21 @@ pub(crate) fn pack_stage(project: &Project) -> Result<()> {
                 .push((r.owner, r.path, source));
         }
     }
+    let password = if project.build.encrypt_packs {
+        ensure!(!groups.is_empty(), "no game content to encrypt");
+        Some(
+            project
+                .build
+                .password
+                .as_ref()
+                .ok_or(super::PasswordRequired)?,
+        )
+    } else {
+        None
+    };
     let mut packs = BTreeMap::new();
     for (name, group) in groups {
-        let hash = super::archive::write(&dir.join(format!("{name}.wpak")), &group)?;
+        let hash = super::archive::write(&dir.join(format!("{name}.wpak")), &group, password)?;
         packs.insert(name, hash);
         for (_, _, path) in group {
             fs::remove_file(path)?;

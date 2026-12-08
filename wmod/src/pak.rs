@@ -8,7 +8,7 @@ use whatever_engine::{
     packing::{self, Archive},
     project::Project,
 };
-const HELP: &str = "wmod pak plan <project>\nwmod pak pack <project> --output <new-directory>\nwmod pak info|mods|list|verify <file.wpak>\nwmod pak list <file.wpak> [--mod <id>]\nwmod pak extract <file.wpak> --output <new-directory> [--mod <id>]\nwmod pak unpack <built-project> --output <new-directory>\nUse wmod package for a full game export.\n";
+const HELP: &str = "wmod pak plan <project>\nwmod pak pack <project> --output <new-directory>\nwmod pak info|mods|list|verify <file.wpak>\nwmod pak list <file.wpak> [--mod <id>]\nwmod pak extract <file.wpak> --output <new-directory> [--mod <id>]\nwmod pak unpack <built-project> --output <new-directory>\nUse --encrypt with plan or pack. Use --password-stdin to supply a password through a pipe.\nUse wmod package for a full game export.\n";
 pub fn run(args: &[String]) -> Result<()> {
     let mut stdout = io::stdout().lock();
     let Some((action, tail)) = args.split_first() else {
@@ -20,10 +20,12 @@ pub fn run(args: &[String]) -> Result<()> {
         return Ok(());
     }
     let allowed: &[&str] = match action.as_str() {
-        "plan" | "info" | "verify" | "mods" => &[],
-        "list" => &["mod"],
-        "pack" | "unpack" => &["output"],
-        "extract" => &["output", "mod"],
+        "plan" => &["encrypt"],
+        "info" | "verify" | "mods" => &["password-stdin"],
+        "list" => &["mod", "password-stdin"],
+        "pack" => &["encrypt", "output", "password-stdin"],
+        "unpack" => &["output", "password-stdin"],
+        "extract" => &["output", "mod", "password-stdin"],
         _ => bail!("unknown pak command; use wmod pak --help"),
     };
     let args = Arguments::parse(tail, allowed)?;
@@ -31,7 +33,8 @@ pub fn run(args: &[String]) -> Result<()> {
     let path = Path::new(args.at(0, "input")?);
     match action.as_str() {
         "plan" => {
-            let p = Project::open(path)?.for_build()?;
+            let mut p = Project::open(path)?.for_build()?;
+            p.build.encrypt_packs |= args.options.contains_key("encrypt");
             for r in packing::plan(&p)? {
                 writeln!(
                     stdout,
@@ -44,16 +47,27 @@ pub fn run(args: &[String]) -> Result<()> {
             }
         }
         "pack" => {
-            packing::pack_project(&Project::open(path)?, Path::new(args.required("output")?))?
+            let mut project = Project::open(path)?;
+            super::build_password(&mut project, &args)?;
+            packing::pack_project(&project, Path::new(args.required("output")?))?
         }
-        "unpack" => packing::unpack(&Project::open(path)?, Path::new(args.required("output")?))?,
-        "extract" => packing::extract(
-            path,
-            Path::new(args.required("output")?),
-            args.options.get("mod").map(String::as_str),
-        )?,
+        "unpack" => {
+            let mut project = Project::open(path)?;
+            super::with_unlock(&args, |pw| {
+                project.build.password = pw.cloned();
+                packing::unpack(&project, Path::new(args.required("output")?))
+            })?;
+        }
+        "extract" => super::with_unlock(&args, |pw| {
+            packing::extract(
+                path,
+                Path::new(args.required("output")?),
+                args.options.get("mod").map(String::as_str),
+                pw,
+            )
+        })?,
         command => {
-            let a = Archive::open(path)?;
+            let a = super::with_unlock(&args, |pw| Archive::unlock(path, pw))?;
             match command {
                 "verify" => {
                     a.verify()?;
@@ -61,7 +75,12 @@ pub fn run(args: &[String]) -> Result<()> {
                 }
                 "info" => writeln!(
                     stdout,
-                    "WPAK v1\nFiles: {}\nIndex SHA-256: {}",
+                    "WPAK {}\nFiles: {}\nIndex SHA-256: {}",
+                    if a.encrypted() {
+                        "v2 (encrypted)"
+                    } else {
+                        "v1"
+                    },
                     a.entries.len(),
                     a.index_digest
                 )?,

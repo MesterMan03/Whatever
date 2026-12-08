@@ -1,5 +1,8 @@
 mod archive;
 mod catalog;
+mod crypto;
+mod password;
+pub use password::{PackPassword, PasswordRequired, UnlockFailed};
 mod layer;
 mod paths;
 mod routing;

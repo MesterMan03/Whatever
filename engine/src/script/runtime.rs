@@ -149,11 +149,13 @@ pub(crate) fn compile_with_packs(
         digest.update(text.as_bytes());
     }
     let key = format!("{:x}", digest.finalize());
-    let cache = dirs::cache_dir().map(|directory| {
-        directory
-            .join("Whatever/script-cache")
-            .join(format!("{key}.json"))
-    });
+    let cache = dirs::cache_dir()
+        .filter(|_| !packed.is_some_and(|p| p.encrypted()))
+        .map(|directory| {
+            directory
+                .join("Whatever/script-cache")
+                .join(format!("{key}.json"))
+        });
     if let Some(path) = &cache
         && std::fs::metadata(path).is_ok_and(|metadata| metadata.len() <= 64 * 1024 * 1024)
         && let Ok(bytes) = std::fs::read(path)

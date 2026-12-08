@@ -110,14 +110,26 @@ impl LoadedGame {
         cwd: &Path,
         writer: SharedLogWriter,
     ) -> anyhow::Result<Self> {
+        Self::load_with_password(options, debug_config, cwd, writer, None)
+    }
+    pub fn load_with_password(
+        options: &LaunchOptions,
+        debug_config: &DebugConfig,
+        cwd: &Path,
+        writer: SharedLogWriter,
+        password: Option<&crate::packing::PackPassword>,
+    ) -> anyhow::Result<Self> {
         let mut debug = DebugLogger::new(debug_config, writer);
-        let project = if let Some(path) = &options.project {
+        let mut project = if let Some(path) = &options.project {
             Some(crate::project::Project::open(path)?)
         } else if options.mods.is_none() && cwd.join("whatever.wproject").is_file() {
             Some(crate::project::Project::open(cwd)?)
         } else {
             None
         };
+        if let Some(p) = &mut project {
+            p.build.password = password.cloned();
+        }
         let packs = project
             .as_ref()
             .map(|p| p.pack_catalog())

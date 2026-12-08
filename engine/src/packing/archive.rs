@@ -1,3 +1,4 @@
+use super::{PackPassword, PasswordRequired, crypto::Cipher};
 use anyhow::{Context, Result, ensure};
 use flate2::{Compression, read::DeflateDecoder, write::DeflateEncoder};
 use serde::{Deserialize, Serialize};
@@ -31,6 +32,7 @@ pub struct Entry {
 }
 pub struct Archive {
     file: Mutex<File>,
+    cipher: Option<Cipher>,
     pub entries: Vec<Entry>,
     pub index_digest: String,
 }
@@ -39,7 +41,12 @@ fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
-pub(super) fn write(path: &Path, files: &[InputFile]) -> Result<String> {
+pub(super) fn write(
+    path: &Path,
+    files: &[InputFile],
+    password: Option<&PackPassword>,
+) -> Result<String> {
+    let protected = password.map(Cipher::fresh).transpose()?;
     let mut output = File::create_new(path)?;
     output.write_all(&[0; HEADER])?;
     let mut entries = Vec::new();
@@ -73,7 +80,13 @@ pub(super) fn write(path: &Path, files: &[InputFile]) -> Result<String> {
                 deflated,
                 sha256: digest(data),
             });
-            output.write_all(stored)?;
+            if let Some((cipher, _)) = &protected {
+                let mut bytes = stored.to_vec();
+                cipher.seal(output.stream_position()?, b"WPAK2 chunk", &mut bytes)?;
+                output.write_all(&bytes)?;
+            } else {
+                output.write_all(stored)?;
+            }
             size -= count as u64;
         }
         ensure!(
@@ -83,48 +96,73 @@ pub(super) fn write(path: &Path, files: &[InputFile]) -> Result<String> {
         entries.push(entry);
     }
     let at = output.stream_position()?;
-    let index = serde_json::to_vec(&entries)?;
+    let mut index = serde_json::to_vec(&entries)?;
     ensure!(index.len() as u64 <= MAX_INDEX, "WPAK index exceeds 32 MiB");
-    output.write_all(&index)?;
-    let hash = Sha256::digest(&index);
     let mut h = [0; HEADER];
     h[..4].copy_from_slice(b"WPAK");
-    h[4] = 1;
+    h[4] = if protected.is_some() { 2 } else { 1 };
     h[8..16].copy_from_slice(&at.to_le_bytes());
-    h[16..24].copy_from_slice(&(index.len() as u64).to_le_bytes());
-    h[24..56].copy_from_slice(&hash);
+    let index_len = index.len() as u64 + if protected.is_some() { 16 } else { 0 };
+    h[16..24].copy_from_slice(&index_len.to_le_bytes());
+    if let Some((cipher, salt)) = &protected {
+        h[24..40].copy_from_slice(salt);
+        cipher.seal(u64::MAX, &h, &mut index)?;
+    } else {
+        h[24..56].copy_from_slice(&Sha256::digest(&index));
+    }
+    output.write_all(&index)?;
     output.rewind()?;
     output.write_all(&h)?;
     output.flush()?;
-    Ok(format!("{hash:x}"))
+    Ok(digest(&index))
 }
 impl Archive {
     pub fn open(path: &Path) -> Result<Self> {
-        Self::read_index(File::open(path).with_context(|| format!("open {}", path.display()))?)
-            .with_context(|| format!("invalid WPAK {}", path.display()))
+        Self::unlock(path, None)
     }
-    fn read_index(mut file: File) -> Result<Self> {
+    pub fn encrypted(&self) -> bool {
+        self.cipher.is_some()
+    }
+    pub fn unlock(path: &Path, password: Option<&PackPassword>) -> Result<Self> {
+        Self::read_index(
+            File::open(path).with_context(|| format!("open {}", path.display()))?,
+            password,
+        )
+        .with_context(|| format!("invalid WPAK {}", path.display()))
+    }
+    fn read_index(mut file: File, password: Option<&PackPassword>) -> Result<Self> {
         let mut h = [0; HEADER];
         file.read_exact(&mut h)?;
+        let protected = h[4..8] == [2, 0, 0, 0];
         ensure!(
-            &h[..4] == b"WPAK" && h[4..8] == [1, 0, 0, 0] && h[56..] == [0; 8],
+            &h[..4] == b"WPAK"
+                && ((protected && h[40..] == [0; 24])
+                    || (h[4..8] == [1, 0, 0, 0] && h[56..] == [0; 8])),
             "unsupported WPAK version or flags"
         );
         let at = u64::from_le_bytes(h[8..16].try_into()?);
         let len = u64::from_le_bytes(h[16..24].try_into()?);
         ensure!(
             at >= HEADER as u64
-                && len <= MAX_INDEX
+                && len <= MAX_INDEX + if protected { 16 } else { 0 }
                 && at.checked_add(len) == Some(file.metadata()?.len()),
             "invalid WPAK index extent"
         );
         file.seek(SeekFrom::Start(at))?;
         let mut data = vec![0; len as usize];
         file.read_exact(&mut data)?;
-        ensure!(
-            Sha256::digest(&data)[..] == h[24..56],
-            "WPAK index checksum mismatch"
-        );
+        let index_digest = digest(&data);
+        let cipher = if protected {
+            let key = Cipher::derive(password.ok_or(PasswordRequired)?, &h[24..40])?;
+            key.open(u64::MAX, &h, &mut data)?;
+            Some(key)
+        } else {
+            ensure!(
+                Sha256::digest(&data)[..] == h[24..56],
+                "WPAK index checksum mismatch"
+            );
+            None
+        };
         let entries: Vec<Entry> = serde_json::from_slice(&data)?;
         let mut offset = HEADER as u64;
         let mut names = super::paths::Names::default();
@@ -152,7 +190,7 @@ impl Archive {
                     "invalid WPAK chunk"
                 );
                 offset = offset
-                    .checked_add(c.stored.into())
+                    .checked_add(u64::from(c.stored) + if protected { 16 } else { 0 })
                     .context("chunk extent overflow")?;
                 size = size
                     .checked_add(c.raw.into())
@@ -164,7 +202,8 @@ impl Archive {
         Ok(Self {
             file: Mutex::new(file),
             entries,
-            index_digest: digest(&data),
+            index_digest,
+            cipher,
         })
     }
     pub fn copy_entry(&self, index: usize, out: &mut impl Write) -> Result<()> {
@@ -173,7 +212,7 @@ impl Archive {
             .get(index)
             .context("invalid WPAK entry number")?;
         for c in &e.chunks {
-            let mut data = vec![0; c.stored as usize];
+            let mut data = vec![0; c.stored as usize + if self.encrypted() { 16 } else { 0 }];
             {
                 let mut f = self
                     .file
@@ -181,6 +220,9 @@ impl Archive {
                     .map_err(|_| anyhow::anyhow!("WPAK reader unavailable"))?;
                 f.seek(SeekFrom::Start(c.offset))?;
                 f.read_exact(&mut data)?;
+            }
+            if let Some(cipher) = &self.cipher {
+                cipher.open(c.offset, b"WPAK2 chunk", &mut data)?;
             }
             let raw = if c.deflated {
                 let mut buf = Vec::with_capacity(c.raw as usize);

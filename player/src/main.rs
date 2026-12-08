@@ -14,7 +14,29 @@ fn main() -> anyhow::Result<()> {
     let log_mirror = Arc::new(Mutex::new(Vec::new()));
     let log_writer = logging::init(&cwd, Arc::clone(&log_mirror))?;
 
-    let game = runtime::LoadedGame::load(&options, &debug_config, &cwd, log_writer)?;
+    use whatever_engine::packing::{PackPassword, PasswordRequired, UnlockFailed};
+    let stdin = args.iter().any(|arg| arg == "--password-stdin");
+    // With an explicit pipe, consume the secret even for a plain game. It must
+    // never fall through to the headless console as a command.
+    let mut password = stdin.then(PackPassword::from_stdin).transpose()?;
+    let game = loop {
+        match runtime::LoadedGame::load_with_password(
+            &options,
+            &debug_config,
+            &cwd,
+            log_writer.clone(),
+            password.as_ref(),
+        ) {
+            Ok(game) => break game,
+            Err(error)
+                if !stdin && (error.is::<PasswordRequired>() || error.is::<UnlockFailed>()) =>
+            {
+                password = Some(PackPassword::prompt(password.is_some())?);
+            }
+            Err(error) => return Err(error),
+        }
+    };
+    drop(password);
     if game.mode == runtime::RuntimeMode::Server {
         return runtime::run_server(game);
     }

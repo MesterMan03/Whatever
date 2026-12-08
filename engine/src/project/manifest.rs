@@ -31,6 +31,11 @@ pub struct Project {
 pub struct BuildSettings {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub packed: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub encrypt_packs: bool,
+    /// Set only on a transient build or validation request.
+    #[serde(skip)]
+    pub password: Option<crate::packing::PackPassword>,
     pub exclude_mods: Vec<String>,
     pub icon: Option<String>,
     pub company: String,
@@ -40,6 +45,8 @@ impl Default for BuildSettings {
     fn default() -> Self {
         Self {
             packed: false,
+            encrypt_packs: false,
+            password: None,
             exclude_mods: Vec::new(),
             icon: None,
             company: String::new(),
@@ -238,7 +245,11 @@ impl Project {
 
     pub(crate) fn pack_catalog(&self) -> anyhow::Result<crate::packing::Catalog> {
         if self.build.packed {
-            crate::packing::Catalog::open(self.path.parent().context("project root")?)
+            crate::packing::Catalog::open(
+                self.path.parent().context("project root")?,
+                self.build.password.as_ref(),
+                self.build.encrypt_packs,
+            )
         } else {
             Ok(Default::default())
         }

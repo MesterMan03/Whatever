@@ -55,6 +55,16 @@ wmod pak unpack dist/PhysicsContent --output editable-playground
 
 `package` includes the player. `pak pack` produces a content-only project readable by a matching player via `--project`. `pak extract` writes `<output>/<mod-id>/<mod-relative-path>` for one archive. `pak unpack` reconstructs a project with its selected mods from all packs and loose files. It does not reconstruct excluded mods, editor caches, or a previous version of source files. Use a new destination with an existing parent directory.
 
+## Password-protected test builds
+
+In **Project & Build Settings**, enable **Password-protect game packs**, then choose **Build Game**. Enter and confirm a passphrase when asked. Only the preference (`[build]` with `encrypt_packs = true`) is saved in the project. Every protected export asks for its own password. Disabling the checkbox returns future exports to v1.
+
+From the CLI, use `wmod package <project> --encrypt --output <directory>` for a game or `wmod pak pack <project> --encrypt --output <new-directory>` for content alone. The flag applies to this invocation. `wmod pak plan <project> --encrypt` previews protected routing. In protected builds, paths normally marked loose by a mod go into the default extension pack. Custom named pack destinations still apply.
+
+The player detects encrypted archive headers when opening the catalog and asks once for the game's password before loading mods. Desktop launches use a masked dialog. Linux desktop dialogs use Zenity or KDialog. Terminal launches can use the masked terminal prompt. For automation or a headless server, pass `--password-stdin` and pipe one UTF-8 line from a secret provider. The remaining stdin stream is available for server commands. The same option works for package, pack, project check, and archive inspection, verification, extraction and unpacking. Avoid putting the password in command arguments or shell history.
+
+**What a leaked build reveals.** The encrypted files include scripts, scenes, models and other distributed mod content. The launcher, branding, project and mod manifests, pack names, sizes and directory layout remain visible. Use a long, unique passphrase and send it separately. Anyone with the build can guess passwords offline. Anyone who knows the password can unpack it, and an unlocked game has access to plaintext in memory. This feature provides neither DRM nor publisher authentication. It does not protect the source checkout, backups or the build machine's temporary staging tree. There is no password recovery. Rebuild from source to change the password.
+
 ## WPAK binary format v1
 
 The archive contains a 64-byte header, consecutive payload chunks, and a UTF-8 JSON index at EOF. All binary integers are unsigned and little-endian. Offsets are absolute from the first byte of the file. The format version is independent of the engine release.
@@ -93,3 +103,30 @@ The index digest is `1016916c661889a011b74972248ad35c511e9a790cfc79db7d5ff033ab8
 - Require portable relative paths with forward slashes. Reject empty, current and parent components, control characters, Windows-reserved filenames, trailing dots or spaces, and path or file/directory collisions, including case collisions. Mod and pack identifiers use lowercase ASCII letters, digits, underscores and hyphens. The v1 reader limits identifiers to 128 bytes and paths to 4096 bytes and 64 components.
 - Verify the index digest before accepting entries and the build catalog’s expected index digest before mounting an archive. Bound decompression by the declared raw size and verify the resulting length and hash before returning chunk data. `wmod pak verify` checks every chunk, while the player verifies payload chunks on read.
 - An archive cannot supply a bootstrap manifest or introduce a mod by itself. A duplicate packed filename across archives is an error. Packing order grants no override priority. These checks detect damage and mismatched builds. WPAK v1 provides neither encryption nor publisher signatures.
+
+## WPAK binary format v2 (password-protected)
+
+Version 2 retains the v1 entry schema and compression rules. The 64-byte header has the following layout.
+
+| Bytes | Meaning |
+|---|---|
+| 0–3 | ASCII `WPAK` |
+| 4–7 | Little-endian u32 version 2 |
+| 8–15 | Little-endian u64 offset of the encrypted index |
+| 16–23 | Little-endian u64 length of the encrypted index, including its 16-byte tag |
+| 24–39 | Fresh 16-byte salt from the operating system RNG for this archive |
+| 40–63 | Reserved, all zero |
+
+Derive a 32-byte archive key with PBKDF2-HMAC-SHA-256, 600,000 iterations, the salt and the exact UTF-8 bytes of the password. Password input preserves spaces and performs no Unicode normalization. New salts make repeated exports produce different ciphertext even with identical inputs and password. The work factor follows the [OWASP PBKDF2 guidance](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#pbkdf2).
+
+Use ChaCha20-Poly1305 (IETF, 96-bit nonce) for each record, appending its 16-byte authentication tag. Each nonce starts with four zero bytes followed by a little-endian u64. For a payload chunk that integer is its absolute file offset, and the associated data is the exact eleven ASCII bytes `WPAK2 chunk`. For the index the integer is `u64::MAX`, and the associated data is the entire 64-byte header. Chunk offsets count tags. Each index entry's `stored` length excludes the tag.
+
+The build catalog stores the lowercase SHA-256 digest of the on-disk encrypted index including its tag. Verify the header, extents and index authentication before parsing entry paths. Authenticate each requested chunk before decompressing or releasing its bytes. The authenticated index has the same 32 MiB plaintext limit as v1. The player decrypts in memory and skips the disk-backed script compilation cache for mods with encrypted files.
+
+### Interoperability fixture
+
+This complete archive, encoded as Base64, contains the v1 worked example's `core/hello.txt` with the bytes `abc`. Its password is `format test only`. The salt is the ascending sequence 0 through 15 for this fixture only. It was generated independently using Node's OpenSSL implementation.
+
+```base64
+V1BBSwIAAABTAAAAAAAAAMcAAAAAAAAAAAECAwQFBgcICQoLDA0ODwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOlmAf5Hv5VidupXoCaUVQrFfb81RcXbjmxG8zA9xs+Cok/RenxLGHnyVi83HcTlvdys14ws1rqz9xSxBRMlol3JpeQRQUXcrLyqJuXMJZkzwpL6kgt8VOmhKuKH6WvvbUGhM6fiSGYJ6SvGVdQqXhe9Paqs8wGyDqqZGWE2vly+SwregZrlJXF+oqU+WhYkLOFuoiOTS0Yua3FGF8B3qkkhYocI8ofA1BxBTKcJiY9ZmP3/MEs7L9mtjgvefNIj4UZd0w/TI91OwnUsV93HhoxBbVzwg10YZR4s
+```

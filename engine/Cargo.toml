@@ -9,6 +9,9 @@ name = "whatever_engine"
 crate-type = ["dylib"]
 
 [dependencies]
+ring = "0.17.14"
+zeroize = "1"
+rpassword = "7.5"
 glob = "0.3.3"
 winit          = "0.30"
 wgpu           = "23"
@@ -56,6 +59,7 @@ windows = { version = "0.58", features = [
     "Win32_System_Threading",
     "Win32_Foundation",
     "Win32_Security",
+    "Win32_Security_Credentials",
     "Win32_System_LibraryLoader",
     "Win32_UI_WindowsAndMessaging",
     "Win32_Graphics_Gdi",

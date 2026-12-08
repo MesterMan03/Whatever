@@ -323,7 +323,10 @@ impl Editor {
                     if project.build.icon.is_some()&&ui.button("Reset").clicked(){project.build.icon=None;changed=true;}
                 });
                 ui.weak("PNG or ICO. Build embeds multiple icon sizes and game metadata into the launcher.");
-                ui.separator();ui.heading("Build");ui.label("Exclude mods from the final build");
+                ui.separator();ui.heading("Build");
+                changed |= ui.checkbox(&mut project.build.encrypt_packs, "Password-protect game packs").changed();
+                if project.build.encrypt_packs { ui.weak("Build Game will ask for a password. All mod content is packed, including files marked loose. Bootstrap manifests and branding remain public."); }
+                ui.label("Exclude mods from the final build");
                 for (id,_) in &self.mod_roots {
                     if id=="core" {continue;}
                     let mut excluded=project.build.exclude_mods.contains(id);

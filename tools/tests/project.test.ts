@@ -14,8 +14,9 @@ const binary = nativeBinary;
 for (const name of ["wmod", "Whatever", "whatever-launcher"]) {
   if (!existsSync(binary(name))) throw new Error("Run bun run build:native before test:project");
 }
-async function wmod(args: string[], success = true, executable=binary("wmod")) {
+async function wmod(args: string[], success = true, executable=binary("wmod"), password?: string) {
   const child = spawnCaptured([executable, ...args]);
+  if (password !== undefined) child.stdin.end(password + "\n");
   const [stdout, stderr, code] = await Promise.all([text(child.stdout), text(child.stderr), child.exited]);
   if (success && code !== 0) throw new Error(stdout + stderr);
   return { stdout, stderr, code };
@@ -103,6 +104,41 @@ Engine.on("init", async () => {
     const invalid = spawnCaptured([launcher,"--mode","bad"],{cwd:directory});
     await Promise.all([text(invalid.stdout),text(invalid.stderr)]);
     expect(await invalid.exited).not.toBe(0);
+    // Rebuild using the same tooling the installed editor uses. The password only travels via stdin.
+    writeFileSync(join(mod, "scripts/index.ts"), source);
+    const pass = "test-only spaced passphrase";
+    const protectedDir = join(directory, "private-game");
+    await wmod(["package", project, "--output", protectedDir, "--encrypt", "--password-stdin"], true, installedWmod, pass);
+    const archive = join(protectedDir, "packs/scripts.wpak");
+    const bytes = readFileSync(archive);
+    expect(bytes.readUInt32LE(4)).toBe(2);
+    expect(bytes.includes(Buffer.from("scripts/index.ts"))).toBe(false);
+    expect(readFileSync(join(protectedDir, "whatever.wproject"), "utf8")).not.toContain(pass);
+    for (const guess of ["", "incorrect"]) {
+      const wrong = spawnCaptured([join(protectedDir, "Branded Fixture" + extension), "--mode", "server", "--password-stdin"], {timeout: 10000});
+      wrong.stdin.end(guess + "\n");
+      const [out, err, status] = await Promise.all([text(wrong.stdout), text(wrong.stderr), wrong.exited]);
+      expect(status).not.toBe(0);
+      expect(out + err).not.toContain("PACKAGED_SCENE_READY");
+      expect(err).toContain("password");
+    }
+    player = spawnCaptured([join(protectedDir, "Branded Fixture" + extension), "--mode", "server", "--password-stdin"], {
+      cwd: directory, timeout: 15000, env: {...process.env, RUST_LOG:"whatever_engine=info"}
+    });
+    const unlocked = player;
+    unlocked.stdin.write(pass + "\n");
+    let ready = "";
+    const running = (async () => {
+      for await (const chunk of unlocked.stdout) {
+        ready += chunk.toString();
+        if (ready.includes("PACKAGED_SCENE_READY") && !unlocked.stdin.writableEnded) unlocked.stdin.end("quit\n");
+      }
+    })();
+    const [err, status] = await Promise.all([text(unlocked.stderr), unlocked.exited, running]);
+    if (status !== 0) throw Error(err + ready);
+    expect(ready).toContain("PACKAGED_SCENE_READY");
+    expect(err + ready).not.toContain(pass);
+
   } finally {
     if (player?.exitCode === null) { player.kill(); await player.exited; }
     rmSync(directory,{recursive:true,force:true});
@@ -168,6 +204,27 @@ pack=false
       expect(readFileSync(join(source, file), "utf8")).toBe(file);
       expect(existsSync(join(built, file))).toBe(file.includes("/editable/") || file.startsWith("mods/loose/"));
     }
+    const locked = join(directory, "protected-content");
+    const pass = "fixture for protected content";
+    await wmod(["pak", "pack", source, "--encrypt", "--password-stdin", "--output", locked], true, binary("wmod"), pass);
+    for (const file of inputs) expect(existsSync(join(locked, file))).toBe(false);
+    const lockedArchive = join(locked, "packs/models.wpak");
+    expect((await wmod(["pak", "info", lockedArchive, "--password-stdin"], true, binary("wmod"), pass)).stdout).toContain("v2 (encrypted)");
+    const recovered = join(directory, "unlocked");
+    expect((await wmod(["pak", "unpack", locked, "--output", recovered, "--password-stdin"], false, binary("wmod"), "wrong")).code).not.toBe(0);
+    expect(existsSync(recovered)).toBe(false);
+    await wmod(["pak", "unpack", locked, "--output", recovered, "--password-stdin"], true, binary("wmod"), pass);
+    for (const file of inputs) expect(readFileSync(join(recovered, file), "utf8")).toBe(file);
+    // A mixed catalog still detects protected archives without a project protection flag.
+    const projectPath = join(locked, "whatever.wproject");
+    writeFileSync(projectPath, readFileSync(projectPath, "utf8").replace("encrypt_packs = true", "encrypt_packs = false"));
+    const manifestPath = join(locked, "packs/manifest.json");
+    const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+    manifest.packs.audio = JSON.parse(readFileSync(join(built, "packs/manifest.json"), "utf8")).packs.audio;
+    cpSync(join(built, "packs/audio.wpak"), join(locked, "packs/audio.wpak"));
+    writeFileSync(manifestPath, JSON.stringify(manifest));
+    await wmod(["project", "check", locked, "--password-stdin"], true, binary("wmod"), pass);
+
     rmSync(archive);
     const missing = await wmod(["project", "check", built], false);
     expect(missing.code).not.toBe(0);

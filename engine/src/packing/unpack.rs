@@ -41,14 +41,19 @@ fn extract_into(archive: &Archive, out: &Path, owner: Option<&str>) -> Result<()
     );
     Ok(())
 }
-pub fn extract(path: &Path, out: &Path, owner: Option<&str>) -> Result<()> {
-    let a = Archive::open(path)?;
+pub fn extract(
+    path: &Path,
+    out: &Path,
+    owner: Option<&str>,
+    password: Option<&super::PackPassword>,
+) -> Result<()> {
+    let a = Archive::unlock(path, password)?;
     fresh(None, out, |o| extract_into(&a, o, owner))
 }
 pub fn unpack(project: &Project, out: &Path) -> Result<()> {
     ensure!(project.build.packed, "project is not a packed export");
     let source = project.path.parent().context("project root")?;
-    let catalog = super::Catalog::open(source)?;
+    let catalog = project.pack_catalog()?;
     fresh(Some(source), out, |out| {
         let mut p = project.clone();
         p.build.packed = false;
