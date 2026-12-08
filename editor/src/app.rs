@@ -69,16 +69,24 @@ pub fn run() -> anyhow::Result<()> {
         .map(PathBuf::from);
     let project = path.as_ref().map(|path| Project::open(path));
     if args.iter().any(|arg| arg == "--check" || arg == "--export") {
-        let project =
+        let mut project =
             project.unwrap_or_else(|| Project::open(&engine::runtime::installation_root()?))?;
-        project.validate()?;
         if let Some(index) = args.iter().position(|arg| arg == "--export") {
             let destination = Path::new(
                 args.get(index + 1)
                     .context("--export needs an output directory")?,
             );
+            if project.build.encrypt_packs {
+                project.build.password =
+                    Some(if args.iter().any(|arg| arg == "--password-stdin") {
+                        engine::packing::PackPassword::from_stdin()?
+                    } else {
+                        engine::packing::PackPassword::for_editor_build()?
+                    });
+            }
             engine::project::build_game(&project, destination, |line| tracing::info!("{line}"))?;
         } else {
+            project.validate()?;
             tracing::info!("project and scenes are valid");
         }
         return Ok(());

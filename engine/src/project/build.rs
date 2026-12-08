@@ -108,6 +108,9 @@ pub fn build_game(
     destination: &Path,
     mut progress: impl FnMut(String),
 ) -> anyhow::Result<PathBuf> {
+    if project.build.target == super::BuildTarget::Xbox {
+        return super::export_xbox(project, None, destination, progress);
+    }
     progress("Validating project and scenes…".into());
     let project = project.for_build()?;
     let files = prepare(true, &mut progress)?;

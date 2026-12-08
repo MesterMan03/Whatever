@@ -1,6 +1,6 @@
 # Xbox Series X in Developer Mode
 
-The proposed 0.10.0 target is a sideloaded x64 UWP player on a Series X. The first integrated player targets Coinwatch and reads the same WPAKs as the desktop game. The editor and `wmod` stay on the development PC. Microsoft says the Xbox Store no longer accepts new UWP games. Retail distribution would be a separate project through [ID@Xbox](https://learn.microsoft.com/en-us/windows/uwp/xbox-apps/frequently-asked-questions).
+The 0.10.0 Xbox target packages a Whatever project for sideloading in Developer Mode. Each game uses the shared x64 UWP player and the same WPAK format as a desktop build. The editor and `wmod` stay on the development PC. Microsoft says the Xbox Store no longer accepts new UWP games. Retail distribution would be a separate project through [ID@Xbox](https://learn.microsoft.com/en-us/windows/uwp/xbox-apps/frequently-asked-questions).
 
 ## Build and run the probe
 
@@ -36,18 +36,28 @@ The PC build now transpiles the fixture and packages a cache containing ordinary
 
 These are individual measurements of the script worker. Frame time and steady-state simulation performance remain unmeasured. To repeat the invalidation test on a development PC, run [test-cache.ps1](../tools/xbox-probe/test-cache.ps1) with `-Package <msix-path>`. It registers a disposable unpacked copy, verifies the bundled result of 42, edits only that copy, and verifies both the recompiled result of 48 and its subsequent local cache hit.
 
-## Build and run Coinwatch
+## Export a game
 
-From a Visual Studio Developer PowerShell, pack the game into a fresh output directory and pass that path to MSBuild. The default game content directory is `target/xbox-player/content`.
+On Windows, open **Project & Build Settings**, choose **Xbox (UWP x64)** under **Build target**, then choose **Build Game** and an empty output folder. The choice is saved as `target = "xbox"` in the project's `[build]` section. Projects without this field use the desktop target. From the command line, an explicit target applies to that export only.
 
 ```powershell
-cargo run --release --locked -p wmod -- pak pack games/coinwatch --output target/xbox-player/content --script-cache
-msbuild tools/xbox-player/Coinwatch.vcxproj /p:Platform=x64 /p:Configuration=Release
+wmod package games/physics_demo --target xbox --output builds/physics-xbox
 ```
 
-Open [Coinwatch.vcxproj](../tools/xbox-player/Coinwatch.vcxproj) to deploy from Visual Studio with the same remote settings as the probe. For a repack, use a fresh directory and pass its absolute path as `/p:GameContent=<path>`. The host supplies the installed Game folder, local app data, swap chain panel, controller readings and suspend/resume events. The Rust engine loads mods and runs the normal simulation. See [Coinwatch controls](../games/coinwatch/README.md).
+Create the parent folder first. The Windows editor distribution supplies a prebuilt player. Install the Windows SDK for MakeAppx. From a source checkout, the first export builds the player with Visual Studio C++ UWP tools, Windows SDK 10.0.26100.0, Bun, the built embedded guest and Rust nightly-2026-09-15 with rust-src. Subsequent game exports reuse the kit. To prepare it separately, run `bun tools/xbox-player/build-kit.ts`. To supply a matching kit explicitly, pass `--runtime <kit-folder>` to `wmod package`.
 
-The two development manifests request the restricted [expandedResources capability](https://learn.microsoft.com/windows/apps/package-and-deploy/app-capability-declarations). Coinwatch records the result of `HasExpandedResources` in `LocalState/player.txt`. For an existing installation, Dev Home also offers a per-title override under **View → View details → App type → Game**. Relaunch the title after changing it. The capability is intended here for sideloading in Developer Mode.
+The export contains an unsigned development MSIX, its unpacked `Layout/`, and the matching signed x64 Visual C++ framework in `Dependencies/`. The project ID determines a stable package identity and save-data namespace. The name, company and icon come from project settings. The numeric game version maps to `major.minor.patch.0` (prerelease and build metadata are omitted). Excluded mods stay out of the game. Unencrypted exports include precompiled script-source caches. Protected exports omit these plaintext caches and prompt for the build password at launch.
+
+Use the SDK's [WinAppDeployCmd](https://learn.microsoft.com/en-us/windows/uwp/packaging/install-universal-windows-apps-with-the-winappdeploycmd-tool) on a PC paired with the console. Install the included framework if the device does not already have a compatible version. Give each game its own remote folder. Run these commands from the output directory.
+
+```powershell
+WinAppDeployCmd deployfiles -file "$PWD\Layout\AppxManifest.xml" -remotedeploydir PhysicsPlayground -ip <xbox-ip>
+WinAppDeployCmd registerfiles -remotedeploydir PhysicsPlayground -ip <xbox-ip>
+```
+
+Start the game from Dev Home. The player supplies the installed Game folder, local app data, swap chain panel, controller readings and suspend/resume events. The Rust engine loads mods and runs the normal simulation.
+
+The probe and exported game manifests request the restricted [expandedResources capability](https://learn.microsoft.com/windows/apps/package-and-deploy/app-capability-declarations). Coinwatch records the result of `HasExpandedResources` in `LocalState/player.txt`. For an existing installation, Dev Home also offers a per-title override under **View → View details → App type → Game**. Relaunch the title after changing it. The capability is intended here for sideloading in Developer Mode.
 
 ## Player behavior and limits
 
@@ -59,7 +69,7 @@ A physical keyboard feeds the same mod key names and transition events as the de
 
 On Series X the host selects a 3840 × 2160 swap chain from the hardware model. It records the active HDMI mode separately from rendered FPS and simulation ticks. On the tested Series X, HDMI reported 3840 × 2160 at 119.88 Hz. At the same 4K render resolution the XAML timer delivered 30 FPS. Scheduling one pending draw through the UI dispatcher instead measured 59.9 FPS with 279 entities, 59.8 simulation ticks/s, and shared resources. Rendered FPS measures completed player frames and does not count HDMI scanouts. The Xbox graphics team's [discussion of 120 Hz presentation](https://github.com/libsdl-org/SDL/issues/6765) points to the GDK with Xbox extensions for high-refresh game output.
 
-This development host reads the first controller. Multiplayer controller assignment, rumble, console password entry for encrypted packs, and shared editor export integration remain open. Audio output, disconnect and suspend/resume need hands-on verification.
+This development host reads the first controller. Multiplayer controller assignment and rumble remain open. Audio output, disconnect and suspend/resume need hands-on verification.
 
 ## Reproducing the host checks
 

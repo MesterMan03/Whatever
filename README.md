@@ -82,6 +82,7 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
       references.rs     Scene asset ownership and direct mod dependency validation
     packing/            WPAK routing, archives, build catalogs and VFS mounts
     project/            Mod collections, scaffolding and managed game builds
+      xbox.rs           Xbox package manifest, branding and MSIX export
       build.rs          Installed support discovery and automatic source builds
       installation.rs   Distribution paths and private native-library manifests
       branding.rs       Game icons and Windows launcher resources
@@ -124,6 +125,7 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
     cursor.rs           Embedded player cursor confinement and visibility
     watchdog.rs         Slow-tick diagnostics
   resources/RUNTIME-LICENSES.md  Embedded scripting third-party notices
+  resources/xbox-manifest.xml    Template for exported Developer Mode games
   resources/core/       Stock core template packaged with the editor
   resources/starter/    Official .wasset source: prefabs, meshes, surfaces, UI, audio and scripts
 script-vm/              Shared Wasmtime/QuickJS library; one embedded VM payload
@@ -193,7 +195,7 @@ tools/                  VM builds, generated assets and integration tests
   build-script-assets.ts Embedded SDK/compiler bundle generation
   build-script-guest.ts Reproducible QuickJS Wasm guest build and Windows LLVM support
   build-native.ts       Shared native build, loader setup and standalone game launcher
-  xbox-player/          UWP player for the packed Coinwatch development build
+  xbox-player/          Reusable x64 UWP player and Xbox runtime kit builder
   xbox-probe/           Visual Studio x64 UWP graphics, controller and script VM test
   native-libraries.ts   Native dependency closure, deduplication and relative loader paths
   check-versions.ts     Shared release version and lockfile audit
@@ -211,7 +213,7 @@ docs/
   releases/             Curated GitHub release notes
   EDITOR.md             Projects, native editor, CLI and branded deployment layout
   PACKING.md            Built-game archive format, routing and wmod commands
-  XBOX_UWP.md           Xbox Dev Mode port plan and x64 UWP cross-compilation checks
+  XBOX_UWP.md           Xbox Developer Mode export, deployment and hardware checks
   ASSETS.md             .wasset libraries, independent prefabs and official starter content
   EMBEDDED_SCRIPTING.md Embedded VM/compiler, live calls and component references
   SCRIPTING.md          Public API, scene format and IPC reference
@@ -249,7 +251,7 @@ Run `bun run build:native`, then `cargo run -p whatever-editor -- games/test` to
 
 `wmod` creates projects and mods, validates collections and packages games through the same shared code as the editor. Deployed games contain a branded launcher, a `bin/` directory with the player and shared libraries, and ordinary mod sources. See [the editor and deployment guide](docs/EDITOR.md) for commands and the folder contract.
 
-Choose **Build Game** and an output folder in the editor, or run `wmod package <project> --output <folder>`. The tools supply the player with its embedded VM and the branded launcher. Project settings control the game name, icon, company and version. Installed editor releases include their support binaries. A source checkout builds them when needed.
+Choose **Build Game** and an output folder in the editor, or run `wmod package <project> --output <folder>`. The tools supply the player with its embedded VM and the branded launcher. Project settings control the game name, icon, company and version. Installed editor releases include their support binaries. A source checkout builds them when needed. On Windows choose **Xbox (UWP x64)** in project settings or pass `--target xbox` to export a Developer Mode MSIX and deployable layout. See [Xbox export and deployment](docs/XBOX_UWP.md).
 
 ## Mod formatting
 

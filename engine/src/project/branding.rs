@@ -51,9 +51,7 @@ pub fn default_icon_rgba(size: u32) -> Vec<u8> {
     image.into_raw()
 }
 
-pub(super) fn brand(project: &Project, executable: &Path, output: &Path) -> anyhow::Result<()> {
-    semver::Version::parse(&project.build.version)
-        .context("invalid game version in Build Settings")?;
+pub(super) fn game_icon(project: &Project) -> anyhow::Result<DynamicImage> {
     let image = if let Some(icon) = &project.build.icon {
         let path = project
             .path
@@ -71,6 +69,13 @@ pub(super) fn brand(project: &Project, executable: &Path, output: &Path) -> anyh
         image.width() > 0 && image.height() > 0,
         "game icon is empty"
     );
+    Ok(image)
+}
+
+pub(super) fn brand(project: &Project, executable: &Path, output: &Path) -> anyhow::Result<()> {
+    semver::Version::parse(&project.build.version)
+        .context("invalid game version in Build Settings")?;
+    let image = game_icon(project)?;
     let image = image.resize_exact(256, 256, image::imageops::FilterType::Lanczos3);
     std::fs::create_dir_all(output.join("branding"))?;
     image.save_with_format(output.join("branding/icon.png"), ImageFormat::Png)?;

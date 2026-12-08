@@ -17,7 +17,7 @@ Usage:\n\
   wmod project check <project-or-directory>\n\
   wmod project bind-sdk <project-or-directory>\n\
   wmod project add <project-or-directory> <mod-directory>\n\
-  wmod package <project-or-directory> --output <build-directory> [--encrypt] [--password-stdin]\n\
+  wmod package <project-or-directory> --output <build-directory> [--target desktop|xbox] [--runtime <kit>] [--encrypt] [--password-stdin]\n\
   wmod pak --help                                 Plan, build, inspect, verify and unpack WPAK files\n\
   wmod library pack <folder> --output <file.wasset>\n\
   wmod library inspect <file.wasset>\n\
@@ -257,12 +257,25 @@ fn main() -> anyhow::Result<()> {
             tracing::info!(path=%whatever_engine::project::display_path(&root), "created mod");
         }
         ("package", "") => {
-            let args = Arguments::parse(tail, &["runtime", "output", "encrypt", "password-stdin"])?;
+            let args = Arguments::parse(
+                tail,
+                &["runtime", "output", "target", "encrypt", "password-stdin"],
+            )?;
             args.count(1)?;
             let mut collection = Project::open(Path::new(args.at(0, "project")?))?;
+            if let Some(target) = args.options.get("target") {
+                collection.build.target = target.parse()?;
+            }
             build_password(&mut collection, &args)?;
             let destination = Path::new(args.required("output")?);
-            let output = if let Some(runtime) = args.options.get("runtime") {
+            let output = if collection.build.target == project::BuildTarget::Xbox {
+                project::export_xbox(
+                    &collection,
+                    args.options.get("runtime").map(Path::new),
+                    destination,
+                    |line| tracing::info!("{line}"),
+                )?
+            } else if let Some(runtime) = args.options.get("runtime") {
                 project::export(&collection, Path::new(runtime), destination)?
             } else {
                 project::build_game(&collection, destination, |line| tracing::info!("{line}"))?

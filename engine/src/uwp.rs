@@ -55,12 +55,19 @@ impl Player {
         local: &Path,
         width: u32,
         height: u32,
+        password: Option<&crate::packing::PackPassword>,
     ) -> Result<Self> {
         ensure!(!panel.is_null(), "missing panel");
         let _ = GAME.set(root.to_owned());
         let _ = LOCAL.set(local.to_owned());
-        let mirror = LogMirror::default();
-        let writer = crate::logging::init(local, mirror.clone())?;
+        // Password retries re-enter open on the host UI thread. Keep one log subscriber.
+        static LOG: OnceLock<(LogMirror, crate::logging::SharedLogWriter)> = OnceLock::new();
+        if LOG.get().is_none() {
+            let mirror = LogMirror::default();
+            let writer = crate::logging::init(local, mirror.clone())?;
+            let _ = LOG.set((mirror, writer));
+        }
+        let (mirror, writer) = LOG.get().context("Xbox player logging")?.clone();
         let progress = StartupProgress::default();
         let opts = LaunchOptions {
             mode: Some(RuntimeMode::Client),
@@ -73,7 +80,7 @@ impl Player {
         let game = GameSource::open(&opts, root)?.load(
             &crate::debug::DebugConfig::from_args(&[]),
             writer,
-            None,
+            password,
             &progress,
         )?;
         let registry = game.registry.clone();
@@ -281,11 +288,24 @@ unsafe extern "C" fn whatever_open(
     local: *const c_char,
     width: u32,
     height: u32,
+    secret: *const c_char,
+    unlock: *mut i32,
     out: *mut u8,
     len: usize,
 ) -> *mut c_void {
     let result = (|| {
         ensure!(!root.is_null() && !local.is_null(), "missing package paths");
+        ensure!(!unlock.is_null(), "missing startup result");
+        unsafe {
+            *unlock = 0;
+        }
+        let password = if secret.is_null() {
+            None
+        } else {
+            Some(crate::packing::PackPassword::new(
+                unsafe { CStr::from_ptr(secret) }.to_str()?.to_owned(),
+            )?)
+        };
         unsafe {
             Player::open(
                 panel,
@@ -293,12 +313,19 @@ unsafe extern "C" fn whatever_open(
                 Path::new(CStr::from_ptr(local).to_str()?),
                 width,
                 height,
+                password.as_ref(),
             )
         }
     })();
     match result {
         Ok(p) => Box::into_raw(Box::new(p)).cast(),
         Err(e) => {
+            if !unlock.is_null()
+                && (e.is::<crate::packing::PasswordRequired>()
+                    || e.is::<crate::packing::UnlockFailed>())
+            {
+                unsafe { *unlock = if secret.is_null() { 1 } else { 2 } };
+            }
             unsafe { report(out, len, &format!("{e:#}")) };
             ptr::null_mut()
         }

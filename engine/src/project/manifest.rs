@@ -26,9 +26,34 @@ pub struct Project {
     pub path: PathBuf,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BuildTarget {
+    #[default]
+    Desktop,
+    Xbox,
+}
+impl BuildTarget {
+    fn is_desktop(&self) -> bool {
+        *self == Self::Desktop
+    }
+}
+impl std::str::FromStr for BuildTarget {
+    type Err = anyhow::Error;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "desktop" => Ok(Self::Desktop),
+            "xbox" => Ok(Self::Xbox),
+            _ => anyhow::bail!("unknown build target '{s}' (expected desktop or xbox)"),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct BuildSettings {
+    #[serde(skip_serializing_if = "BuildTarget::is_desktop")]
+    pub target: BuildTarget,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub packed: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -44,6 +69,7 @@ pub struct BuildSettings {
 impl Default for BuildSettings {
     fn default() -> Self {
         Self {
+            target: Default::default(),
             packed: false,
             encrypt_packs: false,
             password: None,

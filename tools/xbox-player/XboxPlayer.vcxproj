@@ -5,7 +5,7 @@
   </ItemGroup>
   <PropertyGroup Label="Globals">
     <ProjectGuid>{3282C701-729C-44AE-8C44-F53003887DAE}</ProjectGuid>
-    <RootNamespace>WhateverEngine.Coinwatch</RootNamespace>
+    <RootNamespace>WhateverEngine.Player</RootNamespace>
     <ApplicationType>Windows Store</ApplicationType>
     <ApplicationTypeRevision>10.0</ApplicationTypeRevision>
     <AppContainerApplication>true</AppContainerApplication>
@@ -22,7 +22,6 @@
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props"/>
   <PropertyGroup>
     <ProbeRoot>$(MSBuildProjectDirectory)\..\..\target\xbox-player\</ProbeRoot>
-    <GameContent Condition="'$(GameContent)'==''">$(ProbeRoot)content</GameContent>
     <OutDir>$(ProbeRoot)bin\</OutDir>
     <IntDir>$(ProbeRoot)obj\</IntDir>
     <AppxPackageDir>$(ProbeRoot)packages\</AppxPackageDir>
@@ -49,11 +48,9 @@
     <ClCompile Include="Host.cpp"/>
     <AppxManifest Include="Package.appxmanifest"/>
     <Image Include="..\xbox-probe\Assets\*.png"><Link>Assets\%(Filename)%(Extension)</Link></Image>
-    <None Include="$(GameContent)\**\*"><Link>Game\%(RecursiveDir)%(Filename)%(Extension)</Link><DeploymentContent>true</DeploymentContent></None>
     <None Include="$(ProbeRoot)cargo\target\x86_64-uwp-windows-msvc\release\whatever_engine.dll"><Link>whatever_engine.dll</Link><DeploymentContent>true</DeploymentContent></None>
   </ItemGroup>
   <Target Name="BuildConsoleEngine" BeforeTargets="PrepareForBuild">
-    <Error Condition="!Exists('$(GameContent)\whatever.wproject')" Text="Pack the game with wmod pak pack --script-cache before building this project."/>
     <Exec WorkingDirectory="$(MSBuildProjectDirectory)" Command="bun run ../xbox-probe/build-gpu.ts --player"/>
   </Target>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets"/>

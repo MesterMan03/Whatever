@@ -98,6 +98,8 @@ remain future work.
 
 ## Build Game
 
+**Project & Build Settings → Build target** selects the project default. **Desktop (host platform)** produces the launcher layout described below. On Windows, **Xbox (UWP x64)** produces an unsigned Developer Mode MSIX, its loose layout and its Visual C++ dependency. The installed Windows editor includes the Xbox player and uses MakeAppx from the Windows SDK. To override the saved target for one export, use `wmod package <project> --target xbox --output <folder>`. See [Xbox export and deployment](XBOX_UWP.md).
+
 Choose **Build Game** in the toolbar or Build menu, select an output folder, and
 wait for the build log to report completion. The editor packages the player with
 its embedded VM, native libraries and selected mods, then generates

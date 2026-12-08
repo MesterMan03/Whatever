@@ -13,6 +13,8 @@
 #include <winrt/Windows.Gaming.Input.h>
 #include <winrt/Windows.Storage.h>
 #include <winrt/Windows.UI.Xaml.Controls.h>
+#include <winrt/Windows.UI.Xaml.Controls.Primitives.h>
+#include <winrt/Windows.UI.Xaml.Input.h>
 #include <chrono>
 #include <string>
 
@@ -36,7 +38,7 @@ struct App : ApplicationT<App> {
     bool ticking{}, failed{}, pending{};
     void* player{};
     bool started{};
-    using Open = void* (*)(void*, const char*, const char*, uint32_t, uint32_t, char*, size_t);
+    using Open = void* (*)(void*, const char*, const char*, uint32_t, uint32_t, const char*, int*, char*, size_t);
     using Frame = int (*)(void*, const Reading*, char*, size_t);
     using Suspend = void (*)(void*, int);
     using Close = void (*)(void*);
@@ -57,12 +59,30 @@ struct App : ApplicationT<App> {
     void Status(hstring const& value) {
         if (previous != value) { previous=value; message.Text(value); Record(value + L" | resources: " + resourceMode + L" | " + displayInfo); }
     }
+    StackPanel unlockPanel{nullptr};
+    PasswordBox password{nullptr};
+    bool awaitingPassword{};
+    std::string secret;
+    void ShowPassword(bool retry) {
+        awaitingPassword=true;
+        Status(retry ? L"Incorrect password or damaged packs" : L"Enter the password for this build");
+        unlockPanel.Visibility(Visibility::Visible);
+        password.Focus(FocusState::Programmatic);
+    }
+    void SubmitPassword() {
+        if (!awaitingPassword || password.Password().empty()) return;
+        secret=to_string(password.Password());
+        password.Password(L"");
+        unlockPanel.Visibility(Visibility::Collapsed);
+        awaitingPassword=false; started=false;
+        StartFrames();
+    }
     bool Tick() {
         char text[1024]{};
         if (!started) {
             started=true;
             Status(L"Opening renderer and packed game");
-            auto library=LoadPackagedLibrary(L"whatever_engine.dll",0);
+            static const auto library=LoadPackagedLibrary(L"whatever_engine.dll",0);
             if (!library) throw_last_error();
             auto open=reinterpret_cast<Open>(GetProcAddress(library,"whatever_open"));
             frame=reinterpret_cast<Frame>(GetProcAddress(library,"whatever_frame"));
@@ -73,7 +93,10 @@ struct App : ApplicationT<App> {
             if (!key || !character || !open || !frame || !suspend || !close) throw hresult_error(E_FAIL,L"Missing UWP player entry point");
             auto root=to_string(Windows::ApplicationModel::Package::Current().InstalledLocation().Path()+L"\\Game");
             auto local=to_string(Windows::Storage::ApplicationData::Current().LocalFolder().Path());
-            player=open(panel.as<ISwapChainPanelNative>().get(),root.c_str(),local.c_str(),width,height,text,sizeof(text));
+            int unlock{};
+            player=open(panel.as<ISwapChainPanelNative>().get(),root.c_str(),local.c_str(),width,height,secret.empty()?nullptr:secret.c_str(),&unlock,text,sizeof(text));
+            if (!secret.empty()) {SecureZeroMemory(secret.data(),secret.size()); secret.clear();}
+            if (unlock) { StopFrames(); ShowPassword(unlock==2); return false; }
             if (!player) throw hresult_error(E_FAIL,to_hstring(text));
         }
         Reading input;
@@ -143,6 +166,12 @@ struct App : ApplicationT<App> {
         viewport.Child(panel); grid.Children().Append(viewport);
         message=TextBlock(); message.TextWrapping(TextWrapping::Wrap); message.MaxWidth(900); message.FontSize(28);
         message.HorizontalAlignment(HorizontalAlignment::Center); message.VerticalAlignment(VerticalAlignment::Center);
+        unlockPanel=StackPanel(); unlockPanel.MaxWidth(420); unlockPanel.VerticalAlignment(VerticalAlignment::Center);
+        unlockPanel.Margin(Thickness{0,140,0,0}); password=PasswordBox(); password.PlaceholderText(L"Build password"); password.MaxLength(256);
+        Button submit; submit.Content(box_value(L"Unlock")); submit.Click([this](auto&&,auto&&){SubmitPassword();});
+        password.KeyDown([this](auto&&,auto const& e){if (e.Key()==Windows::System::VirtualKey::Enter){e.Handled(true);SubmitPassword();}});
+        unlockPanel.Children().Append(password); unlockPanel.Children().Append(submit); unlockPanel.Visibility(Visibility::Collapsed);
+        grid.Children().Append(unlockPanel);
         grid.Children().Append(message); Window::Current().Content(grid); Window::Current().Activate();
         BOOL expanded{};
         auto state=HasExpandedResources(&expanded);
@@ -178,7 +207,7 @@ struct App : ApplicationT<App> {
         }
     }
     void StartFrames() {
-        if (ticking || failed || !panel) return;
+        if (ticking || failed || awaitingPassword || !panel) return;
         if (!timer) {
             timer=DispatcherTimer();
             timer.Interval(std::chrono::milliseconds(4));

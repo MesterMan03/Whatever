@@ -57,7 +57,9 @@ for (const name of ["LIB", "LIBPATH"]) {
 }
 
 if (player) {
-  const bake = Bun.spawnSync(["cargo","run","--release","--locked","-p","whatever-script-vm","--example","compile-xbox-vm","--",join(stage,"engine-guest.bin")], {cwd:root, env:hostEnv, stdout:"inherit",stderr:"inherit"});
+  // The host-side baker has a different feature graph from the desktop tools.
+  // Keep its DLLs separate, including while wmod or the editor is using theirs.
+  const bake = Bun.spawnSync(["cargo","run","--release","--locked","--target-dir",join(stage,"host"),"-p","whatever-script-vm","--example","compile-xbox-vm","--",join(stage,"engine-guest.bin")], {cwd:root, env:hostEnv, stdout:"inherit",stderr:"inherit"});
   if (bake.exitCode) throw Error("Xbox VM compilation failed");
   const version = project.packages.find((p: {name: string}) => p.name === "whatever-engine").version;
   const local = (dir: string, type: string) => read(join(root, dir, "Cargo.toml"))

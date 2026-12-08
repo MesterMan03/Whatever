@@ -324,6 +324,14 @@ impl Editor {
                 });
                 ui.weak("PNG or ICO. Build embeds multiple icon sizes and game metadata into the launcher.");
                 ui.separator();ui.heading("Build");
+                let previous_target=project.build.target;
+                use engine::project::BuildTarget;
+                egui::ComboBox::from_label("Build target").selected_text(match previous_target {BuildTarget::Desktop=>"Desktop (host platform)",BuildTarget::Xbox=>"Xbox (UWP x64)"}).show_ui(ui,|ui|{
+                    ui.selectable_value(&mut project.build.target,BuildTarget::Desktop,"Desktop (host platform)");
+                    ui.selectable_value(&mut project.build.target,BuildTarget::Xbox,"Xbox (UWP x64)");
+                });
+                if previous_target!=project.build.target {changed=true; self.build_destination=None;}
+                if project.build.target==BuildTarget::Xbox {ui.weak("Builds a Developer Mode MSIX and deployable layout. Requires Windows and the Windows SDK.");}
                 changed |= ui.checkbox(&mut project.build.encrypt_packs, "Password-protect game packs").changed();
                 if project.build.encrypt_packs { ui.weak("Build Game will ask for a password. All mod content is packed, including files marked loose. Bootstrap manifests and branding remain public."); }
                 ui.label("Exclude mods from the final build");

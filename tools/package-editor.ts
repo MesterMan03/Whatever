@@ -62,6 +62,12 @@ for (const name of ["wmod", "Whatever", "whatever-launcher", "whatever-editor"])
 if (run([wmod, "--version"]).trim() !== `wmod ${releaseVersion}`)
   throw Error("wmod binary does not match the release version; rebuild the workspace.");
 // The runtime kit contains the player and its shared native libraries.
+if (platform === "windows") {
+  const kitBuild = spawnSync(process.execPath, [join(repository, "tools/xbox-player/build-kit.ts")], {
+    cwd: repository, stdio: "inherit", windowsHide: true,
+  });
+  if (kitBuild.status !== 0) throw Error("Could not prepare the Xbox runtime kit", {cause: kitBuild.error});
+}
 run([
   wmod,
   "runtime-kit",
@@ -74,6 +80,8 @@ run([
   "--output",
   payload,
 ]);
+if (platform === "windows")
+  cpSync(join(repository, "target/xbox-player/kit"), join(payload, "resources/xbox-x64"), {recursive: true});
 collectNativeLibraries(
   binaries,
   packageBinaries,
@@ -156,6 +164,30 @@ try {
     'import {Engine} from "@whatever-engine/api"; Engine.on("init",()=>Engine.log("info","PORTABLE_EDITOR_SMOKE_READY"));',
   );
   const game = join(temporary, "build");
+  if (platform === "windows") {
+    const xbox = join(temporary, "xbox");
+    run([join(installed, "wmod.exe"), "package", project, "--target", "xbox", "--output", xbox],
+      temporary, installedEnvironment);
+    const projectFile = join(project, "whatever.wproject");
+    const original = readFileSync(projectFile, "utf8");
+    const exported = join(xbox, "Layout/Game");
+    if (original.includes('target = "xbox"') ||
+        !readFileSync(join(exported, "mods/core/meta.toml"), "utf8").includes('id = "portable_smoke"') ||
+        !existsSync(join(exported, "script-cache/core.wsc")) ||
+        !existsSync(join(xbox, "Dependencies/Microsoft.VCLibs.x64.14.00.appx")))
+      throw Error("Xbox export lost its project metadata, script cache or framework.");
+    // Export back into the same owned folder via the editor's saved target.
+    writeFileSync(projectFile, original.replace("[build]", '[build]\ntarget = "xbox"\nencrypt_packs = true'));
+    const editorBuild = spawnSync(join(installed, "whatever-editor.exe"),
+      [project, "--export", xbox, "--password-stdin"], {
+        cwd: temporary, env: installedEnvironment, windowsHide: true, encoding: "utf8",
+        input: "portable test fixture\n", timeout: 120000,
+      });
+    if (editorBuild.status !== 0 || existsSync(join(exported, "script-cache")) ||
+        !existsSync(join(exported, "packs/scripts.wpak")))
+      throw Error("Protected editor export failed: " + editorBuild.stdout + editorBuild.stderr);
+    writeFileSync(projectFile, original);
+  }
   run(
     [join(installed, "wmod" + extension), "package", project, "--output", game],
     temporary,

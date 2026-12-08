@@ -101,6 +101,9 @@ jobs:
           bun run test:mods
           bun run test:project
           bun run test:markbench
+      - name: Install Rust sources for the Xbox player
+        if: runner.os == 'Windows'
+        run: rustup toolchain install nightly-2026-09-15 --profile minimal --component rust-src
       - name: Assemble, relocate, smoke-test and archive editor
         shell: bash
         run: bun run package:editor

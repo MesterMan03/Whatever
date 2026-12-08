@@ -1,7 +1,8 @@
 mod branding;
 mod build;
 mod deployment;
-pub(crate) use deployment::copy_tree as copy_export_tree;
+mod xbox;
+pub(crate) use deployment::{copy_tree as copy_export_tree, write_game_meta};
 mod files;
 mod installation;
 pub use files::resource_uri;
@@ -27,6 +28,7 @@ pub use branding::default_icon_rgba;
 pub use build::{build_game, prepare_player};
 pub use deployment::{export, launcher_name};
 pub use kit::create_runtime_kit;
-pub use manifest::{BuildSettings, Project};
+pub use manifest::{BuildSettings, BuildTarget, Project};
 pub use paths::{display_path, portable_path};
 pub use scaffold::{ModOptions, create_mod, create_project, default_core};
+pub use xbox::export_xbox;
