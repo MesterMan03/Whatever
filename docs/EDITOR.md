@@ -398,3 +398,5 @@ and uses an unsynchronized parent swapchain while hosting the player. Child
 visibility uses `ShowWindowAsync`, and repeated focus/layout calls are avoided.
 Live document cloning/diffing runs only on editing input and actual dirty changes.
 See [Microsoft's ShowWindowAsync documentation](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-showwindowasync).
+
+Game exports keep bootstrap manifests loose and route mod content into shared WPAK archives. See [asset packing](PACKING.md) for per-mod routing, build inspection and recovery of editable files.

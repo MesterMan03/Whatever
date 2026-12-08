@@ -79,6 +79,7 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
     scene/              Versioned scene documents and atomic instantiation
       prefab.rs         Named single-root templates and independent runtime spawning
       references.rs     Scene asset ownership and direct mod dependency validation
+    packing/            WPAK routing, archives, build catalogs and VFS mounts
     project/            Mod collections, scaffolding and managed game builds
       build.rs          Installed support discovery and automatic source builds
       installation.rs   Distribution paths and private native-library manifests
@@ -204,6 +205,7 @@ tools/                  VM builds, generated assets and integration tests
 docs/
   releases/             Curated GitHub release notes
   EDITOR.md             Projects, native editor, CLI and branded deployment layout
+  PACKING.md            Built-game archive format, routing and wmod commands
   ASSETS.md             .wasset libraries, independent prefabs and official starter content
   EMBEDDED_SCRIPTING.md Embedded VM/compiler, live calls and component references
   SCRIPTING.md          Public API, scene format and IPC reference

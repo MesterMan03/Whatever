@@ -3,7 +3,7 @@ import { spawnCaptured } from "../process.ts";
 import { collectNativeLibraries } from "../native-libraries.ts";
 import { nativeBinary } from "./native.ts";
 import { expect, test } from "bun:test";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -59,6 +59,10 @@ Engine.on("init", async () => {
     expect(existsSync(join(output,"bin/Whatever"+extension))).toBe(true);
     expect(existsSync(join(output,"bin/native-libraries.json"))).toBe(true);
     expect(existsSync(join(output,"mods/packaged_fixture/node_modules"))).toBe(false);
+    expect(existsSync(join(output, "packs/scripts.wpak"))).toBe(true);
+    expect(existsSync(join(output, "packs/scenes.wpak"))).toBe(true);
+    expect(existsSync(join(output, "mods/core/scripts/index.ts"))).toBe(false);
+    expect(existsSync(join(output, "mods/core/scenes/main.wscene"))).toBe(false);
     expect(existsSync(join(output,"branding/icon.png"))).toBe(true);
     expect(existsSync(join(output,"mods/dev_tools"))).toBe(false);
     expect(readFileSync(join(output,"mods/core/meta.toml"),"utf8")).toContain('id = "packaged_fixture"');
@@ -102,5 +106,73 @@ Engine.on("init", async () => {
   } finally {
     if (player?.exitCode === null) { player.kill(); await player.exited; }
     rmSync(directory,{recursive:true,force:true});
+  }
+}, 60000);
+
+test("WPAK routes files by owner, keeps overrides loose, and reconstructs an editable game", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "whatever-wpak-"));
+  try {
+    const source = join(directory, "source");
+    const put = (path: string, value: string) => {
+      const file = join(source, path);
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, value);
+    };
+    cpSync(join(repository, "games/physics_demo/mods/core"), join(source, "mods/core"), { recursive: true });
+    put("whatever.wproject", 'version=1\nid="pack_fixture"\nname="Pack Fixture"\nmods=["mods/core","mods/cars","mods/loose"]');
+    put("mods/cars/mod.toml", `[mod]
+id="cars"
+name="Cars"
+version="1.0.0"
+[packing]
+[[packing.rules]]
+include=["assets/garage/**"]
+pack="garage"
+[[packing.rules]]
+include=["assets/editable/**"]
+pack=false
+`);
+    put("mods/loose/mod.toml", '[mod]\nid="loose"\nname="Loose"\nversion="1.0.0"\n[packing]\nmode="none"');
+    const inputs = [
+      "mods/core/assets/shared.obj",
+      "mods/cars/assets/shared.obj",
+      "mods/cars/assets/garage/car.PNG",
+      "mods/cars/assets/horn.ogg",
+      "mods/cars/assets/editable/live.png",
+      "mods/cars/assets/unknown.bin",
+      "mods/loose/assets/free.obj",
+    ];
+    for (const file of inputs) put(file, file);
+    const plan = (await wmod(["pak", "plan", source])).stdout;
+    expect(plan).toContain("cars/assets/garage/car.PNG\tgarage.wpak");
+    expect(plan).toContain("cars/assets/editable/live.png\tloose");
+    const built = join(source, "build");
+    await wmod(["pak", "pack", source, "--output", built]);
+    const archive = join(built, "packs/models.wpak");
+    for (const pack of ["scripts", "audio", "models", "scenes", "misc", "garage"]) {
+      expect(existsSync(join(built, "packs", pack + ".wpak"))).toBe(true);
+    }
+    expect((await wmod(["pak", "mods", archive])).stdout.trim().split(/\r?\n/)).toEqual(["cars", "core"]);
+    expect((await wmod(["pak", "info", archive])).stdout).toContain("WPAK v1");
+    expect((await wmod(["pak", "list", archive, "--mod", "cars"])).stdout.trim()).toBe("cars/assets/shared.obj\t" + inputs[1].length);
+    await wmod(["pak", "verify", archive]);
+    const extracted = join(directory, "extracted");
+    await wmod(["pak", "extract", archive, "--mod", "cars", "--output", extracted]);
+    expect(readFileSync(join(extracted, "cars/assets/shared.obj"), "utf8")).toBe(inputs[1]);
+    expect(existsSync(join(extracted, "core"))).toBe(false);
+    const editable = join(directory, "editable");
+    await wmod(["pak", "unpack", built, "--output", editable]);
+    await wmod(["project", "check", editable]);
+    for (const file of inputs) {
+      expect(readFileSync(join(editable, file), "utf8")).toBe(file);
+      expect(readFileSync(join(source, file), "utf8")).toBe(file);
+      expect(existsSync(join(built, file))).toBe(file.includes("/editable/") || file.startsWith("mods/loose/"));
+    }
+    rmSync(archive);
+    const missing = await wmod(["project", "check", built], false);
+    expect(missing.code).not.toBe(0);
+    expect(missing.stderr).toContain("models.wpak");
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
   }
 }, 60000);

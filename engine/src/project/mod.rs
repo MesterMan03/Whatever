@@ -1,6 +1,7 @@
 mod branding;
 mod build;
 mod deployment;
+pub(crate) use deployment::copy_tree as copy_export_tree;
 mod files;
 mod installation;
 pub use files::resource_uri;

@@ -1,0 +1,142 @@
+use super::{
+    archive::{Archive, InputFile},
+    paths::{Names, pack_name, walk},
+    routing::Router,
+};
+use crate::project::Project;
+use anyhow::{Context, Result, ensure};
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeMap, fs, io::Read, path::Path, sync::Arc};
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Manifest {
+    version: u32,
+    packs: BTreeMap<String, String>,
+}
+#[derive(Default)]
+pub(crate) struct Catalog {
+    pub owners: BTreeMap<String, Arc<Files>>,
+}
+#[derive(Default)]
+pub(crate) struct Files(BTreeMap<String, (Arc<Archive>, usize)>);
+impl Files {
+    pub(super) fn entries(&self) -> &BTreeMap<String, (Arc<Archive>, usize)> {
+        &self.0
+    }
+    pub fn paths(&self) -> impl Iterator<Item = &str> {
+        self.0.keys().map(String::as_str)
+    }
+    pub(crate) fn validate_loose(&self, root: &Path) -> Result<()> {
+        let mut names = Names::default();
+        for path in self.paths() {
+            names.add(path)?;
+        }
+        let mut files = Vec::new();
+        walk(root, root, &mut files)?;
+        for path in files {
+            names.add(&path)?;
+        }
+        Ok(())
+    }
+    pub fn size(&self, path: &str) -> Option<u64> {
+        self.0.get(path).map(|(a, i)| a.entries[*i].size)
+    }
+    pub fn read(&self, path: &str) -> Result<Vec<u8>> {
+        let (a, i) = self.0.get(path).context("packed file missing")?;
+        let mut data = Vec::new();
+        a.copy_entry(*i, &mut data)?;
+        Ok(data)
+    }
+}
+impl Catalog {
+    pub fn open(root: &Path) -> Result<Self> {
+        let path = crate::sandbox::resolve_contained(root, "packs/manifest.json")?;
+        let mut bytes = Vec::new();
+        fs::File::open(&path)
+            .with_context(|| format!("open {}", path.display()))?
+            .take(1024 * 1024 + 1)
+            .read_to_end(&mut bytes)?;
+        ensure!(bytes.len() <= 1024 * 1024, "pack catalog too large");
+        let m: Manifest = serde_json::from_slice(&bytes)?;
+        ensure!(m.version == 1, "unsupported pack catalog");
+        let mut owners: BTreeMap<String, Files> = BTreeMap::new();
+        let mut names = Names::default();
+        for (name, expected) in m.packs {
+            pack_name(&name)?;
+            let path = crate::sandbox::resolve_contained(root, &format!("packs/{name}.wpak"))?;
+            let a = Arc::new(Archive::open(&path)?);
+            ensure!(
+                a.index_digest == expected,
+                "pack '{name}' does not match this build"
+            );
+            for (i, e) in a.entries.iter().enumerate() {
+                names.add(&format!("{}/{}", e.owner, e.path))?;
+                owners
+                    .entry(e.owner.clone())
+                    .or_default()
+                    .0
+                    .insert(e.path.clone(), (a.clone(), i));
+            }
+        }
+        Ok(Self {
+            owners: owners.into_iter().map(|(k, v)| (k, Arc::new(v))).collect(),
+        })
+    }
+}
+#[derive(Serialize)]
+pub struct Route {
+    pub owner: String,
+    pub path: String,
+    pub pack: Option<String>,
+}
+pub fn plan(project: &Project) -> Result<Vec<Route>> {
+    let mut result = Vec::new();
+    let mut names = Names::default();
+    for (root, m) in project.manifests()? {
+        let id = m.meta.id;
+        pack_name(&id)?;
+        let router = Router::new(&m.packing).with_context(|| format!("packing rules for {id}"))?;
+        let mut files = vec![];
+        walk(&root, &root, &mut files)?;
+        for path in files {
+            names.add(&format!("{id}/{path}"))?;
+            result.push(Route {
+                owner: id.clone(),
+                pack: router.route(&id, &path).map(str::to_owned),
+                path,
+            });
+        }
+    }
+    result.sort_by(|a, b| (&a.owner, &a.path).cmp(&(&b.owner, &b.path)));
+    Ok(result)
+}
+// Called only on a fresh export staging tree, after the loose manifests are written.
+pub(crate) fn pack_stage(project: &Project) -> Result<()> {
+    let root = project.path.parent().context("project root")?;
+    let dir = root.join("packs");
+    fs::create_dir(&dir)?;
+    let mut groups: BTreeMap<String, Vec<InputFile>> = BTreeMap::new();
+    for r in plan(project)? {
+        if let Some(pack) = r.pack {
+            let source = root.join("mods").join(&r.owner).join(&r.path);
+            groups
+                .entry(pack)
+                .or_default()
+                .push((r.owner, r.path, source));
+        }
+    }
+    let mut packs = BTreeMap::new();
+    for (name, group) in groups {
+        let hash = super::archive::write(&dir.join(format!("{name}.wpak")), &group)?;
+        packs.insert(name, hash);
+        for (_, _, path) in group {
+            fs::remove_file(path)?;
+        }
+    }
+    fs::write(
+        dir.join("manifest.json"),
+        serde_json::to_vec_pretty(&Manifest { version: 1, packs })?,
+    )?;
+    Ok(())
+}

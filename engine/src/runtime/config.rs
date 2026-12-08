@@ -118,6 +118,11 @@ impl LoadedGame {
         } else {
             None
         };
+        let packs = project
+            .as_ref()
+            .map(|p| p.pack_catalog())
+            .transpose()?
+            .unwrap_or_default();
         let identity = project
             .as_ref()
             .map(|project| (project.game_id(), project.name.clone()));
@@ -161,6 +166,7 @@ impl LoadedGame {
             debug.shared_switches(),
         );
         let mut registry = ModRegistry::new();
+        registry.packs = packs;
         let roots: Vec<&Path> = directories.iter().map(PathBuf::as_path).collect();
         discover_and_load(&roots, mode, &mut vfs, &mut registry, &mut debug)?;
         let mut network = options.network.clone();

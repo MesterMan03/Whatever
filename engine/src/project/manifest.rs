@@ -29,6 +29,8 @@ pub struct Project {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct BuildSettings {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub packed: bool,
     pub exclude_mods: Vec<String>,
     pub icon: Option<String>,
     pub company: String,
@@ -37,6 +39,7 @@ pub struct BuildSettings {
 impl Default for BuildSettings {
     fn default() -> Self {
         Self {
+            packed: false,
             exclude_mods: Vec::new(),
             icon: None,
             company: String::new(),
@@ -146,6 +149,10 @@ impl Project {
         }
     }
     pub fn for_build(&self) -> anyhow::Result<Self> {
+        ensure!(
+            !self.build.packed,
+            "unpack this export with wmod pak unpack before rebuilding"
+        );
         self.validate_build_selection()?;
         let manifests = self.manifests()?;
         for excluded in &self.build.exclude_mods {
@@ -229,6 +236,13 @@ impl Project {
         })
     }
 
+    pub(crate) fn pack_catalog(&self) -> anyhow::Result<crate::packing::Catalog> {
+        if self.build.packed {
+            crate::packing::Catalog::open(self.path.parent().context("project root")?)
+        } else {
+            Ok(Default::default())
+        }
+    }
     pub fn registry(&self, mode: RuntimeMode) -> anyhow::Result<(ModRegistry, LayeredVfs)> {
         let roots = self.roots()?;
         let sink = std::fs::OpenOptions::new()
@@ -239,6 +253,7 @@ impl Project {
             Arc::new(Mutex::new(std::io::BufWriter::new(sink))),
         );
         let mut registry = ModRegistry::new();
+        registry.packs = self.pack_catalog()?;
         let mut vfs = LayeredVfs::new();
         discover_and_load(
             &roots.iter().map(PathBuf::as_path).collect::<Vec<_>>(),
@@ -291,7 +306,12 @@ impl Project {
                     .and_then(|script| script.entry_for(mode))
                 {
                     ensure!(
-                        crate::sandbox::resolve_contained(&item.root, entry)?.is_file(),
+                        crate::sandbox::resolve_contained(&item.root, entry)?.is_file()
+                            || registry
+                                .packs
+                                .owners
+                                .get(&item.manifest.meta.id)
+                                .is_some_and(|f| f.size(entry).is_some()),
                         "missing {mode} script '{entry}'"
                     );
                 }

@@ -31,7 +31,7 @@ impl RuntimeFiles {
     }
 }
 
-pub(super) fn copy_tree(source: &Path, destination: &Path) -> anyhow::Result<()> {
+pub(crate) fn copy_tree(source: &Path, destination: &Path) -> anyhow::Result<()> {
     let metadata = std::fs::symlink_metadata(source)?;
     ensure!(
         !metadata.file_type().is_symlink(),
@@ -204,6 +204,8 @@ pub(super) fn export_files(
     meta["game"]["name"] = toml::Value::String(project.name.clone());
     std::fs::write(meta_path, toml::to_string_pretty(&meta)?)?;
     deployed.mods.sort();
+    crate::packing::pack_stage(&deployed)?;
+    deployed.build.packed = true;
     deployed.save()?;
     deployed.validate()?;
     std::fs::write(

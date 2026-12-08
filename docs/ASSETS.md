@@ -1,5 +1,8 @@
 # Asset libraries and prefabs
 
+For the storage format used by game exports, see [WPAK game content](PACKING.md).
+
+
 Asset libraries are portable authoring content. Importing a library creates ordinary
 editable mod files; games run without the original archive or the editor. Prefabs
 are reusable entity templates. They use the same components, hierarchy and named

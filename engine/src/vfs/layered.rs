@@ -41,6 +41,10 @@ impl LayeredVfs {
         self.layers.push(layer);
     }
 
+    pub(crate) fn has_file(&self, path: &VfsPath) -> bool {
+        self.layers.iter().any(|layer| layer.exists(path))
+    }
+
     pub fn add_override(&mut self, from: VfsPath, to: VfsPath) {
         self.vfs_log(&format!(
             "override: {} -> {}",

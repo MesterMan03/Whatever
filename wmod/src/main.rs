@@ -1,4 +1,5 @@
 mod create;
+mod pak;
 
 use anyhow::{Context, bail, ensure};
 use std::{
@@ -17,6 +18,7 @@ Usage:\n\
   wmod project bind-sdk <project-or-directory>\n\
   wmod project add <project-or-directory> <mod-directory>\n\
   wmod package <project-or-directory> --output <build-directory>\n\
+  wmod pak --help                                 Plan, build, inspect, verify and unpack WPAK files\n\
   wmod library pack <folder> --output <file.wasset>\n\
   wmod library inspect <file.wasset>\n\
   wmod library import <file.wasset> --project <project> --mod <id>\n\
@@ -90,6 +92,9 @@ fn main() -> anyhow::Result<()> {
         use std::io::Write;
         std::io::stdout().write_all(format!("wmod {}\n", env!("CARGO_PKG_VERSION")).as_bytes())?;
         return Ok(());
+    }
+    if args.first().is_some_and(|s| s == "pak") {
+        return pak::run(&args[1..]);
     }
     if args.is_empty() || matches!(args[0].as_str(), "help" | "--help" | "-h") {
         use std::io::Write;

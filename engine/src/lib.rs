@@ -12,6 +12,7 @@ pub mod input;
 pub mod logging;
 pub mod mods;
 pub mod network;
+pub mod packing;
 pub mod physics;
 mod presentation;
 pub mod project;

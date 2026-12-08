@@ -100,7 +100,11 @@ impl Simulation {
                 continue;
             };
             let mod_id = &loaded_mod.manifest.meta.id;
-            let package = crate::script::compile_sources(&loaded_mod.root, mod_id)?;
+            let package = crate::script::compile_with_packs(
+                &loaded_mod.root,
+                mod_id,
+                registry.packs.owners.get(mod_id).map(AsRef::as_ref),
+            )?;
             script_host.register(mod_id, package, script_entry, mode)?;
         }
         let mut world = World::new();

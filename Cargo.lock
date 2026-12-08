@@ -5432,6 +5432,7 @@ dependencies = [
  "flate2",
  "gilrs",
  "glam 0.29.3",
+ "glob",
  "gltf",
  "glyphon",
  "image",

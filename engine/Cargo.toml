@@ -9,6 +9,7 @@ name = "whatever_engine"
 crate-type = ["dylib"]
 
 [dependencies]
+glob = "0.3.3"
 winit          = "0.30"
 wgpu           = "23"
 bytemuck       = { version = "1", features = ["derive"] }

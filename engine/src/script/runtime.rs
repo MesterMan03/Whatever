@@ -7,6 +7,17 @@ pub struct ScriptPackage {
     pub definitions: Vec<crate::ecs::ComponentDefinition>,
 }
 
+fn source_name(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| {
+            matches!(
+                ext,
+                "js" | "jsx" | "ts" | "tsx" | "mts" | "cts" | "mjs" | "cjs" | "json"
+            )
+        })
+        && !path.to_string_lossy().ends_with(".d.ts")
+}
 pub fn source_files(root: &Path) -> anyhow::Result<BTreeMap<String, String>> {
     let root = root.canonicalize().context("resolve mod root")?;
     let mut files = BTreeMap::new();
@@ -55,12 +66,7 @@ pub fn source_files(root: &Path) -> anyhow::Result<BTreeMap<String, String>> {
                 walk(root, &path, files, bytes, visited, depth + 1)?;
                 continue;
             }
-            let Some(extension) = path.extension().and_then(|ext| ext.to_str()) else {
-                continue;
-            };
-            if !["js", "jsx", "ts", "tsx", "mts", "cts", "mjs", "cjs", "json"].contains(&extension)
-                || path.to_string_lossy().ends_with(".d.ts")
-            {
+            if !source_name(&path) {
                 continue;
             }
             let metadata = entry.metadata()?;
@@ -96,7 +102,39 @@ pub fn source_files(root: &Path) -> anyhow::Result<BTreeMap<String, String>> {
 }
 
 pub fn compile_sources(root: &Path, owner: &str) -> anyhow::Result<ScriptPackage> {
-    let files = source_files(root)?;
+    compile_with_packs(root, owner, None)
+}
+pub(crate) fn compile_with_packs(
+    root: &Path,
+    owner: &str,
+    packed: Option<&crate::packing::Files>,
+) -> anyhow::Result<ScriptPackage> {
+    let mut files = source_files(root)?;
+    if let Some(packed) = packed {
+        let mut total = files.values().map(String::len).sum::<usize>();
+        for name in packed.paths() {
+            if name
+                .split('/')
+                .any(|p| ["node_modules", ".git", ".whatever", "assets", "logs"].contains(&p))
+                || !source_name(Path::new(name))
+            {
+                continue;
+            }
+            let size = packed.size(name).context("packed source missing")?;
+            ensure!(
+                size <= 4 * 1024 * 1024 && files.len() < 10000,
+                "mod source exceeds limits: {name}"
+            );
+            total += size as usize;
+            ensure!(total <= 32 * 1024 * 1024, "mod sources exceed byte limit");
+            ensure!(
+                files
+                    .insert(name.into(), String::from_utf8(packed.read(name)?)?)
+                    .is_none(),
+                "duplicate mod source: {name}"
+            );
+        }
+    }
     use sha2::{Digest, Sha256};
     static COMPILER_ID: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
     let compiler = COMPILER_ID
@@ -166,7 +204,13 @@ pub fn load_component_types(
         .filter(|item| item.manifest.script.is_some())
     {
         let owner = &item.manifest.meta.id;
-        for definition in inspect_components(&item.root, owner)? {
+        for definition in compile_with_packs(
+            &item.root,
+            owner,
+            registry.packs.owners.get(owner).map(AsRef::as_ref),
+        )?
+        .definitions
+        {
             world.register_component(owner, definition)?;
         }
     }

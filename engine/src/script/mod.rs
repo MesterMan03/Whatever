@@ -3,6 +3,7 @@ mod host;
 pub mod ipc;
 mod render_updates;
 mod runtime;
+pub(crate) use runtime::compile_with_packs;
 
 pub use whatever_script_vm::{EmbeddedLimits, EmbeddedRuntime};
 

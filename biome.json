@@ -6,6 +6,8 @@
       "!!**/assets",
       "!!**/node_modules",
       "!!**/dist",
+      "!!games/*/build",
+      "!!**/.whatever",
       "!!runtime/guest/generated",
       "!!target"
     ],
