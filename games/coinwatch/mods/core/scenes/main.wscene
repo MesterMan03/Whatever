@@ -6379,7 +6379,7 @@
           "font": "core://libraries/whatever_starter/fonts/default.ttf",
           "font_size": 20,
           "shader": "core://libraries/whatever_starter/shaders/sprite.wgsl",
-          "text": "Collect gold. Shoot sentinels.\nRed: hunting 20s / Blue: roaming 10s\nESC releases mouse / R restarts"
+          "text": "Collect gold. Shoot sentinels.\nRed: hunting 20s / Blue: roaming 10s\nBreak line of sight to escape"
         },
         "core:transform": {
           "position": [

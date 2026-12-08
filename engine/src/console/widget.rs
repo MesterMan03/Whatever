@@ -111,6 +111,49 @@ impl DevConsole {
         }
     }
 
+    pub(crate) fn receive_event(
+        &mut self,
+        owner: &str,
+        msg: &crate::script::ipc::ScriptMessage,
+    ) -> Result<(), String> {
+        use crate::script::ipc::{CommandNodeSpec, ScriptMessage};
+        match msg {
+            ScriptMessage::RegisterCommand {
+                name,
+                description,
+                subcommands,
+                args,
+                has_handler,
+            } => {
+                let spec = CommandNodeSpec {
+                    name: name.clone(),
+                    description: description.clone(),
+                    subcommands: subcommands.clone(),
+                    args: args.clone(),
+                    has_handler: *has_handler,
+                };
+                self.registry
+                    .register_mod(owner, super::command_node_from_spec(&spec, owner))?;
+            }
+            ScriptMessage::CommandResponse {
+                request_id,
+                output,
+                error,
+            } if self
+                .pending_invoke
+                .as_ref()
+                .is_some_and(|p| &p.request_id == request_id) =>
+            {
+                self.handle_command_response(output.clone(), error.clone())
+            }
+            ScriptMessage::ArgSuggestResponse {
+                request_id,
+                suggestions,
+            } => self.handle_arg_suggest_response(request_id, suggestions.clone()),
+            _ => {}
+        }
+        Ok(())
+    }
     pub fn toggle(&mut self) {
         self.is_open = !self.is_open;
         if self.is_open {

@@ -105,6 +105,7 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
       tags.rs           Bounded entity tags and queries
       lifecycle.rs      Inherited enabled state and deep entity cloning
     presentation/       Frame deadlines, measured FPS and render-only pose interpolation
+      overlay.rs        Shared F1 performance overlay for desktop and Xbox
       frame_clock.rs    Phase-preserving FPS cap and time-weighted frame counter
       motion.rs         Adjacent tick poses, hierarchy interpolation and camera cuts
     physics/            Native Rapier configuration, state and lifecycle
@@ -127,6 +128,7 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
   resources/starter/    Official .wasset source: prefabs, meshes, surfaces, UI, audio and scripts
 script-vm/              Shared Wasmtime/QuickJS library; one embedded VM payload
   src/runtime.rs        Wasmtime instances, execution budgets and synchronous turns
+  src/source_cache.rs   Compiler fingerprint and portable transpiled-source cache
   src/tests.rs          JavaScript/Wasm isolation and live-call regression tests
 render-deps/            Shared graphics dependencies; keeps Windows DLL exports bounded
 player/                 Whatever executable; depends on shared engine crate
@@ -191,6 +193,8 @@ tools/                  VM builds, generated assets and integration tests
   build-script-assets.ts Embedded SDK/compiler bundle generation
   build-script-guest.ts Reproducible QuickJS Wasm guest build and Windows LLVM support
   build-native.ts       Shared native build, loader setup and standalone game launcher
+  xbox-player/          UWP player for the packed Coinwatch development build
+  xbox-probe/           Visual Studio x64 UWP graphics, controller and script VM test
   native-libraries.ts   Native dependency closure, deduplication and relative loader paths
   check-versions.ts     Shared release version and lockfile audit
   package-editor.ts     Portable editor assembly, dependency bundling and relocation smoke

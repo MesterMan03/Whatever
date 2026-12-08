@@ -38,7 +38,10 @@ impl Arguments {
         while let Some(arg) = args.next() {
             if let Some(key) = arg.strip_prefix("--") {
                 ensure!(allowed.contains(&key), "unknown option --{key}");
-                let value = if matches!(key, "no-scripts" | "encrypt" | "password-stdin") {
+                let value = if matches!(
+                    key,
+                    "no-scripts" | "encrypt" | "password-stdin" | "script-cache"
+                ) {
                     String::new()
                 } else {
                     let value = args

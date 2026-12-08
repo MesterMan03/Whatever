@@ -105,8 +105,15 @@ pub fn unpack(project: &Project, out: &Path) -> Result<()> {
 
 /// Create a content-only project using the same routing and archive writer as the game exporter.
 pub fn pack_project(project: &Project, out: &Path) -> Result<()> {
+    pack_project_options(project, out, false)
+}
+pub fn pack_project_options(project: &Project, out: &Path, script_cache: bool) -> Result<()> {
     let source = project.path.parent().context("project root")?;
     let selected = project.for_build()?;
+    ensure!(
+        !script_cache || !selected.build.encrypt_packs,
+        "plaintext script caches cannot accompany encrypted packs"
+    );
     // A project may reference mod directories outside its own folder.
     let output = std::path::absolute(out)?;
     let parent = output.parent().context("output parent")?.canonicalize()?;
@@ -121,6 +128,13 @@ pub fn pack_project(project: &Project, out: &Path) -> Result<()> {
             pack_name(&m.meta.id)?;
             let rel = format!("mods/{}", m.meta.id);
             crate::project::copy_export_tree(&root, &out.join(&rel))?;
+            if script_cache && m.script.is_some() {
+                crate::script::bake_sources(
+                    &out.join(&rel),
+                    &m.meta.id,
+                    &out.join("script-cache").join(format!("{}.wsc", m.meta.id)),
+                )?;
+            }
             p.mods.push(rel);
         }
         if let Some(icon) = &selected.build.icon {

@@ -19,7 +19,7 @@ fn source_name(path: &Path) -> bool {
         && !path.to_string_lossy().ends_with(".d.ts")
 }
 pub fn source_files(root: &Path) -> anyhow::Result<BTreeMap<String, String>> {
-    let root = root.canonicalize().context("resolve mod root")?;
+    let root = crate::sandbox::resolved_path(root).context("resolve mod root")?;
     let mut files = BTreeMap::new();
     let mut bytes = 0;
     let mut visited = 0;
@@ -33,7 +33,7 @@ pub fn source_files(root: &Path) -> anyhow::Result<BTreeMap<String, String>> {
     ) -> anyhow::Result<()> {
         ensure!(depth <= 64, "mod source directories exceed depth limit");
         ensure!(
-            path.canonicalize()?.starts_with(root),
+            crate::sandbox::resolved_path(path.as_ref())?.starts_with(root),
             "source directory escapes mod root"
         );
         let mut entries = std::fs::read_dir(path)?
@@ -75,7 +75,7 @@ pub fn source_files(root: &Path) -> anyhow::Result<BTreeMap<String, String>> {
                 "source file exceeds 4 MiB: {}",
                 path.display()
             );
-            let canonical = path.canonicalize()?;
+            let canonical = crate::sandbox::resolved_path(path.as_ref())?;
             ensure!(canonical.starts_with(root), "source escapes mod root");
             use std::io::Read;
             let mut source = String::new();
@@ -103,6 +103,11 @@ pub fn source_files(root: &Path) -> anyhow::Result<BTreeMap<String, String>> {
 
 pub fn compile_sources(root: &Path, owner: &str) -> anyhow::Result<ScriptPackage> {
     compile_with_packs(root, owner, None)
+}
+pub(crate) fn bake_sources(root: &Path, owner: &str, path: &Path) -> anyhow::Result<()> {
+    let files = source_files(root)?;
+    let package = super::EmbeddedRuntime::bundled()?.compile(owner, &files)?;
+    whatever_script_vm::SourceCacheKey::new(owner, &files).write(path, &package)
 }
 pub(crate) fn compile_with_packs(
     root: &Path,
@@ -135,20 +140,21 @@ pub(crate) fn compile_with_packs(
             );
         }
     }
-    use sha2::{Digest, Sha256};
-    static COMPILER_ID: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
-    let compiler = COMPILER_ID
-        .get_or_init(|| Sha256::digest(super::EmbeddedRuntime::bundled_bytes()).to_vec());
-    let mut digest = Sha256::new();
-    digest.update(compiler);
-    digest.update(owner.as_bytes());
-    for (name, text) in &files {
-        digest.update((name.len() as u64).to_le_bytes());
-        digest.update(name.as_bytes());
-        digest.update((text.len() as u64).to_le_bytes());
-        digest.update(text.as_bytes());
+    let identity = whatever_script_vm::SourceCacheKey::new(owner, &files);
+    #[cfg(target_vendor = "uwp")]
+    if packed.is_some_and(|p| !p.encrypted())
+        && let Some(base) = root.parent().and_then(Path::parent)
+        && let Some(value) = identity.read(&base.join("script-cache").join(format!("{owner}.wsc")))
+        && let Ok(package) = serde_json::from_value::<ScriptPackage>(value)
+        && package
+            .definitions
+            .iter()
+            .all(|d| d.validate(owner).is_ok())
+    {
+        tracing::info!(%owner, "using bundled script cache");
+        return Ok(package);
     }
-    let key = format!("{:x}", digest.finalize());
+    let key = identity.hex();
     let cache = dirs::cache_dir()
         .filter(|_| !packed.is_some_and(|p| p.encrypted()))
         .map(|directory| {

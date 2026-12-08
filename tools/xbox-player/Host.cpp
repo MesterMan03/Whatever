@@ -1,0 +1,196 @@
+#include <windows.h>
+#include <expandedresources.h>
+#include <gamingdeviceinformation.h>
+#include <winrt/Windows.System.h>
+#include <winrt/Windows.UI.Core.h>
+#include <winrt/Windows.Graphics.Display.Core.h>
+#include <winrt/Windows.UI.ViewManagement.h>
+#include <winrt/Windows.UI.Xaml.Media.h>
+#include <windows.ui.xaml.media.dxinterop.h>
+#include <winrt/Windows.ApplicationModel.h>
+#include <winrt/Windows.ApplicationModel.Activation.h>
+#include <winrt/Windows.Foundation.Collections.h>
+#include <winrt/Windows.Gaming.Input.h>
+#include <winrt/Windows.Storage.h>
+#include <winrt/Windows.UI.Xaml.Controls.h>
+#include <chrono>
+#include <string>
+
+using namespace winrt;
+using namespace Windows::UI::Xaml;
+using namespace Windows::UI::Xaml::Controls;
+using namespace Windows::Gaming::Input;
+
+struct Reading { uint32_t connected{}, buttons{}; float axes[6]{}; };
+static void Record(hstring const& msg) {
+    auto path = Windows::Storage::ApplicationData::Current().LocalFolder().Path() + L"\\player.txt";
+    file_handle file{CreateFile2(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, CREATE_ALWAYS, nullptr)};
+    if (file) { auto bytes = to_string(msg); DWORD count{}; WriteFile(file.get(), bytes.data(), static_cast<DWORD>(bytes.size()), &count, nullptr); }
+    OutputDebugStringW(msg.c_str());
+}
+
+struct App : ApplicationT<App> {
+    SwapChainPanel panel{nullptr};
+    TextBlock message{nullptr};
+    DispatcherTimer timer{nullptr};
+    bool ticking{}, failed{}, pending{};
+    void* player{};
+    bool started{};
+    using Open = void* (*)(void*, const char*, const char*, uint32_t, uint32_t, char*, size_t);
+    using Frame = int (*)(void*, const Reading*, char*, size_t);
+    using Suspend = void (*)(void*, int);
+    using Close = void (*)(void*);
+    Frame frame{}; Suspend suspend{}; Close close{};
+    using Key = int (*)(void*,uint32_t,uint32_t,int,int,uint32_t);
+    using Character = void (*)(void*,uint32_t);
+    Key key{}; Character character{};
+    uint32_t width{1280},height{720};
+    hstring displayInfo;
+    hstring previous;
+    hstring resourceMode;
+    App() {
+        RequestedTheme(ApplicationTheme::Dark);
+        RequiresPointerMode(ApplicationRequiresPointerMode::WhenRequested);
+        Suspending([this](auto&&, auto&&) { StopFrames(); if (player) suspend(player,1); });
+        Resuming([this](auto&&, auto&&) { if (player) suspend(player,0); StartFrames(); });
+    }
+    void Status(hstring const& value) {
+        if (previous != value) { previous=value; message.Text(value); Record(value + L" | resources: " + resourceMode + L" | " + displayInfo); }
+    }
+    bool Tick() {
+        char text[1024]{};
+        if (!started) {
+            started=true;
+            Status(L"Opening renderer and packed game");
+            auto library=LoadPackagedLibrary(L"whatever_engine.dll",0);
+            if (!library) throw_last_error();
+            auto open=reinterpret_cast<Open>(GetProcAddress(library,"whatever_open"));
+            frame=reinterpret_cast<Frame>(GetProcAddress(library,"whatever_frame"));
+            suspend=reinterpret_cast<Suspend>(GetProcAddress(library,"whatever_suspend"));
+            close=reinterpret_cast<Close>(GetProcAddress(library,"whatever_close"));
+            key=reinterpret_cast<Key>(GetProcAddress(library,"whatever_key"));
+            character=reinterpret_cast<Character>(GetProcAddress(library,"whatever_character"));
+            if (!key || !character || !open || !frame || !suspend || !close) throw hresult_error(E_FAIL,L"Missing UWP player entry point");
+            auto root=to_string(Windows::ApplicationModel::Package::Current().InstalledLocation().Path()+L"\\Game");
+            auto local=to_string(Windows::Storage::ApplicationData::Current().LocalFolder().Path());
+            player=open(panel.as<ISwapChainPanelNative>().get(),root.c_str(),local.c_str(),width,height,text,sizeof(text));
+            if (!player) throw hresult_error(E_FAIL,to_hstring(text));
+        }
+        Reading input;
+        auto pads=Gamepad::Gamepads();
+        if (pads.Size()) {
+            auto g=pads.GetAt(0).GetCurrentReading();
+            input={1,static_cast<uint32_t>(g.Buttons),{float(g.LeftThumbstickX),float(g.LeftThumbstickY),float(g.RightThumbstickX),float(g.RightThumbstickY),float(g.LeftTrigger),float(g.RightTrigger)}};
+        }
+        auto result=frame(player,&input,text,sizeof(text));
+        if (result==2) { StopFrames(); Exit(); return false; }
+        if (result<0) throw hresult_error(E_FAIL,to_hstring(text));
+        if (text[0]) Status(to_hstring(text));
+        if (result!=3) message.Visibility(result ? Visibility::Collapsed : Visibility::Visible);
+        return result==1;
+    }
+    void SelectDisplay() {
+        GAMING_DEVICE_MODEL_INFORMATION info{};
+        bool seriesX=SUCCEEDED(GetGamingDeviceModelInformation(&info)) &&
+            (info.deviceId==GAMING_DEVICE_DEVICE_ID_XBOX_SERIES_X || info.deviceId==GAMING_DEVICE_DEVICE_ID_XBOX_SERIES_X_DEVKIT);
+        if (seriesX) {width=3840; height=2160;}
+        displayInfo=seriesX ? L"Xbox Series X" : L"UWP";
+        try {
+            auto hdmi=Windows::Graphics::Display::Core::HdmiDisplayInformation::GetForCurrentView();
+            if (hdmi) {
+                auto mode=hdmi.GetCurrentDisplayMode();
+                if (mode) displayInfo=displayInfo+L" HDMI "+to_hstring(mode.ResolutionWidthInRawPixels())+L"x"+to_hstring(mode.ResolutionHeightInRawPixels())+L" @ "+to_hstring(mode.RefreshRate())+L" Hz";
+            }
+        } catch (hresult_error const&) {displayInfo=displayInfo+L" HDMI mode unavailable";}
+    }
+    void ConnectKeyboard() {
+        using namespace Windows::UI::Core;
+        using Windows::System::VirtualKey;
+        auto window=Window::Current().CoreWindow();
+        window.Dispatcher().AcceleratorKeyActivated([this,window](auto&&, AcceleratorKeyEventArgs const& e) {
+            if (!player) return;
+            auto type=e.EventType();
+            bool down=type==CoreAcceleratorKeyEventType::KeyDown || type==CoreAcceleratorKeyEventType::SystemKeyDown;
+            if (!down && type!=CoreAcceleratorKeyEventType::KeyUp && type!=CoreAcceleratorKeyEventType::SystemKeyUp) return;
+            auto vk=static_cast<uint32_t>(e.VirtualKey());
+            if (vk>=195 && vk<=218) return; // XAML's synthetic gamepad navigation keys
+            auto state=e.KeyStatus();
+            auto held=[&](VirtualKey k){return (window.GetKeyState(k)&CoreVirtualKeyStates::Down)!=CoreVirtualKeyStates::None;};
+            uint32_t mods=(held(VirtualKey::Control)?1u:0u) | (held(VirtualKey::Shift)?2u:0u) | (held(VirtualKey::Menu)?4u:0u);
+            uint32_t scan=state.ScanCode | (state.IsExtendedKey ? 0xE000u : 0u);
+            if (key(player,scan,vk,down,state.WasKeyDown && down,mods)) e.Handled(true);
+        });
+        window.CharacterReceived([this](auto&&, CharacterReceivedEventArgs const& e) {
+            if (player) character(player,e.KeyCode());
+        });
+        window.Activated([this](auto&&, WindowActivatedEventArgs const& e) {
+            if (player && e.WindowActivationState()==CoreWindowActivationState::Deactivated)
+                key(player,0,0,0,0,0);
+        });
+    }
+    void OnLaunched(Windows::ApplicationModel::Activation::LaunchActivatedEventArgs const&) {
+        if (panel) { Window::Current().Activate(); return; }
+        using namespace Windows::UI::ViewManagement;
+        ApplicationView::GetForCurrentView().SetDesiredBoundsMode(ApplicationViewBoundsMode::UseCoreWindow);
+        SelectDisplay();
+        ConnectKeyboard();
+        Grid grid;
+        // Match logical panel units to buffer pixels, then fit the entire image to
+        // the available TV bounds. Keep the game camera and HUD at the same aspect.
+        Viewbox viewport;
+        viewport.Stretch(Windows::UI::Xaml::Media::Stretch::Uniform);
+        panel=SwapChainPanel(); panel.Width(width); panel.Height(height);
+        viewport.Child(panel); grid.Children().Append(viewport);
+        message=TextBlock(); message.TextWrapping(TextWrapping::Wrap); message.MaxWidth(900); message.FontSize(28);
+        message.HorizontalAlignment(HorizontalAlignment::Center); message.VerticalAlignment(VerticalAlignment::Center);
+        grid.Children().Append(message); Window::Current().Content(grid); Window::Current().Activate();
+        BOOL expanded{};
+        auto state=HasExpandedResources(&expanded);
+        resourceMode=FAILED(state) ? L"unavailable" : expanded ? L"game" : L"shared";
+        Status(L"Starting Whatever");
+        StartFrames();
+    }
+    void StopFrames() {
+        if (!ticking) return;
+        timer.Stop();
+        ticking=false;
+    }
+    void QueueFrame() {
+        if (!ticking || pending) return;
+        pending=true;
+        // A XAML DispatcherTimer can quantize even a 1 ms interval to 30 FPS.
+        // Leave one callback outstanding and yield to input before each present.
+        Window::Current().Dispatcher().RunAsync(Windows::UI::Core::CoreDispatcherPriority::Low,
+            [weak=get_weak()](){
+                if (auto self=weak.get()) self->DrawNext();
+            });
+    }
+    void DrawNext() {
+        pending=false;
+        if (!ticking) return;
+        try {
+            if (Tick()) QueueFrame();
+            else if (ticking) timer.Start(); // waiting for simulation or an explicit FPS cap
+        } catch(hresult_error const& e) {
+            failed=true; StopFrames();
+            message.Visibility(Visibility::Visible);
+            Status(L"Player error: "+e.message());
+        }
+    }
+    void StartFrames() {
+        if (ticking || failed || !panel) return;
+        if (!timer) {
+            timer=DispatcherTimer();
+            timer.Interval(std::chrono::milliseconds(4));
+            timer.Tick([this](auto&&,auto&&) {timer.Stop(); QueueFrame();});
+        }
+        ticking=true;
+        QueueFrame();
+    }
+    ~App(){ StopFrames(); if(player && close) close(player); }
+};
+
+int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
+    try { init_apartment(apartment_type::multi_threaded); Application::Start([](auto&&){make<App>();}); return 0; }
+    catch(hresult_error const& e){ Record(e.message());return e.code(); }
+}

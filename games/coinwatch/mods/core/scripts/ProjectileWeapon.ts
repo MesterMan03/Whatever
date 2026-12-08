@@ -1,4 +1,5 @@
 import type { RunSession } from "./RunSession.ts";
+import { pad } from "./controls.ts";
 import {
   BuiltInComponents as C,
   Component,
@@ -62,7 +63,6 @@ export class ProjectileWeapon extends Component {
     this.timer -= dt;
     if (
       !playing(this.session) ||
-      !Input.mouseCaptured ||
       this.timer > 0 ||
       this.pending ||
       !this.session ||
@@ -70,7 +70,14 @@ export class ProjectileWeapon extends Component {
       !this.owner
     )
       return;
-    if (!Input.isMouseButtonDown("Left") && !Input.wasMouseButtonPressed("Left")) return;
+    if (
+      pad.fire.value < 0.25 &&
+      !(
+        Input.mouseCaptured &&
+        (Input.isMouseButtonDown("Left") || Input.wasMouseButtonPressed("Left"))
+      )
+    )
+      return;
     if (Scene.findByTag("projectile").length >= this.maxProjectiles) return;
     const pose = this.entity.getComponent("core:world_transform");
     if (!pose) return;

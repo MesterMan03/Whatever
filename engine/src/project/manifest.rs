@@ -57,8 +57,7 @@ impl Default for BuildSettings {
 
 impl Project {
     pub fn open(path: &Path) -> anyhow::Result<Self> {
-        let path = path
-            .canonicalize()
+        let path = crate::sandbox::resolved_path(path)
             .with_context(|| format!("open {}", path.display()))?;
         let path = if path.is_dir() {
             path.join("whatever.wproject")
@@ -124,9 +123,7 @@ impl Project {
         self.mods
             .iter()
             .map(|path| {
-                let root = parent
-                    .join(path)
-                    .canonicalize()
+                let root = crate::sandbox::resolved_path(&parent.join(path))
                     .with_context(|| format!("mod directory '{path}'"))?;
                 ensure!(
                     root.join("mod.toml").is_file(),

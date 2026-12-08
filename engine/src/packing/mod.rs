@@ -12,7 +12,7 @@ pub(crate) use catalog::{Catalog, Files, pack_stage};
 pub use catalog::{Route, plan};
 pub(crate) use layer::PackedLayer;
 pub use routing::Packing;
-pub use unpack::{extract, pack_project, unpack};
+pub use unpack::{extract, pack_project, pack_project_options, unpack};
 
 #[cfg(test)]
 mod tests;

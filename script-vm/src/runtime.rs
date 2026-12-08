@@ -134,13 +134,27 @@ impl EmbeddedRuntime {
             guest.len() <= 16 * 1024 * 1024,
             "guest module exceeds size limit"
         );
-        let mut config = Config::new();
-        config.consume_fuel(true);
-        config.max_wasm_stack(1024 * 1024);
-        let engine = Engine::new(&config)?;
-        let module = Module::new(&engine, guest)
-            .map_err(anyhow::Error::from)
-            .context("compile JavaScript Wasm guest")?;
+        #[cfg(all(target_vendor = "uwp", feature = "xbox-player"))]
+        let (engine, module) = {
+            ensure!(
+                guest == Self::bundled_bytes(),
+                "Xbox supports only the built-in script VM"
+            );
+            crate::linked_guest::load()?
+        };
+        #[cfg(not(all(target_vendor = "uwp", feature = "xbox-player")))]
+        let (engine, module) = {
+            let mut config = Config::new();
+            #[cfg(all(target_vendor = "uwp", feature = "uwp-interpreter"))]
+            config.target("pulley64").map_err(anyhow::Error::from)?;
+            config.consume_fuel(true);
+            config.max_wasm_stack(1024 * 1024);
+            let engine = Engine::new(&config)?;
+            let module = Module::new(&engine, guest)
+                .map_err(anyhow::Error::from)
+                .context("compile JavaScript Wasm guest")?;
+            (engine, module)
+        };
         for import in module.imports() {
             ensure!(
                 matches!(

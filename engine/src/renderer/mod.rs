@@ -11,8 +11,10 @@ mod world;
 pub use world::{apply_render_command, collect_lights, sync_render_transforms};
 
 pub use camera::view_proj_from_entity;
+pub(crate) use context::AcquiredFrame;
+#[cfg(not(target_vendor = "uwp"))]
+pub(crate) use context::FrameAcquirer;
 pub use context::WgpuContext;
-pub(crate) use context::{AcquiredFrame, FrameAcquirer};
 pub use lighting::{GpuDirectionalLight, GpuLightingData, GpuPointLight};
 pub use mesh::{
     CpuMesh, MeshMaterial, MeshPrimitive, ModelNode, load_mesh_from_vfs, load_mesh_scene,

@@ -8,6 +8,7 @@ import {
   field,
 } from "@whatever-engine/api";
 import { clamp } from "./navigation.ts";
+import { pad } from "./controls.ts";
 import { listen, playing, resolve } from "./session.ts";
 export class MouseLook extends Component {
   static readonly type = "core:MouseLook";
@@ -40,11 +41,14 @@ export class MouseLook extends Component {
       t.setEulerRadians(this.pitch, 0, 0);
     });
   }
-  override tick(): void {
-    if (!playing(this.session) || !Input.mouseCaptured) return;
-    this.yaw -= Input.mouseDelta[0] * this.sensitivity;
+  override tick(dt: number): void {
+    if (!playing(this.session)) return;
+    const [x, y] = pad.look.value;
+    const [mx, my] = Input.mouseCaptured ? Input.mouseDelta : [0, 0];
+    if (!x && !y && !mx && !my) return;
+    this.yaw -= mx * this.sensitivity + x * 2.8 * dt;
     this.pitch = clamp(
-      this.pitch - Input.mouseDelta[1] * this.sensitivity,
+      this.pitch - my * this.sensitivity + y * 2.2 * dt,
       -this.pitchLimit,
       this.pitchLimit,
     );

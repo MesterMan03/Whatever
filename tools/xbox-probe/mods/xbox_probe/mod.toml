@@ -1,0 +1,8 @@
+[mod]
+id = "xbox_probe"
+name = "Xbox VM probe"
+version = "0.1.0"
+sides = ["client"]
+
+[script]
+client = "scripts/index.ts"

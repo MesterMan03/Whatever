@@ -5511,7 +5511,16 @@ dependencies = [
  "scoped-tls-hkt",
  "serde",
  "serde_json",
+ "sha2",
  "wasmtime",
+]
+
+[[package]]
+name = "whatever-xbox-probe-gpu"
+version = "0.10.0"
+dependencies = [
+ "pollster",
+ "wgpu",
 ]
 
 [[package]]

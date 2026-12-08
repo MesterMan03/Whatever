@@ -1,5 +1,5 @@
 mod bootstrap;
-use crate::console::{ConsoleAction, DevConsole, command_node_from_spec};
+use crate::console::{ConsoleAction, DevConsole};
 use crate::debug::DebugLogger;
 use crate::ecs::{EntityId, World};
 use crate::input::InputState;
@@ -245,7 +245,7 @@ impl Engine {
                     &self.world,
                 );
                 if show_overlay {
-                    render_debug_overlay(
+                    crate::presentation::render_debug_overlay(
                         ctx,
                         overlay_fps,
                         overlay_tps,
@@ -428,61 +428,9 @@ impl Engine {
         self.main_camera = update.main_camera;
         self.ticks_per_second = update.ticks_per_second;
         for (mod_id, msg) in update.events {
-            // Intercept console-specific messages before the general dispatcher
-            if let ScriptMessage::RegisterCommand {
-                ref name,
-                ref description,
-                ref subcommands,
-                ref args,
-                has_handler,
-            } = msg
-            {
-                let mut node = command_node_from_spec(
-                    &crate::script::ipc::CommandNodeSpec {
-                        name: name.clone(),
-                        description: description.clone(),
-                        subcommands: subcommands.clone(),
-                        args: args.clone(),
-                        has_handler,
-                    },
-                    &mod_id,
-                );
-                // Override the top-level source (from_spec sets it for children too)
-                node.source = crate::console::CommandSource::Mod(mod_id.clone());
-                if let Err(error) = self.console.registry.register_mod(&mod_id, node) {
-                    tracing::error!("command registration: {error}");
-                    self.should_quit = true;
-                }
-                continue;
-            }
-
-            if let ScriptMessage::CommandResponse {
-                ref request_id,
-                ref output,
-                ref error,
-            } = msg
-            {
-                let matches = self
-                    .console
-                    .pending_invoke
-                    .as_ref()
-                    .map(|p| &p.request_id == request_id)
-                    .unwrap_or(false);
-                if matches {
-                    self.console
-                        .handle_command_response(output.clone(), error.clone());
-                }
-                continue;
-            }
-
-            if let ScriptMessage::ArgSuggestResponse {
-                ref request_id,
-                ref suggestions,
-            } = msg
-            {
-                self.console
-                    .handle_arg_suggest_response(request_id, suggestions.clone());
-                continue;
+            if let Err(error) = self.console.receive_event(&mod_id, &msg) {
+                tracing::error!("command registration: {error}");
+                self.should_quit = true;
             }
         }
         for command in update.client_commands {
@@ -620,47 +568,6 @@ fn render_no_camera_warning(ctx: &egui::Context) {
                         "Attach core:camera + core:transform to an entity\nand call Engine.setMainCamera(entity.id) to see the scene.",
                     )
                     .font(egui::FontId::proportional(14.0)),
-                );
-            });
-        });
-}
-
-fn render_debug_overlay(
-    ctx: &egui::Context,
-    fps: f32,
-    tps: f32,
-    entity_count: usize,
-    fps_cap: Option<f64>,
-    vsync: bool,
-) {
-    egui::Area::new(egui::Id::new("debug_overlay"))
-        .fixed_pos(egui::pos2(8.0, 8.0))
-        .order(egui::Order::Foreground)
-        .show(ctx, |ui| {
-            egui::Frame {
-                fill: egui::Color32::from_rgba_premultiplied(0, 0, 0, 180),
-                inner_margin: egui::Margin::same(8.0),
-                rounding: egui::Rounding::same(4.0),
-                ..Default::default()
-            }
-            .show(ui, |ui| {
-                let font = egui::FontId::monospace(13.0);
-                ui.visuals_mut().override_text_color = Some(egui::Color32::WHITE);
-                ui.label(egui::RichText::new(format!("FPS        {fps:.1}")).font(font.clone()));
-                let tps = if tps > 0.0 {
-                    format!("{tps:.1}")
-                } else {
-                    "—".into()
-                };
-                ui.label(egui::RichText::new(format!("TPS        {tps}")).font(font.clone()));
-                ui.label(
-                    egui::RichText::new(format!("Entities   {entity_count}")).font(font.clone()),
-                );
-                let cap_str = fps_cap.map_or_else(|| "off".to_owned(), |c| format!("{c:.0}"));
-                ui.label(egui::RichText::new(format!("FPS cap    {cap_str}")).font(font.clone()));
-                ui.label(
-                    egui::RichText::new(format!("VSync      {}", if vsync { "on" } else { "off" }))
-                        .font(font),
                 );
             });
         });

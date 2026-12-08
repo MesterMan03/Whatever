@@ -21,6 +21,20 @@ and the bundled VM/compiler/SDK bytes. Changed sources or engine builds invalida
 the cache. A missing or unwritable cache only requires recompilation. The engine
 never deserializes mod-supplied native Wasmtime code caches.
 
+The [Xbox UWP probe](XBOX_UWP.md) uses the same source fingerprint. Its development
+package includes the PC compiler's JS and metadata for its unencrypted test mod.
+A matching bundle skips console transpilation even on first launch. Changed source
+falls back to the embedded compiler and caches the result in app-local storage.
+Encrypted game packs continue to skip the desktop plaintext disk cache.
+
+The Xbox player precompiles the engine-owned QuickJS Wasm guest with the pinned
+Wasmtime on the build PC. The resulting baseline x64 image is linked into the
+read-only executable section of the player DLL. Wasmtime loads only that
+embedded image. Each mod still runs its own Wasm instance with fuel, bounded
+memory and the same host imports. Mods cannot supply native images. Changing
+the guest requires a new player build. This is separate from baking the mod
+source cache, which saves TypeScript compilation time at startup.
+
 Only `@whatever-engine/api` and local source imports are available. ESM supports
 relative static/dynamic imports, JSON and top-level await that completes during
 module initialization. CommonJS helpers support literal `require()` dependencies;

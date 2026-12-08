@@ -116,7 +116,7 @@ pub fn discover_and_load(
         .iter()
         .map(|(m, root)| {
             let assets = if m.assets.root == "." {
-                root.canonicalize().context("resolve mod root")?
+                crate::sandbox::resolved_path(root).context("resolve mod root")?
             } else {
                 crate::sandbox::resolve_contained(root, &m.assets.root)
                     .with_context(|| format!("invalid asset root for mod '{}'", m.meta.id))?

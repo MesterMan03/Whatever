@@ -1,30 +1,65 @@
 # Xbox Series X in Developer Mode
 
-The proposed 0.10.0 target is a sideloaded x64 UWP player on a Series X. The first playable milestone is the existing physics demo running from WPAKs with its existing controller bindings. The editor and `wmod` stay on the development PC. Microsoft says the Xbox Store no longer accepts new UWP games. Retail distribution would be a separate project through [ID@Xbox](https://learn.microsoft.com/en-us/windows/uwp/xbox-apps/frequently-asked-questions).
+The proposed 0.10.0 target is a sideloaded x64 UWP player on a Series X. The first integrated player targets Coinwatch and reads the same WPAKs as the desktop game. The editor and `wmod` stay on the development PC. Microsoft says the Xbox Store no longer accepts new UWP games. Retail distribution would be a separate project through [ID@Xbox](https://learn.microsoft.com/en-us/windows/uwp/xbox-apps/frequently-asked-questions).
 
-## First frame on the console
+## Build and run the probe
 
-Start with a small Visual Studio UWP app containing a XAML `SwapChainPanel` and a diagnostic text label. Keep the label usable even if graphics initialization fails. Link a small Rust library exposing a C interface, select only the wgpu DX12 backend, and give it the panel's `ISwapChainPanelNative` interface on the UI thread. The pinned wgpu 23.0.1 already exposes `SurfaceTargetUnsafe::SwapChainPanel`. Its DX12 backend requests a device at feature level 11.0, which matches [Microsoft's documented Series X|S UWP support](https://learn.microsoft.com/en-us/previous-versions/windows/uwp/xbox-apps/system-resource-allocation).
+Open [XboxProbe.vcxproj](../tools/xbox-probe/XboxProbe.vcxproj) in Visual Studio. Use **Release | x64**. Select [Remote Machine](https://learn.microsoft.com/en-us/previous-versions/windows/uwp/xbox-apps/development-environment-setup), the Xbox address shown in Dev Home and the Universal authentication option. Deploy, then start **Whatever Xbox Probe** from Dev Home for a run without the debugger. Local Machine runs the same package on a Windows PC for comparison.
 
-Deploy x64 to the signed-in Series X with Visual Studio's [Remote Machine target](https://learn.microsoft.com/en-us/previous-versions/windows/uwp/xbox-apps/development-environment-setup). Draw a triangle with a WGSL shader and change its color on a controller button press. Record the adapter, backend and first failing initialization step on screen. Run it once from Dev Home with the debugger detached. A successful hardware-presented frame exercises activation, Rust linkage, the shader compiler, the surface and controller input together. If the panel opens but the frame fails, use a native D3D12 clear in the same package to distinguish a device or swap-chain failure from a wgpu failure.
+The project builds the Rust DLLs with Bun, Cargo nightly and the Windows SDK. On a fresh checkout, build the embedded guest first with the repository's normal `bun run build:runtime` and `bun run build:guest` steps. From a Visual Studio Developer PowerShell, the following also generates the unsigned MSIX under `target/xbox-probe/packages/`. Development deployments use the loose layout and need no new signing certificate.
 
-## First mod on the console
+```powershell
+msbuild tools/xbox-probe/XboxProbe.vcxproj /p:Platform=x64 /p:Configuration=Release
+```
 
-Run the engine-owned QuickJS Wasm guest with a tiny packaged TypeScript mod. Have the mod call an existing engine API and show the result in the diagnostic label. The current [VM](../script-vm/src/runtime.rs) compiles its guest with Wasmtime and Cranelift at startup. Successful Rust type checking says nothing about whether the resulting machine code can run in the app container.
-
-Test Wasmtime's [Pulley interpreter](https://docs.wasmtime.dev/examples-pulley.html) as the first console candidate. Enable the `pulley` feature and select `pulley64` specifically for this test. Keep raw mod sources, guest import checks, per-mod isolation, memory limits and fuel. Measure cold script load and simulation tick time with the debugger detached before adopting it. If compilation dominates startup, evaluate building the engine-owned guest into version-matched Pulley bytecode on the PC. Never accept precompiled Wasmtime artifacts from mods.
-
-## Integrating the player
-
-| Area | Work to do once the experiments pass |
+| What to look for | What it exercises |
 |---|---|
-| Window and presentation | Let the UWP host own activation, panel lifetime, size and redraw. Split surface creation and the redraw callback out of [WgpuContext](../engine/src/renderer/context.rs), which currently holds a winit window even on the frame-acquisition worker. Reuse scene rendering and the startup progress messages. |
-| Input and lifecycle | Map Windows.Gaming.Input controller readings into the existing button, axis and action state. Forward suspend and resume to the simulation. Test disconnection, held buttons across resume and a cold launch after termination. |
-| Content and saves | Read the project, loose mod metadata and pack catalog from the package's installed location. Put logs, saves and optional user content in the app's local folder. Keep the [WPAK format and VFS paths](PACKING.md). The [install directory is read-only](https://learn.microsoft.com/en-us/windows/apps/develop/files/file-access-permissions). |
-| Deployment | Activate the player directly from the package manifest. Keep the desktop launcher, editor and CLI off the console. Audit the UWP executable and native library imports before packaging. Add the target to the shared exporter behind the editor and `wmod package` once the player works. |
-| Remaining platform services | Verify audio output and network capabilities independently. Use a controller-accessible masked password field and the system keyboard for encrypted packs. Start with an unencrypted test export so password entry cannot hide a renderer or VM failure. |
+| A green strip and “Native D3D12 clear presented” | Native device creation, command submission and presentation to a XAML panel independently of Rust. |
+| A blue triangle and a named DX12 adapter | The project's pinned wgpu renders WGSL into a second panel. A software adapter is rejected. |
+| Hold A on the first connected controller, then release it | The input label changes and the triangle turns orange while held, then blue. Disconnecting should update the label. |
+| “Xbox mod returned 42” and three timings | The production VM loads the [test mod](../tools/xbox-probe/mods/xbox_probe/scripts/index.ts) and receives its `Engine.log` call. The label reports VM startup, source preparation (including which cache was used) and total script startup. |
 
-Keep platform decisions at the player boundary. Rust sets `target_os = "windows"` for UWP too, so Windows-only code that uses HWNDs, credential dialogs or desktop loading paths needs a narrower condition. Mod authors should not need Xbox-specific source changes to run the physics demo.
+The probe writes the latest results to its own `LocalState/native.txt`, `probe.txt` and `mod.txt` and to Visual Studio's Debug output. A missing triangle alongside a green strip narrows a failure to the wgpu path. A VM failure has its own diagnostic. This probe hardcodes the test mod entry and exercises no WPAK loading, simulation, audio or lifecycle integration.
+
+## What the first build established
+
+wgpu 23.0.1 exposes `SurfaceTargetUnsafe::SwapChainPanel`. Its DX12 backend requests feature level 11.0, which matches [Microsoft's documented Series X|S UWP support](https://learn.microsoft.com/en-us/previous-versions/windows/uwp/xbox-apps/system-resource-allocation). Selecting DX12 at runtime still left a hard dependency on desktop OpenGL in the original DLL. The [probe build](../tools/xbox-probe/build-gpu.ts) omits wgpu's Windows GL, Vulkan and RenderDoc Cargo feature edges in an isolated manifest under `target/`. It uses the upstream sources and versions from the workspace lockfile. The desktop dependency graph and Cargo registry stay unchanged.
+
+Both the green strip and the wgpu triangle presented on the Series X (`SraKmd_arden`, DX12) and on the development PC (GTX 1660 Ti). The VM selects [Pulley](https://docs.wasmtime.dev/examples-pulley.html) only for the UWP probe feature, preserving the engine guest, import validation, isolation, memory limits and fuel.
+
+The PC build now transpiles the fixture and packages a cache containing ordinary JS and compiler metadata. The VM checks the compiler/SDK/guest fingerprint, mod ID, source paths and contents, and the payload checksum before using it. Changed sources fall back to console compilation and an atomic entry in the app's local cache folder. Missing or damaged entries are disposable. Neither cache contains serialized Wasmtime machine code. The unencrypted player can bundle a source cache for each scripted mod.
+
+| Series X launch, same mod | VM setup | Source preparation | Total script startup |
+|---|---:|---:|---:|
+| Before caching | 2,424 ms | 73,256 ms | 76,175 ms |
+| First launch of cached package | 2,428 ms | 3 ms | 2,818 ms |
+
+These are individual measurements of the script worker. Frame time and steady-state simulation performance remain unmeasured. To repeat the invalidation test on a development PC, run [test-cache.ps1](../tools/xbox-probe/test-cache.ps1) with `-Package <msix-path>`. It registers a disposable unpacked copy, verifies the bundled result of 42, edits only that copy, and verifies both the recompiled result of 48 and its subsequent local cache hit.
+
+## Build and run Coinwatch
+
+From a Visual Studio Developer PowerShell, pack the game into a fresh output directory and pass that path to MSBuild. The default game content directory is `target/xbox-player/content`.
+
+```powershell
+cargo run --release --locked -p wmod -- pak pack games/coinwatch --output target/xbox-player/content --script-cache
+msbuild tools/xbox-player/Coinwatch.vcxproj /p:Platform=x64 /p:Configuration=Release
+```
+
+Open [Coinwatch.vcxproj](../tools/xbox-player/Coinwatch.vcxproj) to deploy from Visual Studio with the same remote settings as the probe. For a repack, use a fresh directory and pass its absolute path as `/p:GameContent=<path>`. The host supplies the installed Game folder, local app data, swap chain panel, controller readings and suspend/resume events. The Rust engine loads mods and runs the normal simulation. See [Coinwatch controls](../games/coinwatch/README.md).
+
+The two development manifests request the restricted [expandedResources capability](https://learn.microsoft.com/windows/apps/package-and-deploy/app-capability-declarations). Coinwatch records the result of `HasExpandedResources` in `LocalState/player.txt`. For an existing installation, Dev Home also offers a per-title override under **View → View details → App type → Game**. Relaunch the title after changing it. The capability is intended here for sideloading in Developer Mode.
+
+## Player behavior and limits
+
+Coinwatch uses the engine's normal DX12 renderer, physics, mod loader and script dispatch. The host fits the entire 3840 × 2160 picture on Series X (1280 × 720 on other devices) to the TV while retaining the authored camera field of view. Logs and mod data go under the app's local folder. The UWP path resolver accepts the host's two application roots and checks descendants for reparse points without opening directory handles for canonicalization.
+
+The player links an ahead-of-time compiled copy of the bundled engine VM. In shared resource mode, the same opening arena (274 entities) measured 2.6 simulation ticks/s under Pulley and 60.0 ticks/s with the linked VM. During a longer run with 299–304 entities, samples measured 48.5–50.0 ticks/s and 29–30 rendered frames/s. These are measurements on one Series X. Both rates are recorded separately in `LocalState/player.txt`.
+
+A physical keyboard feeds the same mod key names and transition events as the desktop player. F1 shows the performance overlay and F2 opens the shared developer console. Use the keyboard to enter commands, navigate history and complete arguments. Opening the console clears held gameplay keys. Focus loss and suspend also clear held keys. Coinwatch supports WASD or arrow movement without requiring mouse capture. Mouse look and mouse buttons are currently desktop features.
+
+On Series X the host selects a 3840 × 2160 swap chain from the hardware model. It records the active HDMI mode separately from rendered FPS and simulation ticks. On the tested Series X, HDMI reported 3840 × 2160 at 119.88 Hz. At the same 4K render resolution the XAML timer delivered 30 FPS. Scheduling one pending draw through the UI dispatcher instead measured 59.9 FPS with 279 entities, 59.8 simulation ticks/s, and shared resources. Rendered FPS measures completed player frames and does not count HDMI scanouts. The Xbox graphics team's [discussion of 120 Hz presentation](https://github.com/libsdl-org/SDL/issues/6765) points to the GDK with Xbox extensions for high-refresh game output.
+
+This development host reads the first controller. Multiplayer controller assignment, rumble, console password entry for encrypted packs, and shared editor export integration remain open. Audio output, disconnect and suspend/resume need hands-on verification.
 
 ## Reproducing the host checks
 

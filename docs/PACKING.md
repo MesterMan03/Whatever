@@ -130,3 +130,8 @@ This complete archive, encoded as Base64, contains the v1 worked example's `core
 ```base64
 V1BBSwIAAABTAAAAAAAAAMcAAAAAAAAAAAECAwQFBgcICQoLDA0ODwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAOlmAf5Hv5VidupXoCaUVQrFfb81RcXbjmxG8zA9xs+Cok/RenxLGHnyVi83HcTlvdys14ws1rqz9xSxBRMlol3JpeQRQUXcrLyqJuXMJZkzwpL6kgt8VOmhKuKH6WvvbUGhM6fiSGYJ6SvGVdQqXhe9Paqs8wGyDqqZGWE2vly+SwregZrlJXF+oqU+WhYkLOFuoiOTS0Yua3FGF8B3qkkhYocI8ofA1BxBTKcJiY9ZmP3/MEs7L9mtjgvefNIj4UZd0w/TI91OwnUsV93HhoxBbVzwg10YZR4s
 ```
+
+
+## Console script cache
+
+For an unencrypted development package, add `--script-cache` to `wmod pak pack`. The output includes `script-cache/<mod-id>.wsc` alongside the ordinary packs. The UWP player checks the compiler, SDK, guest, source and payload fingerprints before using the bundled JavaScript and component definitions. Missing or stale entries fall back to compilation. An encrypted build rejects this option because the cache contains readable code.

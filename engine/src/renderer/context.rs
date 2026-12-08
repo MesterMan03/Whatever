@@ -3,7 +3,10 @@ use std::{
     sync::{Arc, mpsc},
     time::Instant,
 };
+#[cfg(not(target_vendor = "uwp"))]
 use winit::window::Window;
+#[cfg(target_vendor = "uwp")]
+type Window = ();
 
 pub struct WgpuContext {
     pub adapter_name: String,
@@ -11,7 +14,7 @@ pub struct WgpuContext {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
     pub config: wgpu::SurfaceConfiguration,
-    window: Arc<Window>,
+    window: Option<Arc<Window>>,
 }
 
 pub(crate) struct AcquiredFrame {
@@ -31,18 +34,23 @@ fn acquire(surface: &wgpu::Surface<'_>) -> Acquisition {
 }
 
 /// At most one outstanding acquire. The window thread owns rendering and surface configuration.
+#[cfg(not(target_vendor = "uwp"))]
 pub(crate) struct FrameAcquirer {
     request: mpsc::Sender<()>,
     response: mpsc::Receiver<Acquisition>,
     pub pending: bool,
 }
 
+#[cfg(not(target_vendor = "uwp"))]
 impl FrameAcquirer {
     pub fn spawn(ctx: &WgpuContext) -> anyhow::Result<Self> {
         let (request, requests) = mpsc::channel();
         let (responses, response) = mpsc::channel();
         let surface = Arc::clone(&ctx.surface);
-        let window = Arc::clone(&ctx.window);
+        let window = ctx
+            .window
+            .clone()
+            .context("desktop frame acquisition requires a window")?;
         std::thread::Builder::new()
             .name("whatever-frame-acquire".into())
             .spawn(move || {
@@ -80,6 +88,7 @@ impl FrameAcquirer {
 }
 
 impl WgpuContext {
+    #[cfg(not(target_vendor = "uwp"))]
     pub async fn new(window: Arc<Window>) -> anyhow::Result<Self> {
         let size = window.inner_size();
 
@@ -95,6 +104,33 @@ impl WgpuContext {
                 .context("create surface")?,
         );
 
+        Self::with_surface(instance, surface, size.width, size.height, Some(window)).await
+    }
+
+    #[cfg(target_vendor = "uwp")]
+    pub(crate) async unsafe fn from_panel(
+        panel: *mut std::ffi::c_void,
+        width: u32,
+        height: u32,
+    ) -> anyhow::Result<Self> {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::DX12,
+            flags: wgpu::InstanceFlags::empty(),
+            ..Default::default()
+        });
+        let surface = Arc::new(unsafe {
+            instance.create_surface_unsafe(wgpu::SurfaceTargetUnsafe::SwapChainPanel(panel))
+        }?);
+        Self::with_surface(instance, surface, width, height, None).await
+    }
+
+    async fn with_surface(
+        instance: wgpu::Instance,
+        surface: Arc<wgpu::Surface<'static>>,
+        width: u32,
+        height: u32,
+        window: Option<Arc<Window>>,
+    ) -> anyhow::Result<Self> {
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
                 power_preference: wgpu::PowerPreference::HighPerformance,
@@ -131,8 +167,8 @@ impl WgpuContext {
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format,
-            width: size.width.max(1),
-            height: size.height.max(1),
+            width: width.max(1),
+            height: height.max(1),
             present_mode: wgpu::PresentMode::Fifo,
             alpha_mode: caps.alpha_modes[0],
             view_formats: vec![],
@@ -174,7 +210,10 @@ impl WgpuContext {
     }
 
     pub(crate) fn pre_present_notify(&self) {
-        self.window.pre_present_notify();
+        #[cfg(not(target_vendor = "uwp"))]
+        if let Some(window) = &self.window {
+            window.pre_present_notify();
+        }
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {

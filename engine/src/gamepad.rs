@@ -26,6 +26,63 @@ pub struct ControllerInput {
     pub keys_up: BTreeSet<String>,
 }
 impl ControllerInput {
+    /// Full reading from a native controller provider. Preserve edges until the simulation consumes them.
+    #[cfg(target_vendor = "uwp")]
+    pub(crate) fn update_console_pad(&mut self, present: bool, buttons: u32, axes: [f32; 6]) {
+        if !present {
+            if let Some(p) = self.pads.remove(&0) {
+                self.disconnected.push(p.id);
+            }
+            return;
+        }
+        let p = self.pads.entry(0).or_insert_with(|| {
+            let id = String::from("pad-1");
+            self.connected.push(id.clone());
+            Pad {
+                id,
+                xbox: true,
+                ..Default::default()
+            }
+        });
+        // Windows.Gaming.Input.GamepadButtons uses this order starting at bit zero.
+        for (i, name) in [
+            "start",
+            "select",
+            "south",
+            "east",
+            "west",
+            "north",
+            "dpadUp",
+            "dpadDown",
+            "dpadLeft",
+            "dpadRight",
+            "leftBumper",
+            "rightBumper",
+            "leftThumb",
+            "rightThumb",
+            "leftTrigger",
+            "rightTrigger",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let held = match i {
+                14 => axes[4] >= 0.25,
+                15 => axes[5] >= 0.25,
+                _ => buttons & (1 << i) != 0,
+            };
+            if held && p.down.insert(name) {
+                p.pressed.insert(name);
+            }
+            if !held && p.down.remove(name) {
+                p.released.insert(name);
+            }
+        }
+        p.left_stick = [axes[0], axes[1]];
+        p.right_stick = [axes[2], axes[3]];
+        p.left_trigger = axes[4];
+        p.right_trigger = axes[5];
+    }
     #[cfg(test)]
     pub(crate) fn set_test_stick(&mut self, stick: [f32; 2]) {
         self.pads.entry(0).or_default().left_stick = stick;
