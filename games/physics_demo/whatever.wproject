@@ -4,6 +4,7 @@ id = "physics_demo"
 mods = ["mods/core"]
 
 [build]
+encrypt_packs = true
 exclude_mods = []
 company = ""
 version = "0.1.0"
