@@ -22,6 +22,7 @@ use std::{
     sync::{Arc, atomic::Ordering, mpsc},
     time::{Duration, Instant},
 };
+use whatever_platform::{NativePlatform, Platform};
 #[cfg(test)]
 #[path = "network_demo_tests.rs"]
 mod network_demo_tests;
@@ -36,6 +37,7 @@ pub struct Simulation {
     console: crate::console::DevConsole,
     fatal_error: Option<String>,
     world: World,
+    component_rows: super::component_rows::ComponentRows,
     command_count: usize,
     #[cfg(test)]
     script_messages: Vec<(String, ScriptMessage)>,
@@ -52,6 +54,7 @@ pub struct Simulation {
     editor_sequence: u64,
     editor_published: Instant,
     ready: bool,
+    suspended: bool,
     watchdog: Watchdog,
     shared: Arc<Shared>,
     commands: mpsc::Receiver<RuntimeCommand>,
@@ -68,6 +71,7 @@ impl Simulation {
         shared: Arc<Shared>,
         commands: mpsc::Receiver<RuntimeCommand>,
     ) -> anyhow::Result<Self> {
+        shared.startup.set("Preparing audio");
         let audio = if game.mode == RuntimeMode::Client {
             AudioManager::new()?
         } else {
@@ -90,6 +94,7 @@ impl Simulation {
             debug,
         } = game;
         let clock = TickClock::new(meta.game.tick_rate)?;
+        shared.startup.set("Starting the script runtime");
         let mut script_host = ScriptHost::new()?;
         for loaded_mod in registry.iter() {
             let Some(ref script_cfg) = loaded_mod.manifest.script else {
@@ -99,16 +104,24 @@ impl Simulation {
                 continue;
             };
             let mod_id = &loaded_mod.manifest.meta.id;
-            let package = crate::script::compile_sources(&loaded_mod.root, mod_id)?;
+            shared.startup.set(format!("Loading scripts · {mod_id}"));
+            let package = crate::script::compile_with_packs(
+                &loaded_mod.root,
+                mod_id,
+                registry.packs.owners.get(mod_id).map(AsRef::as_ref),
+            )?;
             script_host.register(mod_id, package, script_entry, mode)?;
         }
         let mut world = World::new();
+        // Live script reads and full editor snapshots have no ScenePublisher consumer.
+        world.skip_scene_journal = true;
         for (owner, script) in &script_host.scripts {
             for definition in &script.package.definitions {
                 world.register_component(owner, definition.clone())?;
             }
         }
 
+        shared.startup.set("Preparing the opening scene");
         let initial_scene = if let Some(path) = registry.startup_scene()? {
             Some(
                 crate::scene::SceneDocument::load_checked(
@@ -142,6 +155,7 @@ impl Simulation {
             fatal_error: None,
             world,
             command_count: 0,
+            component_rows: Default::default(),
             #[cfg(test)]
             script_messages: Vec::new(),
             timings: Default::default(),
@@ -157,6 +171,7 @@ impl Simulation {
             editor_sequence: 0,
             editor_published: Instant::now() - Duration::from_secs(1),
             ready: false,
+            suspended: false,
             watchdog: Watchdog::new(Duration::from_millis(500)),
             shared,
             commands,
@@ -181,6 +196,50 @@ impl Simulation {
     fn controls(&mut self) {
         while let Ok(command) = self.commands.try_recv() {
             match command {
+                RuntimeCommand::Suspended(value, ack) => {
+                    if self.suspended == value {
+                        if let Some(done) = ack {
+                            let _ = done.send(());
+                        }
+                        continue;
+                    }
+                    self.suspended = value;
+                    if self.scripts_initialized {
+                        let event = if value {
+                            EngineMessage::Suspending
+                        } else {
+                            EngineMessage::Resumed
+                        };
+                        let ids: Vec<_> = self
+                            .registry
+                            .iter()
+                            .map(|m| m.manifest.meta.id.clone())
+                            .collect();
+                        for id in ids {
+                            if !self.script_host.is_ready(&id) {
+                                continue;
+                            }
+                            self.script_host.send(&id, &event, &mut self.debug);
+                            if let Err(error) = self.run_script(&id, false) {
+                                tracing::warn!(%id,%error,"lifecycle handler failed");
+                            }
+                        }
+                    }
+                    // A long-running save or resume callback must not create simulation debt.
+                    self.clock.next = Instant::now() + self.clock.interval;
+                    self.client_commands
+                        .retain(|c| !matches!(c, ScriptMessage::Rumble { .. }));
+                    if let Ok(mut slot) = self.shared.presentation.lock()
+                        && let Some(frame) = slot.as_mut()
+                    {
+                        frame
+                            .client_commands
+                            .retain(|c| !matches!(c, ScriptMessage::Rumble { .. }));
+                    }
+                    if let Some(done) = ack {
+                        let _ = done.send(());
+                    }
+                }
                 RuntimeCommand::Ready => {
                     if !self.ready {
                         self.ready = true;
@@ -197,11 +256,11 @@ impl Simulation {
     pub fn run(mut self) -> anyhow::Result<()> {
         while !self.stopped() {
             self.controls();
-            if self.ready && Instant::now() >= self.clock.next {
+            if self.ready && !self.suspended && Instant::now() >= self.clock.next {
                 self.tick();
                 self.clock.complete(Instant::now());
             }
-            let wait = if self.ready {
+            let wait = if self.ready && !self.suspended {
                 self.clock
                     .next
                     .saturating_duration_since(Instant::now())
@@ -440,7 +499,7 @@ impl Simulation {
                 "release"
             }
             .into(),
-            platform: format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH),
+            platform: format!("{}-{}", NativePlatform::NAME, std::env::consts::ARCH),
             ..Default::default()
         };
         self.finish_tick(tick_delta);
@@ -483,7 +542,7 @@ impl Simulation {
                     self.script_host.send(&mod_id, &message, &mut self.debug);
                 }
                 RuntimeCommand::Editor(edit) => self.editor_edits.push(edit),
-                RuntimeCommand::Ready => {}
+                RuntimeCommand::Ready | RuntimeCommand::Suspended(..) => {}
             }
         }
         self.network_events();
@@ -494,12 +553,18 @@ impl Simulation {
                 &mut self.debug,
             );
         }
-        let (keys_pressed, mouse_delta, mouse_captured, mouse_buttons, mouse_buttons_pressed) =
-            if let Ok(mut input) = self.shared.input.lock() {
-                input.take_tick()
-            } else {
-                (vec![], (0.0, 0.0), false, vec![], vec![])
-            };
+        let (
+            keys_pressed,
+            mouse_delta,
+            mouse_captured,
+            mouse_buttons,
+            mouse_buttons_pressed,
+            controllers,
+        ) = if let Ok(mut input) = self.shared.input.lock() {
+            input.take_tick()
+        } else {
+            Default::default()
+        };
         let tick = EngineMessage::Tick {
             tick_number: self.tick_number,
             delta_seconds: tick_delta,
@@ -508,6 +573,7 @@ impl Simulation {
             mouse_captured,
             mouse_buttons,
             mouse_buttons_pressed,
+            controllers,
         };
         // The registry supplies dependency/load order.
         let order: Vec<String> = self
@@ -539,6 +605,7 @@ impl Simulation {
             if !self.script_host.contains_mod(&id) {
                 continue;
             }
+            self.shared.startup.set(format!("Initializing mod · {id}"));
             let result = self.run_script(&id, true);
             if let Err(error) = result {
                 tracing::error!(mod_id=%id,%error,"mod initialization failed");
@@ -560,6 +627,7 @@ impl Simulation {
                 self.script_host.terminate(&id);
             }
         }
+        self.shared.startup.set("Preparing the first frame");
         self.scripts_initialized = true;
     }
 
@@ -621,6 +689,21 @@ impl Simulation {
                     return Ok(serde_json::Value::Null);
                 };
                 let kind = request["kind"].as_str().context("invalid component type")?;
+                if kind == "core:world_transform" {
+                    let Some(pose) = self.world.world_transform(&id) else {
+                        return Ok(serde_json::Value::Null);
+                    };
+                    let mut ancestors = vec![id.to_string()];
+                    let mut cursor = id;
+                    while let Some(parent) = self.world.get_parent(&cursor) {
+                        ancestors.push(parent.to_string());
+                        if ancestors.len() > self.world.allocator.len() {
+                            anyhow::bail!("cyclic transform hierarchy");
+                        }
+                        cursor = parent;
+                    }
+                    return Ok(json!({"data":pose, "instance_id":null, "ancestors":ancestors}));
+                }
                 Ok(self.world.get_component(&id, kind).map_or(
                     serde_json::Value::Null,
                     |data| json!({
@@ -736,6 +819,12 @@ impl Simulation {
                     .and_then(EntityId::parse)
                     .and_then(|id| crate::ecs::entity_snapshot(&self.world, id)),
             )?),
+            "entity_alive" => Ok(json!(
+                request["id"]
+                    .as_str()
+                    .and_then(EntityId::parse)
+                    .is_some_and(|id| self.world.is_alive(&id))
+            )),
             "entity_metadata" => Ok(serde_json::to_value(
                 request["id"]
                     .as_str()
@@ -749,6 +838,9 @@ impl Simulation {
                     .map(|id| id.to_string())
                     .collect::<Vec<_>>()
             )),
+            "component_changes" => self
+                .component_rows
+                .changes(&self.world, &request["versions"]),
             "component_rows" => {
                 #[derive(serde::Serialize)]
                 struct Row<'a> {
@@ -862,7 +954,6 @@ impl Simulation {
         self.changed = true;
         let presentation_start = Instant::now();
         self.publish();
-        self.world.scene_changes = Default::default();
         self.timings.presentation_ms = super::performance::elapsed(presentation_start);
     }
     fn publish(&mut self) {
@@ -918,6 +1009,72 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "uses the embedded client VM"]
+    fn physics_playground_project_starts_and_moves_from_analog_input() -> anyhow::Result<()> {
+        use crate::{debug::DebugConfig, runtime::LaunchOptions};
+        let root = crate::development_root().join("games/physics_demo");
+        let log =
+            std::env::temp_dir().join(format!("whatever-playground-{}.log", std::process::id()));
+        let writer = Arc::new(std::sync::Mutex::new(std::io::BufWriter::new(
+            std::fs::File::create(&log)?,
+        )));
+        let game = LoadedGame::load(
+            &LaunchOptions {
+                project: Some(root.join("whatever.wproject")),
+                ..Default::default()
+            },
+            &DebugConfig::from_args(&[]),
+            &root,
+            writer,
+        )?;
+        let shared = Arc::new(Shared {
+            startup: Default::default(),
+            input: Default::default(),
+            presentation: Default::default(),
+            stop: false.into(),
+            editor_snapshot: Default::default(),
+            frame_timings: Default::default(),
+        });
+        let (_tx, rx) = mpsc::channel();
+        let mut sim = Simulation::with_audio(game, shared.clone(), rx, AudioManager::headless())?;
+        let initial = sim
+            .initial_scene
+            .as_ref()
+            .context("startup scene missing")?;
+        let player = EntityId::parse(&initial.script_ids["player"]).context("missing player")?;
+        assert!(shared.presentation.lock().expect("presentation").is_none());
+        sim.tick();
+        anyhow::ensure!(sim.main_camera.is_some() && !sim.stopped());
+        assert_eq!(
+            shared
+                .presentation
+                .lock()
+                .expect("presentation")
+                .as_ref()
+                .and_then(|frame| frame.main_camera),
+            sim.main_camera
+        );
+        let before = sim.world.transforms[&player.index].position[0];
+        shared
+            .input
+            .lock()
+            .expect("input")
+            .controllers
+            .update_console_pad(true, 0, [0.575, 0.0, 0.0, 0.0, 0.0, 0.0]);
+        for _ in 0..15 {
+            sim.tick();
+        }
+        let distance = sim.world.transforms[&player.index].position[0] - before;
+        assert!(
+            (0.3..0.7).contains(&distance),
+            "half-speed analog movement: {distance}"
+        );
+        drop(sim);
+        std::fs::remove_file(log)?;
+        Ok(())
+    }
+
+    #[test]
     #[ignore = "requires the bundled host; run in editor/runtime CI"]
     fn editor_controls_apply_before_physics_and_publish_live_values() {
         use crate::{debug::DebugConfig, runtime::LaunchOptions};
@@ -954,6 +1111,7 @@ mod tests {
         )
         .expect("game");
         let shared = Arc::new(Shared {
+            startup: Default::default(),
             input: Default::default(),
             presentation: Default::default(),
             stop: std::sync::atomic::AtomicBool::new(false),
@@ -1061,13 +1219,16 @@ mod tests {
         .expect("manifest");
         std::fs::write(directory.join("core/index.ts"),r#"
 import {Engine,Scene,BuiltInComponents} from "@whatever-engine/api";
-let entity;
+let entity, ticks=0, pausedAt;
+Engine.on("suspending",()=>{pausedAt=ticks;});
+Engine.on("resumed",()=>{if(pausedAt===ticks)Engine.setFpsCap(17);});
 Engine.setFpsCap(1);
 Engine.on("init",async()=>{
     entity=await Scene.createEntity().get();
     entity.setComponent(new BuiltInComponents.SpriteRenderer({texture:"core://unused.png",shader:"core://unused.wgsl"}));
 });
 Engine.on("tick",({tick_number})=>{
+    ticks++;
     if(entity)entity.setComponent(new BuiltInComponents.Transform({position:[tick_number,0,0],rotation:[0,0,0,1],scale:[1,1,1]}));
 });
 "#).expect("script");
@@ -1095,6 +1256,7 @@ Engine.on("tick",({tick_number})=>{
         )
         .expect("game");
         let shared = Arc::new(Shared {
+            startup: Default::default(),
             input: Default::default(),
             presentation: Default::default(),
             stop: std::sync::atomic::AtomicBool::new(false),
@@ -1129,6 +1291,11 @@ Engine.on("tick",({tick_number})=>{
             }
             std::thread::sleep(Duration::from_millis(10));
         }
+        tx.send(RuntimeCommand::Suspended(true, None))
+            .expect("suspend");
+        std::thread::sleep(Duration::from_millis(100));
+        tx.send(RuntimeCommand::Suspended(false, None))
+            .expect("resume");
         tx.send(RuntimeCommand::LoadScene {
             path: "core://console".into(),
             request_id: "console_load_test".into(),
@@ -1191,6 +1358,13 @@ Engine.on("tick",({tick_number})=>{
                 .client_commands
                 .iter()
                 .any(|command| matches!(command, ScriptMessage::SetFpsCap { fps: Some(1.0) }))
+        );
+        assert!(
+            frame
+                .client_commands
+                .iter()
+                .any(|command| matches!(command, ScriptMessage::SetFpsCap { fps: Some(17.0) })),
+            "resume handler ran with no intervening ticks"
         );
         assert_eq!(frame.world.transforms[&1].position, [1.0, 2.0, 3.0]);
 

@@ -15,13 +15,35 @@ use std::thread::JoinHandle;
 #[derive(Default)]
 pub struct RuntimeInput {
     pub keys: Vec<String>,
+    pub controllers: crate::gamepad::ControllerInput,
     pub mouse: (f32, f32),
     pub mouse_captured: bool,
     pub mouse_buttons: Vec<String>,
     pub mouse_buttons_pressed: Vec<String>,
 }
-type TickInput = (Vec<String>, (f32, f32), bool, Vec<String>, Vec<String>);
+type TickInput = (
+    Vec<String>,
+    (f32, f32),
+    bool,
+    Vec<String>,
+    Vec<String>,
+    crate::gamepad::ControllerInput,
+);
 impl RuntimeInput {
+    pub fn update_keys(&mut self, mut keys: Vec<String>) {
+        keys.sort_unstable();
+        for key in &keys {
+            if !self.keys.contains(key) {
+                self.controllers.keys_down.insert(key.clone());
+            }
+        }
+        for key in &self.keys {
+            if !keys.contains(key) {
+                self.controllers.keys_up.insert(key.clone());
+            }
+        }
+        self.keys = keys;
+    }
     pub fn take_tick(&mut self) -> TickInput {
         let mouse = std::mem::take(&mut self.mouse);
         let pressed = std::mem::take(&mut self.mouse_buttons_pressed);
@@ -39,10 +61,12 @@ impl RuntimeInput {
                 vec![]
             },
             if self.mouse_captured { pressed } else { vec![] },
+            self.controllers.take_tick(),
         )
     }
 }
 pub enum RuntimeCommand {
+    Suspended(bool, Option<mpsc::Sender<()>>),
     Editor(super::editor::EditorControl),
     ConsoleInput(String),
     LoadScene {
@@ -57,7 +81,7 @@ pub enum RuntimeCommand {
 }
 pub struct Presentation {
     pub world: World,
-    pub(crate) motion: crate::presentation::MotionHistory,
+    pub motion: crate::presentation::MotionHistory,
     pub main_camera: Option<EntityId>,
     pub ticks_per_second: f32,
     pub editor_sequence: u64,
@@ -78,6 +102,7 @@ impl Presentation {
     }
 }
 pub struct Shared {
+    pub startup: super::StartupProgress,
     pub input: Mutex<RuntimeInput>,
     pub presentation: Mutex<Option<Presentation>>,
     pub stop: AtomicBool,
@@ -91,7 +116,14 @@ pub struct SimulationHandle {
 }
 impl SimulationHandle {
     pub fn spawn(game: LoadedGame) -> anyhow::Result<Self> {
+        Self::spawn_with_progress(game, Default::default())
+    }
+    pub fn spawn_with_progress(
+        game: LoadedGame,
+        startup: super::StartupProgress,
+    ) -> anyhow::Result<Self> {
         let shared = Arc::new(Shared {
+            startup,
             input: Mutex::new(RuntimeInput::default()),
             presentation: Mutex::new(None),
             stop: AtomicBool::new(false),
@@ -108,6 +140,23 @@ impl SimulationHandle {
             commands,
             worker: Some(worker),
         })
+    }
+    pub fn set_suspended(&self, suspended: bool) {
+        if suspended {
+            let (done, wait) = mpsc::channel();
+            if self
+                .commands
+                .send(RuntimeCommand::Suspended(true, Some(done)))
+                .is_ok()
+                && wait
+                    .recv_timeout(std::time::Duration::from_millis(250))
+                    .is_err()
+            {
+                tracing::warn!("simulation did not acknowledge suspend within 250 ms");
+            }
+        } else {
+            let _ = self.commands.send(RuntimeCommand::Suspended(false, None));
+        }
     }
     pub fn ready(&self) {
         let _ = self.commands.send(RuntimeCommand::Ready);

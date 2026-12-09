@@ -90,7 +90,7 @@ impl Editor {
             }
             egui::ScrollArea::vertical()
                 .max_height(570.0)
-                .drag_to_scroll(false)
+                .scroll_source(egui::scroll_area::ScrollSource { drag: false, ..Default::default() })
                 .show(ui, |ui| {
                     if let Ok(mut value) = toml::from_str::<toml::Value>(&draft.text) {
                         let mut changed = false;

@@ -26,9 +26,41 @@ pub struct Project {
     pub path: PathBuf,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BuildTarget {
+    #[default]
+    Desktop,
+    Xbox,
+}
+impl BuildTarget {
+    fn is_desktop(&self) -> bool {
+        *self == Self::Desktop
+    }
+}
+impl std::str::FromStr for BuildTarget {
+    type Err = anyhow::Error;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "desktop" => Ok(Self::Desktop),
+            "xbox" => Ok(Self::Xbox),
+            _ => anyhow::bail!("unknown build target '{s}' (expected desktop or xbox)"),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct BuildSettings {
+    #[serde(skip_serializing_if = "BuildTarget::is_desktop")]
+    pub target: BuildTarget,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub packed: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub encrypt_packs: bool,
+    /// Set only on a transient build or validation request.
+    #[serde(skip)]
+    pub password: Option<crate::packing::PackPassword>,
     pub exclude_mods: Vec<String>,
     pub icon: Option<String>,
     pub company: String,
@@ -37,6 +69,10 @@ pub struct BuildSettings {
 impl Default for BuildSettings {
     fn default() -> Self {
         Self {
+            target: Default::default(),
+            packed: false,
+            encrypt_packs: false,
+            password: None,
             exclude_mods: Vec::new(),
             icon: None,
             company: String::new(),
@@ -47,8 +83,7 @@ impl Default for BuildSettings {
 
 impl Project {
     pub fn open(path: &Path) -> anyhow::Result<Self> {
-        let path = path
-            .canonicalize()
+        let path = crate::sandbox::resolved_path(path)
             .with_context(|| format!("open {}", path.display()))?;
         let path = if path.is_dir() {
             path.join("whatever.wproject")
@@ -114,9 +149,7 @@ impl Project {
         self.mods
             .iter()
             .map(|path| {
-                let root = parent
-                    .join(path)
-                    .canonicalize()
+                let root = crate::sandbox::resolved_path(&parent.join(path))
                     .with_context(|| format!("mod directory '{path}'"))?;
                 ensure!(
                     root.join("mod.toml").is_file(),
@@ -146,6 +179,10 @@ impl Project {
         }
     }
     pub fn for_build(&self) -> anyhow::Result<Self> {
+        ensure!(
+            !self.build.packed,
+            "unpack this export with wmod pak unpack before rebuilding"
+        );
         self.validate_build_selection()?;
         let manifests = self.manifests()?;
         for excluded in &self.build.exclude_mods {
@@ -229,16 +266,26 @@ impl Project {
         })
     }
 
+    pub(crate) fn pack_catalog(&self) -> anyhow::Result<crate::packing::Catalog> {
+        if self.build.packed {
+            crate::packing::Catalog::open(
+                self.path.parent().context("project root")?,
+                self.build.password.as_ref(),
+                self.build.encrypt_packs,
+            )
+        } else {
+            Ok(Default::default())
+        }
+    }
     pub fn registry(&self, mode: RuntimeMode) -> anyhow::Result<(ModRegistry, LayeredVfs)> {
         let roots = self.roots()?;
-        let sink = std::fs::OpenOptions::new()
-            .write(true)
-            .open(if cfg!(windows) { "NUL" } else { "/dev/null" })?;
+        let sink = whatever_platform::tooling::null_file()?;
         let mut debug = DebugLogger::new(
             &DebugConfig::from_args(&[]),
             Arc::new(Mutex::new(std::io::BufWriter::new(sink))),
         );
         let mut registry = ModRegistry::new();
+        registry.packs = self.pack_catalog()?;
         let mut vfs = LayeredVfs::new();
         discover_and_load(
             &roots.iter().map(PathBuf::as_path).collect::<Vec<_>>(),
@@ -291,7 +338,12 @@ impl Project {
                     .and_then(|script| script.entry_for(mode))
                 {
                     ensure!(
-                        crate::sandbox::resolve_contained(&item.root, entry)?.is_file(),
+                        crate::sandbox::resolve_contained(&item.root, entry)?.is_file()
+                            || registry
+                                .packs
+                                .owners
+                                .get(&item.manifest.meta.id)
+                                .is_some_and(|f| f.size(entry).is_some()),
                         "missing {mode} script '{entry}'"
                     );
                 }

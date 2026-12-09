@@ -8,6 +8,7 @@ name = "wmod"
 path = "src/main.rs"
 
 [dependencies]
+whatever-project-build = { path = "../project-build" }
 whatever_engine = { package = "whatever-engine", path = "../engine" }
 tracing = "0.1"
 tracing-subscriber = "0.3"

@@ -6,7 +6,6 @@ mods = [
     "mods/debug",
     "mods/markbench",
     "mods/network_example",
-    "mods/physics_demo",
 ]
 
 [build]

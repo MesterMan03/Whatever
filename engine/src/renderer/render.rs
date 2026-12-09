@@ -324,7 +324,7 @@ impl Renderer {
         Ok(())
     }
 
-    pub(crate) fn render_acquired(
+    pub fn render_acquired(
         &mut self,
         frame: AcquiredFrame,
         camera_vp: Option<Mat4>,
@@ -354,6 +354,7 @@ impl Renderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("render_encoder"),
             });
+        self.scene.upload_meshes(&mut encoder, &self.ctx.device);
 
         // Upload egui texture deltas before any render pass.
         let egui_staging = if let Some(egui) = egui_output {

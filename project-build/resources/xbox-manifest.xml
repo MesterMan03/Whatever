@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+         xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+         xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+         IgnorableNamespaces="uap rescap">
+  <Identity Name="{identity}" Publisher="CN=Whatever Development" Version="{version}" ProcessorArchitecture="x64"/>
+  <Properties><DisplayName>{title}</DisplayName><PublisherDisplayName>{company}</PublisherDisplayName><Logo>Assets\Store.png</Logo></Properties>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Universal" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0"/>
+    <PackageDependency Name="Microsoft.VCLibs.140.00" MinVersion="{framework}" Publisher="CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"/>
+  </Dependencies>
+  <Resources><Resource Language="en-US"/></Resources>
+  <Applications>
+    <Application Id="Game" Executable="XboxPlayer.exe" EntryPoint="WhateverEngine.Player.App">
+      <uap:VisualElements DisplayName="{title}" Description="{title}" BackgroundColor="#101622" Square150x150Logo="Assets\Tile.png" Square44x44Logo="Assets\Icon.png"/>
+    </Application>
+  </Applications>
+  <Capabilities>
+    <Capability Name="internetClientServer"/><Capability Name="privateNetworkClientServer"/>
+    <rescap:Capability Name="expandedResources"/>
+  </Capabilities>
+</Package>

@@ -17,6 +17,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
+use whatever_platform::{NativePlatform, Platform};
 
 pub const ALPN: &[u8] = b"whatever/1";
 
@@ -30,13 +31,7 @@ pub enum Trust {
 
 fn private_write(path: &Path, bytes: &[u8]) -> Result<()> {
     fs::create_dir_all(path.parent().context("identity directory")?)?;
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
+    let options = NativePlatform::private_file();
     let temporary = path.with_extension(format!(
         "{}.{}.tmp",
         std::process::id(),
@@ -44,17 +39,12 @@ fn private_write(path: &Path, bytes: &[u8]) -> Result<()> {
             .duration_since(std::time::UNIX_EPOCH)?
             .as_nanos()
     ));
-    let result = (|| {
-        let mut file = options.open(&temporary)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        drop(file);
-        // Publish a complete immutable file without ever replacing an existing identity.
-        fs::hard_link(&temporary, path)?;
-        Ok(())
-    })();
+    let mut file = options.open(&temporary)?;
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    drop(file);
+    let result = written.and_then(|()| NativePlatform::publish_new_file(&temporary, path));
     let _ = fs::remove_file(temporary);
-    result
+    result.map_err(Into::into)
 }
 
 #[derive(Serialize, Deserialize)]

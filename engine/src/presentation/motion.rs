@@ -15,7 +15,7 @@ struct Sample {
 }
 /// Two adjacent simulation publications, even when the window skips rendering several ticks.
 #[derive(Clone, Default)]
-pub(crate) struct MotionHistory {
+pub struct MotionHistory {
     previous: Option<Arc<Sample>>,
     current: Option<Arc<Sample>>,
 }

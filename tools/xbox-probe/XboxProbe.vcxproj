@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Release|x64"><Configuration>Release</Configuration><Platform>x64</Platform></ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{434063DB-8B68-4642-911F-D7778A75AA26}</ProjectGuid>
+    <RootNamespace>WhateverEngine.Probe</RootNamespace>
+    <ApplicationType>Windows Store</ApplicationType>
+    <ApplicationTypeRevision>10.0</ApplicationTypeRevision>
+    <AppContainerApplication>true</AppContainerApplication>
+    <WindowsTargetPlatformVersion>10.0.26100.0</WindowsTargetPlatformVersion>
+    <WindowsTargetPlatformMinVersion>10.0.19041.0</WindowsTargetPlatformMinVersion>
+    <DefaultLanguage>en-US</DefaultLanguage>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props"/>
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props"/>
+  <PropertyGroup>
+    <ProbeRoot>$(MSBuildProjectDirectory)\..\..\target\xbox-probe\</ProbeRoot>
+    <OutDir>$(ProbeRoot)bin\</OutDir>
+    <IntDir>$(ProbeRoot)obj\</IntDir>
+    <AppxPackageDir>$(ProbeRoot)packages\</AppxPackageDir>
+    <AppxPackageSigningEnabled>false</AppxPackageSigningEnabled>
+    <GenerateAppxPackageOnBuild>true</GenerateAppxPackageOnBuild>
+    <AppxBundle>Never</AppxBundle>
+    <GenerateAppInstallerFile>false</GenerateAppInstallerFile>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <CompileAsWinRT>false</CompileAsWinRT>
+      <ExceptionHandling>Sync</ExceptionHandling>
+      <AdditionalOptions>/bigobj %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <GenerateWindowsMetadata>false</GenerateWindowsMetadata>
+      <AdditionalDependencies>windowsapp.lib;d3d12.lib;dxgi.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="Host.cpp"/>
+    <ClCompile Include="NativeClear.cpp"/>
+    <AppxManifest Include="Package.appxmanifest"/>
+    <Image Include="..\..\player\uwp\Assets\*.png"><Link>Assets\%(Filename)%(Extension)</Link></Image>
+    <None Include="$(ProbeRoot)seed.wsc"><Link>seed.wsc</Link><DeploymentContent>true</DeploymentContent></None>
+    <None Include="mods\xbox_probe\mod.toml;mods\xbox_probe\scripts\index.ts"><DeploymentContent>true</DeploymentContent></None>
+    <None Include="$(MSBuildProjectDirectory)\..\..\target\x86_64-uwp-windows-msvc\release\whatever_script_vm.dll">
+      <Link>whatever_script_vm.dll</Link><DeploymentContent>true</DeploymentContent>
+    </None>
+    <None Include="$(ProbeRoot)cargo\target\x86_64-uwp-windows-msvc\release\probe_gpu.dll">
+      <Link>probe_gpu.dll</Link><DeploymentContent>true</DeploymentContent>
+    </None>
+  </ItemGroup>
+  <Target Name="BuildProbeGPU" BeforeTargets="PrepareForBuild">
+    <Exec WorkingDirectory="$(MSBuildProjectDirectory)\..\.." Command="bun run tools/xbox-player/build-engine.ts"/>
+    <Exec WorkingDirectory="$(MSBuildProjectDirectory)\..\.." EnvironmentVariables="RUSTFLAGS=-C panic=abort"
+          Command="cargo +nightly-2026-09-15 rustc --release --locked -Zbuild-std=std,panic_abort --target x86_64-uwp-windows-msvc -p whatever-script-vm --features xbox-probe --crate-type cdylib"/>
+  </Target>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets"/>
+</Project>

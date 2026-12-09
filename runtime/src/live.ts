@@ -2,8 +2,7 @@ import { hydrateReferences } from "./components/ecs.ts";
 const copy = (value: any): any => JSON.parse(JSON.stringify(value));
 
 /** A nested value whose edits are committed synchronously through its owning component. */
-export function liveValue(read: () => any, write: (value: any) => void): any {
-  const initial = read();
+export function liveValue(read: () => any, write: (value: any) => void, initial = read()): any {
   if (initial === null || typeof initial !== "object") return initial;
   if (typeof initial.$entity === "string") return hydrateReferences(initial);
   const target = Array.isArray(initial) ? [] : {};
@@ -13,7 +12,9 @@ export function liveValue(read: () => any, write: (value: any) => void): any {
       const current = read();
       if (key === Symbol.iterator && Array.isArray(current))
         return function* () {
-          for (let i = 0; i < read().length; i++)
+          for (let i = 0; ; i++) {
+            const array = read();
+            if (i >= array.length) return;
             yield liveValue(
               () => read()[i],
               (value) => {
@@ -21,7 +22,9 @@ export function liveValue(read: () => any, write: (value: any) => void): any {
                 data[i] = value;
                 write(data);
               },
+              array[i],
             );
+          }
         };
       const value = current[key];
       if (typeof value === "function") return value.bind(receiver);
@@ -32,6 +35,7 @@ export function liveValue(read: () => any, write: (value: any) => void): any {
           data[key] = value;
           write(data);
         },
+        value,
       );
     },
     set(_target, key, value) {

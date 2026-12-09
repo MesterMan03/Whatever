@@ -54,7 +54,8 @@ pub struct AudioManager {
 impl AudioManager {
     pub fn new() -> anyhow::Result<Self> {
         let (_stream, stream_handle) =
-            OutputStream::try_default().map_err(|e| anyhow!("audio output init failed: {e}"))?;
+            <whatever_platform::NativePlatform as whatever_platform::Platform>::open_audio_output()
+                .map_err(|e| anyhow!("audio output init failed: {e}"))?;
         Ok(AudioManager {
             _stream: Some(_stream),
             stream_handle: Some(stream_handle),

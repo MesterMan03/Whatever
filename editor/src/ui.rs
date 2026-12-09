@@ -50,14 +50,14 @@ impl Editor {
         });
         #[cfg(not(any(windows, target_os = "macos")))]
         egui::TopBottomPanel::top("menu").show(ctx, |ui| {
-            egui::menu::bar(ui, |ui| {
+            egui::MenuBar::new().ui(ui, |ui| {
                 for (name, items) in menus::GROUPS {
                     ui.menu_button(*name, |ui| {
                         for (_, label, action) in *items {
                             if ui.button(*label).clicked() {
                                 let result = self.action(*action);
                                 self.report(result);
-                                ui.close_menu();
+                                ui.close_kind(egui::UiKind::Menu);
                             }
                         }
                     });
@@ -180,7 +180,7 @@ impl Editor {
         egui::TopBottomPanel::bottom("project_browser")
             .frame(
                 egui::Frame::side_top_panel(&ctx.style())
-                    .inner_margin(egui::Margin::symmetric(10.0, 8.0)),
+                    .inner_margin(egui::Margin::symmetric(10, 8)),
             )
             .resizable(true)
             .default_height(220.0)
@@ -201,7 +201,7 @@ impl Editor {
                                 if ui.button(label).clicked() {
                                     let result = self.action(action);
                                     self.report(result);
-                                    ui.close_menu();
+                                    ui.close_kind(egui::UiKind::Menu);
                                 }
                             }
                         });
@@ -211,7 +211,10 @@ impl Editor {
                 self.hierarchy_focused |= ui.rect_contains_pointer(ui.max_rect())
                     && ui.input(|i| i.pointer.primary_pressed());
                 egui::ScrollArea::vertical()
-                    .drag_to_scroll(false)
+                    .scroll_source(egui::scroll_area::ScrollSource {
+                        drag: false,
+                        ..Default::default()
+                    })
                     .show(ui, |ui| self.hierarchy_ui(ui));
             });
         egui::SidePanel::right("inspector")
@@ -227,14 +230,17 @@ impl Editor {
                 ui.separator();
                 egui::ScrollArea::vertical()
                     .id_salt("inspector_scroll")
-                    .drag_to_scroll(false)
+                    .scroll_source(egui::scroll_area::ScrollSource {
+                        drag: false,
+                        ..Default::default()
+                    })
                     .show(ui, |ui| {
                         ui.set_min_width(ui.available_width());
                         self.inspector_ui(ui);
                     });
             });
         egui::CentralPanel::default()
-            .frame(egui::Frame::none())
+            .frame(egui::Frame::NONE)
             .show(ctx, |ui| {
                 self.viewport_ui(ui);
             });
@@ -323,7 +329,18 @@ impl Editor {
                     if project.build.icon.is_some()&&ui.button("Reset").clicked(){project.build.icon=None;changed=true;}
                 });
                 ui.weak("PNG or ICO. Build embeds multiple icon sizes and game metadata into the launcher.");
-                ui.separator();ui.heading("Build");ui.label("Exclude mods from the final build");
+                ui.separator();ui.heading("Build");
+                let previous_target=project.build.target;
+                use engine::project::BuildTarget;
+                egui::ComboBox::from_label("Build target").selected_text(match previous_target {BuildTarget::Desktop=>"Desktop (host platform)",BuildTarget::Xbox=>"Xbox (UWP x64)"}).show_ui(ui,|ui|{
+                    ui.selectable_value(&mut project.build.target,BuildTarget::Desktop,"Desktop (host platform)");
+                    ui.selectable_value(&mut project.build.target,BuildTarget::Xbox,"Xbox (UWP x64)");
+                });
+                if previous_target!=project.build.target {changed=true; self.build_destination=None;}
+                if project.build.target==BuildTarget::Xbox {ui.weak("Builds a Developer Mode MSIX and deployable layout. Requires Windows and the Windows SDK.");}
+                changed |= ui.checkbox(&mut project.build.encrypt_packs, "Password-protect game packs").changed();
+                if project.build.encrypt_packs { ui.weak("Build Game will ask for a password. All mod content is packed, including files marked loose. Bootstrap manifests and branding remain public."); }
+                ui.label("Exclude mods from the final build");
                 for (id,_) in &self.mod_roots {
                     if id=="core" {continue;}
                     let mut excluded=project.build.exclude_mods.contains(id);

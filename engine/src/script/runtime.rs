@@ -1,5 +1,6 @@
 use anyhow::{Context, ensure};
 use std::{collections::BTreeMap, path::Path};
+use whatever_platform::{NativePlatform, Platform};
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct ScriptPackage {
@@ -7,8 +8,19 @@ pub struct ScriptPackage {
     pub definitions: Vec<crate::ecs::ComponentDefinition>,
 }
 
+fn source_name(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| {
+            matches!(
+                ext,
+                "js" | "jsx" | "ts" | "tsx" | "mts" | "cts" | "mjs" | "cjs" | "json"
+            )
+        })
+        && !path.to_string_lossy().ends_with(".d.ts")
+}
 pub fn source_files(root: &Path) -> anyhow::Result<BTreeMap<String, String>> {
-    let root = root.canonicalize().context("resolve mod root")?;
+    let root = crate::sandbox::resolved_path(root).context("resolve mod root")?;
     let mut files = BTreeMap::new();
     let mut bytes = 0;
     let mut visited = 0;
@@ -22,7 +34,7 @@ pub fn source_files(root: &Path) -> anyhow::Result<BTreeMap<String, String>> {
     ) -> anyhow::Result<()> {
         ensure!(depth <= 64, "mod source directories exceed depth limit");
         ensure!(
-            path.canonicalize()?.starts_with(root),
+            crate::sandbox::resolved_path(path)?.starts_with(root),
             "source directory escapes mod root"
         );
         let mut entries = std::fs::read_dir(path)?
@@ -55,12 +67,7 @@ pub fn source_files(root: &Path) -> anyhow::Result<BTreeMap<String, String>> {
                 walk(root, &path, files, bytes, visited, depth + 1)?;
                 continue;
             }
-            let Some(extension) = path.extension().and_then(|ext| ext.to_str()) else {
-                continue;
-            };
-            if !["js", "jsx", "ts", "tsx", "mts", "cts", "mjs", "cjs", "json"].contains(&extension)
-                || path.to_string_lossy().ends_with(".d.ts")
-            {
+            if !source_name(&path) {
                 continue;
             }
             let metadata = entry.metadata()?;
@@ -69,7 +76,7 @@ pub fn source_files(root: &Path) -> anyhow::Result<BTreeMap<String, String>> {
                 "source file exceeds 4 MiB: {}",
                 path.display()
             );
-            let canonical = path.canonicalize()?;
+            let canonical = crate::sandbox::resolved_path(&path)?;
             ensure!(canonical.starts_with(root), "source escapes mod root");
             use std::io::Read;
             let mut source = String::new();
@@ -96,26 +103,66 @@ pub fn source_files(root: &Path) -> anyhow::Result<BTreeMap<String, String>> {
 }
 
 pub fn compile_sources(root: &Path, owner: &str) -> anyhow::Result<ScriptPackage> {
+    compile_with_packs(root, owner, None)
+}
+pub(crate) fn bake_sources(root: &Path, owner: &str, path: &Path) -> anyhow::Result<()> {
     let files = source_files(root)?;
-    use sha2::{Digest, Sha256};
-    static COMPILER_ID: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
-    let compiler = COMPILER_ID
-        .get_or_init(|| Sha256::digest(super::EmbeddedRuntime::bundled_bytes()).to_vec());
-    let mut digest = Sha256::new();
-    digest.update(compiler);
-    digest.update(owner.as_bytes());
-    for (name, text) in &files {
-        digest.update((name.len() as u64).to_le_bytes());
-        digest.update(name.as_bytes());
-        digest.update((text.len() as u64).to_le_bytes());
-        digest.update(text.as_bytes());
+    let package = super::EmbeddedRuntime::bundled()?.compile(owner, &files)?;
+    whatever_script_vm::SourceCacheKey::new(owner, &files).write(path, &package)
+}
+pub(crate) fn compile_with_packs(
+    root: &Path,
+    owner: &str,
+    packed: Option<&crate::packing::Files>,
+) -> anyhow::Result<ScriptPackage> {
+    let mut files = source_files(root)?;
+    if let Some(packed) = packed {
+        let mut total = files.values().map(String::len).sum::<usize>();
+        for name in packed.paths() {
+            if name
+                .split('/')
+                .any(|p| ["node_modules", ".git", ".whatever", "assets", "logs"].contains(&p))
+                || !source_name(Path::new(name))
+            {
+                continue;
+            }
+            let size = packed.size(name).context("packed source missing")?;
+            ensure!(
+                size <= 4 * 1024 * 1024 && files.len() < 10000,
+                "mod source exceeds limits: {name}"
+            );
+            total += size as usize;
+            ensure!(total <= 32 * 1024 * 1024, "mod sources exceed byte limit");
+            ensure!(
+                files
+                    .insert(name.into(), String::from_utf8(packed.read(name)?)?)
+                    .is_none(),
+                "duplicate mod source: {name}"
+            );
+        }
     }
-    let key = format!("{:x}", digest.finalize());
-    let cache = dirs::cache_dir().map(|directory| {
-        directory
-            .join("Whatever/script-cache")
-            .join(format!("{key}.json"))
-    });
+    let identity = whatever_script_vm::SourceCacheKey::new(owner, &files);
+    if NativePlatform::USE_BUNDLED_SCRIPT_CACHE
+        && packed.is_some_and(|p| !p.encrypted())
+        && let Some(base) = root.parent().and_then(Path::parent)
+        && let Some(value) = identity.read(&base.join("script-cache").join(format!("{owner}.wsc")))
+        && let Ok(package) = serde_json::from_value::<ScriptPackage>(value)
+        && package
+            .definitions
+            .iter()
+            .all(|d| d.validate(owner).is_ok())
+    {
+        tracing::info!(%owner, "using bundled script cache");
+        return Ok(package);
+    }
+    let key = identity.hex();
+    let cache = NativePlatform::cache_dir()
+        .filter(|_| !packed.is_some_and(|p| p.encrypted()))
+        .map(|directory| {
+            directory
+                .join("Whatever/script-cache")
+                .join(format!("{key}.json"))
+        });
     if let Some(path) = &cache
         && std::fs::metadata(path).is_ok_and(|metadata| metadata.len() <= 64 * 1024 * 1024)
         && let Ok(bytes) = std::fs::read(path)
@@ -166,7 +213,13 @@ pub fn load_component_types(
         .filter(|item| item.manifest.script.is_some())
     {
         let owner = &item.manifest.meta.id;
-        for definition in inspect_components(&item.root, owner)? {
+        for definition in compile_with_packs(
+            &item.root,
+            owner,
+            registry.packs.owners.get(owner).map(AsRef::as_ref),
+        )?
+        .definitions
+        {
             world.register_component(owner, definition)?;
         }
     }

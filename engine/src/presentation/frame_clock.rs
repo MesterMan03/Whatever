@@ -4,7 +4,7 @@ use std::{
 };
 
 /// Frame deadlines stay on their original phase rather than accumulating wake-up lateness.
-pub(crate) struct FrameClock {
+pub struct FrameClock {
     cap: Option<f64>,
     interval: Option<Duration>,
     next: Instant,
@@ -68,7 +68,7 @@ impl FrameClock {
 
 /// Wall-clock throughput over a rolling window of completed work.
 #[derive(Default)]
-pub(crate) struct RateMeter {
+pub struct RateMeter {
     samples: VecDeque<Instant>,
 }
 impl RateMeter {

@@ -68,7 +68,7 @@ for x,z in [(-10,-4),(10,-4),(-10,4),(10,4)]:
     scene.append(prefab('lighting/warm_lamp',(x,0,z-2)))
 scene.extend([prefab('furniture/table',(-17,0,-4)),prefab('furniture/chair',(-17,0,-5.5)),prefab('furniture/bookshelf',(17,0,-4)),prefab('props/storage_pipe',(17,.5,4)),prefab('props/stone_plinth',(-17,0,4)),prefab('props/blue_gem',(-17,1.3,4)),prefab('props/ruby',(17,1.4,-4))])
 # Raised center board is world-space text at the arena origin, facing the starting camera.
-scene.extend([mesh('Scoreboard panel',(0,3.15,-.25),(9.2,5.8,.3),'navy'),text('World origin score board','score',(0,3.9,0),'COINWATCH\nSCORE 0',40),text('Instructions','help',(0,.95,.02),'Collect gold. Shoot sentinels.\nRed: hunting 20s / Blue: roaming 10s\nESC releases mouse / R restarts',20,color=(.7,.9,1,1))])
+scene.extend([mesh('Scoreboard panel',(0,3.15,-.25),(9.2,5.8,.3),'navy'),text('World origin score board','score',(0,3.9,0),'COINWATCH\nSCORE 0',40),text('Instructions','help',(0,.95,.02),'Collect gold. Shoot sentinels.\nRed: hunting 20s / Blue: roaming 10s\nBreak line of sight to escape',20,color=(.7,.9,1,1))])
 reticle=text('Aim reticle','reticle',(0,0,-.5),'+',24,scale=(.06,.06,.06))
 # Tiny view model is assembled from the starter meshes, with no collider.
 weapon=entity('Pulse launcher',p=(.22,-.18,-.45),children=[mesh('Metal housing',(0,0,0),(.16,.14,.34),'metal_tile'),mesh('Energy core',(0,.03,-.2),(.065,.065,.12),'cyan','cylinder','mesh_unlit')])

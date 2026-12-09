@@ -24,7 +24,7 @@ export type DeepReadonly<T> = T extends Component
 /** @deprecated Ordinary component access now returns live, mutable handles. */
 export type ComponentSnapshot<T> = T;
 
-import { _native, _readComponentRow, type ComponentRow } from "./transport.ts";
+import { _entityAlive, _native, _readComponentRow, type ComponentRow } from "./transport.ts";
 const aliases = new Map<string, string>();
 export function immutable<T>(value: T): DeepReadonly<T> {
   if (value && typeof value === "object" && !Object.isFrozen(value)) {
@@ -41,6 +41,7 @@ export const readEntity = (id: string): EntityRecord | null =>
   _native("entity_record", { id: canonical(id) });
 export const readMetadata = (id: string): EntityMetadata | null =>
   _native("entity_metadata", { id: canonical(id) });
+export const entityAlive = (id: string): boolean => _entityAlive(canonical(id));
 export function resolveEntityAlias(alias: string, id: string): void {
   aliases.set(alias, id);
 }
@@ -67,8 +68,24 @@ export type ComponentMembership = ComponentRow & {
   component_type: string;
   active: boolean;
 };
+const memberships = new Map<string, { revision: number; rows: ComponentMembership[] }>();
 export function committedComponents(types: Iterable<string>): ComponentMembership[] {
-  return _native("component_rows", { kinds: [...types] });
+  const kinds = [...types];
+  if (!kinds.length) return [];
+  const versions = Object.fromEntries(
+    kinds.map((kind) => [kind, memberships.get(kind)?.revision ?? 0]),
+  );
+  const changed: Record<string, { revision: number; rows: ComponentMembership[] }> = _native(
+    "component_changes",
+    { versions },
+  );
+  for (const [kind, group] of Object.entries(changed)) {
+    // A mod can retain a value obtained through a live handle. Never expose a mutable
+    // backing object that will be reused as authoritative input on a future tick.
+    immutable(group);
+    memberships.set(kind, group);
+  }
+  return kinds.flatMap((kind) => memberships.get(kind)?.rows ?? []);
 }
 /** An explicitly requested retained snapshot; ordinary entity access is live. */
 export class SceneSnapshot {

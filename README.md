@@ -58,6 +58,8 @@ matching Rust standard library. Use `bun run build:native -- --release` for an
 optimized build. Player, editor and CLI share engine, scripting and graphics
 libraries; keep binaries and libraries from the same build together.
 
+Windows and Xbox use Direct3D 12, Linux uses Vulkan, and macOS uses Metal. The platform crate selects the wgpu backend at build time. The desktop and Xbox hosts provide the window and drive the shared engine.
+
 ## Project Layout
 
 ```text
@@ -71,19 +73,19 @@ biome.json              Shared mod-source formatter configuration
 engine/                 Shared whatever-engine native library (own Cargo.toml)
   src/
     lib.rs              Shared engine services and tooling
-    engine.rs           Client window, graphics, input and world snapshots
+    uwp.rs              Rust host boundary for Xbox rendering, input and simulation
     runtime/            Simulation worker, tick clock, modes and headless runner
+      component_rows.rs Active script component membership and data revisions
       editor.rs         Atomic runtime edits and hierarchy projection
       editor_transport.rs  Private authenticated editor/player connection
       performance.rs    Native CPU phase and frame timings
     scene/              Versioned scene documents and atomic instantiation
       prefab.rs         Named single-root templates and independent runtime spawning
       references.rs     Scene asset ownership and direct mod dependency validation
+    packing/            WPAK routing, archives, build catalogs and VFS mounts
     project/            Mod collections, scaffolding and managed game builds
-      build.rs          Installed support discovery and automatic source builds
       installation.rs   Distribution paths and private native-library manifests
-      branding.rs       Game icons and Windows launcher resources
-      paths.rs          Portable paths and native presentation
+      branding.rs       Game icon selection and launcher branding
       files.rs          Contained file operations, reference updates and local trash
       sdk.rs            Local TypeScript bindings to the installed editor SDK
       starter.rs        On-demand imports from the editor starter asset library
@@ -103,6 +105,7 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
       tags.rs           Bounded entity tags and queries
       lifecycle.rs      Inherited enabled state and deep entity cloning
     presentation/       Frame deadlines, measured FPS and render-only pose interpolation
+      overlay.rs        Shared F1 performance overlay for desktop and Xbox
       frame_clock.rs    Phase-preserving FPS cap and time-weighted frame counter
       motion.rs         Adjacent tick poses, hierarchy interpolation and camera cuts
     physics/            Native Rapier configuration, state and lifecycle
@@ -116,19 +119,29 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
     audio/              Audio playback and handle management
     debug.rs            Debug switches and category logging
     logging.rs          Log files, rotation and tracing setup
-    input.rs            Keyboard/mouse accumulator
-    cursor.rs           Embedded player cursor confinement and visibility
     watchdog.rs         Slow-tick diagnostics
   resources/RUNTIME-LICENSES.md  Embedded scripting third-party notices
   resources/core/       Stock core template packaged with the editor
   resources/starter/    Official .wasset source: prefabs, meshes, surfaces, UI, audio and scripts
 script-vm/              Shared Wasmtime/QuickJS library; one embedded VM payload
   src/runtime.rs        Wasmtime instances, execution budgets and synchronous turns
+  src/source_cache.rs   Compiler fingerprint and portable transpiled-source cache
+  src/xbox_config.rs    Wasmtime configuration shared by the Xbox player and PC VM baker
   src/tests.rs          JavaScript/Wasm isolation and live-call regression tests
+platform/               Native surfaces, storage paths, controllers, audio output and OS services
+  src/services.rs       Platform interface implemented by windows.rs, linux.rs, macos.rs and xbox.rs
+project-build/          Desktop and Xbox game exporters used by the editor and wmod
+  src/build.rs          Runtime kit discovery and desktop export
+  src/xbox.rs           Xbox package manifest, branding and MSIX export
+  resources/xbox-manifest.xml    Template for exported Developer Mode games
 render-deps/            Shared graphics dependencies; keeps Windows DLL exports bounded
 player/                 Whatever executable; depends on shared engine crate
   src/main.rs           CLI, game loading, client/server entry point
+  src/desktop.rs        Desktop client event loop and presentation
+  src/desktop/          Window bootstrap, frame acquisition, keyboard/mouse input and cursor
+  uwp/                  Xbox XAML host, Rust player entry points, manifest and icons
 editor/                 Separate native editor application (own Cargo.toml)
+  windows/editor.ico    Windows executable and installer icon
   src/app.rs            Window, renderer, input and background build jobs
   src/actions.rs        Project/scene commands and native file dialogs
   src/menus.rs          Native menus and keyboard shortcuts
@@ -157,10 +170,11 @@ wmod/                   CLI companion using the same shared project tooling
 games/                  Ordinary game mod collections
   test/                 Development/test game; default player project in source builds
     whatever.wproject   Test project identity, mod selection and build settings
-    mods/               Its own core, debug, markbench, network_example and physics_demo mods
+    mods/               Its own core, debug, markbench and network_example mods
     mods/markbench/     Deterministic workloads, scoring and reports
     mods_user/          User-local development mods (gitignored)
-  graviton/             Separate game collection
+  lane_duel/            Two-player lane shooter with a headless QUIC server and desktop/Xbox clients
+  physics_demo/         Standalone Rapier playground with an authored startup scene
   coinwatch/            Starter-library FPS survival game with script navigation
     whatever.wproject   Editable single-core game project
     mods/core/          Arena, game components and imported Whatever Starter assets
@@ -176,6 +190,8 @@ runtime/                @whatever-engine/api TypeScript package
     dispatch.ts         Engine delivery and component/tick scheduling
     live.ts             Checked nested component field handles
     input.ts            Current tick input, physical key codes and immutable keyboard snapshots
+    actions.ts          Typed button, scalar and vector bindings
+    controllers.ts      Immutable gamepad snapshots and device activity
     time.ts             Read-only simulation tick number and interval
     schema.ts           Shared Type descriptors and value validation
     component.ts        Custom Component classes and lifecycle scheduling
@@ -186,6 +202,8 @@ tools/                  VM builds, generated assets and integration tests
   build-script-assets.ts Embedded SDK/compiler bundle generation
   build-script-guest.ts Reproducible QuickJS Wasm guest build and Windows LLVM support
   build-native.ts       Shared native build, loader setup and standalone game launcher
+  xbox-player/          Development tools for building the Xbox engine, VM image and runtime kit
+  xbox-probe/           Visual Studio x64 UWP graphics, controller and script VM test
   native-libraries.ts   Native dependency closure, deduplication and relative loader paths
   check-versions.ts     Shared release version and lockfile audit
   package-editor.ts     Portable editor assembly, dependency bundling and relocation smoke
@@ -201,6 +219,8 @@ tools/                  VM builds, generated assets and integration tests
 docs/
   releases/             Curated GitHub release notes
   EDITOR.md             Projects, native editor, CLI and branded deployment layout
+  PACKING.md            Built-game archive format, routing and wmod commands
+  XBOX_UWP.md           Xbox Developer Mode export, deployment and player source
   ASSETS.md             .wasset libraries, independent prefabs and official starter content
   EMBEDDED_SCRIPTING.md Embedded VM/compiler, live calls and component references
   SCRIPTING.md          Public API, scene format and IPC reference
@@ -238,7 +258,7 @@ Run `bun run build:native`, then `cargo run -p whatever-editor -- games/test` to
 
 `wmod` creates projects and mods, validates collections and packages games through the same shared code as the editor. Deployed games contain a branded launcher, a `bin/` directory with the player and shared libraries, and ordinary mod sources. See [the editor and deployment guide](docs/EDITOR.md) for commands and the folder contract.
 
-Choose **Build Game** and an output folder in the editor, or run `wmod package <project> --output <folder>`. The tools supply the player with its embedded VM and the branded launcher. Project settings control the game name, icon, company and version. Installed editor releases include their support binaries. A source checkout builds them when needed.
+Choose **Build Game** and an output folder in the editor, or run `wmod package <project> --output <folder>`. The tools supply the player with its embedded VM and the branded launcher. Project settings control the game name, icon, company and version. Installed editor releases include their support binaries. A source checkout builds them when needed. On Windows choose **Xbox (UWP x64)** in project settings or pass `--target xbox` to export a Developer Mode MSIX and deployable layout. See [Xbox export and deployment](docs/XBOX_UWP.md).
 
 ## Mod formatting
 

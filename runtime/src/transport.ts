@@ -8,8 +8,20 @@ export function _installRemovalObserver(callback: () => void): void {
 }
 // During a delivery, the world changes only through synchronous host calls.
 const reads = new Map<string, any>();
-export type ComponentRow = { data: any; instance_id: string | null };
+export type ComponentRow = { data: any; instance_id: string | null; ancestors?: string[] };
 const componentRows = new Map<string, Map<string, ComponentRow | null>>();
+// Reverse dependencies only for poses actually read within this delivery.
+const poseReaders = new Map<string, Set<string>>();
+const nativeHandle = /^(0|[1-9]\d*):(0|[1-9]\d*)$/;
+const aliasedKinds = new Set<string>();
+const liveEntities = new Map<string, boolean>();
+export function _entityAlive(id: string): boolean {
+  const cached = liveEntities.get(id);
+  if (cached !== undefined) return cached;
+  const alive = _native("entity_alive", { id }) as boolean;
+  liveEntities.set(id, alive);
+  return alive;
+}
 let turn = 0;
 export const _turn = (): number => turn;
 const readOperations = new Set([
@@ -24,6 +36,9 @@ export function _beginTurn(): void {
   turn++;
   reads.clear();
   componentRows.clear();
+  poseReaders.clear();
+  aliasedKinds.clear();
+  liveEntities.clear();
 }
 function rowsFor(kind: string): Map<string, ComponentRow | null> {
   let rows = componentRows.get(kind);
@@ -34,6 +49,7 @@ function rowsFor(kind: string): Map<string, ComponentRow | null> {
   return rows;
 }
 export function _rememberComponentRow(id: string, kind: string, row: ComponentRow): void {
+  liveEntities.set(id, true);
   rowsFor(kind).set(id, row);
 }
 export function _readComponentRow(id: string, kind: string): ComponentRow | null {
@@ -41,31 +57,77 @@ export function _readComponentRow(id: string, kind: string): ComponentRow | null
   const cached = rows.get(id);
   if (cached !== undefined) return cached;
   const row = _native("component_row", { id, kind }) as ComponentRow | null;
+  if (!nativeHandle.test(id)) aliasedKinds.add(kind);
+  if (row?.ancestors) {
+    for (const ancestor of row.ancestors) {
+      let readers = poseReaders.get(ancestor);
+      if (!readers) poseReaders.set(ancestor, (readers = new Set()));
+      readers.add(id);
+    }
+  }
+  if (row !== null) liveEntities.set(id, true);
   rows.set(id, row);
   return row;
 }
 function invalidateWrite(op: string, args: object, payload: string): void {
   reads.clear();
-  const call = args as { kind?: string; message?: { type: string; component_type?: string } };
+  const call = args as {
+    id?: string;
+    kind?: string;
+    message?: {
+      type: string;
+      entity_id?: string;
+      component_type?: string;
+      request?: { action?: string };
+    };
+  };
+  if (call.message?.type === "PhysicsRequest" && !payload.includes('"default:physics_world"')) {
+    // Synchronizing Rapier may create a missing transform, refresh status/state or
+    // write poses on teleport. Authored script components are not touched.
+    for (const kind of ["core:transform", "core:rigid_body_state", "core:physics_status"])
+      componentRows.delete(kind);
+    if (call.message.request?.action === "teleport") {
+      componentRows.delete("core:world_transform");
+      poseReaders.clear();
+    }
+    return;
+  }
   const kind =
     op === "component_patch"
       ? call.kind
-      : call.message?.type === "ComponentPatch"
+      : call.message?.type === "ComponentPatch" || call.message?.type === "ComponentSet"
         ? call.message.component_type
         : undefined;
   // Physics normalization can create a default world. Structural commands
   // and other effects fall back to clearing all component reads.
+  const id = call.id ?? call.message?.entity_id;
   if (
     !kind ||
+    !id ||
+    id.startsWith("pending:") ||
+    id === "default:physics_world" ||
+    kind === "core:entity" ||
     kind === "core:rigid_body" ||
     kind === "core:collider" ||
     payload.includes('"default:physics_world"')
   ) {
     componentRows.clear();
+    poseReaders.clear();
+    aliasedKinds.clear();
+    liveEntities.clear();
     return;
   }
-  componentRows.delete(kind);
-  if (kind === "core:transform") componentRows.delete("core:world_transform");
+  if (nativeHandle.test(id) && !aliasedKinds.has(kind)) componentRows.get(kind)?.delete(id);
+  else componentRows.delete(kind);
+  if (kind === "core:transform") {
+    if (!nativeHandle.test(id)) {
+      componentRows.delete("core:world_transform");
+      poseReaders.clear();
+    } else {
+      const poses = componentRows.get("core:world_transform");
+      for (const reader of poseReaders.get(id) ?? []) poses?.delete(reader);
+    }
+  }
 }
 export function _installDispatcher(callback: (message: any) => void): void {
   deliver = callback;

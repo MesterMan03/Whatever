@@ -1,5 +1,6 @@
 use super::{LoadedGame, SimulationHandle};
 use std::sync::atomic::Ordering;
+use whatever_platform::{NativePlatform, Platform};
 pub fn run_server(game: LoadedGame) -> anyhow::Result<()> {
     let mut simulation = SimulationHandle::spawn(game)?;
     simulation.ready();
@@ -19,30 +20,17 @@ pub fn run_server(game: LoadedGame) -> anyhow::Result<()> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    let signal_result=runtime.block_on(async{
+    let signal_result = runtime.block_on(async {
         tokio::select! {
-            result=shutdown_signal()=>result,
-            ()=async{while !simulation.is_finished() && !simulation.shared.stop.load(Ordering::Relaxed){tokio::time::sleep(std::time::Duration::from_millis(50)).await;}}=>Ok(()),
+            result = NativePlatform::shutdown_signal() => result,
+            () = async {
+                while !simulation.is_finished() && !simulation.shared.stop.load(Ordering::Relaxed) {
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                }
+            } => Ok(()),
         }
     });
     let shutdown_result = simulation.shutdown();
     signal_result?;
     shutdown_result
-}
-async fn shutdown_signal() -> std::io::Result<()> {
-    #[cfg(windows)]
-    {
-        let mut breaks = tokio::signal::windows::ctrl_break()?;
-        tokio::select! {result=tokio::signal::ctrl_c()=>result,_=breaks.recv()=>Ok(())}
-    }
-    #[cfg(unix)]
-    {
-        let mut terminate =
-            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
-        tokio::select! {result=tokio::signal::ctrl_c()=>result,_=terminate.recv()=>Ok(())}
-    }
-    #[cfg(not(any(windows, unix)))]
-    {
-        tokio::signal::ctrl_c().await
-    }
 }

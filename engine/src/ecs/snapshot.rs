@@ -128,6 +128,7 @@ pub fn entity_snapshot(world: &World, id: EntityId) -> Option<EntitySnapshot> {
 
 impl ScenePublisher {
     pub fn reset(&mut self, world: &mut World, tick: u64, camera: Option<EntityId>) -> SceneDelta {
+        world.skip_scene_journal = false;
         world.scene_changes = SceneChanges::default();
         world
             .scene_changes
@@ -254,9 +255,14 @@ impl ScenePublisher {
 
 impl World {
     pub fn mark_metadata(&mut self, id: EntityId) {
-        self.scene_changes.metadata.insert(id);
+        if !self.skip_scene_journal {
+            self.scene_changes.metadata.insert(id);
+        }
     }
     pub fn mark_component(&mut self, id: EntityId, kind: &str) {
+        if self.skip_scene_journal {
+            return;
+        }
         self.scene_changes
             .components
             .entry(id)
@@ -264,6 +270,9 @@ impl World {
             .insert(kind.to_owned());
     }
     pub fn mark_hierarchy(&mut self, id: EntityId) {
+        if self.skip_scene_journal {
+            return;
+        }
         for child in self.hierarchy([id]) {
             self.mark_metadata(child);
             self.mark_component(child, "core:world_transform");

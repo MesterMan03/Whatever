@@ -2,17 +2,20 @@
 
 ## Philosophy
 
-The engine is a barebones backend. Every game is just a mod. The engine owns window (winit), GPU renderer (wgpu), virtual file system, mod loader, and embedded TypeScript/JavaScript Wasm runtime — nothing else. No game logic lives in engine code. This allows both players and developers to truly "do whatever" since even finished games using this engine have no special behavior, they just mods using the same rule book as other mods.
+The engine is a barebones backend. Every game is just a mod. The engine owns the GPU renderer (wgpu), virtual file system, mod loader, and embedded TypeScript/JavaScript Wasm runtime — nothing else. No game logic lives in engine code. This allows both players and developers to truly "do whatever" since even finished games using this engine have no special behavior, they just mods using the same rule book as other mods.
 
 ## Architecture
 
 | Module | Purpose |
 |---|---|
-| `player/src/main.rs` | CLI args, Engine::new(), engine.run() |
-| `engine/src/engine.rs` | Client presentation: window, graphics, input and world snapshots |
+| `player/src/main.rs` | CLI arguments and desktop client/server startup |
+| `player/src/desktop.rs` | Client presentation: window, graphics, input and world snapshots |
+| `project-build/` | Shared build pipeline and target-specific game exporters for the editor and CLI |
+| `platform/` | Native services and graphics backend for Windows, Linux, macOS and Xbox |
+| `player/uwp/` | Xbox XAML lifecycle and Rust host entry points |
 | `engine/src/runtime/` | Mode selection, independent simulation worker, tick clock and headless server |
 | `engine/src/debug.rs` | DebugConfig (CLI parsing) + DebugLogger (file writers) |
-| `engine/src/input.rs` | InputState: key + mouse delta accumulator |
+| `player/src/desktop/input.rs` | InputState: key + mouse delta accumulator |
 | `engine/src/vfs/` | VFS trait, layered VFS, disk-backed layer |
 | `engine/src/mods/` | Mod manifest, discovery, toposort, registry |
 | `engine/src/renderer/` | wgpu context, camera, texture loading, scene |

@@ -98,6 +98,8 @@ remain future work.
 
 ## Build Game
 
+**Project & Build Settings → Build target** selects the project default. **Desktop (host platform)** produces the launcher layout described below. On Windows, **Xbox (UWP x64)** produces an unsigned Developer Mode MSIX, its loose layout and its Visual C++ dependency. The installed Windows editor includes the Xbox player and uses MakeAppx from the Windows SDK. To override the saved target for one export, use `wmod package <project> --target xbox --output <folder>`. See [Xbox export and deployment](XBOX_UWP.md).
+
 Choose **Build Game** in the toolbar or Build menu, select an output folder, and
 wait for the build log to report completion. The editor packages the player with
 its embedded VM, native libraries and selected mods, then generates
@@ -363,7 +365,7 @@ WiX 5.0.2 with `WixToolset.UI.wixext/5.0.2` on Windows, `dpkg-deb` on Linux, or
 
 | Platform | Package and install location | Terminal registration |
 |---|---|---|
-| Windows | `.msi`, per-machine under `Program Files/Whatever Editor` | Appends `bin/` to system PATH; uninstall removes that entry. Also creates a Start menu shortcut. |
+| Windows | `.msi`, per-machine under `Program Files/Whatever Editor` | Adds `bin/` to the system PATH, creates a Start menu shortcut and registers Whatever Editor for `.wproject` files. |
 | Ubuntu/Debian | `.deb`, `/opt/whatever-editor` | Package-owned `/usr/bin/whatever-editor` and `/usr/bin/wmod` symlinks; removal deletes them. |
 | macOS | `.pkg`, `/Applications/Whatever Editor.app` | `/etc/paths.d/whatever-engine` exposes the app's command directory to login shells. |
 
@@ -372,7 +374,7 @@ Run the new platform installer to update an existing installation. The Windows M
 recovers the installed folder from Windows Installer, including custom locations
 chosen in 0.8.0. It supports repair and same-version rebuilds, and rejects downgrades.
 The DEB uses the existing package name and the PKG uses the existing application path and receipt.
-CI upgrades the published 0.8.0 packages and opens an existing project with the new editor.
+CI upgrades the previous published installer for each platform and opens an existing project with the new editor.
 The macOS package has no uninstaller;
 remove the app and `/etc/paths.d/whatever-engine`, then use
 `sudo pkgutil --forget engine.whatever.editor` to discard its receipt.
@@ -398,3 +400,7 @@ and uses an unsynchronized parent swapchain while hosting the player. Child
 visibility uses `ShowWindowAsync`, and repeated focus/layout calls are avoided.
 Live document cloning/diffing runs only on editing input and actual dirty changes.
 See [Microsoft's ShowWindowAsync documentation](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-showwindowasync).
+
+Enable **Password-protect game packs** in **Project & Build Settings** to create a private test build. **Build Game** asks you to enter and confirm the password. Share it separately with testers. The editor saves only the checkbox setting. Both prompts are graphical. macOS uses AppleScript dialogs with hidden text, and Linux tries Zenity, then KDialog if Zenity is missing. A Linux editor build needs one of these helpers for protected exports.
+
+Game exports keep bootstrap manifests loose and route mod content into shared WPAK archives. See [asset packing](PACKING.md) for per-mod routing, build inspection and recovery of editable files.

@@ -86,6 +86,13 @@ Engine.on('init',()=>{
   const retained=Scene.snapshot();
   a.move([9,0,0]);
   if(t.position[0]!==9||retained.get(a.id)!.components['core:transform'].position[0]!==7)throw Error('live/snapshot');
+  const child=Scene.createEntity().setComponent(new C.Transform()).setParent(a);
+  const childX=()=>child.getComponent("core:world_transform")!.position[0];
+  if(childX()!==9)throw Error("initial child pose");
+  a.editComponent("core:transform", pose=>{pose.position[0]=11;});
+  if(childX()!==11)throw Error("cached child ignored parent edit");
+  child.setParent(null);
+  if(childX()!==0)throw Error("cached child ignored reparent");
   const b=Scene.createEntity(); const c=new Caller();c.session=a.getComponent(Counter);b.setComponent(c);
   b.getComponent(Caller)!.call();
   if(!(b.getComponent(Caller)!.session instanceof Counter))throw Error('component reference prototype');
@@ -128,4 +135,14 @@ test("a runaway mod exhausts fuel while another mod keeps running", async () => 
   expect(output).toContain("mod execution failed");
   expect(output).toContain("HEALTHY_RUNNING");
   expect(output).toContain("simulation stopped");
+});
+
+test("an embedded mod can atomically replace a save and read empty server input",async()=>{
+  await run(`import {Engine,File,Input} from "@whatever-engine/api";
+    Engine.on("init",async()=>{
+      await File.writeAtomic("checks/atomic.txt","one");
+      await File.writeAtomic("checks/atomic.txt","two");
+      if(await File.read("checks/atomic.txt")!=="two" || Input.gamepads.length)throw Error("save or input");
+      await File.delete("checks/atomic.txt");Engine.log("info","PORTABLE_OK");
+    });`);
 });

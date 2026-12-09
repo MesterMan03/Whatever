@@ -11,6 +11,7 @@ use crate::ecs::{
 use crate::mods::ModRegistry;
 use crate::vfs::{Vfs, VfsPath};
 use base64::Engine as _;
+use whatever_platform::{NativePlatform, Platform};
 
 // --- Return types ------------------------------------------------------------
 
@@ -212,7 +213,8 @@ pub fn dispatch(mod_id: &str, msg: ScriptMessage, ctx: EngineContext) -> Dispatc
         }
 
         // --- Window ----------------------------------------------------------
-        command @ (ScriptMessage::SetWindowTitle { .. }
+        command @ (ScriptMessage::Rumble { .. }
+        | ScriptMessage::SetWindowTitle { .. }
         | ScriptMessage::SetWindowSize { .. }
         | ScriptMessage::SetWindowMode { .. }) => {
             if mode == crate::runtime::RuntimeMode::Server {
@@ -240,6 +242,7 @@ pub fn dispatch(mod_id: &str, msg: ScriptMessage, ctx: EngineContext) -> Dispatc
 
         // --- File I/O --------------------------------------------------------
         ScriptMessage::FileWrite {
+            atomic,
             request_id,
             path,
             data_base64,
@@ -250,7 +253,11 @@ pub fn dispatch(mod_id: &str, msg: ScriptMessage, ctx: EngineContext) -> Dispatc
                 if let Some(parent) = full_path.parent() {
                     std::fs::create_dir_all(parent)?;
                 }
-                std::fs::write(&full_path, &bytes)?;
+                if atomic {
+                    crate::sandbox::atomic_write(&full_path, &bytes)?;
+                } else {
+                    std::fs::write(&full_path, &bytes)?;
+                }
                 Ok(())
             })();
             script_host.send(
@@ -1125,8 +1132,8 @@ pub fn mod_data_root(game_id: &str, mod_id: &str) -> anyhow::Result<std::path::P
             "game and mod IDs must contain only lowercase letters, digits, underscores or hyphens"
         );
     }
-    let base = dirs::data_local_dir()
-        .ok_or_else(|| anyhow::anyhow!("could not determine local data directory"))?;
+    let local = NativePlatform::local_data();
+    let base = local.ok_or_else(|| anyhow::anyhow!("could not determine local data directory"))?;
     Ok(base.join("Whatever").join(game_id).join(mod_id))
 }
 

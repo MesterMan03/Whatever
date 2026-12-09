@@ -1,6 +1,11 @@
 use anyhow::{Context, bail};
 use std::path::{Component, Path, PathBuf};
 
+use whatever_platform::{NativePlatform, Platform};
+pub(crate) fn resolved_path(path: &Path) -> std::io::Result<PathBuf> {
+    NativePlatform::resolve_existing(path)
+}
+
 pub fn resolve_contained(root: &Path, path: &str) -> anyhow::Result<PathBuf> {
     if path.is_empty()
         || path.contains(['\\', ':', '\0'])
@@ -10,13 +15,13 @@ pub fn resolve_contained(root: &Path, path: &str) -> anyhow::Result<PathBuf> {
     {
         bail!("invalid relative path: {path}");
     }
-    let root = root.canonicalize().context("resolve storage root")?;
+    let root = resolved_path(root).context("resolve storage root")?;
     let full = root.join(path);
     let mut ancestor = full.as_path();
     loop {
         match std::fs::symlink_metadata(ancestor) {
             Ok(_) => {
-                let resolved = ancestor.canonicalize().context("resolve storage path")?;
+                let resolved = resolved_path(ancestor).context("resolve storage path")?;
                 if !resolved.starts_with(&root) {
                     bail!("path escapes its storage root: {path}");
                 }

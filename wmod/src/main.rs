@@ -1,4 +1,5 @@
 mod create;
+mod pak;
 
 use anyhow::{Context, bail, ensure};
 use std::{
@@ -16,7 +17,8 @@ Usage:\n\
   wmod project check <project-or-directory>\n\
   wmod project bind-sdk <project-or-directory>\n\
   wmod project add <project-or-directory> <mod-directory>\n\
-  wmod package <project-or-directory> --output <build-directory>\n\
+  wmod package <project-or-directory> --output <build-directory> [--target desktop|xbox] [--runtime <kit>] [--encrypt] [--password-stdin]\n\
+  wmod pak --help                                 Plan, build, inspect, verify and unpack WPAK files\n\
   wmod library pack <folder> --output <file.wasset>\n\
   wmod library inspect <file.wasset>\n\
   wmod library import <file.wasset> --project <project> --mod <id>\n\
@@ -36,7 +38,10 @@ impl Arguments {
         while let Some(arg) = args.next() {
             if let Some(key) = arg.strip_prefix("--") {
                 ensure!(allowed.contains(&key), "unknown option --{key}");
-                let value = if key == "no-scripts" {
+                let value = if matches!(
+                    key,
+                    "no-scripts" | "encrypt" | "password-stdin" | "script-cache"
+                ) {
                     String::new()
                 } else {
                     let value = args
@@ -79,6 +84,38 @@ impl Arguments {
     }
 }
 
+use whatever_engine::packing::{PackPassword, PasswordRequired};
+
+fn build_password(project: &mut Project, args: &Arguments) -> anyhow::Result<()> {
+    project.build.encrypt_packs |= args.options.contains_key("encrypt");
+    if project.build.encrypt_packs {
+        project.build.password = Some(PackPassword::for_build(
+            args.options.contains_key("password-stdin"),
+        )?);
+    } else {
+        ensure!(
+            !args.options.contains_key("password-stdin"),
+            "use --encrypt to protect this build"
+        );
+    }
+    Ok(())
+}
+fn with_unlock<T>(
+    args: &Arguments,
+    mut operation: impl FnMut(Option<&PackPassword>) -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
+    match operation(None) {
+        Err(err) if err.is::<PasswordRequired>() => {
+            let password = if args.options.contains_key("password-stdin") {
+                PackPassword::from_stdin()?
+            } else {
+                PackPassword::prompt(false)?
+            };
+            operation(Some(&password))
+        }
+        result => result,
+    }
+}
 fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .without_time()
@@ -90,6 +127,9 @@ fn main() -> anyhow::Result<()> {
         use std::io::Write;
         std::io::stdout().write_all(format!("wmod {}\n", env!("CARGO_PKG_VERSION")).as_bytes())?;
         return Ok(());
+    }
+    if args.first().is_some_and(|s| s == "pak") {
+        return pak::run(&args[1..]);
     }
     if args.is_empty() || matches!(args[0].as_str(), "help" | "--help" | "-h") {
         use std::io::Write;
@@ -170,9 +210,13 @@ fn main() -> anyhow::Result<()> {
             tracing::info!("SDK binding updated");
         }
         ("project", "check") => {
-            let args = Arguments::parse(tail, &[])?;
+            let args = Arguments::parse(tail, &["password-stdin"])?;
             args.count(1)?;
-            Project::open(Path::new(args.at(0, "project")?))?.validate()?;
+            let mut project = Project::open(Path::new(args.at(0, "project")?))?;
+            with_unlock(&args, |password| {
+                project.build.password = password.cloned();
+                project.validate()
+            })?;
             tracing::info!("project, dependencies, scripts and scenes are valid");
         }
         ("project", "add") => {
@@ -213,15 +257,23 @@ fn main() -> anyhow::Result<()> {
             tracing::info!(path=%whatever_engine::project::display_path(&root), "created mod");
         }
         ("package", "") => {
-            let args = Arguments::parse(tail, &["runtime", "output"])?;
+            let args = Arguments::parse(
+                tail,
+                &["runtime", "output", "target", "encrypt", "password-stdin"],
+            )?;
             args.count(1)?;
-            let collection = Project::open(Path::new(args.at(0, "project")?))?;
+            let mut collection = Project::open(Path::new(args.at(0, "project")?))?;
+            if let Some(target) = args.options.get("target") {
+                collection.build.target = target.parse()?;
+            }
+            build_password(&mut collection, &args)?;
             let destination = Path::new(args.required("output")?);
-            let output = if let Some(runtime) = args.options.get("runtime") {
-                project::export(&collection, Path::new(runtime), destination)?
-            } else {
-                project::build_game(&collection, destination, |line| tracing::info!("{line}"))?
-            };
+            let output = whatever_project_build::build_game(
+                &collection,
+                args.options.get("runtime").map(Path::new),
+                destination,
+                |line| tracing::info!("{line}"),
+            )?;
             tracing::info!(path=%whatever_engine::project::display_path(&output), "packaged game");
         }
         ("runtime-kit", "") => {

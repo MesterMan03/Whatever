@@ -62,7 +62,7 @@ impl Vfs for DiskLayer {
         if mod_id != self.mod_id {
             return Ok(vec![]);
         }
-        let root = match self.root.canonicalize() {
+        let root = match crate::sandbox::resolved_path(&self.root) {
             Ok(root) => root,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
             Err(error) => return Err(VfsError::Io(error)),

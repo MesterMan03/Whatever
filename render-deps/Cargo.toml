@@ -8,10 +8,11 @@ publish = false
 crate-type = ["dylib"]
 
 [dependencies]
+whatever-platform = { path = "../platform" }
 whatever-script-vm = { path = "../script-vm" }
-wgpu = "23"
+wgpu = { version = "25", default-features = false, features = ["wgsl"] }
 winit = "0.30"
-egui = "0.30"
-egui-wgpu = "0.30"
-egui-winit = "0.30"
-glyphon = "0.7"
+egui = "0.32"
+egui-wgpu = { version = "0.32", default-features = false }
+egui-winit = "0.32"
+cosmic-text = "0.12"

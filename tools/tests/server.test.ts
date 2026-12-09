@@ -375,10 +375,10 @@ Engine.on("tick",async({tick_number})=>{if(!ready||done)return;if(!started)start
  const remaining=await Scene.listEntities();if(remaining.length!==0)throw new Error("playground leaked "+remaining.length+" entities");
  finish();
 }catch(error){finish(error);}});`;
-  const sceneSource=readFileSync(join(repository,"games/test/mods/physics_demo/scripts/scene.ts"),"utf8");
-  const authored=JSON.parse(readFileSync(join(repository,"games/test/mods/physics_demo/scenes/playground.wscene"),"utf8"));
+  const sceneSource=readFileSync(join(repository,"games/physics_demo/mods/core/scripts/scene.ts"),"utf8");
+  const authored=JSON.parse(readFileSync(join(repository,"games/physics_demo/mods/core/scenes/playground.wscene"),"utf8"));
   authored.entities.find((entity:{script_id?:string})=>entity.script_id==="cube_spawn").components["core:transform"].position[0]=20;
-  const result=await runServer(source,{mode:"server",coreAssets:join(repository,"games/test/mods/physics_demo/assets"),files:{"physics-scene.ts":sceneSource,"scenes/playground.wscene":JSON.stringify(authored).replaceAll("physics_demo://","core://")}});
+  const result=await runServer(source,{mode:"server",coreAssets:join(repository,"games/physics_demo/mods/core/assets"),files:{"physics-scene.ts":sceneSource,"scenes/playground.wscene":JSON.stringify(authored)}});
   expect(result.stdout).toContain("PHYSICS_SCENE_OK");expect(result.stdout).not.toContain("PHYSICS_FAILURE");
 });
 

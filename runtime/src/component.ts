@@ -80,7 +80,8 @@ const definitions = new Map<Function, ComponentDefinition>();
 const classes = new Map<string, ComponentClass>();
 const bindings = new WeakMap<Component, Binding>();
 const instances = new Map<string, Binding>();
-const key = (entity: string, type: string) => JSON.stringify([entity, type]);
+// Native entity handles contain only the index and generation.
+const key = (entity: string, type: string) => entity + "|" + type;
 const equal = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
 
 /** @internal Resolve lazily so cyclic and forward component links do not hydrate recursively. */
@@ -208,8 +209,9 @@ export function _hydrateComponent(
         enumerable: true,
         configurable: true,
         get: () => {
-          if (field.schema.kind === "optional" && read() === null) return undefined;
-          return liveValue(read, write);
+          const value = read();
+          if (field.schema.kind === "optional" && value === null) return undefined;
+          return liveValue(read, write, value);
         },
         set: write,
       });
@@ -266,11 +268,19 @@ _installRemovalObserver(() => {
 
 /** @internal Authoritative membership and field updates arrive before each Tick. */
 export function _componentSnapshot(rows: ComponentMembership[]): void {
-  const present = new Map<string, ComponentMembership>();
+  let unchanged = rows.length === instances.size;
   for (const row of rows) {
-    present.set(key(row.entity_id, row.component_type), row);
     _rememberComponentRow(row.entity_id, row.component_type, row);
+    if (unchanged) {
+      const binding = instances.get(key(row.entity_id, row.component_type));
+      unchanged =
+        binding !== undefined &&
+        binding.incarnation === row.instance_id &&
+        binding.active === row.active;
+    }
   }
+  if (unchanged) return;
+  const present = new Map(rows.map((row) => [key(row.entity_id, row.component_type), row]));
   for (const [id, binding] of instances) {
     const row = present.get(id);
     if (!row || binding.incarnation !== row.instance_id) {

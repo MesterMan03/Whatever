@@ -1,0 +1,4 @@
+version = 1
+name = "Lane Duel"
+id = "lane_duel"
+mods = ["mods/core"]

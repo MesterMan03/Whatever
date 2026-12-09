@@ -7,8 +7,22 @@ publish = false
 [lib]
 crate-type = ["dylib"]
 
+[features]
+xbox-player = []
+uwp-interpreter = ["wasmtime/pulley"]
+xbox-probe = ["uwp-interpreter"]
+
+[[example]]
+name = "bake-xbox-probe-cache"
+path = "../tools/xbox-probe/bake.rs"
+
+[[example]]
+name = "compile-xbox-vm"
+path = "../tools/xbox-player/compile-vm.rs"
+
 [dependencies]
 anyhow = "1"
+sha2 = "0.10"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 scoped-tls-hkt = "0.1"

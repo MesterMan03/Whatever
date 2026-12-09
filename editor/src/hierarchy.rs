@@ -158,7 +158,8 @@ fn rows(
         if entity.components.keys().any(|kind| kind.ends_with("light")) {
             ui.painter().circle_stroke(icon.center(), 4.0, stroke);
         } else {
-            ui.painter().rect_stroke(icon, 1.0, stroke);
+            ui.painter()
+                .rect_stroke(icon, 1.0, stroke, egui::StrokeKind::Middle);
             ui.painter()
                 .line_segment([icon.left_top(), icon.right_bottom()], stroke);
         }
@@ -185,7 +186,7 @@ fn rows(
                 for &(label, action) in menus::PRESETS {
                     if ui.button(label).clicked() {
                         events.push(TreeEvent::Command(path.clone(), action));
-                        ui.close_menu();
+                        ui.close_kind(egui::UiKind::Menu);
                     }
                 }
             });
@@ -200,7 +201,7 @@ fn rows(
             ] {
                 if ui.button(label).clicked() {
                     events.push(TreeEvent::Command(path.clone(), action));
-                    ui.close_menu();
+                    ui.close_kind(egui::UiKind::Menu);
                 }
             }
         });
@@ -222,8 +223,12 @@ fn rows(
                 egui::Color32::from_rgb(228, 106, 116)
             };
             if parent == path {
-                ui.painter()
-                    .rect_stroke(rect, 3.0, egui::Stroke::new(1.5_f32, color));
+                ui.painter().rect_stroke(
+                    rect,
+                    3.0,
+                    egui::Stroke::new(1.5_f32, color),
+                    egui::StrokeKind::Middle,
+                );
             } else {
                 let y = if position == index {
                     rect.top()
@@ -287,6 +292,7 @@ impl Editor {
                     rect.shrink(5.0),
                     4.0,
                     egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(110, 176, 255)),
+                    egui::StrokeKind::Middle,
                 );
                 ui.painter().text(
                     rect.center(),
@@ -410,7 +416,7 @@ mod tests {
                     },
                     |ctx| {
                         egui::CentralPanel::default()
-                            .frame(egui::Frame::none())
+                            .frame(egui::Frame::NONE)
                             .show(ctx, |ui| {
                                 ui.spacing_mut().item_spacing.y = 0.0;
                                 let mut hits = Vec::new();
@@ -446,7 +452,7 @@ mod tests {
                 },
                 |ctx| {
                     egui::CentralPanel::default()
-                        .frame(egui::Frame::none())
+                        .frame(egui::Frame::NONE)
                         .show(ctx, |ui| {
                             ui.spacing_mut().item_spacing.y = 0.0;
                             let mut hits = Vec::new();

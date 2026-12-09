@@ -2,7 +2,7 @@ use super::Project;
 use anyhow::{Context, ensure};
 use std::path::{Path, PathBuf};
 
-pub(super) struct RuntimeFiles {
+pub struct RuntimeFiles {
     pub player: PathBuf,
     pub launcher: PathBuf,
     pub libraries: Option<PathBuf>,
@@ -31,7 +31,7 @@ impl RuntimeFiles {
     }
 }
 
-pub(super) fn copy_tree(source: &Path, destination: &Path) -> anyhow::Result<()> {
+pub(crate) fn copy_tree(source: &Path, destination: &Path) -> anyhow::Result<()> {
     let metadata = std::fs::symlink_metadata(source)?;
     ensure!(
         !metadata.file_type().is_symlink(),
@@ -91,7 +91,7 @@ pub fn export(project: &Project, runtime: &Path, destination: &Path) -> anyhow::
     export_files(project, &RuntimeFiles::from_bundle(runtime), destination)
 }
 
-pub(super) fn export_files(
+pub fn export_files(
     project: &Project,
     files: &RuntimeFiles,
     destination: &Path,
@@ -191,6 +191,24 @@ pub(super) fn export_files(
         deployed.mods.push(relative);
         versions.insert(manifest.meta.id, manifest.meta.version);
     }
+    write_game_meta(&project, &stage)?;
+    deployed.mods.sort();
+    crate::packing::pack_stage(&deployed)?;
+    deployed.build.packed = true;
+    deployed.save()?;
+    deployed.validate()?;
+    std::fs::write(
+        stage.join("build.json"),
+        serde_json::to_vec_pretty(&serde_json::json!({
+            "game": {"id":project.game_id(),"name":project.name}, "version": 1, "engine_version": env!("CARGO_PKG_VERSION"),
+            "os": std::env::consts::OS, "arch": std::env::consts::ARCH, "mods": versions
+        }))?,
+    )?;
+    publish(&stage, &destination)?;
+    Ok(destination)
+}
+
+pub(crate) fn write_game_meta(project: &Project, stage: &Path) -> anyhow::Result<()> {
     let meta_path = stage.join("mods/core/meta.toml");
     let mut meta: toml::Value = if meta_path.is_file() {
         toml::from_str(&std::fs::read_to_string(&meta_path)?)?
@@ -203,29 +221,23 @@ pub(super) fn export_files(
     meta["game"]["id"] = toml::Value::String(project.game_id());
     meta["game"]["name"] = toml::Value::String(project.name.clone());
     std::fs::write(meta_path, toml::to_string_pretty(&meta)?)?;
-    deployed.mods.sort();
-    deployed.save()?;
-    deployed.validate()?;
-    std::fs::write(
-        stage.join("build.json"),
-        serde_json::to_vec_pretty(&serde_json::json!({
-            "game": {"id":project.game_id(),"name":project.name}, "version": 1, "engine_version": env!("CARGO_PKG_VERSION"),
-            "os": std::env::consts::OS, "arch": std::env::consts::ARCH, "mods": versions
-        }))?,
-    )?;
+    Ok(())
+}
+
+pub fn publish(stage: &Path, destination: &Path) -> anyhow::Result<()> {
     let backup = stage.with_extension("previous");
     let replacing = destination.exists();
     if replacing {
-        std::fs::rename(&destination, &backup).context("move previous build aside")?;
+        std::fs::rename(destination, &backup).context("move previous build aside")?;
     }
-    if let Err(error) = std::fs::rename(&stage, &destination) {
+    if let Err(error) = std::fs::rename(stage, destination) {
         if replacing {
-            std::fs::rename(&backup, &destination).context("restore previous build")?;
+            std::fs::rename(&backup, destination).context("restore previous build")?;
         }
         return Err(error).context("publish completed build folder");
     }
     if replacing {
         std::fs::remove_dir_all(&backup).context("remove previous build backup")?;
     }
-    Ok(destination)
+    Ok(())
 }

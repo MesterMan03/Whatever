@@ -82,6 +82,7 @@ type _EngineMsg =
       mouse_delta: [number, number];
       mouse_captured: boolean;
       mouse_buttons?: import("./input.ts").MouseButtonCode[];
+      controllers?: import("./controllers.ts").ControllerFrame;
       mouse_buttons_pressed?: import("./input.ts").MouseButtonCode[];
     }
   | {
@@ -150,6 +151,7 @@ type _EngineMsg =
       error: string | null;
     }
   | { type: "AudioClose"; audio_id: string }
+  | { type: "Suspending" | "Resumed" }
   | { type: "Shutdown"; exit_code: number };
 
 const tickStates = new Map<
@@ -229,6 +231,7 @@ export function _dispatch(msg: _EngineMsg): void {
       msg.mouse_captured,
       msg.mouse_buttons,
       msg.mouse_buttons_pressed,
+      msg.controllers,
     );
     const fail = (error: unknown): void => {
       _send({ type: "Log", level: "error", message: "Tick handler failed: " + String(error) });
@@ -447,6 +450,13 @@ export function _dispatch(msg: _EngineMsg): void {
   if (msg.type === "Init") {
     _startupScene.data = msg.initial_scene ?? null;
     initialized = true;
+  }
+  if (msg.type === "Suspending" || msg.type === "Resumed") {
+    _updateInput([], [0, 0], false);
+    for (const state of tickStates.values()) {
+      state.delta = 0;
+      state.mouse = [0, 0];
+    }
   }
   if (msg.type === "Shutdown") _shutdownComponents();
   // Init / Shutdown / any future broadcast-style messages.

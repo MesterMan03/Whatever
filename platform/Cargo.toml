@@ -1,0 +1,39 @@
+[package]
+name = "whatever-platform"
+version.workspace = true
+edition = "2024"
+publish = false
+
+[target.'cfg(not(target_vendor = "uwp"))'.dependencies]
+gilrs = "0.11"
+
+[dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }
+semver = "1"
+rodio = { version = "0.20", default-features = false }
+serde = { version = "1", features = ["derive"] }
+tracing = "0.1"
+anyhow = "1"
+dirs = "5"
+tokio = { version = "1", features = ["signal", "macros"] }
+wgpu = { version = "25", default-features = false }
+winit = "0.30"
+zeroize = "1"
+thiserror = "1"
+
+[target.'cfg(windows)'.dependencies]
+wgpu = { version = "25", default-features = false, features = ["dx12"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+wgpu = { version = "25", default-features = false, features = ["vulkan"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+wgpu = { version = "25", default-features = false, features = ["metal"] }
+
+[target.'cfg(all(windows, not(target_vendor = "uwp")))'.dependencies.windows]
+version = "0.58"
+features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security_Credentials", "Win32_System_LibraryLoader"]
+
+[target.'cfg(target_vendor = "uwp")'.dependencies.windows]
+version = "0.58"
+features = ["Win32_Foundation", "Win32_Storage_FileSystem"]

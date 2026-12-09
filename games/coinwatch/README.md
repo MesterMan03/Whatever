@@ -8,13 +8,14 @@ A small first-person survival game built entirely as an ordinary `core` mod. It 
 
 Open `whatever.wproject` in the **Coinwatch editor build**, or run the portable `dist/Coinwatch/Coinwatch.exe` from the repository root. This game needs the mouse-button API added alongside it; older editor/runtime builds cannot fire via left click.
 
-- Click the game to capture the mouse; move the mouse to look.
+- On a controller, move with the left stick, look with the right stick, click the left stick to sprint, hold RT to fire, and press Y after death to restart.
+- On desktop, click to capture the mouse and move it to look. Keyboard movement also works without mouse capture.
 - WASD or arrow keys walk; Shift sprints. Diagonal movement is normalized.
 - Left click fires; holding it repeats. Pulses sweep for collisions and stop at the first solid collider or exactly 40 units, including when a frame is delayed.
 - Walk into gold coins for 10 points. Coins return after 15 seconds.
 - Shoot sentinels for 50 points. Any sentinel contact ends the run.
 - The world-space score board sits above world origin. Death switches to an elevated camera with a clear view of it and freezes the final score. R restarts the arena and restores coins. After death, left click also starts a fresh run.
-- Escape releases the mouse. F2 opens the developer console.
+- F1 toggles the performance overlay. F2 opens the developer console on PC and Xbox. Escape releases a captured desktop mouse.
 
 Orange sentinels roam along the authored navigation graph. A clear physics ray within their sight range and field of view starts a 20-second pursuit. They then roam for 10 seconds with acquisition disabled, even if you remain visible. Red means pursuing; blue means the roaming cooldown. Walls obstruct both vision and projectiles. Native dynamic capsules keep the player and enemies against physical obstacles; the TypeScript navigation system selects paths and sets horizontal velocities.
 

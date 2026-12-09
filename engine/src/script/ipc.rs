@@ -68,6 +68,8 @@ impl From<&ModManifest> for ModManifestDto {
 #[serde(tag = "type")]
 #[allow(dead_code)]
 pub enum EngineMessage {
+    Suspending,
+    Resumed,
     Performance {
         sample: Box<crate::runtime::TickTimings>,
     },
@@ -124,6 +126,7 @@ pub enum EngineMessage {
         mouse_captured: bool,
         mouse_buttons: Vec<String>,
         mouse_buttons_pressed: Vec<String>,
+        controllers: crate::gamepad::ControllerInput,
     },
     AssetResponse {
         request_id: String,
@@ -267,10 +270,18 @@ pub enum ScriptMessage {
         level: String,
         message: String,
     },
+    Rumble {
+        id: String,
+        low: f32,
+        high: f32,
+        duration_ms: u32,
+    },
     SetWindowTitle {
         title: String,
     },
     FileWrite {
+        #[serde(default)]
+        atomic: bool,
         request_id: String,
         path: String,
         data_base64: String,

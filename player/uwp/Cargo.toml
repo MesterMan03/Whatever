@@ -1,0 +1,19 @@
+[package]
+name = "whatever-xbox-player"
+version.workspace = true
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[target.'cfg(target_vendor = "uwp")'.dependencies]
+whatever-platform = { path = "../../platform" }
+egui = "0.32"
+egui-wgpu = { version = "0.32", default-features = false }
+tokio = { version = "1", features = ["rt"] }
+tracing = "0.1"
+glam = "0.29"
+whatever_engine = { package = "whatever-engine", path = "../../engine", default-features = false }
+anyhow = "1"
+winit = "0.30"

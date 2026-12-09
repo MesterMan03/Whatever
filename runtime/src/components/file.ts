@@ -1,19 +1,28 @@
 import { _fileCallbacks, _send, nextReqId } from "../shared.ts";
 
+function write(path: string, data: string, atomic: boolean): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const request_id = nextReqId();
+    _fileCallbacks.set(request_id, { resolve: () => resolve(), reject });
+    _send({
+      type: "FileWrite",
+      atomic,
+      request_id,
+      path,
+      data_base64: Buffer.from(data, "utf8").toString("base64"),
+    });
+  });
+}
+
 /** Sandboxed per-mod file I/O. Paths must not contain `..`. */
 export const File = {
   /** Write a UTF-8 string to a sandboxed file for this mod. */
   write(path: string, data: string): Promise<void> {
-    return new Promise((resolve, reject) => {
-      const request_id = nextReqId();
-      _fileCallbacks.set(request_id, { resolve: () => resolve(), reject });
-      _send({
-        type: "FileWrite",
-        request_id,
-        path,
-        data_base64: Buffer.from(data, "utf8").toString("base64"),
-      });
-    });
+    return write(path, data, false);
+  },
+  /** Atomically replace one UTF-8 file in this mod's storage. */
+  writeAtomic(path: string, data: string): Promise<void> {
+    return write(path, data, true);
   },
 
   /** Read a sandboxed file for this mod and return its contents as a UTF-8 string. */

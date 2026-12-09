@@ -16,6 +16,9 @@ fn launch() -> std::io::Result<std::process::ExitStatus> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
+        // CREATE_NO_WINDOW can still supply console handles. They are unusable
+        // for interactive passwords when the branded app is opened in Explorer.
+        command.env("WHATEVER_DESKTOP_LAUNCH", "1");
         command.creation_flags(0x08000000); // The engine creates its own window.
     }
     let mut child = command.spawn()?;

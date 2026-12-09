@@ -61,6 +61,9 @@ pub fn discover_and_load(
         }
     }
 
+    for owner in registry.packs.owners.keys() {
+        anyhow::ensure!(ids.contains(owner), "WPAK refers to unknown mod '{owner}'");
+    }
     manifests.retain(|(manifest, _)| {
         let enabled = manifest.meta.sides.contains(&mode);
         if !enabled {
@@ -113,7 +116,7 @@ pub fn discover_and_load(
         .iter()
         .map(|(m, root)| {
             let assets = if m.assets.root == "." {
-                root.canonicalize().context("resolve mod root")?
+                crate::sandbox::resolved_path(root).context("resolve mod root")?
             } else {
                 crate::sandbox::resolve_contained(root, &m.assets.root)
                     .with_context(|| format!("invalid asset root for mod '{}'", m.meta.id))?
@@ -153,6 +156,18 @@ pub fn discover_and_load(
             mod_root.display()
         ));
 
+        let packed = registry.packs.owners.get(&mod_id);
+        if let Some(files) = packed {
+            files
+                .validate_loose(&mod_root)
+                .with_context(|| format!("loose and packed files for '{mod_id}'"))?;
+            vfs.push_layer(Box::new(crate::packing::PackedLayer::new(
+                &mod_id,
+                files.clone(),
+                &manifest.assets.root,
+                "",
+            )));
+        }
         vfs.push_layer(Box::new(DiskLayer::new(mod_id.clone(), assets_root)));
         let mut mounts = manifest.mounts.clone();
         mounts
@@ -171,6 +186,14 @@ pub fn discover_and_load(
             );
             let root = crate::sandbox::resolve_contained(&mod_root, &directory)
                 .with_context(|| format!("invalid mount '{prefix}' in mod '{mod_id}'"))?;
+            if let Some(files) = packed {
+                vfs.push_layer(Box::new(crate::packing::PackedLayer::new(
+                    &mod_id,
+                    files.clone(),
+                    &directory,
+                    &prefix,
+                )));
+            }
             vfs.push_layer(Box::new(DiskLayer::mounted(mod_id.clone(), root, &prefix)));
         }
 
@@ -217,33 +240,13 @@ pub fn discover_and_load(
                 declaring_mod,
                 from.mod_id
             ),
-            Some(assets_root) => {
-                let mounted_exists = from.path.split_once('/').is_some_and(|(prefix, path)| {
-                    registry
-                        .iter()
-                        .find(|loaded| loaded.manifest.meta.id == from.mod_id)
-                        .is_some_and(|loaded| {
-                            loaded
-                                .manifest
-                                .mounts
-                                .get(prefix)
-                                .map(String::as_str)
-                                .or((prefix == "scenes").then_some("scenes"))
-                                .and_then(|directory| {
-                                    crate::sandbox::resolve_contained(&loaded.root, directory).ok()
-                                })
-                                .is_some_and(|root| root.join(path).is_file())
-                        })
-                });
-                if !assets_root.join(&from.path).exists() && !mounted_exists {
-                    tracing::warn!(
-                        "dangling override by '{}': '{}' does not exist in mod '{}'",
-                        declaring_mod,
-                        from.path,
-                        from.mod_id
-                    );
-                }
-            }
+            Some(_) if !vfs.has_file(&from) => tracing::warn!(
+                "dangling override by '{}': '{}' does not exist in mod '{}'",
+                declaring_mod,
+                from.path,
+                from.mod_id
+            ),
+            Some(_) => {}
         }
     }
 

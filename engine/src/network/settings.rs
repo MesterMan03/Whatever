@@ -1,5 +1,6 @@
 use anyhow::{Context, Result, ensure};
 use std::path::PathBuf;
+use whatever_platform::{NativePlatform, Platform};
 
 /// Operator-owned paths. Script requests can never select files to read.
 #[derive(Clone, Debug, Default)]
@@ -17,7 +18,7 @@ impl NetworkSettings {
         );
         Ok(Self {
             // Outside every mod's broker-accessible data directory.
-            directory: dirs::data_local_dir()
+            directory: NativePlatform::local_data()
                 .context("locate local data directory")?
                 .join("WhateverNetwork")
                 .join(game),

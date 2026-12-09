@@ -8,6 +8,7 @@ pub struct LoadedMod {
 }
 
 pub struct ModRegistry {
+    pub(crate) packs: crate::packing::Catalog,
     mods: Vec<LoadedMod>,
     pub(super) excluded: std::collections::HashSet<String>,
     id_to_index: HashMap<String, usize>,
@@ -16,6 +17,7 @@ pub struct ModRegistry {
 impl ModRegistry {
     pub fn new() -> Self {
         ModRegistry {
+            packs: Default::default(),
             mods: Vec::new(),
             excluded: Default::default(),
             id_to_index: HashMap::new(),

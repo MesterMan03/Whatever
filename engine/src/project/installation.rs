@@ -1,7 +1,7 @@
 use anyhow::{Context, ensure};
 use std::path::{Path, PathBuf};
 
-pub(super) fn distribution_root() -> anyhow::Result<Option<PathBuf>> {
+pub fn distribution_root() -> anyhow::Result<Option<PathBuf>> {
     let executable = std::env::current_exe()?;
     let directory = executable.parent().context("executable directory")?;
     Ok([Some(directory), directory.parent()]
@@ -11,17 +11,11 @@ pub(super) fn distribution_root() -> anyhow::Result<Option<PathBuf>> {
         .map(Path::to_path_buf))
 }
 
-pub(super) fn binary_directory(root: &Path) -> PathBuf {
-    if cfg!(target_os = "macos") && root.file_name().is_some_and(|name| name == "MacOS") {
-        root.to_path_buf()
-    } else {
-        root.join("bin")
-    }
-}
+pub(super) use whatever_platform::tooling::binary_directory;
 
 /// Both debug and release source builds can use checkout resources. Relocated
 /// executables must use their installed payload, even on a developer's machine.
-pub(super) fn development_resource(relative: &str) -> Option<PathBuf> {
+pub fn development_resource(relative: &str) -> Option<PathBuf> {
     let source = crate::development_root().canonicalize().ok()?;
     if !source.join("Cargo.toml").is_file() {
         return None;
