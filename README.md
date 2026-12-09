@@ -73,6 +73,7 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
     lib.rs              Shared engine services and tooling
     engine.rs           Client window, graphics, input and world snapshots
     engine/bootstrap.rs Client loading screen and handoff to the first game frame
+    uwp.rs              Rust host boundary for Xbox rendering, input and simulation
     runtime/            Simulation worker, tick clock, modes and headless runner
       editor.rs         Atomic runtime edits and hierarchy projection
       editor_transport.rs  Private authenticated editor/player connection
@@ -131,10 +132,12 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
 script-vm/              Shared Wasmtime/QuickJS library; one embedded VM payload
   src/runtime.rs        Wasmtime instances, execution budgets and synchronous turns
   src/source_cache.rs   Compiler fingerprint and portable transpiled-source cache
+  src/xbox_config.rs    Wasmtime configuration shared by the Xbox player and PC VM baker
   src/tests.rs          JavaScript/Wasm isolation and live-call regression tests
 render-deps/            Shared graphics dependencies; keeps Windows DLL exports bounded
 player/                 Whatever executable; depends on shared engine crate
   src/main.rs           CLI, game loading, client/server entry point
+  uwp/                  Xbox XAML host, Visual Studio project, package manifest and icons
 editor/                 Separate native editor application (own Cargo.toml)
   src/app.rs            Window, renderer, input and background build jobs
   src/actions.rs        Project/scene commands and native file dialogs
@@ -195,7 +198,7 @@ tools/                  VM builds, generated assets and integration tests
   build-script-assets.ts Embedded SDK/compiler bundle generation
   build-script-guest.ts Reproducible QuickJS Wasm guest build and Windows LLVM support
   build-native.ts       Shared native build, loader setup and standalone game launcher
-  xbox-player/          Reusable x64 UWP player and Xbox runtime kit builder
+  xbox-player/          Development tools for building the Xbox engine, VM image and runtime kit
   xbox-probe/           Visual Studio x64 UWP graphics, controller and script VM test
   native-libraries.ts   Native dependency closure, deduplication and relative loader paths
   check-versions.ts     Shared release version and lockfile audit
@@ -213,7 +216,7 @@ docs/
   releases/             Curated GitHub release notes
   EDITOR.md             Projects, native editor, CLI and branded deployment layout
   PACKING.md            Built-game archive format, routing and wmod commands
-  XBOX_UWP.md           Xbox Developer Mode export, deployment and hardware checks
+  XBOX_UWP.md           Xbox Developer Mode export, deployment and player source
   ASSETS.md             .wasset libraries, independent prefabs and official starter content
   EMBEDDED_SCRIPTING.md Embedded VM/compiler, live calls and component references
   SCRIPTING.md          Public API, scene format and IPC reference

@@ -249,10 +249,19 @@ impl Player {
         };
         let vp = view_proj_from_entity(&pose, cam, self.renderer.aspect);
         let position = glam::Vec3::from(pose.position);
-        let gui = self.overlay()?;
         let start = Instant::now();
-        self.renderer
-            .render(Some(vp), Some(position), gui.as_ref(), self.vfs.as_ref())?;
+        let Some(frame) = self.renderer.ctx.acquire_frame()? else {
+            return Ok(self.frames > 0);
+        };
+        let gui = self.overlay()?;
+        self.renderer.render_acquired(
+            frame,
+            Some(vp),
+            Some(position),
+            gui.as_ref(),
+            self.vfs.as_ref(),
+            None,
+        )?;
         if let Ok(mut sample) = self.sim.shared.frame_timings.lock() {
             let mut timings = self.renderer.timings.clone();
             timings.cpu_ms = start.elapsed().as_secs_f64() * 1000.;

@@ -13,8 +13,8 @@ const inputs = [
   "Cargo.toml", "Cargo.lock", ".cargo/config.toml", "package.json", "LICENSE",
   "engine/Cargo.toml", "engine/src/**/*", "engine/resources/**/*",
   "script-vm/Cargo.toml", "script-vm/src/**/*", "runtime/dist/**/*",
-  "tools/xbox-probe/build-gpu.ts", "tools/xbox-probe/Assets/*.png",
-  "tools/xbox-player/*.{cpp,vcxproj,appxmanifest,rs,ts}",
+  "player/uwp/*.{cpp,vcxproj,appxmanifest}", "player/uwp/Assets/*.png",
+  "tools/xbox-player/*.{rs,ts}",
 ];
 const digest = createHash("sha256");
 for (const pattern of inputs) {
@@ -31,7 +31,7 @@ const msbuild = process.env.MSBUILD_EXE_PATH || Bun.which("MSBuild.exe") ||
   spawnSync(vswhere, ["-latest", "-products", "*", "-requires", "Microsoft.Component.MSBuild",
     "-find", "MSBuild\\**\\Bin\\amd64\\MSBuild.exe"], {encoding:"utf8", windowsHide:true}).stdout?.trim().split(/\r?\n/)[0];
 if (!msbuild) throw Error("Install Visual Studio with C++ UWP tools and the Windows 10.0.26100 SDK.");
-const result = spawnSync(msbuild, [join(import.meta.dir, "XboxPlayer.vcxproj"), "/nologo", "/v:minimal",
+const result = spawnSync(msbuild, [join(root, "player/uwp/XboxPlayer.vcxproj"), "/nologo", "/v:minimal",
   "/p:Platform=x64", "/p:Configuration=Release"], {cwd:root, stdio:"inherit", windowsHide:true});
 if (result.status !== 0) throw Error("Xbox player compilation failed.", {cause:result.error});
 const manifest = readFileSync(join(output, "bin/AppxManifest.xml"), "utf8");

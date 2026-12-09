@@ -32,12 +32,13 @@ static void Record(hstring const& msg) {
 }
 
 struct App : ApplicationT<App> {
+    Grid grid{nullptr};
     SwapChainPanel panel{nullptr};
     TextBlock message{nullptr};
     DispatcherTimer timer{nullptr};
     bool ticking{}, failed{}, pending{};
     void* player{};
-    bool started{};
+    bool started{}, presented{};
     using Open = void* (*)(void*, const char*, const char*, uint32_t, uint32_t, const char*, int*, char*, size_t);
     using Frame = int (*)(void*, const Reading*, char*, size_t);
     using Suspend = void (*)(void*, int);
@@ -56,8 +57,11 @@ struct App : ApplicationT<App> {
         Suspending([this](auto&&, auto&&) { StopFrames(); if (player) suspend(player,1); });
         Resuming([this](auto&&, auto&&) { if (player) suspend(player,0); StartFrames(); });
     }
+    void LogStatus(hstring const& value) {
+        Record(value + L" | resources: " + resourceMode + L" | " + displayInfo);
+    }
     void Status(hstring const& value) {
-        if (previous != value) { previous=value; message.Text(value); Record(value + L" | resources: " + resourceMode + L" | " + displayInfo); }
+        if (previous != value) { previous=value; message.Text(value); LogStatus(value); }
     }
     StackPanel unlockPanel{nullptr};
     PasswordBox password{nullptr};
@@ -108,8 +112,17 @@ struct App : ApplicationT<App> {
         auto result=frame(player,&input,text,sizeof(text));
         if (result==2) { StopFrames(); Exit(); return false; }
         if (result<0) throw hresult_error(E_FAIL,to_hstring(text));
-        if (text[0]) Status(to_hstring(text));
-        if (result!=3) message.Visibility(result ? Visibility::Collapsed : Visibility::Visible);
+        if (result==1) {
+            if (text[0]) LogStatus(to_hstring(text));
+            if (!presented) {
+                presented=true;
+                uint32_t index{};
+                if (grid.Children().IndexOf(message,index)) grid.Children().RemoveAt(index);
+                grid.UpdateLayout();
+                // Return to XAML once to commit the overlay removal before continuous draws.
+                return false;
+            }
+        } else if (!presented && text[0]) Status(to_hstring(text));
         return result==1;
     }
     void SelectDisplay() {
@@ -157,7 +170,7 @@ struct App : ApplicationT<App> {
         ApplicationView::GetForCurrentView().SetDesiredBoundsMode(ApplicationViewBoundsMode::UseCoreWindow);
         SelectDisplay();
         ConnectKeyboard();
-        Grid grid;
+        grid=Grid();
         // Match logical panel units to buffer pixels, then fit the entire image to
         // the available TV bounds. Keep the game camera and HUD at the same aspect.
         Viewbox viewport;
@@ -202,7 +215,7 @@ struct App : ApplicationT<App> {
             else if (ticking) timer.Start(); // waiting for simulation or an explicit FPS cap
         } catch(hresult_error const& e) {
             failed=true; StopFrames();
-            message.Visibility(Visibility::Visible);
+            if (!message.Parent()) grid.Children().Append(message);
             Status(L"Player error: "+e.message());
         }
     }

@@ -21,7 +21,7 @@ and the bundled VM/compiler/SDK bytes. Changed sources or engine builds invalida
 the cache. A missing or unwritable cache only requires recompilation. The engine
 never deserializes mod-supplied native Wasmtime code caches.
 
-The [Xbox UWP probe](XBOX_UWP.md) uses the same source fingerprint. Its development
+The [Xbox UWP probe](../tools/xbox-probe/XboxProbe.vcxproj) uses the same source fingerprint. Its development
 package includes the PC compiler's JS and metadata for its unencrypted test mod.
 A matching bundle skips console transpilation even on first launch. Changed source
 falls back to the embedded compiler and caches the result in app-local storage.

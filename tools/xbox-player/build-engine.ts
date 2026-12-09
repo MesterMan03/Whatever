@@ -13,7 +13,7 @@ const quote = (p: string) => JSON.stringify(p.replaceAll("\\", "/"));
 const read = (p: string) => readFileSync(p, "utf8");
 function write(path: string, value: string) {
   mkdirSync(dirname(path), { recursive: true });
-  if (Bun.file(path).size === value.length && read(path) === value) return;
+  if (Bun.file(path).size === Buffer.byteLength(value) && read(path) === value) return;
   writeFileSync(path, value);
 }
 function metadata(cwd: string, lock: string[]) {
@@ -44,7 +44,7 @@ write(join(stage, "wgpu/Cargo.toml"), manifest
   .replace("[package]", `[package]\nbuild = ${quote(join(src, "build.rs"))}`)
   .replace("[lib]", `[lib]\npath = ${quote(join(src, "src/lib.rs"))}`)
   + '\n[lints.rust]\nunexpected_cfgs = "allow"\nsemicolon_in_expressions_from_macros = "allow"\n');
-const probe = join(import.meta.dir, "gpu");
+const probe = join(root, "tools/xbox-probe/gpu");
 // MSBuild's UWP library search path also reaches Cargo host tools. Select
 // desktop CRT paths for the host linker. The UWP target links windowsapp itself.
 const hostEnv = { ...process.env };
@@ -56,26 +56,49 @@ for (const name of ["LIB", "LIBPATH"]) {
     .join(";");
 }
 
+// Both bakers run on the PC. Isolate their DLLs from the running editor or wmod.
+const bakeArgs = player
+  ? ["compile-xbox-vm", "--", join(stage, "engine-guest.bin")]
+  : ["bake-xbox-probe-cache", "--", "tools/xbox-probe/mods/xbox_probe/scripts/index.ts", "target/xbox-probe/seed.wsc"];
+const bake = Bun.spawnSync(["cargo", "run", "--release", "--locked", "--target-dir",
+  join(root, "target/xbox-player/cargo/host"), "-p", "whatever-script-vm", "--example", ...bakeArgs],
+  {cwd: root, env: hostEnv, stdout: "inherit", stderr: "inherit"});
+if (bake.exitCode) throw Error(`Xbox build step failed: ${bakeArgs[0]}`);
+
 if (player) {
-  // The host-side baker has a different feature graph from the desktop tools.
-  // Keep its DLLs separate, including while wmod or the editor is using theirs.
-  const bake = Bun.spawnSync(["cargo","run","--release","--locked","--target-dir",join(stage,"host"),"-p","whatever-script-vm","--example","compile-xbox-vm","--",join(stage,"engine-guest.bin")], {cwd:root, env:hostEnv, stdout:"inherit",stderr:"inherit"});
-  if (bake.exitCode) throw Error("Xbox VM compilation failed");
+  // CPAL 0.15.3 passes a thread ID as a HANDLE to SetThreadPriority on its
+  // WASAPI worker. UWP can terminate the process with STATUS_INVALID_HANDLE.
+  const cpal = project.packages.find((p: {name: string; version: string}) => p.name === "cpal" && p.version === "0.15.3");
+  if (!cpal) throw Error("Recheck the Xbox WASAPI thread handle fix for the new CPAL version");
+  const cpalRoot = dirname(cpal.manifest_path);
+  const stream = "src/host/wasapi/stream.rs";
+  for (const file of ["Cargo.toml", "README.md", "LICENSE", ...new Bun.Glob("**/*.rs").scanSync({cwd: cpalRoot, onlyFiles: true})]) {
+    let source = read(join(cpalRoot, file));
+    if (file.replaceAll("\\", "/") === stream) {
+      const handle = "HANDLE(thread_id as isize)";
+      const id = "let thread_id = Threading::GetCurrentThreadId();";
+      if (!source.includes(id) || !source.includes(handle)) throw Error("CPAL WASAPI priority code changed");
+      source = source.replace("use windows::Win32::Foundation::HANDLE;", "")
+        .replace(id, "let thread = Threading::GetCurrentThread();").replace(handle, "thread");
+    }
+    write(join(stage, "cpal", file), source);
+  }
   const version = project.packages.find((p: {name: string}) => p.name === "whatever-engine").version;
   const local = (dir: string, type: string) => read(join(root, dir, "Cargo.toml"))
     .replace("version.workspace = true", `version = "${version}"`)
     .replace('crate-type = ["dylib"]', `path = ${quote(join(root, dir, "src/lib.rs"))}\ncrate-type = ["${type}"]`);
-  write(join(stage, "Cargo.toml"), '[workspace]\nmembers = ["engine", "script-vm"]\ndefault-members=["engine"]\nexclude=["wgpu"]\nresolver="2"\n[patch.crates-io]\nwgpu = {path="wgpu"}\n');
+  write(join(stage, "Cargo.toml"), '[workspace]\nmembers = ["engine", "script-vm"]\ndefault-members=["engine"]\nexclude=["wgpu", "cpal"]\nresolver="2"\n[patch.crates-io]\nwgpu = {path="wgpu"}\ncpal = {path="cpal"}\n');
   write(join(stage, "script-vm/Cargo.toml"), local("script-vm","rlib").replace(/\[\[example\]\][\s\S]*?\[dependencies\]/,"[dependencies]"));
   write(join(stage, "engine/Cargo.toml"), local("engine","cdylib")
     .replace(/^whatever-render-deps.*$/m,"")
     .replace('path = "../script-vm"', 'path = "../script-vm", features = ["xbox-player"]')
     .replace(/^wgpu\s*= "23"/m,'wgpu = {version="23", default-features=false, features=["dx12","wgsl"]}'));
-} else
-write(join(stage, "Cargo.toml"), read(join(probe, "Cargo.toml"))
-  .replace("version.workspace = true", `version = "${project.packages.find((p: {name: string}) => p.name === "whatever-xbox-probe-gpu").version}"`)
-  .replace("[lib]", `[lib]\npath = ${quote(join(probe, "src/lib.rs"))}`)
-  + '\n[workspace]\nexclude = ["wgpu"]\n[patch.crates-io]\nwgpu = { path = "wgpu" }\n');
+} else {
+  write(join(stage, "Cargo.toml"), read(join(probe, "Cargo.toml"))
+    .replace("version.workspace = true", `version = "${project.packages.find((p: {name: string}) => p.name === "whatever-xbox-probe-gpu").version}"`)
+    .replace("[lib]", `[lib]\npath = ${quote(join(probe, "src/lib.rs"))}`)
+    + '\n[workspace]\nexclude = ["wgpu"]\n[patch.crates-io]\nwgpu = { path = "wgpu" }\n');
+}
 const lock = read(join(root, "Cargo.lock"));
 write(join(stage, "Cargo.lock"), lock);
 metadata(stage, ["--offline"]); // Prune unused desktop dependencies from the copy.

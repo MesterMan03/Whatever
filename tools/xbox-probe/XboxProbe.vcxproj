@@ -48,7 +48,7 @@
     <ClCompile Include="Host.cpp"/>
     <ClCompile Include="NativeClear.cpp"/>
     <AppxManifest Include="Package.appxmanifest"/>
-    <Image Include="Assets\*.png"/>
+    <Image Include="..\..\player\uwp\Assets\*.png"><Link>Assets\%(Filename)%(Extension)</Link></Image>
     <None Include="$(ProbeRoot)seed.wsc"><Link>seed.wsc</Link><DeploymentContent>true</DeploymentContent></None>
     <None Include="mods\xbox_probe\mod.toml;mods\xbox_probe\scripts\index.ts"><DeploymentContent>true</DeploymentContent></None>
     <None Include="$(MSBuildProjectDirectory)\..\..\target\x86_64-uwp-windows-msvc\release\whatever_script_vm.dll">
@@ -59,9 +59,7 @@
     </None>
   </ItemGroup>
   <Target Name="BuildProbeGPU" BeforeTargets="PrepareForBuild">
-    <Exec WorkingDirectory="$(MSBuildProjectDirectory)" Command="bun run build-gpu.ts"/>
-    <Exec WorkingDirectory="$(MSBuildProjectDirectory)\..\.."
-          Command="cargo run --release --locked -p whatever-script-vm --example bake-xbox-probe-cache -- tools/xbox-probe/mods/xbox_probe/scripts/index.ts target/xbox-probe/seed.wsc"/>
+    <Exec WorkingDirectory="$(MSBuildProjectDirectory)\..\.." Command="bun run tools/xbox-player/build-engine.ts"/>
     <Exec WorkingDirectory="$(MSBuildProjectDirectory)\..\.." EnvironmentVariables="RUSTFLAGS=-C panic=abort"
           Command="cargo +nightly-2026-09-15 rustc --release --locked -Zbuild-std=std,panic_abort --target x86_64-uwp-windows-msvc -p whatever-script-vm --features xbox-probe --crate-type cdylib"/>
   </Target>

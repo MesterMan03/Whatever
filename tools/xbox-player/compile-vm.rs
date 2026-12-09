@@ -1,5 +1,5 @@
 // Build input is fixed to the engine-owned guest. Never accept mod binaries here.
-#[path = "vm-config.rs"]
+#[path = "../../script-vm/src/xbox_config.rs"]
 mod settings;
 use anyhow::Context;
 use std::path::PathBuf;

@@ -1,6 +1,6 @@
 //! The OS loader maps the build-time compiled engine VM as immutable code with
 //! the rest of the player. Mods can supply only ordinary JS/TS, never this image.
-#[path = "../../tools/xbox-player/vm-config.rs"]
+#[path = "xbox_config.rs"]
 mod settings;
 use anyhow::{Result, ensure};
 use std::{ptr::NonNull, sync::Arc};
