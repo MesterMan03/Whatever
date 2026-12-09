@@ -21,7 +21,7 @@ unsafe fn report(out: *mut u8, len: usize, message: &str) {
 }
 
 async unsafe fn open(panel: *mut c_void) -> Result<(Probe, String), String> {
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+    let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
         backends: wgpu::Backends::DX12,
         flags: wgpu::InstanceFlags::empty(),
         ..Default::default()
@@ -37,19 +37,16 @@ async unsafe fn open(panel: *mut c_void) -> Result<(Probe, String), String> {
             ..Default::default()
         })
         .await
-        .ok_or("No compatible DX12 adapter")?;
+        .map_err(|e| format!("No compatible DX12 adapter: {e}"))?;
     let info = adapter.get_info();
     if info.device_type == wgpu::DeviceType::Cpu {
         return Err(format!("Only a software adapter was found: {}", info.name));
     }
     let (device, queue) = adapter
-        .request_device(
-            &wgpu::DeviceDescriptor {
-                required_limits: wgpu::Limits::downlevel_defaults(),
-                ..Default::default()
-            },
-            None,
-        )
+        .request_device(&wgpu::DeviceDescriptor {
+            required_limits: wgpu::Limits::downlevel_defaults(),
+            ..Default::default()
+        })
         .await
         .map_err(|e| format!("Request device: {e}"))?;
     let config = surface

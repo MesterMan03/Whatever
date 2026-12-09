@@ -58,6 +58,8 @@ matching Rust standard library. Use `bun run build:native -- --release` for an
 optimized build. Player, editor and CLI share engine, scripting and graphics
 libraries; keep binaries and libraries from the same build together.
 
+Windows and Xbox use Direct3D 12, Linux uses Vulkan, and macOS uses Metal. The platform crate selects the wgpu backend at build time. The desktop and Xbox hosts provide the window and drive the shared engine.
+
 ## Project Layout
 
 ```text
@@ -71,8 +73,6 @@ biome.json              Shared mod-source formatter configuration
 engine/                 Shared whatever-engine native library (own Cargo.toml)
   src/
     lib.rs              Shared engine services and tooling
-    engine.rs           Client window, graphics, input and world snapshots
-    engine/bootstrap.rs Client loading screen and handoff to the first game frame
     uwp.rs              Rust host boundary for Xbox rendering, input and simulation
     runtime/            Simulation worker, tick clock, modes and headless runner
       editor.rs         Atomic runtime edits and hierarchy projection
@@ -83,11 +83,8 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
       references.rs     Scene asset ownership and direct mod dependency validation
     packing/            WPAK routing, archives, build catalogs and VFS mounts
     project/            Mod collections, scaffolding and managed game builds
-      xbox.rs           Xbox package manifest, branding and MSIX export
-      build.rs          Installed support discovery and automatic source builds
       installation.rs   Distribution paths and private native-library manifests
-      branding.rs       Game icons and Windows launcher resources
-      paths.rs          Portable paths and native presentation
+      branding.rs       Game icon selection and launcher branding
       files.rs          Contained file operations, reference updates and local trash
       sdk.rs            Local TypeScript bindings to the installed editor SDK
       starter.rs        On-demand imports from the editor starter asset library
@@ -121,12 +118,8 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
     audio/              Audio playback and handle management
     debug.rs            Debug switches and category logging
     logging.rs          Log files, rotation and tracing setup
-    input.rs            Keyboard/mouse accumulator
-    gamepad.rs          Controller snapshots, hotplug events and rumble
-    cursor.rs           Embedded player cursor confinement and visibility
     watchdog.rs         Slow-tick diagnostics
   resources/RUNTIME-LICENSES.md  Embedded scripting third-party notices
-  resources/xbox-manifest.xml    Template for exported Developer Mode games
   resources/core/       Stock core template packaged with the editor
   resources/starter/    Official .wasset source: prefabs, meshes, surfaces, UI, audio and scripts
 script-vm/              Shared Wasmtime/QuickJS library; one embedded VM payload
@@ -134,10 +127,18 @@ script-vm/              Shared Wasmtime/QuickJS library; one embedded VM payload
   src/source_cache.rs   Compiler fingerprint and portable transpiled-source cache
   src/xbox_config.rs    Wasmtime configuration shared by the Xbox player and PC VM baker
   src/tests.rs          JavaScript/Wasm isolation and live-call regression tests
+platform/               Native surfaces, storage paths, controllers, audio output and OS services
+  src/services.rs       Platform interface implemented by windows.rs, linux.rs, macos.rs and xbox.rs
+project-build/          Desktop and Xbox game exporters used by the editor and wmod
+  src/build.rs          Runtime kit discovery and desktop export
+  src/xbox.rs           Xbox package manifest, branding and MSIX export
+  resources/xbox-manifest.xml    Template for exported Developer Mode games
 render-deps/            Shared graphics dependencies; keeps Windows DLL exports bounded
 player/                 Whatever executable; depends on shared engine crate
   src/main.rs           CLI, game loading, client/server entry point
-  uwp/                  Xbox XAML host, Visual Studio project, package manifest and icons
+  src/desktop.rs        Desktop client event loop and presentation
+  src/desktop/          Window bootstrap, frame acquisition, keyboard/mouse input and cursor
+  uwp/                  Xbox XAML host, Rust player entry points, manifest and icons
 editor/                 Separate native editor application (own Cargo.toml)
   src/app.rs            Window, renderer, input and background build jobs
   src/actions.rs        Project/scene commands and native file dialogs

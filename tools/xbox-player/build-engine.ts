@@ -1,6 +1,3 @@
-// wgpu 23 unconditionally enables desktop GL, Vulkan and RenderDoc for Windows.
-// Build its exact locked Rust sources with those three Cargo feature edges removed
-// in an isolated manifest. Never modify the registry or the desktop workspace.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
@@ -24,26 +21,7 @@ function metadata(cwd: string, lock: string[]) {
   return JSON.parse(proc.stdout.toString());
 }
 const project = metadata(root, ["--locked"]);
-const upstream = project.packages.find((p: {name: string; version: string}) => p.name === "wgpu" && p.version === "23.0.1");
-if (!upstream) throw Error("Recheck the Xbox DX12 feature settings for the new wgpu version");
-const src = dirname(upstream.manifest_path);
-let manifest = read(upstream.manifest_path);
-for (const [platform, dependency, feature] of [
-  ["cfg(windows)", "hal", "renderdoc"], ["cfg(windows)", "wgc", "gles"],
-  ['cfg(any(windows, all(unix, not(target_os = "emscripten"), not(target_os = "ios"), not(target_os = "macos"))))', "wgc", "vulkan"],
-]) {
-  const header = `[target.${JSON.stringify(platform)}.dependencies.${dependency}]`;
-  const start = manifest.indexOf(header);
-  const end = manifest.indexOf("\n[", start + header.length);
-  const section = manifest.slice(start, end === -1 ? undefined : end);
-  const edge = `features = ["${feature}"]`;
-  if (start < 0 || !section.includes(edge)) throw Error(`wgpu dependency changed: ${header}`);
-  manifest = manifest.replace(section, section.replace(edge, "# Desktop-only backend omitted for UWP"));
-}
-write(join(stage, "wgpu/Cargo.toml"), manifest
-  .replace("[package]", `[package]\nbuild = ${quote(join(src, "build.rs"))}`)
-  .replace("[lib]", `[lib]\npath = ${quote(join(src, "src/lib.rs"))}`)
-  + '\n[lints.rust]\nunexpected_cfgs = "allow"\nsemicolon_in_expressions_from_macros = "allow"\n');
+mkdirSync(stage, { recursive: true });
 const probe = join(root, "tools/xbox-probe/gpu");
 // MSBuild's UWP library search path also reaches Cargo host tools. Select
 // desktop CRT paths for the host linker. The UWP target links windowsapp itself.
@@ -84,20 +62,25 @@ if (player) {
     write(join(stage, "cpal", file), source);
   }
   const version = project.packages.find((p: {name: string}) => p.name === "whatever-engine").version;
-  const local = (dir: string, type: string) => read(join(root, dir, "Cargo.toml"))
-    .replace("version.workspace = true", `version = "${version}"`)
-    .replace('crate-type = ["dylib"]', `path = ${quote(join(root, dir, "src/lib.rs"))}\ncrate-type = ["${type}"]`);
-  write(join(stage, "Cargo.toml"), '[workspace]\nmembers = ["engine", "script-vm"]\ndefault-members=["engine"]\nexclude=["wgpu", "cpal"]\nresolver="2"\n[patch.crates-io]\nwgpu = {path="wgpu"}\ncpal = {path="cpal"}\n');
+  function local(dir: string, type: string) {
+    const source = read(join(root, dir, "Cargo.toml")).replace("version.workspace = true", `version = "${version}"`);
+    const lib = `[lib]\npath = ${quote(join(root, dir, "src/lib.rs"))}`;
+    return (source.includes("[lib]") ? source.replace("[lib]", lib) : source + "\n" + lib + "\n")
+      .replace(/crate-type = \[.*?\]/, `crate-type = ["${type}"]`);
+  }
+  write(join(stage, "Cargo.toml"), '[workspace]\nmembers=["engine","script-vm","platform","xbox-player"]\ndefault-members=["xbox-player"]\nexclude=["cpal"]\nresolver="2"\n[patch.crates-io]\ncpal={path="cpal"}\n');
+  write(join(stage, "platform/Cargo.toml"), local("platform","rlib"));
+  write(join(stage, "xbox-player/Cargo.toml"), local("player/uwp","cdylib").replaceAll('path = "../../', 'path = "../'));
   write(join(stage, "script-vm/Cargo.toml"), local("script-vm","rlib").replace(/\[\[example\]\][\s\S]*?\[dependencies\]/,"[dependencies]"));
-  write(join(stage, "engine/Cargo.toml"), local("engine","cdylib")
+  write(join(stage, "engine/Cargo.toml"), local("engine","rlib")
     .replace(/^whatever-render-deps.*$/m,"")
-    .replace('path = "../script-vm"', 'path = "../script-vm", features = ["xbox-player"]')
-    .replace(/^wgpu\s*= "23"/m,'wgpu = {version="23", default-features=false, features=["dx12","wgsl"]}'));
+    .replace('["dep:whatever-render-deps"]', '[]')
+    .replace('path = "../script-vm"', 'path = "../script-vm", features = ["xbox-player"]'));
 } else {
   write(join(stage, "Cargo.toml"), read(join(probe, "Cargo.toml"))
     .replace("version.workspace = true", `version = "${project.packages.find((p: {name: string}) => p.name === "whatever-xbox-probe-gpu").version}"`)
     .replace("[lib]", `[lib]\npath = ${quote(join(probe, "src/lib.rs"))}`)
-    + '\n[workspace]\nexclude = ["wgpu"]\n[patch.crates-io]\nwgpu = { path = "wgpu" }\n');
+    + '\n[workspace]\n');
 }
 const lock = read(join(root, "Cargo.lock"));
 write(join(stage, "Cargo.lock"), lock);
@@ -115,7 +98,7 @@ const build = Bun.spawnSync([...cargo, "build", "--locked", "--release", "-Zbuil
 if (player && build.exitCode === 0) {
   // Verify the final linker output, including section permissions. An ordinary
   // read-only data section would fail when Wasmtime calls the compiled guest.
-  const dll = readFileSync(join(stage, "target", target, "release", "whatever_engine.dll"));
+  const dll = readFileSync(join(stage, "target", target, "release", "whatever_xbox_player.dll"));
   const image = readFileSync(join(stage, "engine-guest.bin"));
   const offset = dll.indexOf(image);
   const pe = dll.readUInt32LE(0x3c);

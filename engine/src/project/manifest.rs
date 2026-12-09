@@ -279,9 +279,7 @@ impl Project {
     }
     pub fn registry(&self, mode: RuntimeMode) -> anyhow::Result<(ModRegistry, LayeredVfs)> {
         let roots = self.roots()?;
-        let sink = std::fs::OpenOptions::new()
-            .write(true)
-            .open(if cfg!(windows) { "NUL" } else { "/dev/null" })?;
+        let sink = whatever_platform::tooling::null_file()?;
         let mut debug = DebugLogger::new(
             &DebugConfig::from_args(&[]),
             Arc::new(Mutex::new(std::io::BufWriter::new(sink))),

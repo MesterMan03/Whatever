@@ -11,6 +11,7 @@ use crate::ecs::{
 use crate::mods::ModRegistry;
 use crate::vfs::{Vfs, VfsPath};
 use base64::Engine as _;
+use whatever_platform::{NativePlatform, Platform};
 
 // --- Return types ------------------------------------------------------------
 
@@ -1131,10 +1132,7 @@ pub fn mod_data_root(game_id: &str, mod_id: &str) -> anyhow::Result<std::path::P
             "game and mod IDs must contain only lowercase letters, digits, underscores or hyphens"
         );
     }
-    #[cfg(target_vendor = "uwp")]
-    let local = crate::uwp::local_root();
-    #[cfg(not(target_vendor = "uwp"))]
-    let local = dirs::data_local_dir();
+    let local = NativePlatform::local_data();
     let base = local.ok_or_else(|| anyhow::anyhow!("could not determine local data directory"))?;
     Ok(base.join("Whatever").join(game_id).join(mod_id))
 }

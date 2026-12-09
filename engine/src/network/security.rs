@@ -17,6 +17,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
+use whatever_platform::{NativePlatform, Platform};
 
 pub const ALPN: &[u8] = b"whatever/1";
 
@@ -30,13 +31,7 @@ pub enum Trust {
 
 fn private_write(path: &Path, bytes: &[u8]) -> Result<()> {
     fs::create_dir_all(path.parent().context("identity directory")?)?;
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
+    let options = NativePlatform::private_file();
     let temporary = path.with_extension(format!(
         "{}.{}.tmp",
         std::process::id(),

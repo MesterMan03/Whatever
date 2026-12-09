@@ -9,5 +9,5 @@ name = "probe_gpu"
 crate-type = ["cdylib"]
 
 [target.'cfg(all(windows, target_vendor = "uwp"))'.dependencies]
-wgpu = { version = "23", default-features = false, features = ["dx12", "wgsl"] }
+wgpu = { version = "25", default-features = false, features = ["dx12", "wgsl"] }
 pollster = "0.4"

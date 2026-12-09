@@ -1,5 +1,6 @@
 use anyhow::{Context, ensure};
 use std::{collections::BTreeMap, path::Path};
+use whatever_platform::{NativePlatform, Platform};
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct ScriptPackage {
@@ -33,7 +34,7 @@ pub fn source_files(root: &Path) -> anyhow::Result<BTreeMap<String, String>> {
     ) -> anyhow::Result<()> {
         ensure!(depth <= 64, "mod source directories exceed depth limit");
         ensure!(
-            crate::sandbox::resolved_path(path.as_ref())?.starts_with(root),
+            crate::sandbox::resolved_path(path)?.starts_with(root),
             "source directory escapes mod root"
         );
         let mut entries = std::fs::read_dir(path)?
@@ -75,7 +76,7 @@ pub fn source_files(root: &Path) -> anyhow::Result<BTreeMap<String, String>> {
                 "source file exceeds 4 MiB: {}",
                 path.display()
             );
-            let canonical = crate::sandbox::resolved_path(path.as_ref())?;
+            let canonical = crate::sandbox::resolved_path(&path)?;
             ensure!(canonical.starts_with(root), "source escapes mod root");
             use std::io::Read;
             let mut source = String::new();
@@ -141,8 +142,8 @@ pub(crate) fn compile_with_packs(
         }
     }
     let identity = whatever_script_vm::SourceCacheKey::new(owner, &files);
-    #[cfg(target_vendor = "uwp")]
-    if packed.is_some_and(|p| !p.encrypted())
+    if NativePlatform::USE_BUNDLED_SCRIPT_CACHE
+        && packed.is_some_and(|p| !p.encrypted())
         && let Some(base) = root.parent().and_then(Path::parent)
         && let Some(value) = identity.read(&base.join("script-cache").join(format!("{owner}.wsc")))
         && let Ok(package) = serde_json::from_value::<ScriptPackage>(value)
@@ -155,7 +156,7 @@ pub(crate) fn compile_with_packs(
         return Ok(package);
     }
     let key = identity.hex();
-    let cache = dirs::cache_dir()
+    let cache = NativePlatform::cache_dir()
         .filter(|_| !packed.is_some_and(|p| p.encrypted()))
         .map(|directory| {
             directory

@@ -111,7 +111,7 @@ impl DevConsole {
         }
     }
 
-    pub(crate) fn receive_event(
+    pub fn receive_event(
         &mut self,
         owner: &str,
         msg: &crate::script::ipc::ScriptMessage,
@@ -384,9 +384,9 @@ impl DevConsole {
             .default_height(320.0)
             .min_height(100.0)
             .frame(
-                egui::Frame::none()
+                egui::Frame::NONE
                     .fill(Color32::from_rgba_unmultiplied(18, 18, 24, 235))
-                    .inner_margin(egui::Margin::symmetric(8.0, 4.0)),
+                    .inner_margin(egui::Margin::symmetric(8, 4)),
             )
             .show(ctx, |ui| {
                 ui.visuals_mut().override_text_color = Some(Color32::from_rgb(210, 210, 210));
@@ -435,10 +435,10 @@ impl DevConsole {
                 // the preview also follows horizontal scrolling and Unicode caret offsets.
                 if let Some(cursor) = edit.cursor_range
                     && cursor.is_empty()
-                    && cursor.primary.ccursor.index == self.input_buf.chars().count()
+                    && cursor.primary.index == self.input_buf.chars().count()
                     && let Some(suffix) = self.completion_suffix()
                 {
-                    let end = edit.galley.pos_from_cursor(&cursor.primary);
+                    let end = edit.galley.pos_from_cursor(cursor.primary);
                     input_ui.painter().with_clip_rect(edit.text_clip_rect).text(
                         edit.galley_pos + end.min.to_vec2(),
                         egui::Align2::LEFT_TOP,

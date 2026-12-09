@@ -1,47 +1,9 @@
 use anyhow::{Context, bail};
 use std::path::{Component, Path, PathBuf};
 
-/// Xbox denies the directory handles used by Windows canonicalize. The two
-/// OS-provided roots are trusted. Check every descendant for reparse points
-/// before accepting it, including existing ancestors of a prospective save.
-#[cfg(target_vendor = "uwp")]
+use whatever_platform::{NativePlatform, Platform};
 pub(crate) fn resolved_path(path: &Path) -> std::io::Result<PathBuf> {
-    use std::{
-        io::{Error, ErrorKind},
-        os::windows::fs::MetadataExt,
-    };
-    let local = crate::uwp::local_root();
-    let (base, relative) = [crate::uwp::game_root(), local.as_deref()]
-        .into_iter()
-        .flatten()
-        .find_map(|base| path.strip_prefix(base).ok().map(|rel| (base, rel)))
-        .ok_or_else(|| {
-            Error::new(
-                ErrorKind::PermissionDenied,
-                "outside Xbox application folders",
-            )
-        })?;
-    let mut result = base.to_owned();
-    for component in relative.components() {
-        let Component::Normal(name) = component else {
-            return Err(Error::new(
-                ErrorKind::InvalidInput,
-                "invalid Xbox path component",
-            ));
-        };
-        result.push(name);
-        if std::fs::symlink_metadata(&result)?.file_attributes() & 0x400 != 0 {
-            return Err(Error::new(
-                ErrorKind::PermissionDenied,
-                "reparse point in application path",
-            ));
-        }
-    }
-    Ok(result)
-}
-#[cfg(not(target_vendor = "uwp"))]
-pub(crate) fn resolved_path(path: &Path) -> std::io::Result<PathBuf> {
-    path.canonicalize()
+    NativePlatform::resolve_existing(path)
 }
 
 pub fn resolve_contained(root: &Path, path: &str) -> anyhow::Result<PathBuf> {

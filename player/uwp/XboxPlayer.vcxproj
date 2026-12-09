@@ -48,7 +48,7 @@
     <ClCompile Include="Host.cpp"/>
     <AppxManifest Include="Package.appxmanifest"/>
     <Image Include="Assets\*.png"/>
-    <None Include="$(ProbeRoot)cargo\target\x86_64-uwp-windows-msvc\release\whatever_engine.dll"><Link>whatever_engine.dll</Link><DeploymentContent>true</DeploymentContent></None>
+    <None Include="$(ProbeRoot)cargo\target\x86_64-uwp-windows-msvc\release\whatever_xbox_player.dll"><Link>whatever_engine.dll</Link><DeploymentContent>true</DeploymentContent></None>
   </ItemGroup>
   <Target Name="BuildConsoleEngine" BeforeTargets="PrepareForBuild">
     <Exec WorkingDirectory="$(MSBuildProjectDirectory)\..\.." Command="bun run tools/xbox-player/build-engine.ts --player"/>

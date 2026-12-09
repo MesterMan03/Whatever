@@ -204,7 +204,7 @@ impl Editor {
                                 if ui
                                     .add_sized(
                                         [140.0, 25.0],
-                                        egui::SelectableLabel::new(self.active_mod == index, id),
+                                        egui::Button::selectable(self.active_mod == index, id),
                                     )
                                     .clicked()
                                 {
@@ -234,27 +234,27 @@ impl Editor {
                                 &self.browser_path.clone(),
                                 super::asset_actions::AssetOperation::Folder,
                             );
-                            ui.close_menu();
+                            ui.close_kind(egui::UiKind::Menu);
                         }
                         if ui.button("Script").clicked() {
                             let result = self.new_script();
                             self.report(result);
-                            ui.close_menu();
+                            ui.close_kind(egui::UiKind::Menu);
                         }
                         if ui.button("Scene").clicked() {
                             let result = self.action(Action::NewScene);
                             self.report(result);
-                            ui.close_menu();
+                            ui.close_kind(egui::UiKind::Menu);
                         }
                         if ui.button("Prefab from selection…").clicked() {
                             let result = self.action(Action::SavePrefab);
                             self.report(result);
-                            ui.close_menu();
+                            ui.close_kind(egui::UiKind::Menu);
                         }
                         if ui.button("Import asset library…").clicked() {
                             let result = self.action(Action::ImportLibrary);
                             self.report(result);
-                            ui.close_menu();
+                            ui.close_kind(egui::UiKind::Menu);
                         }
                     });
                     if ui
@@ -383,16 +383,16 @@ impl Editor {
                                             .clicked()
                                         {
                                             self.begin_asset_action(&active, &relative, operation);
-                                            ui.close_menu();
+                                            ui.close_kind(egui::UiKind::Menu);
                                         }
                                     }
                                     if !uri.is_empty() && ui.button("Copy VFS path").clicked() {
                                         ui.ctx().copy_text(uri.clone());
-                                        ui.close_menu();
+                                        ui.close_kind(egui::UiKind::Menu);
                                     }
                                     if ui.button("Copy file path").clicked() {
                                         ui.ctx().copy_text(display_path(&path));
-                                        ui.close_menu();
+                                        ui.close_kind(egui::UiKind::Menu);
                                     }
                                 });
                                 if response.double_clicked() {

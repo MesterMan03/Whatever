@@ -70,6 +70,11 @@ jobs:
           tag: '2026-11-01-Build'
           target: dos
       - uses: ./.github/actions/build-embedded-runtime
+      - name: Check graphics backend selection
+        run: bun tools/check-graphics-backends.ts
+      - name: Check Xbox graphics backend selection
+        if: runner.os == 'Windows'
+        run: bun tools/check-graphics-backends.ts x86_64-uwp-windows-msvc
       - name: Check Rust formatting and lints
         shell: bash
         run: |

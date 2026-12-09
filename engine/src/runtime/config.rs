@@ -10,8 +10,12 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
+use whatever_platform::{NativePlatform, Platform};
 /// Installed games resolve data beside the executable, independently of launch cwd.
 pub fn installation_root() -> anyhow::Result<PathBuf> {
+    if let Some(root) = NativePlatform::game_root() {
+        return Ok(root);
+    }
     let executable = std::env::current_exe()?;
     let parent = executable.parent().context("executable has no parent")?;
     for directory in [Some(parent), parent.parent()].into_iter().flatten() {

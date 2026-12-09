@@ -1,4 +1,4 @@
-pub(crate) fn render_debug_overlay(
+pub fn render_debug_overlay(
     ctx: &egui::Context,
     fps: f32,
     tps: f32,
@@ -12,8 +12,8 @@ pub(crate) fn render_debug_overlay(
         .show(ctx, |ui| {
             egui::Frame {
                 fill: egui::Color32::from_rgba_premultiplied(0, 0, 0, 180),
-                inner_margin: egui::Margin::same(8.0),
-                rounding: egui::Rounding::same(4.0),
+                inner_margin: egui::Margin::same(8),
+                corner_radius: egui::CornerRadius::same(4),
                 ..Default::default()
             }
             .show(ui, |ui| {

@@ -111,7 +111,7 @@ pub fn pack_project_options(project: &Project, out: &Path, script_cache: bool) -
     pack_content(project, out, script_cache, false)
 }
 
-pub(crate) fn pack_game_content(project: &Project, out: &Path) -> Result<()> {
+pub fn pack_game_content(project: &Project, out: &Path) -> Result<()> {
     pack_content(project, out, !project.build.encrypt_packs, true)
 }
 

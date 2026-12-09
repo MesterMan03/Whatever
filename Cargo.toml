@@ -1,5 +1,5 @@
 [workspace]
-members = ["engine", "script-vm", "render-deps", "player", "editor", "launcher", "wmod", "tools/xbox-probe/gpu"]
+members = ["engine", "platform", "project-build", "script-vm", "render-deps", "player", "player/uwp", "editor", "launcher", "wmod", "tools/xbox-probe/gpu"]
 default-members = ["player"]
 resolver = "2"
 

@@ -1,22 +1,18 @@
 // Keep graphics dependencies in their own shared library to fit Windows' export limit.
-#[cfg(not(target_vendor = "uwp"))]
+#[cfg(feature = "shared-render-deps")]
 use whatever_render_deps as _;
 
 pub mod audio;
 pub mod console;
-pub mod cursor;
 pub mod debug;
 pub mod ecs;
-#[cfg(not(target_vendor = "uwp"))]
-pub mod engine;
-pub mod gamepad;
-pub mod input;
+pub use whatever_platform::gamepad;
 pub mod logging;
 pub mod mods;
 pub mod network;
 pub mod packing;
 pub mod physics;
-mod presentation;
+pub mod presentation;
 pub mod project;
 pub mod renderer;
 pub mod runtime;
@@ -24,8 +20,6 @@ pub mod sandbox;
 pub mod scene;
 pub mod schema;
 pub mod script;
-#[cfg(target_vendor = "uwp")]
-mod uwp;
 pub mod vfs;
 pub mod watchdog;
 

@@ -1,7 +1,9 @@
 use anyhow::Context;
 use std::env;
 use std::sync::{Arc, Mutex};
-use whatever_engine::{debug::DebugConfig, engine::ClientBootstrap, logging, runtime};
+mod desktop;
+use desktop::ClientBootstrap;
+use whatever_engine::{debug::DebugConfig, logging, runtime};
 use winit::event_loop::EventLoop;
 
 fn main() -> anyhow::Result<()> {

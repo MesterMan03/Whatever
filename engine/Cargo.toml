@@ -8,13 +8,17 @@ publish = false
 name = "whatever_engine"
 crate-type = ["dylib"]
 
+[features]
+default = ["shared-render-deps"]
+shared-render-deps = ["dep:whatever-render-deps"]
+
 [dependencies]
+whatever-platform = { path = "../platform" }
 ring = "0.17.14"
 zeroize = "1"
 rpassword = "7.5"
 glob = "0.3.3"
-winit          = "0.30"
-wgpu           = "23"
+wgpu = { version = "25", default-features = false, features = ["wgsl"] }
 bytemuck       = { version = "1", features = ["derive"] }
 glam           = "0.29"
 rapier3d       = { version = "=0.36.1", features = ["enhanced-determinism", "serde-serialize"] }
@@ -31,38 +35,19 @@ rcgen          = { version = "0.14", default-features = false, features = ["cryp
 sha2           = "0.10"
 anyhow         = "1"
 whatever-script-vm = { path = "../script-vm" }
-whatever-render-deps = { path = "../render-deps" }
+whatever-render-deps = { path = "../render-deps", optional = true }
 tracing        = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 semver         = { version = "1", features = ["serde"] }
 thiserror      = "1"
 rodio          = { version = "0.20", default-features = false, features = ["wav", "vorbis", "mp3"] }
-dirs           = "5"
 base64         = "0.22"
-egui           = "0.30"
-egui-wgpu      = "0.30"
-egui-winit     = "0.30"
+egui           = "0.32"
+egui-wgpu = { version = "0.32", default-features = false }
 chrono         = "0.4.44"
 flate2         = "1"
 # ZIP compatibility, CRC checks and archive metadata are handled by the archive library.
 zip            = { version = "6", default-features = false, features = ["deflate-flate2"] }
-glyphon        = "0.7"
+cosmic-text = "0.12"
 tobj           = "4"
 gltf           = { version = "1", default-features = false, features = ["utils", "import", "names"] }
-gilrs = "0.11"
-
-[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
-libc = "0.2"
-
-[target.'cfg(target_os = "windows")'.dependencies]
-windows = { version = "0.58", features = [
-    "Win32_System_Threading",
-    "Win32_Foundation",
-    "Win32_Security",
-    "Win32_Security_Credentials",
-    "Win32_System_LibraryLoader",
-    "Win32_UI_WindowsAndMessaging",
-    "Win32_Graphics_Gdi",
-    "Win32_UI_Shell",
-    "Win32_UI_Input_KeyboardAndMouse",
-] }

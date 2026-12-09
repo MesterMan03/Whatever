@@ -2,7 +2,7 @@ use super::Project;
 use anyhow::{Context, ensure};
 use std::path::{Path, PathBuf};
 
-pub(super) struct RuntimeFiles {
+pub struct RuntimeFiles {
     pub player: PathBuf,
     pub launcher: PathBuf,
     pub libraries: Option<PathBuf>,
@@ -91,7 +91,7 @@ pub fn export(project: &Project, runtime: &Path, destination: &Path) -> anyhow::
     export_files(project, &RuntimeFiles::from_bundle(runtime), destination)
 }
 
-pub(super) fn export_files(
+pub fn export_files(
     project: &Project,
     files: &RuntimeFiles,
     destination: &Path,
@@ -224,7 +224,7 @@ pub(crate) fn write_game_meta(project: &Project, stage: &Path) -> anyhow::Result
     Ok(())
 }
 
-pub(super) fn publish(stage: &Path, destination: &Path) -> anyhow::Result<()> {
+pub fn publish(stage: &Path, destination: &Path) -> anyhow::Result<()> {
     let backup = stage.with_extension("previous");
     let replacing = destination.exists();
     if replacing {

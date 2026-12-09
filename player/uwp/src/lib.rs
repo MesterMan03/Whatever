@@ -1,39 +1,35 @@
+#![cfg(target_vendor = "uwp")]
 //! Console host boundary. The package supplies paths, a DX12 panel and a controller
 //! reading. Game code, asset resolution and authoritative simulation stay in the engine.
-use crate::{
+use anyhow::{Context, Result, ensure};
+use std::{
+    collections::HashMap,
+    ffi::{CStr, c_char, c_void},
+    path::Path,
+    ptr,
+    sync::{Arc, OnceLock},
+    time::Instant,
+};
+use whatever_engine::{
     ecs::{EntityId, Transform, World},
     logging::LogMirror,
     renderer::*,
     runtime::*,
     vfs::VfsHandle,
 };
-use anyhow::{Context, Result, ensure};
-use std::{
-    collections::HashMap,
-    ffi::{CStr, c_char, c_void},
-    path::{Path, PathBuf},
-    ptr,
-    sync::{Arc, OnceLock},
-    time::Instant,
+use whatever_platform::{
+    NativePlatform, Platform,
+    xbox::{SwapChainPanel, set_roots},
 };
 
-static GAME: OnceLock<PathBuf> = OnceLock::new();
-pub(crate) fn game_root() -> Option<&'static Path> {
-    GAME.get().map(PathBuf::as_path)
-}
-static LOCAL: OnceLock<PathBuf> = OnceLock::new();
-pub(crate) fn local_root() -> Option<PathBuf> {
-    LOCAL.get().cloned()
-}
-
 struct Player {
-    registry: Arc<crate::mods::ModRegistry>,
-    switches: crate::debug::SharedDebugSwitches,
-    console: crate::console::DevConsole,
+    registry: Arc<whatever_engine::mods::ModRegistry>,
+    switches: whatever_engine::debug::SharedDebugSwitches,
+    console: whatever_engine::console::DevConsole,
     ui: egui::Context,
     raw: egui::RawInput,
     debug_overlay: bool,
-    clock: crate::presentation::FrameClock,
+    clock: whatever_engine::presentation::FrameClock,
     quit: bool,
     renderer: Renderer,
     sim: SimulationHandle,
@@ -44,7 +40,7 @@ struct Player {
     mirror: LogMirror,
     frames: u64,
     ticks: f32,
-    rate: crate::presentation::RateMeter,
+    rate: whatever_engine::presentation::RateMeter,
     fps: f32,
     progress: StartupProgress,
 }
@@ -55,30 +51,30 @@ impl Player {
         local: &Path,
         width: u32,
         height: u32,
-        password: Option<&crate::packing::PackPassword>,
+        password: Option<&whatever_engine::packing::PackPassword>,
     ) -> Result<Self> {
         ensure!(!panel.is_null(), "missing panel");
-        let _ = GAME.set(root.to_owned());
-        let _ = LOCAL.set(local.to_owned());
+        set_roots(root, local)?;
         // Password retries re-enter open on the host UI thread. Keep one log subscriber.
-        static LOG: OnceLock<(LogMirror, crate::logging::SharedLogWriter)> = OnceLock::new();
+        static LOG: OnceLock<(LogMirror, whatever_engine::logging::SharedLogWriter)> =
+            OnceLock::new();
         if LOG.get().is_none() {
             let mirror = LogMirror::default();
-            let writer = crate::logging::init(local, mirror.clone())?;
+            let writer = whatever_engine::logging::init(local, mirror.clone())?;
             let _ = LOG.set((mirror, writer));
         }
         let (mirror, writer) = LOG.get().context("Xbox player logging")?.clone();
         let progress = StartupProgress::default();
         let opts = LaunchOptions {
             mode: Some(RuntimeMode::Client),
-            network: crate::network::NetworkSettings {
+            network: whatever_engine::network::NetworkSettings {
                 directory: local.join("network"),
                 ..Default::default()
             },
             ..Default::default()
         };
         let game = GameSource::open(&opts, root)?.load(
-            &crate::debug::DebugConfig::from_args(&[]),
+            &whatever_engine::debug::DebugConfig::from_args(&[]),
             writer,
             password,
             &progress,
@@ -88,7 +84,9 @@ impl Player {
         let vfs = Arc::clone(&game.vfs);
         let rt = tokio::runtime::Builder::new_current_thread().build()?;
         let context = rt
-            .block_on(unsafe { WgpuContext::from_panel(panel, width, height) })
+            .block_on(WgpuContext::new(NativePlatform::create_surface(unsafe {
+                SwapChainPanel::new(panel, width, height)
+            })?))
             .context("initialize Xbox swap chain")?;
         let renderer = rt
             .block_on(Renderer::new(context))
@@ -98,7 +96,7 @@ impl Player {
         Ok(Self {
             registry,
             switches,
-            console: crate::console::DevConsole::new(),
+            console: whatever_engine::console::DevConsole::new(),
             ui: Default::default(),
             raw: Default::default(),
             debug_overlay: false,
@@ -138,7 +136,7 @@ impl Player {
             egui::vec2(size[0] as f32 / scale, 720.),
         ));
         self.console.fps = self.fps;
-        use crate::console::ConsoleAction;
+        use whatever_engine::console::ConsoleAction;
         let mut action = ConsoleAction::None;
         let output = self.ui.run(self.raw.take(), |ctx| {
             action = self.console.render(
@@ -149,7 +147,7 @@ impl Player {
                 &self.world,
             );
             if self.debug_overlay {
-                crate::presentation::render_debug_overlay(
+                whatever_engine::presentation::render_debug_overlay(
                     ctx,
                     self.fps,
                     self.ticks,
@@ -211,7 +209,7 @@ impl Player {
                     .map_err(anyhow::Error::msg)?;
             }
             for cmd in update.client_commands {
-                use crate::script::ipc::ScriptMessage;
+                use whatever_engine::script::ipc::ScriptMessage;
                 match cmd {
                     ScriptMessage::SetVsync { enabled } => self.console.vsync = enabled,
                     ScriptMessage::SetFpsCap { fps } => self.set_cap(fps)?,
@@ -311,7 +309,7 @@ unsafe extern "C" fn whatever_open(
         let password = if secret.is_null() {
             None
         } else {
-            Some(crate::packing::PackPassword::new(
+            Some(whatever_engine::packing::PackPassword::new(
                 unsafe { CStr::from_ptr(secret) }.to_str()?.to_owned(),
             )?)
         };
@@ -330,8 +328,8 @@ unsafe extern "C" fn whatever_open(
         Ok(p) => Box::into_raw(Box::new(p)).cast(),
         Err(e) => {
             if !unlock.is_null()
-                && (e.is::<crate::packing::PasswordRequired>()
-                    || e.is::<crate::packing::UnlockFailed>())
+                && (e.is::<whatever_engine::packing::PasswordRequired>()
+                    || e.is::<whatever_engine::packing::UnlockFailed>())
             {
                 unsafe { *unlock = if secret.is_null() { 1 } else { 2 } };
             }

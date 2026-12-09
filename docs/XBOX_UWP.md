@@ -40,6 +40,7 @@ The kit is written to `target/xbox-player/kit/`. Pass `--runtime <kit-folder>` t
 | Source | Responsibility |
 |---|---|
 | [player/uwp/Host.cpp](../player/uwp/Host.cpp) | XAML window, swap chain panel, input, frame scheduling and suspend/resume |
-| [engine/src/uwp.rs](../engine/src/uwp.rs) | Rust entry points connecting the host to the renderer and simulation |
+| [player/uwp/src/lib.rs](../player/uwp/src/lib.rs) | Rust entry points connecting the host to the renderer and simulation |
+| [platform/src/xbox.rs](../platform/src/xbox.rs) | D3D12 surface, package paths and writable storage |
 | [script-vm/src/linked_guest.rs](../script-vm/src/linked_guest.rs) | Loading the engine VM embedded in the player DLL |
-| [engine/src/project/xbox.rs](../engine/src/project/xbox.rs) | Game branding, manifest generation and MSIX export |
+| [project-build/src/xbox.rs](../project-build/src/xbox.rs) | Game branding, manifest generation and MSIX export |

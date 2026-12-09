@@ -1,7 +1,8 @@
 use super::*;
-use crate::runtime::StartupProgress;
 use anyhow::Context;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+use whatever_engine::runtime::StartupProgress;
+use whatever_platform::{NativePlatform, Platform};
 
 pub(super) struct ClientSurface {
     pub window: Arc<Window>,
@@ -11,7 +12,7 @@ pub(super) struct ClientSurface {
 }
 impl ClientSurface {
     pub fn new(event_loop: &ActiveEventLoop, name: &str) -> anyhow::Result<Self> {
-        let icon = crate::runtime::installation_root()
+        let icon = whatever_engine::runtime::installation_root()
             .ok()
             .and_then(|root| image::open(root.join("branding/icon.png")).ok())
             .and_then(|image| {
@@ -32,7 +33,9 @@ impl ClientSurface {
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?;
-        let graphics = rt.block_on(WgpuContext::new(window.clone()))?;
+        let graphics = rt.block_on(WgpuContext::new(NativePlatform::create_surface(
+            window.clone(),
+        )?))?;
         let renderer = rt.block_on(Renderer::new(graphics))?;
         let ctx = egui::Context::default();
         let state = egui_winit::State::new(
@@ -71,8 +74,12 @@ impl ClientSurface {
                 pixels_per_point: ppp,
             },
         };
-        self.renderer
-            .render(None, None, Some(&output), &crate::vfs::LayeredVfs::new())
+        self.renderer.render(
+            None,
+            None,
+            Some(&output),
+            &whatever_engine::vfs::LayeredVfs::new(),
+        )
     }
 }
 
@@ -87,7 +94,7 @@ pub(super) fn splash(ctx: &egui::Context, name: &str, status: &str, failed: bool
         C::from_rgb(98, 222, 193)
     };
     egui::CentralPanel::default()
-        .frame(egui::Frame::none().fill(ink))
+        .frame(egui::Frame::NONE.fill(ink))
         .show(ctx, |ui| {
             let r = ui.max_rect();
             let width = (r.width() - 48.).clamp(64., 580.);
@@ -154,7 +161,11 @@ pub(super) fn splash(ctx: &egui::Context, name: &str, status: &str, failed: bool
 }
 
 type Loader = Box<
-    dyn FnOnce(StartupProgress, crate::packing::PromptWindow) -> anyhow::Result<LoadedGame> + Send,
+    dyn FnOnce(
+            StartupProgress,
+            whatever_engine::packing::PromptWindow,
+        ) -> anyhow::Result<LoadedGame>
+        + Send,
 >;
 
 /// Owns the client event loop during loading, then hands the same window and GPU surface to the game.
@@ -176,7 +187,10 @@ impl ClientBootstrap {
     pub fn new(
         name: String,
         logs: LogMirror,
-        load: impl FnOnce(StartupProgress, crate::packing::PromptWindow) -> anyhow::Result<LoadedGame>
+        load: impl FnOnce(
+            StartupProgress,
+            whatever_engine::packing::PromptWindow,
+        ) -> anyhow::Result<LoadedGame>
         + Send
         + 'static,
     ) -> Self {
@@ -205,7 +219,7 @@ impl ClientBootstrap {
         let (tx, rx) = mpsc::channel();
         let load = self.load.take().context("startup loader already started")?;
         let progress = self.progress.clone();
-        let window = crate::packing::PromptWindow::new(surface.window.clone())?;
+        let window = whatever_engine::packing::PromptWindow::new(surface.window.clone())?;
         std::thread::Builder::new()
             .name("whatever-startup".into())
             .spawn(move || {
@@ -251,7 +265,7 @@ impl ClientBootstrap {
         Ok(())
     }
     fn fail(&mut self, el: &ActiveEventLoop, error: anyhow::Error) {
-        if error.is::<crate::packing::PasswordCancelled>() {
+        if error.is::<whatever_engine::packing::PasswordCancelled>() {
             el.exit();
             return;
         }

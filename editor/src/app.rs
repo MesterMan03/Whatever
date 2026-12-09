@@ -14,6 +14,7 @@ use whatever_engine::{
     scene::{SceneDocument, SceneEntity},
     vfs::{LayeredVfs, Vfs},
 };
+use whatever_platform::{NativePlatform, Platform};
 use winit::{
     application::ApplicationHandler,
     event::WindowEvent,
@@ -84,7 +85,9 @@ pub fn run() -> anyhow::Result<()> {
                         engine::packing::PackPassword::for_editor_build()?
                     });
             }
-            engine::project::build_game(&project, destination, |line| tracing::info!("{line}"))?;
+            whatever_project_build::build_game(&project, None, destination, |line| {
+                tracing::info!("{line}")
+            })?;
         } else {
             project.validate()?;
             tracing::info!("project and scenes are valid");
@@ -477,7 +480,7 @@ impl Editor {
             }
             let host_visible = self.view == live::View::Play
                 && !self.has_dialog()
-                && !self.ctx.memory(|m| m.any_popup_open());
+                && !egui::Popup::is_any_open(&self.ctx);
             if let Some(host) = &mut self.player_host {
                 host.layout(self.viewport, output.pixels_per_point);
                 host.visible(host_visible);
@@ -487,7 +490,7 @@ impl Editor {
             && self.view == live::View::Play
             && !self.player_detached
             && !self.has_dialog()
-            && !self.ctx.memory(|m| m.any_popup_open());
+            && !egui::Popup::is_any_open(&self.ctx);
         if !covered {
             self.sync_live_renderer();
         }
@@ -592,7 +595,10 @@ impl ApplicationHandler for Editor {
                 .enable_all()
                 .build()?;
             self.renderer = Some(runtime.block_on(async {
-                Renderer::new(WgpuContext::new(Arc::clone(&window)).await?).await
+                Renderer::new(
+                    WgpuContext::new(NativePlatform::create_surface(Arc::clone(&window))?).await?,
+                )
+                .await
             })?);
             self.state = Some(egui_winit::State::new(
                 self.ctx.clone(),
@@ -696,6 +702,6 @@ impl Editor {
             || self.asset_action.is_some()
     }
     pub(super) fn input_blocked(&self) -> bool {
-        self.has_dialog() || self.ctx.memory(|m| m.any_popup_open())
+        self.has_dialog() || egui::Popup::is_any_open(&self.ctx)
     }
 }

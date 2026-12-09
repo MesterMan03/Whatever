@@ -81,7 +81,7 @@ pub enum RuntimeCommand {
 }
 pub struct Presentation {
     pub world: World,
-    pub(crate) motion: crate::presentation::MotionHistory,
+    pub motion: crate::presentation::MotionHistory,
     pub main_camera: Option<EntityId>,
     pub ticks_per_second: f32,
     pub editor_sequence: u64,
@@ -118,7 +118,7 @@ impl SimulationHandle {
     pub fn spawn(game: LoadedGame) -> anyhow::Result<Self> {
         Self::spawn_with_progress(game, Default::default())
     }
-    pub(crate) fn spawn_with_progress(
+    pub fn spawn_with_progress(
         game: LoadedGame,
         startup: super::StartupProgress,
     ) -> anyhow::Result<Self> {

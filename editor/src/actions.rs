@@ -645,7 +645,7 @@ impl Editor {
                     "Validating project and component types…".into(),
                 ));
                 project.validate()?;
-                engine::project::build_game(&project, &destination, |line| {
+                whatever_project_build::build_game(&project, None, &destination, |line| {
                     let _ = sender.send(JobEvent::Line(line));
                 })
             })()
@@ -693,7 +693,7 @@ impl Editor {
                     "Validating project and component types…".into(),
                 ));
                 project.validate()?;
-                engine::project::prepare_player(|line| {
+                whatever_project_build::prepare_player(|line| {
                     let _ = sender.send(JobEvent::Line(line));
                 })
             })()

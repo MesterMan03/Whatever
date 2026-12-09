@@ -324,7 +324,7 @@ impl Renderer {
         Ok(())
     }
 
-    pub(crate) fn render_acquired(
+    pub fn render_acquired(
         &mut self,
         frame: AcquiredFrame,
         camera_vp: Option<Mat4>,

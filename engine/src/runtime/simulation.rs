@@ -22,6 +22,7 @@ use std::{
     sync::{Arc, atomic::Ordering, mpsc},
     time::{Duration, Instant},
 };
+use whatever_platform::{NativePlatform, Platform};
 #[cfg(test)]
 #[path = "network_demo_tests.rs"]
 mod network_demo_tests;
@@ -494,7 +495,7 @@ impl Simulation {
                 "release"
             }
             .into(),
-            platform: format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH),
+            platform: format!("{}-{}", NativePlatform::NAME, std::env::consts::ARCH),
             ..Default::default()
         };
         self.finish_tick(tick_delta);
@@ -1032,7 +1033,7 @@ mod tests {
             .lock()
             .expect("input")
             .controllers
-            .set_test_stick([0.575, 0.0]);
+            .update_console_pad(true, 0, [0.575, 0.0, 0.0, 0.0, 0.0, 0.0]);
         for _ in 0..15 {
             sim.tick();
         }

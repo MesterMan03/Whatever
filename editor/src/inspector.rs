@@ -888,7 +888,7 @@ impl Editor {
                 .map(|(_, title)| *title)
                 .unwrap_or(&kind);
             egui::Frame::group(ui.style())
-                .inner_margin(egui::Margin::same(10.0))
+                .inner_margin(egui::Margin::same(10))
                 .show(ui, |ui| {
                     ui.push_id(&kind, |ui| {
                         ui.horizontal(|ui| {
@@ -959,7 +959,7 @@ impl Editor {
                     }
                     entity.components.insert((*kind).into(), component);
                     changed = true;
-                    ui.close_menu();
+                    ui.close_kind(egui::UiKind::Menu);
                 }
             }
             ui.separator();
@@ -979,7 +979,7 @@ impl Editor {
                         .components
                         .insert(definition.id.clone(), definition.defaults());
                     changed = true;
-                    ui.close_menu();
+                    ui.close_kind(egui::UiKind::Menu);
                 }
             }
             if ui
@@ -991,7 +991,7 @@ impl Editor {
             {
                 let result = self.refresh_resources();
                 self.report(result);
-                ui.close_menu();
+                ui.close_kind(egui::UiKind::Menu);
             }
         });
         if self.live.is_some()

@@ -268,18 +268,12 @@ fn main() -> anyhow::Result<()> {
             }
             build_password(&mut collection, &args)?;
             let destination = Path::new(args.required("output")?);
-            let output = if collection.build.target == project::BuildTarget::Xbox {
-                project::export_xbox(
-                    &collection,
-                    args.options.get("runtime").map(Path::new),
-                    destination,
-                    |line| tracing::info!("{line}"),
-                )?
-            } else if let Some(runtime) = args.options.get("runtime") {
-                project::export(&collection, Path::new(runtime), destination)?
-            } else {
-                project::build_game(&collection, destination, |line| tracing::info!("{line}"))?
-            };
+            let output = whatever_project_build::build_game(
+                &collection,
+                args.options.get("runtime").map(Path::new),
+                destination,
+                |line| tracing::info!("{line}"),
+            )?;
             tracing::info!(path=%whatever_engine::project::display_path(&output), "packaged game");
         }
         ("runtime-kit", "") => {

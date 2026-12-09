@@ -1,20 +1,25 @@
 mod bootstrap;
-use crate::console::{ConsoleAction, DevConsole};
-use crate::debug::DebugLogger;
-use crate::ecs::{EntityId, World};
-use crate::input::InputState;
-use crate::logging::LogMirror;
-use crate::mods::ModRegistry;
-use crate::renderer::{
-    AcquiredFrame, EguiOutput, FrameAcquirer, Renderer, WgpuContext, apply_render_command,
-    collect_lights, view_proj_from_entity,
-};
-use crate::runtime::{LoadedGame, SimulationHandle};
-use crate::script::ipc::ScriptMessage;
-use crate::vfs::VfsHandle;
+#[cfg(windows)]
+mod cursor;
+mod frame_acquirer;
+mod input;
 pub use bootstrap::ClientBootstrap;
 use bootstrap::ClientSurface;
+use frame_acquirer::FrameAcquirer;
+use input::InputState;
 use std::{sync::Arc, time::Instant};
+use whatever_engine::console::{ConsoleAction, DevConsole};
+use whatever_engine::debug::DebugLogger;
+use whatever_engine::ecs::{EntityId, World};
+use whatever_engine::logging::LogMirror;
+use whatever_engine::mods::ModRegistry;
+use whatever_engine::renderer::{
+    AcquiredFrame, EguiOutput, Renderer, WgpuContext, apply_render_command, collect_lights,
+    view_proj_from_entity,
+};
+use whatever_engine::runtime::{LoadedGame, SimulationHandle};
+use whatever_engine::script::ipc::ScriptMessage;
+use whatever_engine::vfs::VfsHandle;
 use winit::{
     application::ApplicationHandler,
     dpi::PhysicalSize,
@@ -32,20 +37,20 @@ pub struct Engine {
     vfs: VfsHandle,
     registry: Arc<ModRegistry>,
     simulation: SimulationHandle,
-    editor_link: Option<crate::runtime::EditorClient>,
+    editor_link: Option<whatever_engine::runtime::EditorClient>,
     input: InputState,
-    gamepads: crate::gamepad::Gamepads,
+    gamepads: whatever_platform::gamepad::Gamepads,
     suspended: bool,
     focused: bool,
     #[cfg(windows)]
-    embedded_cursor: Arc<crate::cursor::EmbeddedCursor>,
+    embedded_cursor: Arc<cursor::EmbeddedCursor>,
     last_frame: Instant,
-    fps_meter: crate::presentation::RateMeter,
-    frame_clock: crate::presentation::FrameClock,
+    fps_meter: whatever_engine::presentation::RateMeter,
+    frame_clock: whatever_engine::presentation::FrameClock,
     frame_acquirer: Option<FrameAcquirer>,
     pending_resize: Option<PhysicalSize<u32>>,
-    motion: crate::presentation::MotionHistory,
-    rendered_poses: std::collections::HashMap<u32, (EntityId, crate::ecs::Transform)>,
+    motion: whatever_engine::presentation::MotionHistory,
+    rendered_poses: std::collections::HashMap<u32, (EntityId, whatever_engine::ecs::Transform)>,
     fps_cap: Option<f64>,
     vsync: bool,
     renderer: Option<Renderer>,
@@ -60,13 +65,10 @@ pub struct Engine {
     should_quit: bool,
 }
 impl Engine {
-    pub fn new(game: LoadedGame, log_mirror: LogMirror) -> anyhow::Result<Self> {
-        Self::with_progress(game, log_mirror, Default::default())
-    }
     fn with_progress(
         game: LoadedGame,
         log_mirror: LogMirror,
-        progress: crate::runtime::StartupProgress,
+        progress: whatever_engine::runtime::StartupProgress,
     ) -> anyhow::Result<Self> {
         let debug = game.debug.clone();
         let debug_mirror = debug.console_mirror();
@@ -74,8 +76,10 @@ impl Engine {
         let vfs = Arc::clone(&game.vfs);
         let registry = Arc::clone(&game.registry);
         let simulation = SimulationHandle::spawn_with_progress(game, progress)?;
-        let editor_link =
-            crate::runtime::EditorClient::connect(simulation.commands.clone(), &simulation.shared)?;
+        let editor_link = whatever_engine::runtime::EditorClient::connect(
+            simulation.commands.clone(),
+            &simulation.shared,
+        )?;
         Ok(Self {
             editor_link,
             debug,
@@ -87,7 +91,7 @@ impl Engine {
             registry,
             simulation,
             input: InputState::new(),
-            gamepads: crate::gamepad::Gamepads::new(),
+            gamepads: whatever_platform::gamepad::Gamepads::default(),
             suspended: false,
             focused: true,
             #[cfg(windows)]
@@ -120,7 +124,7 @@ impl Engine {
             ctx,
             state,
         } = surface;
-        self.frame_acquirer = Some(FrameAcquirer::spawn(&renderer.ctx)?);
+        self.frame_acquirer = Some(FrameAcquirer::spawn(&renderer.ctx, window.clone())?);
         self.egui_ctx = ctx;
         self.egui_state = Some(state);
         self.renderer = Some(renderer);
@@ -165,7 +169,7 @@ impl Engine {
             && self
                 .window
                 .as_ref()
-                .is_some_and(|w| !crate::cursor::EmbeddedCursor::focused(w))
+                .is_some_and(|w| !cursor::EmbeddedCursor::focused(w))
         {
             self.set_cursor_captured(false);
         }
@@ -245,7 +249,7 @@ impl Engine {
                     &self.world,
                 );
                 if show_overlay {
-                    crate::presentation::render_debug_overlay(
+                    whatever_engine::presentation::render_debug_overlay(
                         ctx,
                         overlay_fps,
                         overlay_tps,
@@ -315,7 +319,7 @@ impl Engine {
         let authoritative = std::mem::replace(&mut self.world.transforms, transforms);
         let (camera_vp, camera_pos) = self.compute_camera_info();
         if let Some(renderer) = self.renderer.as_mut() {
-            crate::renderer::sync_render_transforms(
+            whatever_engine::renderer::sync_render_transforms(
                 renderer,
                 &self.world,
                 self.vfs.as_ref(),
@@ -380,7 +384,7 @@ impl Engine {
         if std::env::var_os("WHATEVER_EDITOR_EMBEDDED").is_some()
             && let Some(window) = &self.window
         {
-            let captured = captured && crate::cursor::EmbeddedCursor::focused(window);
+            let captured = captured && cursor::EmbeddedCursor::focused(window);
             match self.embedded_cursor.capture(window, captured) {
                 Ok(()) => self.input.mouse_captured = captured,
                 Err(error) => {
@@ -550,8 +554,8 @@ fn render_no_camera_warning(ctx: &egui::Context) {
         .show(ctx, |ui| {
             egui::Frame {
                 fill: egui::Color32::from_rgba_premultiplied(20, 20, 20, 220),
-                inner_margin: egui::Margin::same(20.0),
-                rounding: egui::Rounding::same(8.0),
+                inner_margin: egui::Margin::same(20),
+                corner_radius: egui::CornerRadius::same(8),
                 ..Default::default()
             }
             .show(ui, |ui| {
@@ -743,7 +747,7 @@ impl ApplicationHandler for Engine {
                     && self
                         .window
                         .as_ref()
-                        .is_some_and(|w| crate::cursor::EmbeddedCursor::focused(w))
+                        .is_some_and(|w| cursor::EmbeddedCursor::focused(w))
                 {
                     return;
                 }

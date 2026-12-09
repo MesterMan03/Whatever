@@ -4,8 +4,8 @@ use crate::ecs::{TextRenderer as TextRendererComp, Transform};
 use crate::renderer::RenderContext;
 use crate::vfs::{Vfs, VfsPath};
 use anyhow::Context;
+use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, SwashCache, fontdb};
 use glam::{Quat, Vec3};
-use glyphon::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, SwashCache, fontdb};
 use std::collections::HashMap;
 use wgpu::util::DeviceExt;
 

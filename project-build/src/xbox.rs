@@ -1,4 +1,3 @@
-use super::{Project, branding::game_icon, deployment::publish, installation, portable_path};
 use anyhow::{Context, Result, ensure};
 use sha2::{Digest, Sha256};
 use std::{
@@ -6,6 +5,7 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
 };
+use whatever_engine::project::{self, Project, game_icon, portable_path, publish};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const FRAMEWORK: &str = "Microsoft.VCLibs.x64.14.00.appx";
@@ -45,7 +45,7 @@ fn manifest(p: &Project, framework: &str) -> Result<String> {
         &p.build.company
     };
     Ok(format!(
-        include_str!("../../resources/xbox-manifest.xml"),
+        include_str!("../resources/xbox-manifest.xml"),
         identity = identity(&p.game_id()),
         version = version(&p.build.version)?,
         title = xml(&p.name),
@@ -54,11 +54,7 @@ fn manifest(p: &Project, framework: &str) -> Result<String> {
     ))
 }
 fn run(cmd: &mut Command, what: &str) -> Result<()> {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000);
-    }
+    whatever_platform::tooling::background_command(cmd);
     let out = cmd.output().with_context(|| format!("start {what}"))?;
     ensure!(
         out.status.success(),
@@ -105,10 +101,10 @@ fn runtime(explicit: Option<&Path>, progress: &mut impl FnMut(String)) -> Result
     if let Some(p) = explicit {
         return Ok(p.to_owned());
     }
-    if let Some(root) = installation::distribution_root()? {
+    if let Some(root) = project::distribution_root()? {
         return Ok(root.join("resources/xbox-x64"));
     }
-    let script=installation::development_resource("tools/xbox-player/build-kit.ts").context("Xbox runtime kit missing. Use the complete Windows editor distribution or --runtime <xbox-kit>")?;
+    let script=project::development_resource("tools/xbox-player/build-kit.ts").context("Xbox runtime kit missing. Use the complete Windows editor distribution or --runtime <xbox-kit>")?;
     let root = script
         .parent()
         .and_then(Path::parent)
@@ -131,14 +127,14 @@ impl Drop for Stage {
 }
 
 /// Build an unsigned x64 Developer Mode package and a loose, directly deployable layout.
-pub fn export_xbox(
+pub(crate) fn export_xbox(
     p: &Project,
     kit: Option<&Path>,
     destination: &Path,
     mut progress: impl FnMut(String),
 ) -> Result<PathBuf> {
     ensure!(
-        cfg!(target_os = "windows"),
+        whatever_platform::tooling::SUPPORTS_XBOX_EXPORT,
         "Xbox exports currently require Windows and the Windows SDK"
     );
     let tool = sdk_tool()?;
@@ -204,7 +200,7 @@ pub fn export_xbox(
     let source = stage.join("package-input");
     fs::create_dir_all(source.join("Assets"))?;
     progress("Packing selected mods and game branding…".into());
-    crate::packing::pack_game_content(p, &source.join("Game"))?;
+    whatever_engine::packing::pack_game_content(p, &source.join("Game"))?;
     for file in [
         "XboxPlayer.exe",
         "whatever_engine.dll",
@@ -254,7 +250,7 @@ pub fn export_xbox(
     publish(&stage, &dest)?;
     progress(format!(
         "Xbox build complete: {}",
-        super::display_path(&dest)
+        project::display_path(&dest)
     ));
     Ok(dest)
 }

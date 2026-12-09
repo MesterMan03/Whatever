@@ -1,10 +1,7 @@
-use super::{
-    Project,
-    deployment::{RuntimeFiles, export_files},
-};
 use anyhow::{Context, ensure};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use whatever_engine::project::{self, BuildTarget, Project, RuntimeFiles, export_files};
 
 fn run(
     command: &mut Command,
@@ -12,11 +9,7 @@ fn run(
     progress: &mut impl FnMut(String),
 ) -> anyhow::Result<()> {
     progress(description.into());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x08000000);
-    }
+    whatever_platform::tooling::background_command(command);
     let mut child = command
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -36,7 +29,7 @@ fn run(
 }
 
 fn installed() -> anyhow::Result<Option<RuntimeFiles>> {
-    Ok(super::installation::distribution_root()?.map(|root| RuntimeFiles::from_bundle(&root)))
+    Ok(project::distribution_root()?.map(|root| RuntimeFiles::from_bundle(&root)))
 }
 
 fn prepare(release: bool, progress: &mut impl FnMut(String)) -> anyhow::Result<RuntimeFiles> {
@@ -45,7 +38,7 @@ fn prepare(release: bool, progress: &mut impl FnMut(String)) -> anyhow::Result<R
         progress("Using the engine and mod runtime included with the editor".into());
         return Ok(files);
     }
-    let source = crate::development_root();
+    let source = whatever_engine::development_root();
     ensure!(
         source.join("player/Cargo.toml").is_file()
             && source.join("runtime/guest/src/lib.rs").is_file(),
@@ -105,18 +98,25 @@ fn prepare(release: bool, progress: &mut impl FnMut(String)) -> anyhow::Result<R
 /// A normal game developer only chooses a destination; the editor owns its support payload.
 pub fn build_game(
     project: &Project,
+    runtime_kit: Option<&Path>,
     destination: &Path,
     mut progress: impl FnMut(String),
 ) -> anyhow::Result<PathBuf> {
-    if project.build.target == super::BuildTarget::Xbox {
-        return super::export_xbox(project, None, destination, progress);
+    if project.build.target == BuildTarget::Xbox {
+        return crate::xbox::export_xbox(project, runtime_kit, destination, progress);
+    }
+    if let Some(kit) = runtime_kit {
+        return project::export(project, kit, destination);
     }
     progress("Validating project and scenes…".into());
     let project = project.for_build()?;
     let files = prepare(true, &mut progress)?;
     progress("Packaging mods and branding the launcher…".into());
     let output = export_files(&project, &files, destination)?;
-    progress(format!("Build complete: {}", super::display_path(&output)));
+    progress(format!(
+        "Build complete: {}",
+        project::display_path(&output)
+    ));
     Ok(output)
 }
 

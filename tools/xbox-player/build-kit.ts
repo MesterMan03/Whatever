@@ -11,6 +11,7 @@ const framework = "Microsoft.VCLibs.x64.14.00.appx";
 const files = ["XboxPlayer.exe", "whatever_engine.dll", "LICENSE", "RUNTIME-LICENSES.md", framework];
 const inputs = [
   "Cargo.toml", "Cargo.lock", ".cargo/config.toml", "package.json", "LICENSE",
+  "platform/Cargo.toml", "platform/src/**/*", "player/uwp/Cargo.toml", "player/uwp/src/**/*",
   "engine/Cargo.toml", "engine/src/**/*", "engine/resources/**/*",
   "script-vm/Cargo.toml", "script-vm/src/**/*", "runtime/dist/**/*",
   "player/uwp/*.{cpp,vcxproj,appxmanifest}", "player/uwp/Assets/*.png",
@@ -39,7 +40,7 @@ const minVersion = manifest.match(/<PackageDependency\b[^>]*Name="Microsoft\.VCL
 const packageVersion = manifest.match(/<Identity\b[^>]*Version="([\d.]+)"/)?.[1];
 if (!minVersion || !packageVersion) throw Error("Missing package or C++ framework version in the compiled manifest.");
 mkdirSync(kit, {recursive:true});
-const sources = [join(output,"bin/XboxPlayer.exe"), join(output,"cargo/target/x86_64-uwp-windows-msvc/release/whatever_engine.dll"),
+const sources = [join(output,"bin/XboxPlayer.exe"), join(output,"cargo/target/x86_64-uwp-windows-msvc/release/whatever_xbox_player.dll"),
   join(root,"LICENSE"), join(root,"engine/resources/RUNTIME-LICENSES.md"),
   join(output, "packages", `XboxPlayer_${packageVersion}_x64_Test`, "Dependencies/x64",framework)];
 for (const [i, name] of files.entries()) copyFileSync(sources[i]!, join(kit, name));

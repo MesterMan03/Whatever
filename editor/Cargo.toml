@@ -5,11 +5,13 @@ edition = "2024"
 publish = false
 
 [dependencies]
+whatever-project-build = { path = "../project-build" }
+whatever-platform = { path = "../platform" }
 whatever_engine = { package = "whatever-engine", path = "../engine" }
 anyhow = "1"
-egui = "0.30"
-egui-wgpu = "0.30"
-egui-winit = "0.30"
+egui = "0.32"
+egui-wgpu = { version = "0.32", default-features = false }
+egui-winit = "0.32"
 glam = "0.29"
 serde_json = "1"
 toml = "0.8"

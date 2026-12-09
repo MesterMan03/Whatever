@@ -2,6 +2,7 @@ use std::fs::{self, File};
 use std::io::{BufWriter, Read, Write};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
+use whatever_platform::{NativePlatform, Platform};
 
 use anyhow::Context;
 use flate2::Compression;
@@ -185,10 +186,10 @@ fn rotate_log(logs_dir: &Path) -> anyhow::Result<()> {
 /// Returns the shared log writer (for debug-category messages written outside
 /// tracing) and the console mirror (drained each frame into the dev console).
 ///
-/// Only events from this crate are logged by default; set `RUST_LOG` to override.
+/// Engine, platform and player events are logged by default; set `RUST_LOG` to override.
 pub fn init(cwd: &Path, mirror: LogMirror) -> anyhow::Result<SharedLogWriter> {
     let logs_dir = if cwd.join("distribution.json").is_file() || cwd.join("build.json").is_file() {
-        dirs::data_local_dir()
+        NativePlatform::local_data()
             .context("user data directory for installed logs")?
             .join("Whatever/logs")
             .join(std::process::id().to_string())
@@ -214,9 +215,12 @@ pub fn init(cwd: &Path, mirror: LogMirror) -> anyhow::Result<SharedLogWriter> {
         .with_target(false)
         .compact();
 
-    // Default: only our own crate at INFO+. Users can override with RUST_LOG.
-    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("whatever_engine=info"));
+    // Keep the default filter on engine and player code.
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+        tracing_subscriber::EnvFilter::new(
+            "whatever_engine=info,whatever_platform=info,Whatever=info,whatever_xbox_player=info",
+        )
+    });
 
     tracing_subscriber::registry()
         .with(filter)
