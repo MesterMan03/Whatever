@@ -86,6 +86,13 @@ Engine.on('init',()=>{
   const retained=Scene.snapshot();
   a.move([9,0,0]);
   if(t.position[0]!==9||retained.get(a.id)!.components['core:transform'].position[0]!==7)throw Error('live/snapshot');
+  const child=Scene.createEntity().setComponent(new C.Transform()).setParent(a);
+  const childX=()=>child.getComponent("core:world_transform")!.position[0];
+  if(childX()!==9)throw Error("initial child pose");
+  a.editComponent("core:transform", pose=>{pose.position[0]=11;});
+  if(childX()!==11)throw Error("cached child ignored parent edit");
+  child.setParent(null);
+  if(childX()!==0)throw Error("cached child ignored reparent");
   const b=Scene.createEntity(); const c=new Caller();c.session=a.getComponent(Counter);b.setComponent(c);
   b.getComponent(Caller)!.call();
   if(!(b.getComponent(Caller)!.session instanceof Counter))throw Error('component reference prototype');

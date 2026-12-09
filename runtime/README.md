@@ -188,7 +188,7 @@ A live entity in the scene. Returned by `Scene.createEntity`, `Scene.listEntitie
 Entity and component management. Methods that accept a raw `entity_id` string are provided for cases where only an ID is available; prefer `Entity` methods when possible.
 
 - `Scene.revision` → `number`
-- `Scene.find(id)` → `Entity | null`
+- `Scene.find(id)` → `Entity | null` (checks whether the entity handle is still live)
 - `Scene.snapshot()` → `SceneSnapshot`
 - `Scene.requestComponent(id, kind)` → `Pending<T | null>`
 - `Scene.requestQuery(kinds)` → `Pending<QueryResult<Entity>[]>`

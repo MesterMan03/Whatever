@@ -703,7 +703,8 @@ impl PhysicsRegistry {
             statuses
                 .into_iter()
                 .map(|(id, data)| (id.index, data))
-                .collect(),
+                .collect::<std::collections::HashMap<_, _>>()
+                .into(),
         );
         self.refresh_states(world);
         self.pose_dependencies.clear();

@@ -75,6 +75,7 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
     lib.rs              Shared engine services and tooling
     uwp.rs              Rust host boundary for Xbox rendering, input and simulation
     runtime/            Simulation worker, tick clock, modes and headless runner
+      component_rows.rs Active script component membership and data revisions
       editor.rs         Atomic runtime edits and hierarchy projection
       editor_transport.rs  Private authenticated editor/player connection
       performance.rs    Native CPU phase and frame timings
@@ -140,6 +141,7 @@ player/                 Whatever executable; depends on shared engine crate
   src/desktop/          Window bootstrap, frame acquisition, keyboard/mouse input and cursor
   uwp/                  Xbox XAML host, Rust player entry points, manifest and icons
 editor/                 Separate native editor application (own Cargo.toml)
+  windows/editor.ico    Windows executable and installer icon
   src/app.rs            Window, renderer, input and background build jobs
   src/actions.rs        Project/scene commands and native file dialogs
   src/menus.rs          Native menus and keyboard shortcuts
@@ -171,6 +173,7 @@ games/                  Ordinary game mod collections
     mods/               Its own core, debug, markbench and network_example mods
     mods/markbench/     Deterministic workloads, scoring and reports
     mods_user/          User-local development mods (gitignored)
+  lane_duel/            Two-player lane shooter with a headless QUIC server and desktop/Xbox clients
   physics_demo/         Standalone Rapier playground with an authored startup scene
   coinwatch/            Starter-library FPS survival game with script navigation
     whatever.wproject   Editable single-core game project

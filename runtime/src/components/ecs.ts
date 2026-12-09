@@ -8,6 +8,7 @@ import {
   queryEntityIds,
   queryTagIds,
   readMetadata,
+  entityAlive,
   sceneRevision,
   SceneSnapshot,
   type ComponentSnapshot,
@@ -782,6 +783,7 @@ function readComponent(entity_id: string, selector: string | ComponentClass): an
         return liveValue(
           () => read()[field],
           (value) => patch(field, value),
+          current[field],
         );
       return Reflect.get(target, field, receiver);
     },
@@ -819,7 +821,7 @@ export class Entity {
     return this;
   }
   get exists(): boolean {
-    return readMetadata(this._entityId) !== null;
+    return entityAlive(this._entityId);
   }
   get isPending(): boolean {
     return this.id.startsWith("pending:");
@@ -898,6 +900,31 @@ export class Entity {
     const id = typeof kind === "string" ? kind : _componentId(kind);
     const raw = _readComponentRow(this.id, id)?.data;
     if (!raw) throw new Error(`Entity has no component '${id}'`);
+    if (kind === "core:transform") {
+      // These three fixed-size arrays contain numbers only. Keep the draft detached,
+      // including when the callback reads or writes another entity synchronously.
+      const pose = new BuiltInComponents.Transform({
+        position: [...raw.position] as [number, number, number],
+        rotation: [...raw.rotation] as [number, number, number, number],
+        scale: [...raw.scale] as [number, number, number],
+      });
+      const result = edit(pose);
+      if (result && typeof (result as any).then === "function")
+        throw new Error("Component edits must be synchronous");
+      const data: Record<string, unknown> = {};
+      for (const field of ["position", "rotation", "scale"] as const) {
+        const value = pose[field];
+        if (
+          !Array.isArray(value) ||
+          value.length !== raw[field].length ||
+          !raw[field].every((n: number, i: number) => value[i] === n)
+        )
+          data[field] = value ?? null;
+      }
+      if (Object.keys(data).length)
+        _send({ type: "ComponentPatch", entity_id: this._entityId, component_type: id, data });
+      return this;
+    }
     const copy = JSON.parse(JSON.stringify(raw));
     const draft =
       typeof kind === "string" ? _componentHydrators[id]?.(copy) : _componentDraft(kind, copy);
@@ -1077,7 +1104,7 @@ export const Scene = {
     return new SceneSnapshot();
   },
   find(id: string): Entity | null {
-    return readMetadata(id) ? new Entity(canonical(id)) : null;
+    return entityAlive(id) ? new Entity(canonical(id)) : null;
   },
   findByTag(tag: string, options: { includeDisabled?: boolean } = {}): readonly Entity[] {
     return Scene.findByTags({ all: [tag], ...options });

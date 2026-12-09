@@ -30,5 +30,10 @@ pub trait Platform {
         path.canonicalize()
     }
     fn private_file() -> fs::OpenOptions;
+    /// Atomically publish a complete sibling file only if the destination is absent.
+    /// The caller cleans up the temporary name if it still exists.
+    fn publish_new_file(temporary: &Path, destination: &Path) -> io::Result<()> {
+        fs::hard_link(temporary, destination)
+    }
     fn shutdown_signal() -> impl Future<Output = io::Result<()>>;
 }

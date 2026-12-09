@@ -5,6 +5,7 @@
 **/logs
 /runtime/dist/
 /dist
+/games/*/build-xbox/
 /dosstub/*.obj
 /dosstub/main.exe
 /dosstub/snake-stub.exe

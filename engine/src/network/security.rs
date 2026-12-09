@@ -39,17 +39,12 @@ fn private_write(path: &Path, bytes: &[u8]) -> Result<()> {
             .duration_since(std::time::UNIX_EPOCH)?
             .as_nanos()
     ));
-    let result = (|| {
-        let mut file = options.open(&temporary)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        drop(file);
-        // Publish a complete immutable file without ever replacing an existing identity.
-        fs::hard_link(&temporary, path)?;
-        Ok(())
-    })();
+    let mut file = options.open(&temporary)?;
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    drop(file);
+    let result = written.and_then(|()| NativePlatform::publish_new_file(&temporary, path));
     let _ = fs::remove_file(temporary);
-    result
+    result.map_err(Into::into)
 }
 
 #[derive(Serialize, Deserialize)]

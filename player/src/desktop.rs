@@ -233,12 +233,7 @@ impl Engine {
             let mut console_action = ConsoleAction::None;
             let full_output = egui_ctx.run(raw_input, |ctx| {
                 if !self.has_snapshot {
-                    bootstrap::splash(
-                        ctx,
-                        &self.game_name,
-                        &self.simulation.shared.startup.label(),
-                        false,
-                    );
+                    bootstrap::splash(ctx, &self.simulation.shared.startup.label(), false);
                     return;
                 }
                 console_action = self.console.render(

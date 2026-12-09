@@ -2,6 +2,7 @@
 #include <expandedresources.h>
 #include <gamingdeviceinformation.h>
 #include <winrt/Windows.System.h>
+#include <winrt/Windows.UI.h>
 #include <winrt/Windows.UI.Core.h>
 #include <winrt/Windows.Graphics.Display.Core.h>
 #include <winrt/Windows.UI.ViewManagement.h>
@@ -34,6 +35,8 @@ static void Record(hstring const& msg) {
 struct App : ApplicationT<App> {
     Grid grid{nullptr};
     SwapChainPanel panel{nullptr};
+    Grid loadingScreen{nullptr};
+    ProgressRing throbber{nullptr};
     TextBlock message{nullptr};
     DispatcherTimer timer{nullptr};
     bool ticking{}, failed{}, pending{};
@@ -69,6 +72,7 @@ struct App : ApplicationT<App> {
     std::string secret;
     void ShowPassword(bool retry) {
         awaitingPassword=true;
+        SetBusy(false);
         Status(retry ? L"Incorrect password or damaged packs" : L"Enter the password for this build");
         unlockPanel.Visibility(Visibility::Visible);
         password.Focus(FocusState::Programmatic);
@@ -79,6 +83,7 @@ struct App : ApplicationT<App> {
         password.Password(L"");
         unlockPanel.Visibility(Visibility::Collapsed);
         awaitingPassword=false; started=false;
+        SetBusy(true);
         StartFrames();
     }
     bool Tick() {
@@ -116,8 +121,9 @@ struct App : ApplicationT<App> {
             if (text[0]) LogStatus(to_hstring(text));
             if (!presented) {
                 presented=true;
+                SetBusy(false);
                 uint32_t index{};
-                if (grid.Children().IndexOf(message,index)) grid.Children().RemoveAt(index);
+                if (grid.Children().IndexOf(loadingScreen,index)) grid.Children().RemoveAt(index);
                 grid.UpdateLayout();
                 // Return to XAML once to commit the overlay removal before continuous draws.
                 return false;
@@ -164,6 +170,53 @@ struct App : ApplicationT<App> {
                 key(player,0,0,0,0,0);
         });
     }
+    void SetBusy(bool busy) {
+        throbber.IsActive(busy);
+        throbber.Visibility(busy ? Visibility::Visible : Visibility::Collapsed);
+    }
+    void CreateLoadingScreen() {
+        using Windows::UI::Colors;
+        using Windows::UI::Xaml::Media::SolidColorBrush;
+        loadingScreen=Grid();
+        loadingScreen.Background(SolidColorBrush(Colors::Black()));
+        StackPanel content;
+        content.HorizontalAlignment(HorizontalAlignment::Left);
+        content.VerticalAlignment(VerticalAlignment::Bottom);
+        content.Margin(Thickness{32,32,32,32});
+        content.MaxWidth(720);
+
+        Grid row;
+        ColumnDefinition indicator;
+        indicator.Width(GridLength{1,GridUnitType::Auto});
+        row.ColumnDefinitions().Append(indicator);
+        row.ColumnDefinitions().Append(ColumnDefinition{});
+        throbber=ProgressRing();
+        throbber.Width(24); throbber.Height(24);
+        throbber.MinWidth(0); throbber.MinHeight(0);
+        throbber.Margin(Thickness{0,0,12,0});
+        throbber.Foreground(SolidColorBrush(Colors::White()));
+        SetBusy(true);
+        row.Children().Append(throbber);
+        message=TextBlock();
+        message.FontSize(18);
+        message.TextWrapping(TextWrapping::Wrap);
+        message.VerticalAlignment(VerticalAlignment::Center);
+        message.Foreground(SolidColorBrush(Colors::White()));
+        Grid::SetColumn(message,1);
+        row.Children().Append(message);
+        content.Children().Append(row);
+
+        unlockPanel=StackPanel();
+        unlockPanel.HorizontalAlignment(HorizontalAlignment::Left);
+        unlockPanel.Margin(Thickness{0,12,0,0});
+        password=PasswordBox(); password.PlaceholderText(L"Build password"); password.MaxLength(256);
+        Button submit; submit.Content(box_value(L"Unlock")); submit.Click([this](auto&&,auto&&){SubmitPassword();});
+        password.KeyDown([this](auto&&,auto const& e){if (e.Key()==Windows::System::VirtualKey::Enter){e.Handled(true);SubmitPassword();}});
+        unlockPanel.Children().Append(password); unlockPanel.Children().Append(submit); unlockPanel.Visibility(Visibility::Collapsed);
+        content.Children().Append(unlockPanel);
+        loadingScreen.Children().Append(content);
+        grid.Children().Append(loadingScreen);
+    }
     void OnLaunched(Windows::ApplicationModel::Activation::LaunchActivatedEventArgs const&) {
         if (panel) { Window::Current().Activate(); return; }
         using namespace Windows::UI::ViewManagement;
@@ -177,15 +230,8 @@ struct App : ApplicationT<App> {
         viewport.Stretch(Windows::UI::Xaml::Media::Stretch::Uniform);
         panel=SwapChainPanel(); panel.Width(width); panel.Height(height);
         viewport.Child(panel); grid.Children().Append(viewport);
-        message=TextBlock(); message.TextWrapping(TextWrapping::Wrap); message.MaxWidth(900); message.FontSize(28);
-        message.HorizontalAlignment(HorizontalAlignment::Center); message.VerticalAlignment(VerticalAlignment::Center);
-        unlockPanel=StackPanel(); unlockPanel.MaxWidth(420); unlockPanel.VerticalAlignment(VerticalAlignment::Center);
-        unlockPanel.Margin(Thickness{0,140,0,0}); password=PasswordBox(); password.PlaceholderText(L"Build password"); password.MaxLength(256);
-        Button submit; submit.Content(box_value(L"Unlock")); submit.Click([this](auto&&,auto&&){SubmitPassword();});
-        password.KeyDown([this](auto&&,auto const& e){if (e.Key()==Windows::System::VirtualKey::Enter){e.Handled(true);SubmitPassword();}});
-        unlockPanel.Children().Append(password); unlockPanel.Children().Append(submit); unlockPanel.Visibility(Visibility::Collapsed);
-        grid.Children().Append(unlockPanel);
-        grid.Children().Append(message); Window::Current().Content(grid); Window::Current().Activate();
+        CreateLoadingScreen();
+        Window::Current().Content(grid); Window::Current().Activate();
         BOOL expanded{};
         auto state=HasExpandedResources(&expanded);
         resourceMode=FAILED(state) ? L"unavailable" : expanded ? L"game" : L"shared";
@@ -215,7 +261,8 @@ struct App : ApplicationT<App> {
             else if (ticking) timer.Start(); // waiting for simulation or an explicit FPS cap
         } catch(hresult_error const& e) {
             failed=true; StopFrames();
-            if (!message.Parent()) grid.Children().Append(message);
+            SetBusy(false);
+            if (!loadingScreen.Parent()) grid.Children().Append(loadingScreen);
             Status(L"Player error: "+e.message());
         }
     }

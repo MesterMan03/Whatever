@@ -436,6 +436,8 @@ retained view with `revision`, `has(id)`, `get(id)` and `entities()`. Ordinary l
 handles change with the world; explicit snapshots retain old values/generations.
 `Scene.revision` reports the current simulation tick. Private fields stay in the VM.
 
+`Scene.find(id)` checks the entity index and generation. It returns an `Entity` for a live handle, including a disabled entity, and `null` for a stale one.
+
 ## `Pending<T>` compatibility requests
 
 Creation/spawn/clone helpers still return `PendingEntity` for compatibility, but

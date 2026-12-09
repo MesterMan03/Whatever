@@ -30,6 +30,10 @@ wgpu = { version = "25", default-features = false, features = ["vulkan"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 wgpu = { version = "25", default-features = false, features = ["metal"] }
 
-[target.'cfg(windows)'.dependencies.windows]
+[target.'cfg(all(windows, not(target_vendor = "uwp")))'.dependencies.windows]
 version = "0.58"
-features = ["Win32_Foundation","Win32_Security_Credentials", "Win32_System_LibraryLoader"]
+features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security_Credentials", "Win32_System_LibraryLoader"]
+
+[target.'cfg(target_vendor = "uwp")'.dependencies.windows]
+version = "0.58"
+features = ["Win32_Foundation", "Win32_Storage_FileSystem"]

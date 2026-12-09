@@ -52,6 +52,7 @@ function entries(root: string): string[] {
 
 export function windowsInstallerSource(source: string, version: string): string {
   const components: string[] = [];
+  const editorFile = id("F", "bin/whatever-editor.exe");
   function directory(path: string): string {
     const local = relative(source, path).replaceAll("\\", "/");
     const directories = readdirSync(path, { withFileTypes: true }).sort((a, b) =>
@@ -65,7 +66,16 @@ export function windowsInstallerSource(source: string, version: string): string 
         if (entry.isDirectory()) return directory(file);
         const component = id("C", key);
         components.push(`<ComponentRef Id="${component}"/>`);
-        return `<Component Id="${component}" Guid="*"><File Id="${id("F", key)}" Source="${xml(file)}" KeyPath="yes"/></Component>`;
+        const fileId = id("F", key);
+        const association = fileId === editorFile ? `
+          <ProgId Id="WhateverEngine.Project" Description="Whatever Engine project">
+            <Extension Id="wproject">
+              <Verb Id="open" Command="Open with Whatever Editor" TargetFile="${editorFile}" Argument="&quot;%1&quot;"/>
+            </Extension>
+          </ProgId>
+          <RegistryValue Root="HKLM" Key="Software\\Classes\\WhateverEngine.Project\\DefaultIcon" Type="string" Value="&quot;[#${editorFile}]&quot;,0"/>
+          <RegistryValue Root="HKLM" Key="Software\\Classes\\.wproject\\OpenWithProgids" Name="WhateverEngine.Project" Type="string" Value=""/>` : "";
+        return `<Component Id="${component}" Guid="*"><File Id="${fileId}" Source="${xml(file)}" KeyPath="yes"/>${association}</Component>`;
       })
       .join("\n");
     if (!local) return children;
@@ -82,6 +92,8 @@ export function windowsInstallerSource(source: string, version: string): string 
     <Property Id="PREVIOUSEDITORFOLDER" Secure="yes"><ComponentSearch Id="FindEditorRoot" Guid="ABC239E0-8099-5C85-B710-2229AA3DA4DB" Type="file"/></Property>
     <SetProperty Id="INSTALLFOLDER" Value="[PREVIOUSEDITORFOLDER]" After="AppSearch" Sequence="both" Condition="PREVIOUSEDITORFOLDER AND NOT INSTALLFOLDER"/>
     <MediaTemplate EmbedCab="yes" CompressionLevel="high"/>
+    <Icon Id="WhateverEditor.ico" SourceFile="${xml(resolve(import.meta.dir, "../editor/windows/editor.ico"))}"/>
+    <Property Id="ARPPRODUCTICON" Value="WhateverEditor.ico"/>
     <StandardDirectory Id="ProgramFiles64Folder"><Directory Id="INSTALLFOLDER" Name="Whatever Editor">${files}</Directory></StandardDirectory>
     <DirectoryRef Id="BINFOLDER">
       <Component Id="RegisterPath" Guid="*">

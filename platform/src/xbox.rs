@@ -64,6 +64,20 @@ impl Platform for Xbox {
         options.create_new(true).write(true);
         options
     }
+    fn publish_new_file(temporary: &Path, destination: &Path) -> std::io::Result<()> {
+        use windows::{Win32::Storage::FileSystem::MoveFileFromAppW, core::HSTRING};
+        let source = HSTRING::from(temporary.as_os_str());
+        let target = HSTRING::from(destination.as_os_str());
+        if source.as_wide().contains(&0) || target.as_wide().contains(&0) {
+            return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
+        }
+        // Both strings are terminated and live across the call. This move refuses to replace a file.
+        if unsafe { MoveFileFromAppW(&source, &target) }.as_bool() {
+            Ok(())
+        } else {
+            Err(std::io::Error::last_os_error())
+        }
+    }
     async fn shutdown_signal() -> std::io::Result<()> {
         Err(std::io::Error::new(
             std::io::ErrorKind::Unsupported,

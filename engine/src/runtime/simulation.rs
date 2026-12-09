@@ -37,6 +37,7 @@ pub struct Simulation {
     console: crate::console::DevConsole,
     fatal_error: Option<String>,
     world: World,
+    component_rows: super::component_rows::ComponentRows,
     command_count: usize,
     #[cfg(test)]
     script_messages: Vec<(String, ScriptMessage)>,
@@ -112,6 +113,8 @@ impl Simulation {
             script_host.register(mod_id, package, script_entry, mode)?;
         }
         let mut world = World::new();
+        // Live script reads and full editor snapshots have no ScenePublisher consumer.
+        world.skip_scene_journal = true;
         for (owner, script) in &script_host.scripts {
             for definition in &script.package.definitions {
                 world.register_component(owner, definition.clone())?;
@@ -152,6 +155,7 @@ impl Simulation {
             fatal_error: None,
             world,
             command_count: 0,
+            component_rows: Default::default(),
             #[cfg(test)]
             script_messages: Vec::new(),
             timings: Default::default(),
@@ -685,6 +689,21 @@ impl Simulation {
                     return Ok(serde_json::Value::Null);
                 };
                 let kind = request["kind"].as_str().context("invalid component type")?;
+                if kind == "core:world_transform" {
+                    let Some(pose) = self.world.world_transform(&id) else {
+                        return Ok(serde_json::Value::Null);
+                    };
+                    let mut ancestors = vec![id.to_string()];
+                    let mut cursor = id;
+                    while let Some(parent) = self.world.get_parent(&cursor) {
+                        ancestors.push(parent.to_string());
+                        if ancestors.len() > self.world.allocator.len() {
+                            anyhow::bail!("cyclic transform hierarchy");
+                        }
+                        cursor = parent;
+                    }
+                    return Ok(json!({"data":pose, "instance_id":null, "ancestors":ancestors}));
+                }
                 Ok(self.world.get_component(&id, kind).map_or(
                     serde_json::Value::Null,
                     |data| json!({
@@ -800,6 +819,12 @@ impl Simulation {
                     .and_then(EntityId::parse)
                     .and_then(|id| crate::ecs::entity_snapshot(&self.world, id)),
             )?),
+            "entity_alive" => Ok(json!(
+                request["id"]
+                    .as_str()
+                    .and_then(EntityId::parse)
+                    .is_some_and(|id| self.world.is_alive(&id))
+            )),
             "entity_metadata" => Ok(serde_json::to_value(
                 request["id"]
                     .as_str()
@@ -813,6 +838,9 @@ impl Simulation {
                     .map(|id| id.to_string())
                     .collect::<Vec<_>>()
             )),
+            "component_changes" => self
+                .component_rows
+                .changes(&self.world, &request["versions"]),
             "component_rows" => {
                 #[derive(serde::Serialize)]
                 struct Row<'a> {
@@ -926,7 +954,6 @@ impl Simulation {
         self.changed = true;
         let presentation_start = Instant::now();
         self.publish();
-        self.world.scene_changes = Default::default();
         self.timings.presentation_ms = super::performance::elapsed(presentation_start);
     }
     fn publish(&mut self) {

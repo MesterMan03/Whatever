@@ -7,11 +7,14 @@ use super::components::{
 use super::entity::{EntityAllocator, EntityId};
 use glam::{Quat, Vec3};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct World {
     #[serde(skip)]
     pub(crate) scene_changes: super::snapshot::SceneChanges,
+    #[serde(skip)]
+    pub(crate) skip_scene_journal: bool,
     #[serde(default)]
     pub names: HashMap<u32, String>,
     #[serde(default)]
@@ -38,7 +41,7 @@ pub struct World {
     pub directional_lights: HashMap<u32, DirectionalLight>,
     pub point_lights: HashMap<u32, PointLight>,
     /// `type_id` → (`entity_index` → JSON blob)
-    pub custom: HashMap<String, HashMap<u32, serde_json::Value>>,
+    pub custom: HashMap<String, Arc<HashMap<u32, serde_json::Value>>>,
     /// child index → parent `EntityId`
     pub parents: HashMap<u32, EntityId>,
     /// parent index → child indices
@@ -49,6 +52,7 @@ impl World {
     pub fn new() -> Self {
         World {
             scene_changes: Default::default(),
+            skip_scene_journal: false,
             names: HashMap::new(),
             tags: HashMap::new(),
             component_types: Default::default(),
@@ -76,7 +80,9 @@ impl World {
     pub fn create_entity(&mut self) -> EntityId {
         let id = self.allocator.alloc();
         self.root_order.push(id);
-        self.scene_changes.created.insert(id);
+        if !self.skip_scene_journal {
+            self.scene_changes.created.insert(id);
+        }
         id
     }
 
@@ -260,7 +266,9 @@ impl World {
         for idx in to_destroy {
             let eid = self.allocator.live_id(idx);
             if let Some(eid) = eid {
-                self.scene_changes.removed.insert(eid);
+                if !self.skip_scene_journal {
+                    self.scene_changes.removed.insert(eid);
+                }
                 self.disabled.remove(&idx);
                 self.root_order.retain(|id| *id != eid);
                 self.allocator.free(eid);
@@ -280,7 +288,9 @@ impl World {
                 instances.remove(&idx);
             }
             for type_map in self.custom.values_mut() {
-                type_map.remove(&idx);
+                if type_map.contains_key(&idx) {
+                    Arc::make_mut(type_map).remove(&idx);
+                }
             }
             self.children.remove(&idx);
             self.parents.remove(&idx);
@@ -415,10 +425,7 @@ impl World {
                         | "core:physics_status"
                 ) =>
             {
-                self.custom
-                    .entry(type_id.to_owned())
-                    .or_default()
-                    .insert(idx, data);
+                Arc::make_mut(self.custom.entry(type_id.to_owned()).or_default()).insert(idx, data);
             }
             _ => return false,
         }
@@ -451,7 +458,7 @@ impl World {
             _ => self
                 .custom
                 .get_mut(type_id)
-                .and_then(|m| m.remove(&idx))
+                .and_then(|m| Arc::make_mut(m).remove(&idx))
                 .is_some(),
         }
     }

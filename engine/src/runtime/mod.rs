@@ -1,4 +1,5 @@
 mod bridge;
+mod component_rows;
 mod startup;
 pub use startup::StartupProgress;
 mod config;

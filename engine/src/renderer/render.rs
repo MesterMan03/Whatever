@@ -354,6 +354,7 @@ impl Renderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("render_encoder"),
             });
+        self.scene.upload_meshes(&mut encoder, &self.ctx.device);
 
         // Upload egui texture deltas before any render pass.
         let egui_staging = if let Some(egui) = egui_output {

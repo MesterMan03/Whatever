@@ -1,0 +1,13 @@
+[mod]
+id = "core"
+name = "Lane Duel"
+version = "0.1.0"
+description = "Two-player network arcade duel"
+sides = ["client", "server"]
+
+[assets]
+root = "assets"
+
+[script]
+client = "scripts/client.ts"
+server = "scripts/server.ts"

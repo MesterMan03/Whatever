@@ -44,6 +44,8 @@ pub struct TexturedQuad {
 }
 
 pub struct MeshDrawable {
+    transform: Transform,
+    pending_vertices: Option<Vec<Vertex>>,
     pub vertex_buffer: wgpu::Buffer,
     pub index_buffer: wgpu::Buffer,
     pub batches: Arc<[MeshBatch]>,
@@ -75,6 +77,7 @@ pub struct Scene {
     pub entity_meshes: HashMap<u32, MeshDrawable>,
     /// VFS path → parsed CPU-side mesh (avoids re-parsing on every transform change).
     mesh_cpu_cache: HashMap<(String, Option<String>), CachedMesh>,
+    mesh_uploads: wgpu::util::StagingBelt,
 }
 
 pub struct RenderContext<'a> {
@@ -101,6 +104,7 @@ impl Scene {
             entity_sprites: HashMap::new(),
             entity_meshes: HashMap::new(),
             mesh_cpu_cache: HashMap::new(),
+            mesh_uploads: wgpu::util::StagingBelt::new(256 * 1024),
         }
     }
 
@@ -190,6 +194,15 @@ impl Scene {
             .get(&entity_idx)
             .is_none_or(|d| d.texture_path.as_deref() != mesh_renderer.texture.as_deref());
 
+        if !mesh_changed
+            && !texture_changed
+            && let Some(drawable) = self.entity_meshes.get_mut(&entity_idx)
+            && drawable.transform == *transform
+        {
+            drawable.shader_path.clone_from(&mesh_renderer.shader);
+            return Ok(());
+        }
+
         // Ensure the CPU mesh is cached.
         let key = (mesh_renderer.mesh.clone(), mesh_renderer.scene.clone());
         if !self.mesh_cpu_cache.contains_key(&key) {
@@ -261,12 +274,9 @@ impl Scene {
             && let Some(drawable) = self.entity_meshes.get_mut(&entity_idx)
             && drawable.mirrored == mirrored
         {
-            queue.write_buffer(
-                &drawable.vertex_buffer,
-                0,
-                bytemuck::cast_slice(&transformed),
-            );
+            drawable.pending_vertices = Some(transformed);
             drawable.shader_path = mesh_renderer.shader.clone();
+            drawable.transform.clone_from(transform);
             return Ok(());
         }
 
@@ -301,6 +311,8 @@ impl Scene {
         self.entity_meshes.insert(
             entity_idx,
             MeshDrawable {
+                transform: transform.clone(),
+                pending_vertices: None,
                 vertex_buffer,
                 index_buffer,
                 batches: cached.batches.clone(),
@@ -318,6 +330,26 @@ impl Scene {
 
     pub fn remove_mesh(&mut self, entity_idx: u32) {
         self.entity_meshes.remove(&entity_idx);
+    }
+
+    /// Stage moving meshes together; only the last pose before this draw reaches the GPU.
+    pub(super) fn upload_meshes(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        device: &wgpu::Device,
+    ) {
+        self.mesh_uploads.recall();
+        for mesh in self.entity_meshes.values_mut() {
+            if let Some(vertices) = mesh.pending_vertices.take() {
+                let bytes = bytemuck::cast_slice(&vertices);
+                if let Some(size) = wgpu::BufferSize::new(bytes.len() as u64) {
+                    self.mesh_uploads
+                        .write_buffer(encoder, &mesh.vertex_buffer, 0, size, device)
+                        .copy_from_slice(bytes);
+                }
+            }
+        }
+        self.mesh_uploads.finish();
     }
 }
 

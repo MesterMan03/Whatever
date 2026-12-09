@@ -57,9 +57,9 @@ impl ClientSurface {
             state,
         })
     }
-    fn draw(&mut self, name: &str, status: &str, failed: bool) -> anyhow::Result<()> {
+    fn draw(&mut self, status: &str, failed: bool) -> anyhow::Result<()> {
         let input = self.state.take_egui_input(&self.window);
-        let output = self.ctx.run(input, |ctx| splash(ctx, name, status, failed));
+        let output = self.ctx.run(input, |ctx| splash(ctx, status, failed));
         self.state
             .handle_platform_output(&self.window, output.platform_output);
         let ppp = output.pixels_per_point;
@@ -83,79 +83,37 @@ impl ClientSurface {
     }
 }
 
-/// All artwork uses the built-in font and primitives so it can render before packs unlock.
-pub(super) fn splash(ctx: &egui::Context, name: &str, status: &str, failed: bool) {
-    use egui::{Color32 as C, FontId, RichText, Stroke, pos2};
-    let ink = C::from_rgb(15, 21, 30);
-    let muted = C::from_rgb(154, 174, 189);
-    let accent = if failed {
-        C::from_rgb(255, 154, 124)
-    } else {
-        C::from_rgb(98, 222, 193)
-    };
+/// This screen uses only the built-in font so it can draw before packs unlock.
+pub(super) fn splash(ctx: &egui::Context, status: &str, failed: bool) {
+    use egui::{Align, Color32, Frame, Layout, RichText};
+
     egui::CentralPanel::default()
-        .frame(egui::Frame::NONE.fill(ink))
+        .frame(Frame::NONE.fill(Color32::BLACK).inner_margin(32))
         .show(ctx, |ui| {
-            let r = ui.max_rect();
-            let width = (r.width() - 48.).clamp(64., 580.);
-            let x = r.center().x - width * 0.5;
-            let y = r.center().y;
-            let t = ctx.input(|i| i.time) as f32;
-            let painter = ui.painter();
-            if !failed {
-                // Moving spline traces; their position is decorative, never an estimate of progress.
-                for row in 0..5 {
-                    let mut points = Vec::with_capacity(97);
-                    for i in 0..=96 {
-                        let u = i as f32 / 96.;
-                        let env = (u * std::f32::consts::PI).sin().powi(2);
-                        let wave = (10. * u - t * 1.65 + row as f32 * 0.45).sin() * env;
-                        points.push(pos2(x + u * width, y - 14. + wave * 20. + row as f32 * 3.));
-                    }
-                    painter.add(egui::Shape::line(
-                        points,
-                        Stroke::new(1.3_f32, C::from_rgb(32, 90 + row * 25, 100 + row * 16)),
-                    ));
+            ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
+                ui.set_max_width(ui.available_width().min(720.0));
+                if failed {
+                    ui.label(RichText::new("Close this window to exit.").color(Color32::GRAY));
+                    ui.add_space(6.0);
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        ui.label(
+                            RichText::new(format!("Startup failed: {status}"))
+                                .size(18.0)
+                                .color(Color32::WHITE),
+                        );
+                    });
+                } else {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 12.0;
+                        ui.add(egui::Spinner::new().size(24.0).color(Color32::WHITE));
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(status).size(18.0).color(Color32::WHITE),
+                            )
+                            .wrap(),
+                        );
+                    });
                 }
-            }
-            let top = (y - 107.).max(r.top() + 7.);
-            painter.text(
-                pos2(x, top),
-                egui::Align2::LEFT_TOP,
-                "WHATEVER  /  ENGINE",
-                FontId::monospace(12.),
-                accent,
-            );
-            let title_size = (width / (name.chars().count().max(1) as f32 * 0.62)).clamp(17., 39.);
-            painter.text(
-                pos2(x, top + 22.),
-                egui::Align2::LEFT_TOP,
-                name,
-                FontId::proportional(title_size),
-                C::WHITE,
-            );
-            let mut area = egui::UiBuilder::new().max_rect(egui::Rect::from_min_max(
-                pos2(x, y + 21.),
-                pos2(x + width, r.bottom()),
-            ));
-            area = area.layout(egui::Layout::top_down(egui::Align::Min));
-            ui.scope_builder(area, |ui| {
-                ui.label(
-                    RichText::new(if failed { "STARTUP FAILED" } else { "LOADING" })
-                        .monospace()
-                        .size(11.)
-                        .color(accent),
-                );
-                ui.label(RichText::new(status).size(18.).color(C::WHITE));
-                ui.label(
-                    RichText::new(if failed {
-                        "Close this window to exit."
-                    } else {
-                        "Reticulating splines…"
-                    })
-                    .size(12.)
-                    .color(muted),
-                );
             });
         });
 }
@@ -215,7 +173,7 @@ impl ClientBootstrap {
     }
     fn begin(&mut self, el: &ActiveEventLoop) -> anyhow::Result<()> {
         let mut surface = ClientSurface::new(el, &self.name)?;
-        surface.draw(&self.name, &self.progress.label(), false)?;
+        surface.draw(&self.progress.label(), false)?;
         let (tx, rx) = mpsc::channel();
         let load = self.load.take().context("startup loader already started")?;
         let progress = self.progress.clone();
@@ -325,7 +283,7 @@ impl ApplicationHandler for ClientBootstrap {
             WindowEvent::CloseRequested => el.exit(),
             WindowEvent::Resized(size) => s.renderer.resize(size.width, size.height),
             WindowEvent::RedrawRequested if !self.suspended => {
-                if let Err(e) = s.draw(&self.name, &self.progress.label(), self.error.is_some()) {
+                if let Err(e) = s.draw(&self.progress.label(), self.error.is_some()) {
                     self.error = Some(e);
                     el.exit();
                 }

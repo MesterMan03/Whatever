@@ -12,6 +12,8 @@ $bin = Join-Path $destination 'bin'
 $cli = Join-Path $bin 'wmod.exe'
 $project = Join-Path $env:RUNNER_TEMP 'MSI upgrade project'
 $shortcut = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'Whatever Engine\Whatever Editor.lnk'
+$classes = 'HKLM:\Software\Classes'
+$projectType = 'WhateverEngine.Project'
 $uninstallKeys = @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
                    'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*')
 function Get-EditorEntries {
@@ -53,7 +55,38 @@ function Assert-Installation([string]$ExpectedVersion) {
     if (!(Test-Path -LiteralPath $shortcut)) { throw 'Missing Start menu shortcut' }
     $target = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut).TargetPath
     if ($target -ne (Join-Path $bin 'whatever-editor.exe')) { throw "Unexpected shortcut target $target" }
+    if ($ExpectedVersion -eq $Version) {
+        $extension = Get-Item -LiteralPath "$classes\.wproject"
+        $open = (Get-Item -LiteralPath "$classes\$projectType\shell\open\command").GetValue('')
+        $icon = (Get-Item -LiteralPath "$classes\$projectType\DefaultIcon").GetValue('')
+        if ($extension.GetValue('') -ne $projectType -or $open -ne ('"' + $target + '" "%1"')) {
+            throw "Unexpected .wproject open command: $open"
+        }
+        $resolved = New-Object Text.StringBuilder 32768
+        $capacity = [uint32]$resolved.Capacity
+        if ([EditorShell]::AssocQueryString(0, 2, '.wproject', 'open', $resolved, [ref]$capacity) -ne 0 -or
+            $resolved.ToString() -ne $target) {
+            throw "Explorer resolved .wproject to '$resolved'"
+        }
+        if ($icon -ne ('"' + $target + '",0') -or
+            $projectType -notin (Get-Item -LiteralPath "$classes\.wproject\OpenWithProgids").GetValueNames()) {
+            throw 'Missing project icon or Open With registration'
+        }
+        if ([EditorShell]::ExtractIconEx($target, -1, [IntPtr]::Zero, [IntPtr]::Zero, 0) -lt 1) {
+            throw 'Installed editor executable has no embedded icon'
+        }
+    }
 }
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class EditorShell {
+    [DllImport("shlwapi.dll", CharSet = CharSet.Unicode)]
+    public static extern int AssocQueryString(uint flags, uint kind, string extension, string verb, System.Text.StringBuilder result, ref uint capacity);
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    public static extern uint ExtractIconEx(string file, int index, IntPtr large, IntPtr small, uint count);
+}
+'@
 if (@(Get-EditorEntries).Count -or (Test-Path $destination) -or (Test-Path $project)) {
     throw 'This test requires a clean machine and unused fixture paths'
 }
@@ -91,4 +124,9 @@ if (@(Get-EditorEntries).Count -or (Test-Path $cli) -or (Test-Path $shortcut) -o
     throw 'Uninstall left editor registration, files, shortcut or PATH entry behind'
 }
 if (!(Test-Path $manifest)) { throw 'Uninstall removed the project' }
+if ((Test-Path "$classes\$projectType") -or
+    ((Get-Item "$classes\.wproject" -ErrorAction SilentlyContinue) -and
+     (Get-Item "$classes\.wproject").GetValue('') -eq $projectType)) {
+    throw 'Uninstall left the editor project association behind'
+}
 Write-Output "Verified $PreviousVersion to $Version, custom folder, single registration, project, repair, downgrade rejection and uninstall."

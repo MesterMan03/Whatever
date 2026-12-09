@@ -365,7 +365,7 @@ WiX 5.0.2 with `WixToolset.UI.wixext/5.0.2` on Windows, `dpkg-deb` on Linux, or
 
 | Platform | Package and install location | Terminal registration |
 |---|---|---|
-| Windows | `.msi`, per-machine under `Program Files/Whatever Editor` | Appends `bin/` to system PATH; uninstall removes that entry. Also creates a Start menu shortcut. |
+| Windows | `.msi`, per-machine under `Program Files/Whatever Editor` | Adds `bin/` to the system PATH, creates a Start menu shortcut and registers Whatever Editor for `.wproject` files. |
 | Ubuntu/Debian | `.deb`, `/opt/whatever-editor` | Package-owned `/usr/bin/whatever-editor` and `/usr/bin/wmod` symlinks; removal deletes them. |
 | macOS | `.pkg`, `/Applications/Whatever Editor.app` | `/etc/paths.d/whatever-engine` exposes the app's command directory to login shells. |
 
@@ -374,7 +374,7 @@ Run the new platform installer to update an existing installation. The Windows M
 recovers the installed folder from Windows Installer, including custom locations
 chosen in 0.8.0. It supports repair and same-version rebuilds, and rejects downgrades.
 The DEB uses the existing package name and the PKG uses the existing application path and receipt.
-CI upgrades the published 0.8.0 packages and opens an existing project with the new editor.
+CI upgrades the previous published installer for each platform and opens an existing project with the new editor.
 The macOS package has no uninstaller;
 remove the app and `/etc/paths.d/whatever-engine`, then use
 `sudo pkgutil --forget engine.whatever.editor` to discard its receipt.

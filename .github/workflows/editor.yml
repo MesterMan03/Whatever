@@ -22,16 +22,19 @@ jobs:
             platform: windows
             architecture: x86_64
             package: msi
-            previous_digest: b70b4ddd93dc3f29e7d07797c52e184aa0977d744fd6b4ac3fb39976e031e6af
+            previous_version: 0.9.0
+            previous_digest: 4cbdf0ffedbb03e16f998f34169fe430f1ec00ffe75622dfb15cfb1a32b2536a
           - os: ubuntu-24.04
             platform: linux
             architecture: x86_64
             package: deb
-            previous_digest: aa60b92abfc06f0fef7ff2efbb20cbadaf76611b6d7e5fb0926d1b12c4f090dd
+            previous_version: 0.9.0
+            previous_digest: a31fca2d3a639a347d1778c19e9d6b15abe8e0153352cbfc1dae5eb7909fe203
           - os: macos-15
             platform: macos
             architecture: arm64
             package: pkg
+            previous_version: 0.8.0
             previous_digest: e1f9611d4113aee78a11dedaff87b734e73958b504f6498090d367e21efc8db5
     runs-on: ${{ matrix.os }}
     timeout-minutes: 180
@@ -39,7 +42,7 @@ jobs:
       CARGO_TERM_COLOR: always
       CARGO_BUILD_JOBS: 2
       WHATEVER_TEST_PROFILE: release
-      PREVIOUS_VERSION: 0.8.0
+      PREVIOUS_VERSION: ${{ matrix.previous_version }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable

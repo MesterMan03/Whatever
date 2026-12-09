@@ -4,10 +4,16 @@ export const distance = (a: Point, b: Point): number => Math.hypot(a[0] - b[0], 
 export const clamp = (x: number, low: number, high: number): number =>
   Math.max(low, Math.min(high, x));
 export function nearest(nodes: readonly Node[], p: Point): Node | undefined {
-  return nodes.reduce<Node | undefined>(
-    (best, n) => (!best || distance(n.position, p) < distance(best.position, p) ? n : best),
-    undefined,
-  );
+  let best: Node | undefined;
+  let shortest = Infinity;
+  for (const node of nodes) {
+    const d = distance(node.position, p);
+    if (d < shortest) {
+      shortest = d;
+      best = node;
+    }
+  }
+  return best;
 }
 /** Dijkstra over authored links; disconnected destinations never produce a direct shortcut. */
 export function route(nodes: readonly Node[], start: string, goal: string): Node[] {
@@ -17,7 +23,15 @@ export function route(nodes: readonly Node[], start: string, goal: string): Node
     previous = new Map<string, string>();
   const open = new Set([start]);
   while (open.size) {
-    const key = [...open].reduce((a, b) => (costs.get(a)! < costs.get(b)! ? a : b));
+    let key = start;
+    let shortest = Infinity;
+    for (const candidate of open) {
+      const cost = costs.get(candidate)!;
+      if (cost <= shortest) {
+        key = candidate;
+        shortest = cost;
+      }
+    }
     open.delete(key);
     if (key === goal) {
       const path = [byKey.get(key)!];
