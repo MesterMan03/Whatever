@@ -34,7 +34,7 @@ function sections(markdown) {
 const scripting = sections(await read("docs/SCRIPTING.md"));
 const groups = [
   ["overview", "Scripting overview", ["Introduction"]],
-  ["engine", "Engine, input, and window", ["`Engine`", "`Input`", "`Window`"]],
+  ["engine", "Engine, input, and window", ["`Engine`", "`Input`", "Controllers and actions", "`Window`", "Application lifecycle and saves"]],
   ["timing", "Ticks, snapshots, and pending results", ["`Time`", "Tick order and direct calls", "Live scene access and retained snapshots", "`Pending<T>` compatibility requests", "`Profiler`"]],
   ["components", "Schemas and custom components", ["`Type`, `Struct`, and custom `Component` classes"]],
   ["entities", "Entities and references", ["`Entity`", "Entity lifecycle and startup scenes"]],
@@ -98,7 +98,7 @@ for (const [source, route] of docRoutes) {
   await page(route.replace(/\/$/, ""), title, markdown, source);
 }
 
-// The native enums are simple named-field variants. Fail on unfamiliar syntax
+// The native enums use named-field and unit variants. Fail on unfamiliar syntax
 // rather than silently omitting a new wire message. This is a catalogue generator,
 // not a Rust parser or a claim that dynamic subsystem JSON is fully typed here.
 function definition(source, kind, name) {
@@ -165,12 +165,14 @@ for (const [name, title, direction] of [
   ["ScriptMessage", "Application commands", "input"],
 ]) {
   const body = definition(ipc, "enum", name);
-  const variants = [...body.matchAll(/^    (\w+) \{\n([\s\S]*?)^    \},?$/gm)];
-  const residue = body.replace(/^    (\w+) \{\n([\s\S]*?)^    \},?$/gm, "").replace(/^\s*\/\/[^\n]*/gm, "").trim();
+  const variantPattern = /^    (\w+)(?: \{\n([\s\S]*?)^    \})?,?$/gm;
+  const variants = [...body.matchAll(variantPattern)];
+  const residue = body.replace(variantPattern, "").replace(/^\s*\/\/[^\n]*/gm, "").trim();
   if (!variants.length || residue) throw new Error(`Unsupported ${name} syntax; update catalogue generation: ${residue}`);
   catalogue += `\n## ${title}\n\n${variants.length} variants. Native definition: [\`${name}\`](${github}engine/src/script/ipc.rs).\n`;
   for (const [, variant, members] of variants) {
-    catalogue += `\n### \`${variant}\`\n\nDiscriminator: \`"type": "${variant}"\`.\n\n${fields(members, direction)}\n`;
+    const payload = members === undefined ? "The type tag is the entire message." : fields(members, direction);
+    catalogue += `\n### \`${variant}\`\n\nDiscriminator: \`"type": "${variant}"\`.\n\n${payload}\n`;
   }
 }
 catalogue += "\n## Shared objects\n\nThese objects appear inside messages; they do not have a `type` discriminator of their own. `TagQuery.includeDisabled` uses camelCase. Engine-emitted optional fields normally serialize as null; `EntityDelta.metadata` and `ModManifestDto.script` can be absent.\n";
