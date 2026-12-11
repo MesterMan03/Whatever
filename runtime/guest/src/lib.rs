@@ -1,4 +1,5 @@
 //! Engine-owned QuickJS guest. No WASI, filesystem, sockets, processes or native modules.
+mod typed;
 use rquickjs::loader::{ImportAttributes, Loader, Resolver};
 use rquickjs::{Coerced, Context, Ctx, FromJs, Function, Module, Runtime, function::Func};
 use std::cell::RefCell;
@@ -82,6 +83,7 @@ pub extern "C" fn initialize() -> i32 {
         runtime.set_max_stack_size(256 * 1024);
         let context = Context::full(&runtime)?;
         context.with(|ctx| {
+            typed::install(&ctx)?;
             ctx.globals().set("__engineCall", Func::from(host_call))?;
             ctx.eval::<(), _>(include_str!("../polyfills.js"))?;
             ctx.eval::<(), _>("globalThis.__evaluate = source => { const value = (0,eval)(source); return JSON.stringify(value === undefined ? null : value); };")

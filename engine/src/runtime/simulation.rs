@@ -1,3 +1,4 @@
+mod typed;
 use super::{
     LoadedGame, RuntimeMode,
     bridge::{Presentation, RuntimeCommand, Shared},
@@ -23,6 +24,7 @@ use std::{
     time::{Duration, Instant},
 };
 use whatever_platform::{NativePlatform, Platform};
+use whatever_script_vm::{HostReply, HostRequest};
 #[cfg(test)]
 #[path = "network_demo_tests.rs"]
 mod network_demo_tests;
@@ -647,22 +649,53 @@ impl Simulation {
             .context("runtime already executing")?;
         let messages = self.script_host.take_messages(id);
         let mut aliases = HashMap::new();
-        let mut handler = |mut request: serde_json::Value| -> anyhow::Result<serde_json::Value> {
+        let mut handler = |operation| -> anyhow::Result<HostReply> {
+            let HostRequest::Json(mut request) = operation else {
+                return self
+                    .typed_call(id, operation, &mut aliases)
+                    .map(HostReply::Bytes);
+            };
             if request["op"] == "command" {
                 let message: ScriptMessage = serde_json::from_value(request["message"].take())?;
+                // Only removal calls need the exact set of affected lifecycle bindings.
+                let removed = match &message {
+                    ScriptMessage::EntityDestroy { entity_id }
+                        if request["track_removal"] == true =>
+                    {
+                        EntityId::parse(entity_id).map(|root| {
+                            self.world
+                                .hierarchy([root])
+                                .into_iter()
+                                .map(|e| e.to_string())
+                                .collect::<Vec<_>>()
+                        })
+                    }
+                    ScriptMessage::ComponentRemove { entity_id, .. }
+                        if request["track_removal"] == true =>
+                    {
+                        EntityId::parse(entity_id).map(|e| vec![e.to_string()])
+                    }
+                    _ => None,
+                };
                 self.command_count += 1;
                 self.message(id.into(), message, &mut aliases);
-                return Ok(serde_json::to_value(self.script_host.take_messages(id))?);
+                let messages = self.script_host.take_messages(id);
+                let value = if let Some(removed) = removed {
+                    serde_json::json!({"removed":removed,"messages":messages})
+                } else {
+                    serde_json::to_value(messages)?
+                };
+                return Ok(HostReply::Json(value));
             }
-            self.script_query(&request)
+            self.script_query(&request).map(HostReply::Json)
         };
         let result = (|| -> anyhow::Result<()> {
             if let Some(package) = package {
-                runtime.scoped(id, "load_package", &package, &mut handler)?;
-                runtime.scoped(id,"evaluate","if(globalThis.__bootError)throw new Error(__bootError); if(!globalThis.__ready)throw new Error('Module initialization did not complete'); null",&mut handler)?;
+                runtime.scoped_calls(id, "load_package", &package, &mut handler)?;
+                runtime.scoped_calls(id,"evaluate","if(globalThis.__bootError)throw new Error(__bootError); if(!globalThis.__ready)throw new Error('Module initialization did not complete'); null",&mut handler)?;
             }
             for message in messages {
-                runtime.scoped(
+                runtime.scoped_calls(
                     id,
                     "evaluate",
                     &format!("__deliver({});null", serde_json::to_string(&message)?),
@@ -838,9 +871,6 @@ impl Simulation {
                     .map(|id| id.to_string())
                     .collect::<Vec<_>>()
             )),
-            "component_changes" => self
-                .component_rows
-                .changes(&self.world, &request["versions"]),
             "component_rows" => {
                 #[derive(serde::Serialize)]
                 struct Row<'a> {

@@ -30,7 +30,7 @@ and three settling ticks, standard warms up for 60 ticks and measures 240 per
 scene. Quick uses 16 and 36. Standard is the comparison preset. Run at least
 three times with the same machine, power settings, player profile, viewport,
 adapter, backend and scene revision. Compare the median of each run's p95.
-The report includes executable and engine hashes when the files are available.
+The report includes player, engine and script VM hashes when the files are available.
 
 ## Reading a run
 
@@ -86,7 +86,7 @@ The headless preset defaults to quick (4 warmup ticks and 12 measured).
 
 | Headless stage | Standard workload |
 |---|---|
-| snapshot_reads | 2048 entities, eight passes over live handles, tags and component queries |
+| held_field_reads | 2048 tagged entities, eight reads of both the custom value and transform x per entity |
 | sparse_deltas | 128 of 2048 components patched |
 | transform_writes | 2048 rotations |
 | hierarchy | 16 moving parents and 2048 descendants |
@@ -95,10 +95,34 @@ The headless preset defaults to quick (4 warmup ticks and 12 measured).
 | physics_contacts | 256 dynamic boxes and two substeps |
 | native_codecs | 64 verified encode/decode requests with bounded outstanding work |
 
+The headless standard suite (`markbench-2-micro-held`) spreads large scene
+setup over eight unmeasured ticks before settling and warmup. Its first stage
+checks both indexes, holds each pair of live handles for eight reads and verifies
+the sum every tick. Quick retains `snapshot_reads`, which repeats component
+lookups and tag checks on each pass. The original standard workload exhausted
+the script fuel budget. Keep its scores separate from this revised suite.
+
 Scores are geometric means of per-stage `1000 × (1000 / 60) / p95_ms`.
 The simulation score uses active tick cost. The presentation score uses wall
 frame intervals and is null on the server. Compare only matching suites and
 presets. The two desktop scenes replace the old static sprite and text tests.
+
+## Scripting comparison
+
+Run `bun run test:markbench:scripting` with `WHATEVER_TEST_PROFILE=release`
+or use `markbench run scripting` on a headless server. This separate preset
+uses 8 warmup and 32 measured ticks per stage. The test prints script timings
+and saves the full result in `target/markbench-qa/latest.log`.
+
+The first six stages isolate idle, read, direct write and draft edit costs on
+128 components with a number and a 32-element array. The next three exercise
+128 incrementing components, replacing eight components per tick and reading
+a custom field immediately after moving each entity. The last two move 144
+entities through identical trajectories with individual calls or a reusable
+position batch. Compare `native.scripts_ms` across runs. `workload_ms` measures
+only the stage callback, so it excludes lifecycle callbacks and reconciliation.
+Compare individual stages against the same stage on the other build. A 60 Hz
+score can stay flat while script CPU cost falls.
 
 ## First desktop comparison before GPU instancing
 

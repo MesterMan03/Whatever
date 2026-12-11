@@ -112,3 +112,38 @@ fn host_call_and_memory_limits_are_enforced() {
     assert!(result.is_err());
     assert_eq!(count, 100_000);
 }
+
+#[test]
+fn typed_batch_uses_view_offsets_and_the_same_call_budget() {
+    let mut vm = EmbeddedRuntime::bundled().expect("runtime");
+    let mut seen = 0;
+    let mut handler = |request| {
+        let super::HostRequest::MoveMany(bytes) = request else {
+            anyhow::bail!("unexpected operation")
+        };
+        assert_eq!(bytes.len(), 20);
+        assert_eq!(bytes[0], 26);
+        seen += 1;
+        Ok(super::HostReply::Bytes(Vec::new()))
+    };
+    vm.scoped_calls(
+        "batch",
+        "evaluate",
+        "const data=new Uint8Array(24);data[2]=26;__moveMany(data.subarray(2,22));null",
+        &mut handler,
+    )
+    .expect("offset view");
+    assert_eq!(seen, 1);
+    let mut calls = 0;
+    let result = vm.scoped_calls(
+        "batch",
+        "evaluate",
+        "const large=new Uint8Array(20*60000);__moveMany(large);__moveMany(large);null",
+        &mut |_| {
+            calls += 1;
+            Ok(super::HostReply::Bytes(Vec::new()))
+        },
+    );
+    assert!(result.is_err());
+    assert_eq!(calls, 1);
+}

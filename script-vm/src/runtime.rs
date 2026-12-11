@@ -7,6 +7,9 @@ use wasmtime::{
     StoreLimitsBuilder,
 };
 
+mod typed;
+pub use typed::{HostReply, HostRequest};
+
 const MAX_BUFFER: usize = 64 * 1024 * 1024;
 pub fn valid_mod_id(value: &str) -> bool {
     !value.is_empty()
@@ -14,7 +17,7 @@ pub fn valid_mod_id(value: &str) -> bool {
             byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'_' | b'-')
         })
 }
-scoped_tls_hkt::scoped_thread_local!(static mut HOST: for<'a> &'a mut (dyn FnMut(Value) -> anyhow::Result<Value> + 'a));
+scoped_tls_hkt::scoped_thread_local!(static mut HOST: for<'a> &'a mut (dyn FnMut(HostRequest) -> anyhow::Result<HostReply> + 'a));
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -101,6 +104,21 @@ impl EmbeddedRuntime {
         input: &str,
         handler: &mut dyn FnMut(Value) -> anyhow::Result<Value>,
     ) -> anyhow::Result<Value> {
+        self.scoped_calls(mod_id, export, input, &mut |op| {
+            let HostRequest::Json(value) = op else {
+                anyhow::bail!("typed calls unavailable")
+            };
+            handler(value).map(HostReply::Json)
+        })
+    }
+
+    pub fn scoped_calls(
+        &mut self,
+        mod_id: &str,
+        export: &str,
+        input: &str,
+        handler: &mut dyn FnMut(HostRequest) -> anyhow::Result<HostReply>,
+    ) -> anyhow::Result<Value> {
         let previous = self.limits.fuel_per_turn;
         if export == "load_package" {
             self.limits.fuel_per_turn = 10_000_000_000;
@@ -159,7 +177,16 @@ impl EmbeddedRuntime {
             ensure!(
                 matches!(
                     (import.module(), import.name()),
-                    ("whatever", "request" | "response") | ("env", "__rquickjs_host_now_us")
+                    (
+                        "whatever",
+                        "request"
+                            | "response"
+                            | "scalar"
+                            | "pose"
+                            | "read_pose"
+                            | "component_sync"
+                            | "move_many"
+                    ) | ("env", "__rquickjs_host_now_us")
                 ),
                 "unsupported guest import '{}::{}'",
                 import.module(),
@@ -227,7 +254,12 @@ impl EmbeddedRuntime {
                             let size = memory(&mut caller)?.data_size(&caller);
                             Ok(json!({"heap_used":size,"rss":size}))
                         }
-                        _ if HOST.is_set() => HOST.with(|callback| callback(operation)),
+                        _ if HOST.is_set() => {
+                            HOST.with(|callback| match callback(HostRequest::Json(operation))? {
+                                HostReply::Json(value) => Ok(value),
+                                _ => anyhow::bail!("invalid reply to JSON request"),
+                            })
+                        }
                         _ => {
                             anyhow::bail!("engine capability requires an active simulation context")
                         }
@@ -265,6 +297,7 @@ impl EmbeddedRuntime {
                 result.map_err(|error| wasmtime::Error::msg(format!("{error:#}")))
             },
         )?;
+        typed::link(&mut linker)?;
         let instance = linker.instantiate(&mut store, &self.module)?;
         let initialize = instance.get_typed_func::<(), i32>(&mut store, "initialize")?;
         ensure!(

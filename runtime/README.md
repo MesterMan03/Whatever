@@ -188,6 +188,10 @@ A live entity in the scene. Returned by `Scene.createEntity`, `Scene.listEntitie
 Entity and component management. Methods that accept a raw `entity_id` string are provided for cases where only an ID is available; prefer `Entity` methods when possible.
 
 - `Scene.revision` → `number`
+- `Scene.positionBatch(entities)` → `PositionBatch` — reusable local positions for up to 65,536 resolved entities
+- `batch.length` → `number` — fixed row count
+- `batch.set(index, x, y, z)` → `this` — stage one position, filling every row before the first commit
+- `batch.commit()` → `void` — validate and submit all rows in order, retaining the positions for reuse
 - `Scene.find(id)` → `Entity | null` (checks whether the entity handle is still live)
 - `Scene.snapshot()` → `SceneSnapshot`
 - `Scene.requestComponent(id, kind)` → `Pending<T | null>`

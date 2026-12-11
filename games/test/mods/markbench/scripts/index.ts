@@ -17,7 +17,8 @@ import { distribution, geometricMean, score } from "./scoring.ts";
 type Stage = {
   id: string;
   count: number;
-  setup: () => void;
+  setup: (part: number) => void;
+  setupParts?: number;
   step: (tick: number) => void;
   graphics?: boolean;
   draws?: number;
@@ -35,6 +36,7 @@ type Run = {
   stages: Stage[];
   index: number;
   frame: number;
+  setupPart: number;
   samples: Sample[][];
   scheduled: Map<number, { stage: number; workload_ms: number }>;
   roots: Entity[];
@@ -77,7 +79,7 @@ Engine.on("init", async () => {
           clientData: Network.Struct({}),
           initialClientData: {},
         });
-  Engine.log("info", "Markbench ready: markbench run quick | standard");
+  Engine.log("info", "Markbench ready: markbench run " + presets().join(" | "));
 });
 function entity(): Entity {
   const r = run!;
@@ -86,9 +88,9 @@ function entity(): Entity {
   else r.roots.push(e);
   return e;
 }
-function transforms(count: number, component = false): void {
+function transforms(count: number, component = false, offset = 0): void {
   const r = run!;
-  for (let i = 0; i < count; i++) {
+  for (let i = offset; i < offset + count; i++) {
     const e = entity()
       .setComponent(new C.Transform({ position: [i % 64, Math.floor(i / 64), 0] }))
       .addTag("markbench:entity");
@@ -96,15 +98,132 @@ function transforms(count: number, component = false): void {
     r.entities.push(e);
   }
 }
+// Keep the regular quick and standard scores comparable across releases.
+function scriptingStages(): Stage[] {
+  const count = 128;
+  const payloads = () => transforms(count, true);
+  const items = Array.from({ length: 144 }, (_, i) => ({ x: 3 * Math.sin(i), z: 3 * Math.cos(i) }));
+  const result: Stage[] = [
+    { id: "passive", count, setup: payloads, step: () => {} },
+    {
+      id: "field_reads",
+      count,
+      setup: payloads,
+      step: () => {
+        for (const e of run!.entities) checksum += e.getComponent(Payload)!.value;
+      },
+    },
+    ...[1, 8, count].map(
+      (writes): Stage => ({
+        id: "field_writes_" + writes,
+        count: writes,
+        setup: payloads,
+        step: (tick) => {
+          const es = run!.entities;
+          for (let i = 0; i < writes; i++) es[i]!.getComponent(Payload)!.value = tick;
+        },
+      }),
+    ),
+    {
+      id: "draft_writes",
+      count: 8,
+      setup: payloads,
+      step: (tick) => {
+        for (let i = 0; i < 8; i++)
+          run!.entities[i]!.editComponent(Payload, (d) => {
+            d.value = tick;
+          });
+      },
+    },
+    {
+      id: "counter_ticks",
+      count,
+      setup: () => {
+        transforms(count);
+        for (const e of run!.entities) e.setComponent(new Counter());
+      },
+      step: () => {},
+    },
+    {
+      id: "replace_eight",
+      count: 8,
+      setup: payloads,
+      step: () => {
+        const es = run!.entities;
+        for (let i = 0; i < 8; i++) {
+          es[i]!.destroy();
+          es[i] = entity().setComponent(new Payload());
+        }
+      },
+    },
+    {
+      id: "move_then_read",
+      count,
+      setup: payloads,
+      step: (tick) => {
+        for (const e of run!.entities) {
+          e.move([tick, 0, 0]);
+          checksum += e.getComponent(Payload)!.value;
+        }
+      },
+    },
+  ];
+  for (const batched of [false, true]) {
+    let batch: ReturnType<typeof Scene.positionBatch> | undefined;
+    result.push({
+      id: batched ? "positions_batched" : "positions_individual",
+      count: items.length,
+      setup: () => {
+        transforms(items.length);
+        if (batched) batch = Scene.positionBatch(run!.entities);
+      },
+      step: (tick) => {
+        const es = run!.entities;
+        for (let i = 0; i < items.length; i++) {
+          const item = items[i]!;
+          const y = 0.42 + 0.23 * Math.sin(tick / 15 + i * 0.8);
+          if (batch) batch.set(i, item.x, y, item.z);
+          else es[i]!.move([item.x, y, item.z]);
+        }
+        batch?.commit();
+      },
+    });
+  }
+  return result;
+}
+// Keep all 16,384 pairs of live field reads in one simulation tick. Looking up
+// both handles and validating the tag on each repetition exhausts the VM budget.
+function readHeldFields(count: number): void {
+  const tagged = Scene.findByTag("markbench:entity");
+  if (tagged.length !== count) throw new Error("Tag index mismatch");
+  const ids = new Set(tagged.map((e) => e.id));
+  const rows = Scene.query([Payload, "core:transform"]);
+  if (rows.length !== count) throw new Error("Component index mismatch");
+  let sum = 0;
+  for (const { entity, components } of rows) {
+    if (!entity.exists || !ids.delete(entity.id)) throw new Error("Entity index mismatch");
+    const data = components[Payload.type];
+    const position = components["core:transform"].position;
+    for (let repeat = 0; repeat < 8; repeat++) sum += data.value + position[0];
+  }
+  // Each complete row of the staging grid contains x = 0..63 and value = 0.
+  if (sum !== count * 31.5 * 8) throw new Error("Live field checksum mismatch");
+  checksum += sum;
+}
 function stages(quick: boolean): Stage[] {
   if (Engine.mode === "client") return scenes(entity, quick);
   const n = quick ? 64 : 2048;
+  // Spread large setup bursts across turns. Every measured tick still runs the full workload.
+  const setupParts = quick ? 1 : 8;
+  const perPart = n / setupParts;
   const result: Stage[] = [
     {
-      id: "snapshot_reads",
+      id: quick ? "snapshot_reads" : "held_field_reads",
       count: n * 8,
-      setup: () => transforms(n, true),
+      setupParts,
+      setup: (part) => transforms(perPart, true, part * perPart),
       step: () => {
+        if (!quick) return readHeldFields(n);
         const r = run!;
         for (let repeat = 0; repeat < 8; repeat++)
           for (const e of r.entities) {
@@ -122,7 +241,8 @@ function stages(quick: boolean): Stage[] {
     {
       id: "sparse_deltas",
       count: Math.max(1, n / 16),
-      setup: () => transforms(n, true),
+      setupParts,
+      setup: (part) => transforms(perPart, true, part * perPart),
       step: (tick) => {
         const r = run!;
         for (let i = 0; i < r.entities.length; i += 16)
@@ -134,7 +254,8 @@ function stages(quick: boolean): Stage[] {
     {
       id: "transform_writes",
       count: n,
-      setup: () => transforms(n),
+      setupParts,
+      setup: (part) => transforms(perPart, false, part * perPart),
       step: (tick) => {
         for (const e of run!.entities) e.setEulerDegrees(0, tick % 360, 0);
       },
@@ -142,9 +263,11 @@ function stages(quick: boolean): Stage[] {
     {
       id: "hierarchy",
       count: n,
-      setup: () => {
+      setupParts,
+      setup: (part) => {
         const r = run!;
-        for (let i = 0; i < 16; i++) {
+        const parents = 16 / setupParts;
+        for (let i = part * parents; i < (part + 1) * parents; i++) {
           const parent = entity().setComponent(new C.Transform());
           r.entities.push(parent);
           for (let j = 0; j < n / 16; j++)
@@ -160,9 +283,11 @@ function stages(quick: boolean): Stage[] {
     {
       id: "component_lifecycle",
       count: n,
-      setup: () => {
-        transforms(n);
-        for (const e of run!.entities) e.setComponent(new Counter());
+      setupParts,
+      setup: (part) => {
+        const start = part * perPart;
+        transforms(perPart, false, start);
+        for (const e of run!.entities.slice(start)) e.setComponent(new Counter());
       },
       step: () => {
         for (const e of run!.entities)
@@ -270,7 +395,8 @@ function beginStage(r: Run): void {
   }
   r.root = entity();
   const stage = r.stages[r.index]!;
-  stage.setup();
+  r.setupPart = 0;
+  if ((stage.setupParts ?? 1) === 1) stage.setup(r.setupPart++);
   r.frame = -3;
   r.lastFrame = Profiler.latest()?.frame?.frame_number ?? 0;
   Engine.log("info", `Markbench stage ${stage.id} (${stage.count} work units/tick)`);
@@ -341,7 +467,12 @@ function summarize(r: Run) {
   const complete = results.every((stage) => stage.valid) && r.pending === 0 && !r.failure;
   return {
     schema: 2,
-    suite: Engine.mode === "client" ? "markbench-2-desktop" : "markbench-2-micro",
+    suite:
+      Engine.mode === "client"
+        ? "markbench-2-desktop"
+        : r.preset === "standard"
+          ? "markbench-2-micro-held"
+          : "markbench-2-micro",
     preset: r.preset,
     mode: Engine.mode,
     complete,
@@ -388,21 +519,26 @@ function cancel(reason: string): string {
   run = null;
   return `Markbench stopped: ${reason}`;
 }
+function presets(): string[] {
+  return Engine.mode === "client" ? ["quick", "standard"] : ["quick", "standard", "scripting"];
+}
 function start(name: string) {
   if (run) throw new Error("Markbench is already running");
 
-  if (!["quick", "standard"].includes(name)) throw new Error("Preset must be quick or standard");
+  if (!presets().includes(name)) throw new Error("Choose a preset from " + presets().join(", "));
   if (!Profiler.latest() || !endpoint || (Engine.mode === "client" && !Profiler.latest()?.frame))
     throw new Error("Wait for Markbench ready before running");
   const quick = name === "quick";
-  const list = stages(quick);
+  const scripting = name === "scripting";
+  const list = scripting ? scriptingStages() : stages(quick);
   const r: Run = {
     preset: name,
-    warmup: quick ? (Engine.mode === "client" ? 16 : 4) : 60,
-    measured: quick ? (Engine.mode === "client" ? 36 : 12) : 240,
+    warmup: scripting ? 8 : quick ? (Engine.mode === "client" ? 16 : 4) : 60,
+    measured: scripting ? 32 : quick ? (Engine.mode === "client" ? 36 : 12) : 240,
     stages: list,
     index: 0,
     frame: 0,
+    setupPart: 0,
     samples: list.map(() => []),
     frames: list.map(() => []),
     scheduled: new Map(),
@@ -439,7 +575,7 @@ Console.register({
   subcommands: [
     {
       name: "run",
-      args: [{ name: "preset", type: "string", suggest: () => ["quick", "standard"] }],
+      args: [{ name: "preset", type: "string", suggest: presets }],
       handler: ({ preset }) => {
         return start(String(preset ?? "standard"));
       },
@@ -487,6 +623,11 @@ Engine.on("tick", ({ tick_number }) => {
       finish(r);
       return;
     }
+    const stage = r.stages[r.index]!;
+    if (r.setupPart < (stage.setupParts ?? 1)) {
+      stage.setup(r.setupPart++);
+      return;
+    }
     if (r.frame >= r.warmup + r.measured) {
       r.index++;
       beginStage(r);
@@ -494,7 +635,7 @@ Engine.on("tick", ({ tick_number }) => {
     }
     if (r.frame >= 0) {
       const started = Profiler.now();
-      r.stages[r.index]!.step(r.frame);
+      stage.step(r.frame);
       if (r.frame >= r.warmup)
         r.scheduled.set(tick_number, { stage: r.index, workload_ms: Profiler.now() - started });
     }

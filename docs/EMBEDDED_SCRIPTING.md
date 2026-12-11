@@ -57,10 +57,25 @@ ordinary reads/writes. `Scene.snapshot()` explicitly requests an immutable retai
 copy. Turn-local reads reuse component data from lifecycle reconciliation.
 Component patches invalidate affected entries, including world transforms for
 local transform patches. Structural writes and message delivery clear the
-component cache. There is no replicated script scene or write
-prediction. The initial private ABI still uses bounded JSON buffers within the
-process; bulk binary access is a possible optimization. Removing IPC does not
-establish a performance win over a JIT JavaScript engine.
+component cache. The engine remains authoritative.
+
+The SDK uses the registered field order to bind ordinary component properties.
+Top-level i32, varint, f64 and bool writes pass a field index and numeric value
+through a shared Wasm import. Rust checks the owner, entity generation,
+component instance, type and bounds before patching that slot. No mod-specific
+native code is compiled. The world still uses its existing component documents
+for snapshots, editor operations and scene persistence.
+
+At reconciliation, each owner receives packed f64 values plus bounded JSON
+metadata and remaining fields. Membership changes and missed revisions refresh
+a whole group. With stable membership the SDK receives only changed numeric
+slots and changed non-scalar data. Local writes update the live view immediately
+and leave the last synchronized copy intact for reconciliation.
+
+Transform reads use packed poses. A position batch sends one little-endian
+buffer of 20-byte rows (u32 index, u32 generation and three f32 coordinates).
+The guest and host copy across the sandbox boundary. Other operations continue
+to use bounded JSON.
 
 Each mod has an isolated VM and heap. Native calls derive authority from the
 engine's current mod identity, never a caller-supplied identity. Wasm has no WASI,

@@ -436,6 +436,12 @@ retained view with `revision`, `has(id)`, `get(id)` and `entities()`. Ordinary l
 handles change with the world; explicit snapshots retain old values/generations.
 `Scene.revision` reports the current simulation tick. Private fields stay in the VM.
 
+Custom components get typed access automatically for top-level `i32`, `varint`,
+`f64` and `bool` fields. A direct field assignment or single-field draft edit
+can update that slot without sending the rest of the component. Keep frequently
+updated numbers at the top level to use this path. Nested data and references
+retain their existing API. Mods still ship ordinary script sources.
+
 `Scene.find(id)` checks the entity index and generation. It returns an `Entity` for a live handle, including a disabled entity, and `null` for a stale one.
 
 ## `Pending<T>` compatibility requests
@@ -657,6 +663,34 @@ if the component is not yet set.
 ```ts
 entity.move([x, y, z]);
 ```
+
+### `Scene.positionBatch(entities)` → `PositionBatch`
+
+Use a batch when many entities move together. Create it once for a fixed list of
+up to 65,536 resolved entities. Each row stores a local position as three 32-bit
+floats. Rotation and scale behave like `entity.move()`.
+
+```ts
+const positions = Scene.positionBatch(entities);
+
+function animate(time: number) {
+  for (let i = 0; i < positions.length; i++) {
+    positions.set(i, i * 2, Math.sin(time + i), 0);
+  }
+  positions.commit();
+}
+```
+
+`set(index, x, y, z)` updates the buffer and returns the batch. Fill every row
+before the first commit. A later `commit()` resubmits **all** rows, including
+unchanged values. Rebuild the batch if membership changes. Use `entity.move()`
+when other code needs to observe each move as it happens.
+
+`commit()` checks every handle and coordinate before applying moves. An unset
+row, a destroyed or recycled entity, or a coordinate that is non-finite after
+conversion rejects the batch before anything moves. Valid rows apply in order,
+so the last row wins for repeated entities. Writes are visible when the call
+returns. Each row counts against the mod's host call budget.
 
 ### `entity.setParent(parent)` → `this`
 

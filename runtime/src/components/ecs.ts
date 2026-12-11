@@ -1,4 +1,11 @@
-import { _native, _readComponentRow, _requestNow, _turn } from "../transport.ts";
+import {
+  _pose,
+  _submitPositions,
+  _native,
+  _readComponentRow,
+  _requestNow,
+  _turn,
+} from "../transport.ts";
 import { liveValue } from "../live.ts";
 import {
   worldTransform,
@@ -19,6 +26,7 @@ import {
   _componentId,
   _hydrateComponent,
   _componentDraft,
+  _patchScalar,
   _componentFields,
   _componentReference,
   type ComponentClass,
@@ -763,15 +771,20 @@ function readComponent(entity_id: string, selector: string | ComponentClass): an
   const row = _readComponentRow(id, kind);
   if (!row) return null;
   const { data, instance_id: incarnation } = row;
-  const key = JSON.stringify([id, kind, incarnation]);
+  const key = id + "|" + kind + "|" + incarnation;
   if (liveComponents.has(key)) return liveComponents.get(key);
   const read = () => {
     const row = _readComponentRow(id, kind);
     if (!row || row.instance_id !== incarnation) throw new Error("Component handle is stale");
     return row.data;
   };
-  const patch = (field: PropertyKey, value: any) =>
+  const patch = (field: PropertyKey, value: any) => {
+    if (kind === "core:transform") {
+      const code = field === "position" ? 1 : field === "rotation" ? 2 : field === "scale" ? 3 : 0;
+      if (code && _pose(id, code, value)) return;
+    }
     _native("component_patch", { id, kind, data: { [field]: value } });
+  };
   const target = _componentHydrators[kind]?.(hydrateReferences(data)) ?? {};
   const proxy = new Proxy(target, {
     get(target, field, receiver) {
@@ -839,7 +852,7 @@ export class Entity {
   }
   hasTag(tag: string): boolean {
     validateTag(tag);
-    return this.getTags().includes(tag);
+    return readMetadata(this._entityId)?.tags.includes(tag) ?? false;
   }
 
   /** Clone components and descendants, remapping references within the clone. */
@@ -921,13 +934,21 @@ export class Entity {
         )
           data[field] = value ?? null;
       }
-      if (Object.keys(data).length)
+      const keys = Object.keys(data);
+      if (keys.length === 1) {
+        const k = keys[0]!;
+        if (_pose(this._entityId, k === "position" ? 1 : k === "rotation" ? 2 : 3, data[k]))
+          return this;
+      }
+      if (keys.length)
         _send({ type: "ComponentPatch", entity_id: this._entityId, component_type: id, data });
       return this;
     }
-    const copy = JSON.parse(JSON.stringify(raw));
+    // Custom draft hydration already copies nested containers and references.
     const draft =
-      typeof kind === "string" ? _componentHydrators[id]?.(copy) : _componentDraft(kind, copy);
+      typeof kind === "string"
+        ? _componentHydrators[id]?.(JSON.parse(JSON.stringify(raw)))
+        : _componentDraft(kind, raw);
     if (!draft) throw new Error(`Component '${id}' is read-only`);
     const serialize = () =>
       typeof kind === "string" ? JSON.parse(JSON.stringify(draft)) : _serializeComponent(draft);
@@ -936,19 +957,29 @@ export class Entity {
     if (result && typeof (result as any).then === "function")
       throw new Error("Component edits must be synchronous");
     const after = serialize();
-    delete before.id;
-    delete after.id;
+    if (typeof kind === "string") {
+      delete before.id;
+      delete after.id;
+    }
     const data: Record<string, unknown> = {};
     for (const key of new Set([...Object.keys(before), ...Object.keys(after)]))
-      if (JSON.stringify(before[key]) !== JSON.stringify(after[key]))
+      if (before[key] !== after[key] && JSON.stringify(before[key]) !== JSON.stringify(after[key]))
         data[key] = after[key] ?? null;
-    if (Object.keys(data).length)
+    const keys = Object.keys(data);
+    if (
+      keys.length === 1 &&
+      typeof kind !== "string" &&
+      _patchScalar(this.id, kind, keys[0]!, data[keys[0]!])
+    )
+      return this;
+    if (keys.length)
       _send({ type: "ComponentPatch", entity_id: this._entityId, component_type: id, data });
     return this;
   }
   /** Replace just the rotation, preserving position and scale from other commands. */
   setEulerDegrees(x: number, y: number, z: number): this {
     const rotation = new BuiltInComponents.Transform().setEulerDegrees(x, y, z).rotation;
+    if (_pose(this._entityId, 2, rotation)) return this;
     _send({
       type: "ComponentPatch",
       entity_id: this._entityId,
@@ -963,7 +994,8 @@ export class Entity {
    * while preserving existing rotation and scale.
    */
   move(position: [number, number, number]): this {
-    _send({ type: "EntityMove", entity_id: this._entityId, position });
+    if (!_pose(this._entityId, 0, position))
+      _send({ type: "EntityMove", entity_id: this._entityId, position });
     return this;
   }
 
@@ -1038,6 +1070,44 @@ export class PendingEntity extends Entity {
   }
 }
 
+/** Ordered position updates for a fixed set of entity handles. */
+export class PositionBatch {
+  readonly #bytes: Uint8Array;
+  readonly #values: Float32Array;
+  constructor(entities: readonly Entity[]) {
+    if (entities.length > 65536) throw new RangeError("At most 65536 positions per batch");
+    this.#bytes = new Uint8Array(entities.length * 20);
+    const ids = new Uint32Array(this.#bytes.buffer);
+    this.#values = new Float32Array(this.#bytes.buffer);
+    for (let i = 0; i < entities.length; i++) {
+      const id = entities[i]!.id;
+      if (!/^\d+:\d+$/.test(id)) throw new Error("Expected a resolved entity handle");
+      const [index, generation] = id.split(":").map(Number);
+      if (index! > 0xffffffff || generation! > 0xffffffff) throw new Error("Invalid entity handle");
+      ids[i * 5] = index!;
+      ids[i * 5 + 1] = generation!;
+      this.#values[i * 5 + 2] = NaN;
+    }
+  }
+  get length(): number {
+    return this.#bytes.length / 20;
+  }
+  /** Set a local position. Changes are visible to the engine on commit. */
+  set(index: number, x: number, y: number, z: number): this {
+    if (!Number.isInteger(index) || index < 0 || index >= this.length)
+      throw new RangeError("Invalid position index");
+    const i = index * 5;
+    this.#values[i + 2] = x;
+    this.#values[i + 3] = y;
+    this.#values[i + 4] = z;
+    return this;
+  }
+  /** Validate and apply all rows in order. The buffer can then be reused. */
+  commit(): void {
+    if (this.length) _submitPositions(this.#bytes);
+  }
+}
+
 /** Entity and component management. */
 export class LoadedScene {
   readonly path: string;
@@ -1097,6 +1167,10 @@ function validateTag(tag: string): void {
 }
 
 export const Scene = {
+  /** Reusable movement buffer. Initialize every row before the first commit. */
+  positionBatch(entities: readonly Entity[]): PositionBatch {
+    return new PositionBatch(entities);
+  },
   get revision(): number {
     return sceneRevision();
   },
@@ -1291,7 +1365,7 @@ export const Scene = {
    * while preserving existing rotation and scale.
    */
   moveEntity(entity_id: string, position: [number, number, number]): void {
-    _send({ type: "EntityMove", entity_id, position });
+    if (!_pose(entity_id, 0, position)) _send({ type: "EntityMove", entity_id, position });
   },
 
   /**

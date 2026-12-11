@@ -22,12 +22,12 @@ const { nativeBinary } = await import("./tests/native.ts");
 const binary = nativeBinary("Whatever");
 if (!(await Bun.file(binary).exists()))
   throw Error("Build the player first with bun run build:native --release --runtime-only");
-// The executable dynamically links the engine. Identify both in archived runs.
+// Identify the player, engine and embedded VM (including the SDK) in archived runs.
 const builds: Record<string, string> = {};
 for (const path of [
   binary,
-  ...["whatever_engine.dll", "libwhatever_engine.so", "libwhatever_engine.dylib"].map((name) =>
-    join(dirname(binary), name),
+  ...["whatever_engine", "whatever_script_vm"].flatMap((lib) =>
+    [`${lib}.dll`, `lib${lib}.so`, `lib${lib}.dylib`].map((name) => join(dirname(binary), name)),
   ),
 ]) {
   const file = Bun.file(path);

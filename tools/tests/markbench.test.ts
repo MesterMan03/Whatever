@@ -28,11 +28,31 @@ test("Markbench runs every headless workload, produces native timings and a comp
     const line = stdout.split(/\r?\n/).find(line => line.includes("MARKBENCH_RESULT"))!;
     const report = JSON.parse(line.slice(line.indexOf("MARKBENCH_RESULT ") + "MARKBENCH_RESULT ".length));
     expect(report.complete).toBe(true);
-    expect(report.results).toHaveLength(8);
-    expect(report.results.every((stage: any) => stage.valid && stage.samples === (preset === "quick" ? 12 : 240))).toBe(true);
+    expect(report.preset).toBe(preset);
+    const scripting = preset === "scripting";
+    const samples = scripting ? 32 : preset === "quick" ? 12 : 240;
+    if (scripting) {
+      expect(report.results.map((s: any) => s.id)).toEqual([
+        "passive", "field_reads", "field_writes_1", "field_writes_8", "field_writes_128",
+        "draft_writes", "counter_ticks", "replace_eight", "move_then_read",
+        "positions_individual", "positions_batched",
+      ]);
+      console.table(report.results.map((s: any) => ({
+        stage: s.id, units: s.units_per_tick, mean_ms: s.native.scripts_ms.mean,
+        p95_ms: s.native.scripts_ms.p95, workload_ms: s.workload_ms.mean,
+      })));
+    } else {
+      expect(report.results).toHaveLength(8);
+      const standard = preset === "standard";
+      expect(report.suite).toBe(standard ? "markbench-2-micro-held" : "markbench-2-micro");
+      expect(report.results[0].id).toBe(standard ? "held_field_reads" : "snapshot_reads");
+      expect(report.results[0].units_per_tick).toBe(8 * (standard ? 2048 : 64));
+      expect(report.warmup_ticks).toBe(standard ? 60 : 4);
+      expect(report.codec_round_trips).toBeGreaterThan(0);
+    }
+    expect(report.results.every((stage: any) => stage.valid && stage.samples === samples)).toBe(true);
     expect(report.score).toBeGreaterThan(0);
     expect(report.presentation_score).toBeNull();
-    expect(report.codec_round_trips).toBeGreaterThan(0);
     expect(report.environment.hosts).toBe(1);
     expect(report.environment.frame).toBeNull();
     expect(report.results.every((stage: any) => stage.native.snapshot_bytes.mean === 0)).toBe(true);

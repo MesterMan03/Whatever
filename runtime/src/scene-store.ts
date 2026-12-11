@@ -1,4 +1,5 @@
-import type { Component } from "./component.ts";
+import { componentSync, isScalar } from "./typed.ts";
+import type { ComponentDefinition, Component } from "./component.ts";
 /** Private revisioned scene store. Protocol data never contains script instances. */
 export interface EntityMetadata {
   name: string;
@@ -68,24 +69,68 @@ export type ComponentMembership = ComponentRow & {
   component_type: string;
   active: boolean;
 };
-const memberships = new Map<string, { revision: number; rows: ComponentMembership[] }>();
-export function committedComponents(types: Iterable<string>): ComponentMembership[] {
-  const kinds = [...types];
-  if (!kinds.length) return [];
-  const versions = Object.fromEntries(
-    kinds.map((kind) => [kind, memberships.get(kind)?.revision ?? 0]),
-  );
-  const changed: Record<string, { revision: number; rows: ComponentMembership[] }> = _native(
-    "component_changes",
-    { versions },
-  );
-  for (const [kind, group] of Object.entries(changed)) {
-    // A mod can retain a value obtained through a live handle. Never expose a mutable
-    // backing object that will be reused as authoritative input on a future tick.
-    immutable(group);
-    memberships.set(kind, group);
+type Page = { rows: ComponentMembership[]; values: Float64Array };
+type Change = {
+  revision: number;
+  start: number;
+  end: number;
+  rows?: ComponentMembership[];
+  patches?: [number, string, unknown][];
+};
+const pages = new Map<string, Page>();
+const revisions: Record<string, number> = Object.create(null);
+let ordered: ComponentMembership[] = [];
+
+// Numeric fields are packed in declaration order. Keep the page private and
+// project it onto the row so editComponent and lifecycle callbacks see one view.
+function installPage(
+  def: ComponentDefinition,
+  rows: ComponentMembership[],
+  values: Float64Array,
+): Page {
+  const fields = def.fields.filter((f) => isScalar(f.schema.kind));
+  if (fields.length * rows.length !== values.length) throw Error("Invalid component layout");
+  let cursor = 0;
+  for (const row of rows) {
+    row.component_type = def.id;
+    row.active = true;
+    for (const name of Object.keys(row.data)) immutable(row.data[name]);
+    for (const field of fields) {
+      const slot = cursor++;
+      const bool = field.schema.kind === "bool";
+      Object.defineProperty(row.data, field.name, {
+        enumerable: true,
+        get: () => (bool ? values[slot] !== 0 : values[slot]),
+      });
+    }
   }
-  return kinds.flatMap((kind) => memberships.get(kind)?.rows ?? []);
+  return { rows, values };
+}
+
+export function committedComponents(
+  defs: ReadonlyMap<string, ComponentDefinition>,
+): ComponentMembership[] {
+  if (!defs.size) return [];
+  for (const kind of defs.keys()) revisions[kind] ??= 0;
+  const packet = componentSync(JSON.stringify(revisions));
+  if (!packet) return ordered;
+  const changed: Record<string, Change> = JSON.parse(packet.meta);
+  let structural = false;
+  for (const [kind, delta] of Object.entries(changed)) {
+    const { start, end } = delta;
+    if (delta.rows) {
+      pages.set(kind, installPage(defs.get(kind)!, delta.rows, packet.values.slice(start, end)));
+      structural = true;
+    } else {
+      const page = pages.get(kind)!;
+      for (let i = start; i < end; i += 2) page.values[packet.values[i]!] = packet.values[i + 1]!;
+      for (const [i, name, value] of delta.patches ?? [])
+        page.rows[i]!.data[name] = immutable(value);
+    }
+    revisions[kind] = delta.revision;
+  }
+  if (structural) ordered = Array.from(defs.keys()).flatMap((kind) => pages.get(kind)?.rows ?? []);
+  return ordered;
 }
 /** An explicitly requested retained snapshot; ordinary entity access is live. */
 export class SceneSnapshot {

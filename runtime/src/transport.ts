@@ -1,12 +1,15 @@
 /** Private synchronous Wasm boundary for engine capabilities. */
+import { readPose, writePose, moveMany } from "./typed.ts";
 type Native = (payload: string) => string;
 const native = (globalThis as unknown as { __engineCall?: Native }).__engineCall;
 let deliver: (message: any) => void = () => {};
-let afterRemoval: () => void = () => {};
-export function _installRemovalObserver(callback: () => void): void {
+type RemovalObserver = (removed?: string[], kind?: string) => void;
+let afterRemoval: RemovalObserver = () => {};
+export function _installRemovalObserver(callback: RemovalObserver): void {
   afterRemoval = callback;
 }
 // During a delivery, the world changes only through synchronous host calls.
+const metadata = new Map<string, any>();
 const reads = new Map<string, any>();
 export type ComponentRow = { data: any; instance_id: string | null; ancestors?: string[] };
 const componentRows = new Map<string, Map<string, ComponentRow | null>>();
@@ -25,7 +28,6 @@ export function _entityAlive(id: string): boolean {
 let turn = 0;
 export const _turn = (): number => turn;
 const readOperations = new Set([
-  "entity_metadata",
   "entity_record",
   "entity_list",
   "query_entities",
@@ -35,6 +37,7 @@ const readOperations = new Set([
 export function _beginTurn(): void {
   turn++;
   reads.clear();
+  metadata.clear();
   componentRows.clear();
   poseReaders.clear();
   aliasedKinds.clear();
@@ -56,7 +59,10 @@ export function _readComponentRow(id: string, kind: string): ComponentRow | null
   const rows = rowsFor(kind);
   const cached = rows.get(id);
   if (cached !== undefined) return cached;
-  const row = _native("component_row", { id, kind }) as ComponentRow | null;
+  const row =
+    (kind === "core:transform" || kind === "core:world_transform") && nativeHandle.test(id)
+      ? (readPose(id, kind === "core:world_transform") ?? null)
+      : (_native("component_row", { id, kind }) as ComponentRow | null);
   if (!nativeHandle.test(id)) aliasedKinds.add(kind);
   if (row?.ancestors) {
     for (const ancestor of row.ancestors) {
@@ -69,8 +75,15 @@ export function _readComponentRow(id: string, kind: string): ComponentRow | null
   rows.set(id, row);
   return row;
 }
+export function _commitScalarRow(id: string, kind: string, row: ComponentRow): void {
+  // Scene.snapshot reads entity_record through the generic cache.
+  reads.clear();
+  if (aliasedKinds.has(kind)) componentRows.delete(kind);
+  _rememberComponentRow(id, kind, row);
+}
 function invalidateWrite(op: string, args: object, payload: string): void {
   reads.clear();
+  metadata.clear();
   const call = args as {
     id?: string;
     kind?: string;
@@ -129,23 +142,62 @@ function invalidateWrite(op: string, args: object, payload: string): void {
     }
   }
 }
+function drain(messages: string): void {
+  if (messages) for (const message of JSON.parse(messages)) deliver(message);
+}
+
+// Field 0 is move (creates a missing transform). Fields 1-3 patch an
+// existing component only, preserving edits from earlier calls.
+export function _pose(id: string, field: number, v: unknown): boolean {
+  if (!nativeHandle.test(id) || !Array.isArray(v) || v.length !== (field === 2 ? 4 : 3))
+    return false;
+  const x = v[0],
+    y = v[1],
+    z = v[2],
+    w = field === 2 ? v[3] : 0;
+  if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z) || !Number.isFinite(w))
+    throw new Error("Non-finite transform");
+  reads.clear();
+  if (aliasedKinds.has("core:transform")) componentRows.delete("core:transform");
+  else componentRows.get("core:transform")?.delete(id);
+  const dependent = poseReaders.get(id);
+  if (dependent) {
+    const poses = componentRows.get("core:world_transform");
+    for (const reader of dependent) poses?.delete(reader);
+  }
+  drain(writePose(id, field, x, y, z, w));
+  return true;
+}
+export function _submitPositions(bytes: Uint8Array): void {
+  reads.clear();
+  metadata.clear();
+  componentRows.delete("core:transform");
+  componentRows.delete("core:world_transform");
+  poseReaders.clear();
+  drain(moveMany(bytes));
+}
 export function _installDispatcher(callback: (message: any) => void): void {
   deliver = callback;
 }
 export function _native(op: string, args: object = {}): any {
   if (!native) throw new Error("The API requires the embedded Whatever runtime");
+  const metaId = op === "entity_metadata" ? (args as { id: string }).id : undefined;
+  if (metaId !== undefined && metadata.has(metaId)) return metadata.get(metaId);
   const payload = JSON.stringify({ op, ...args });
   const cacheable = readOperations.has(op);
   if (cacheable && reads.has(payload)) return reads.get(payload);
   if (op === "command" || op === "component_patch") invalidateWrite(op, args, payload);
   const result = JSON.parse(native(payload));
   if (result.error) throw new Error(result.error);
-  if (cacheable) reads.set(payload, result.value);
+  if (metaId !== undefined) metadata.set(metaId, result.value);
+  else if (cacheable) reads.set(payload, result.value);
   return result.value;
 }
 export function _command(message: any): void {
-  const messages = _native("command", { message }) ?? [];
-  if (message.type === "EntityDestroy" || message.type === "ComponentRemove") afterRemoval();
+  const track = message.type === "EntityDestroy" || message.type === "ComponentRemove";
+  const result = _native("command", track ? { message, track_removal: true } : { message }) ?? [];
+  if (track) afterRemoval(result.removed, message.component_type);
+  const messages = result.messages ?? result;
   for (const message of messages) deliver(message);
 }
 export function _requestNow(message: any): any {

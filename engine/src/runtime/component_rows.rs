@@ -1,4 +1,10 @@
-use crate::ecs::{EntityId, World};
+//! Active membership and scalar pages for the owner of each scripted type.
+//! A missed revision always rebuilds the page. A current reader receives just
+//! changed slots. Strings and structured fields stay out of the numeric buffer.
+use crate::{
+    ecs::{ComponentDefinition, EntityId, World},
+    schema::Schema,
+};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -12,17 +18,112 @@ pub(super) struct ComponentRows {
     revision: u64,
 }
 
+#[derive(Default)]
 struct Group {
     data: Weak<HashMap<u32, Value>>,
-    // Include activation through parents, recycled slots and reattached components.
     members: Vec<(EntityId, Option<u64>)>,
     revision: u64,
+    values: Vec<f64>,
+    other: Vec<Value>,
 }
 
+fn scalar(schema: &Schema) -> bool {
+    matches!(
+        schema,
+        Schema::I32 { .. } | Schema::Varint { .. } | Schema::F64 { .. } | Schema::Bool
+    )
+}
+
+impl Group {
+    fn update(
+        &mut self,
+        world: &World,
+        def: &ComponentDefinition,
+        previous: u64,
+        values: &mut Vec<f64>,
+    ) -> Result<Option<Value>> {
+        let kind = &def.id;
+        let data = world.custom.get(kind);
+        let instances = world.component_instances.get(kind);
+        let mut members = Vec::new();
+        if let Some(data) = data {
+            for &idx in data.keys() {
+                if let Some(id) = world.allocator.live_id(idx)
+                    && world.is_active(&id)
+                {
+                    members.push((id, instances.and_then(|m| m.get(&idx)).copied()));
+                }
+            }
+        }
+        members.sort_unstable_by_key(|(id, _)| id.index);
+        let full = previous != self.revision || members != self.members;
+        let bucket = data.map(Arc::downgrade).unwrap_or_default();
+        if !full && self.data.ptr_eq(&bucket) {
+            return Ok(None);
+        }
+        self.data = bucket;
+        if full {
+            self.values.clear();
+            self.other.clear();
+        }
+        let offset = values.len();
+        let mut rows = Vec::new();
+        let mut patches = Vec::new();
+        let mut slot = 0;
+        for (i, (id, instance)) in members.iter().enumerate() {
+            let row = data
+                .and_then(|d| d.get(&id.index))
+                .context("missing component row")?;
+            if full {
+                self.other.push(json!({}));
+            }
+            for field in &def.fields {
+                let v = &row[&field.name];
+                if scalar(&field.schema) {
+                    let n = match v {
+                        Value::Bool(b) => f64::from(u8::from(*b)),
+                        _ => v.as_f64().context("missing scalar")?,
+                    };
+                    if full {
+                        values.push(n);
+                        self.values.push(n);
+                    } else if self.values[slot].to_bits() != n.to_bits() {
+                        self.values[slot] = n;
+                        values.extend([slot as f64, n]);
+                    }
+                    slot += 1;
+                } else if full || self.other[i][&field.name] != *v {
+                    self.other[i][&field.name] = v.clone();
+                    if !full {
+                        patches.push(json!([i, field.name, v]));
+                    }
+                }
+            }
+            if full {
+                rows.push(json!({"entity_id":id.to_string(),"instance_id":instance.map(|n|n.to_string()),"data":self.other[i]}));
+            }
+        }
+        self.members = members;
+        if !full && patches.is_empty() && offset == values.len() {
+            return Ok(None);
+        }
+        let mut meta = json!({"start":offset,"end":values.len()});
+        if full {
+            meta["rows"] = Value::Array(rows)
+        } else if !patches.is_empty() {
+            meta["patches"] = Value::Array(patches)
+        }
+        Ok(Some(meta))
+    }
+}
 impl ComponentRows {
-    /// Each isolated VM supplies its own last-seen revisions. A version only matches
-    /// while both the immutable data bucket and its active incarnations still match.
-    pub fn changes(&mut self, world: &World, versions: &Value) -> Result<Value> {
+    fn changes(
+        &mut self,
+        world: &World,
+        owner: &str,
+        versions: &Value,
+        values: &mut Vec<f64>,
+    ) -> Result<Value> {
         let versions = versions
             .as_object()
             .context("expected component revisions")?;
@@ -30,66 +131,115 @@ impl ComponentRows {
         let mut changes = serde_json::Map::new();
         for (kind, previous) in versions {
             let previous = previous.as_u64().context("invalid component revision")?;
-            let Some(data) = world
-                .custom
+            ensure!(
+                kind.split_once(':')
+                    .is_some_and(|(namespace, _)| namespace == owner),
+                "invalid component owner"
+            );
+            let def = world
+                .component_types
                 .get(kind)
-                .filter(|_| world.component_types.contains_key(kind))
-            else {
-                if previous != 0 {
-                    changes.insert(kind.clone(), json!({"revision":0, "rows":[]}));
-                }
-                continue;
-            };
-            let instances = world.component_instances.get(kind);
-            let mut members: Vec<_> = data
-                .keys()
-                .filter_map(|&index| {
-                    let id = world.allocator.live_id(index)?;
-                    world
-                        .is_active(&id)
-                        .then(|| (id, instances.and_then(|m| m.get(&index)).copied()))
-                })
-                .collect();
-            members.sort_unstable_by_key(|(id, _)| id.index);
-            let bucket = Arc::downgrade(data);
-            let group = self.groups.entry(kind.clone()).or_insert_with(|| Group {
-                data: Weak::new(),
-                members: Vec::new(),
-                revision: 0,
-            });
-            if !group.data.ptr_eq(&bucket) || group.members != members {
+                .context("unregistered component")?;
+            let group = self.groups.entry(kind.clone()).or_default();
+            if let Some(mut change) = group.update(world, def, previous, values)? {
                 self.revision += 1;
-                group.data = bucket;
-                group.members = members;
                 group.revision = self.revision;
-            }
-            if previous != group.revision {
-                let rows: Vec<_> = group
-                    .members
-                    .iter()
-                    .map(|(id, instance)| {
-                        json!({
-                            "entity_id": id.to_string(), "component_type": kind,
-                            "instance_id": instance.map(|n| n.to_string()), "active": true,
-                            "data": data[&id.index],
-                        })
-                    })
-                    .collect();
-                changes.insert(
-                    kind.clone(),
-                    json!({"revision":group.revision, "rows":rows}),
-                );
+                change["revision"] = json!(self.revision);
+                changes.insert(kind.clone(), change);
             }
         }
         Ok(Value::Object(changes))
     }
+    pub(super) fn packet(
+        &mut self,
+        world: &World,
+        owner: &str,
+        versions: &Value,
+    ) -> Result<Vec<u8>> {
+        let mut values = Vec::new();
+        let meta = self.changes(world, owner, versions, &mut values)?;
+        if meta.as_object().is_some_and(|map| map.is_empty()) {
+            return Ok(Vec::new());
+        }
+        let mut bytes = vec![0; 4];
+        serde_json::to_writer(&mut bytes, &meta)?;
+        let header = u32::try_from(bytes.len() - 4)?;
+        bytes[..4].copy_from_slice(&header.to_le_bytes());
+        bytes.reserve(values.len() * 8);
+        for value in values {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        Ok(bytes)
+    }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{ecs::register_test_component, schema::Schema};
 
+    #[test]
+    fn scalar_delta_does_not_repeat_other_rows_or_cold_fields() {
+        let mut world = World::new();
+        let kind = "test:mixed";
+        register_test_component(
+            &mut world,
+            kind,
+            &[
+                (
+                    "label",
+                    Schema::String { max_length: None },
+                    json!("unchanged"),
+                ),
+                (
+                    "value",
+                    Schema::F64 {
+                        min: None,
+                        max: None,
+                    },
+                    json!(0.0),
+                ),
+                ("ok", Schema::Bool, json!(true)),
+            ],
+        );
+        let a = world.create_entity();
+        let b = world.create_entity();
+        for id in [a, b] {
+            assert!(world.set_component(&id, kind, json!({})));
+        }
+        let mut cache = ComponentRows::default();
+        let mut values = Vec::new();
+        let versions = json!({(kind):0});
+        assert!(cache.packet(&world, "wrong", &versions).is_err());
+        let first = cache
+            .changes(&world, "test", &versions, &mut values)
+            .expect("full");
+        assert_eq!(values, [0., 1., 0., 1.]);
+        assert_eq!(first[kind]["rows"][1]["data"], json!({"label":"unchanged"}));
+        values.clear();
+        assert!(world.set_component(&b, kind, json!({"value":4.5})));
+        let next = cache
+            .changes(
+                &world,
+                "test",
+                &json!({(kind):first[kind]["revision"]}),
+                &mut values,
+            )
+            .expect("sparse");
+        assert_eq!(values, [2., 4.5]);
+        assert!(next[kind].get("rows").is_none() && next[kind].get("patches").is_none());
+        values.clear();
+        assert!(world.set_component(&a, kind, json!({"label":"new"})));
+        let meta = cache
+            .changes(
+                &world,
+                "test",
+                &json!({(kind):next[kind]["revision"]}),
+                &mut values,
+            )
+            .expect("string");
+        assert_eq!(meta[kind]["patches"], json!([[0, "label", "new"]]));
+        assert!(values.is_empty());
+    }
     #[test]
     fn revisions_cover_writes_activation_and_reused_slots() {
         let mut world = World::new();
@@ -112,19 +262,28 @@ mod tests {
         assert!(world.set_component(&child, kind, json!({})));
         let mut cache = ComponentRows::default();
         let read = |cache: &mut ComponentRows, world: &World, revision: &Value| {
-            cache
-                .changes(world, &json!({(kind):revision}))
-                .expect("read revisions")
+            let mut numbers = Vec::new();
+            let mut meta = cache
+                .changes(world, "test", &json!({(kind):revision}), &mut numbers)
+                .expect("read revisions");
+            if !numbers.is_empty() {
+                meta["numbers"] = json!(numbers);
+            }
+            meta
         };
         let first = read(&mut cache, &world, &json!(0));
         let rev = &first[kind]["revision"];
-        assert_eq!(first[kind]["rows"][0]["data"]["hp"], 3);
+        assert_eq!(first["numbers"], json!([3.0]));
         assert_eq!(read(&mut cache, &world, rev), json!({}));
-        assert_eq!(read(&mut cache, &world, &json!(0)), first);
+        assert_eq!(
+            read(&mut cache, &world, &json!(0))["numbers"],
+            first["numbers"]
+        );
+        let current = cache.revision;
         let snapshot = world.clone();
         assert!(world.set_component(&child, kind, json!({"hp":4})));
-        let edited = read(&mut cache, &world, rev);
-        assert_eq!(edited[kind]["rows"][0]["data"]["hp"], 4);
+        let edited = read(&mut cache, &world, &json!(current));
+        assert_eq!(edited["numbers"], json!([0.0, 4.0]));
         assert_eq!(snapshot.custom[kind][&child.index]["hp"], 3);
         world.set_enabled(&parent, false);
         let hidden = read(&mut cache, &world, &edited[kind]["revision"]);

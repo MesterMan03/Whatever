@@ -1,3 +1,4 @@
+import { writeScalar, isScalar } from "./typed.ts";
 import { committedComponents, canonical, type ComponentMembership } from "./scene-store.ts";
 import { Entity, hydrateReferences } from "./components/ecs.ts";
 import { DataType, toWire, fromWire, type Schema } from "./schema.ts";
@@ -7,6 +8,7 @@ import {
   _installRemovalObserver,
   _readComponentRow,
   _rememberComponentRow,
+  _commitScalarRow,
   type ComponentRow,
 } from "./transport.ts";
 import { liveValue } from "./live.ts";
@@ -63,6 +65,7 @@ export abstract class Component {
 }
 
 type Binding = {
+  order: number;
   instance: Component;
   entity: Entity;
   definition: ComponentDefinition;
@@ -77,9 +80,19 @@ type Binding = {
   incarnation: string | null;
 };
 const definitions = new Map<Function, ComponentDefinition>();
+const layouts = new Map<string, ComponentDefinition>();
 const classes = new Map<string, ComponentClass>();
 const bindings = new WeakMap<Component, Binding>();
 const instances = new Map<string, Binding>();
+let nextOrder = 0;
+const byEntity = new Map<string, Set<Binding>>();
+function untrack(binding: Binding): void {
+  const id = binding.entity.id;
+  const bucket = byEntity.get(id);
+  bucket?.delete(binding);
+  if (!bucket?.size) byEntity.delete(id);
+  instances.delete(key(id, binding.definition.id));
+}
 // Native entity handles contain only the index and generation.
 const key = (entity: string, type: string) => entity + "|" + type;
 const equal = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
@@ -130,6 +143,7 @@ export function _registerComponent(ctor: ComponentClass, definition: ComponentDe
   if (classes.has(definition.id)) throw new Error(`Duplicate component '${definition.id}'`);
   definitions.set(ctor, definition);
   classes.set(definition.id, ctor);
+  layouts.set(definition.id, definition);
 }
 
 /** @internal */
@@ -162,13 +176,14 @@ export function _hydrateComponent(
   let binding = instances.get(id);
   const incarnation = current.instance_id;
   if (binding && binding.incarnation !== incarnation) {
+    untrack(binding);
     dispose(binding);
-    instances.delete(id);
     binding = undefined;
   }
   if (!binding) {
     const instance = new ctor();
     binding = {
+      order: ++nextOrder,
       instance,
       entity: new Entity(entityId),
       definition: definitionFor(ctor),
@@ -184,7 +199,11 @@ export function _hydrateComponent(
     };
     bindings.set(instance, binding);
     instances.set(id, binding);
-    for (const field of binding.definition.fields) {
+    let bucket = byEntity.get(entityId);
+    if (!bucket) byEntity.set(entityId, (bucket = new Set()));
+    bucket.add(binding);
+    for (const [index, field] of binding.definition.fields.entries()) {
+      const scalar = isScalar(field.schema.kind);
       const state = binding;
       const read = () => {
         if (state.dead) throw new Error("Component handle is stale");
@@ -199,6 +218,15 @@ export function _hydrateComponent(
         const previous = read();
         const next = toWire(field.schema, value);
         if (equal(previous, next)) return;
+        if (scalar && state.incarnation !== null) {
+          const id = state.entity.id;
+          writeScalar(id, type, state.incarnation, index, Number(next));
+          // Never mutate the last committed page. Another mod may restore its
+          // old value before the next sync, in which case there is no delta.
+          state.baseline = { ...state.baseline, [field.name]: next };
+          _commitScalarRow(id, type, { instance_id: state.incarnation, data: state.baseline });
+          return;
+        }
         _native("component_patch", {
           id: state.entity.id,
           kind: type,
@@ -210,6 +238,7 @@ export function _hydrateComponent(
         configurable: true,
         get: () => {
           const value = read();
+          if (scalar) return value;
           if (field.schema.kind === "optional" && value === null) return undefined;
           return liveValue(read, write, value);
         },
@@ -256,11 +285,24 @@ function dispose(binding: Binding): void {
 }
 
 // Destruction is synchronous too: release listeners before the next engine call.
-_installRemovalObserver(() => {
-  for (const [id, binding] of [...instances]) {
+_installRemovalObserver((removed, kind) => {
+  if (!instances.size) return;
+  const affected: Binding[] = [];
+  if (removed) {
+    for (const entity of removed) {
+      const bucket = byEntity.get(entity);
+      if (bucket) for (const b of bucket) if (!kind || kind === b.definition.id) affected.push(b);
+    }
+    // Preserve the lifecycle order used for a subtree, regardless of traversal order.
+    if (affected.length > 1) affected.sort((a, b) => a.order - b.order);
+  } else {
+    for (const b of instances.values()) affected.push(b);
+  }
+  for (const binding of affected) {
+    if (binding.dead || binding.disposing) continue;
     const row = _readComponentRow(binding.entity.id, binding.definition.id);
     if (!row || row.instance_id !== binding.incarnation) {
-      instances.delete(id);
+      untrack(binding);
       dispose(binding);
     }
   }
@@ -284,8 +326,8 @@ export function _componentSnapshot(rows: ComponentMembership[]): void {
   for (const [id, binding] of instances) {
     const row = present.get(id);
     if (!row || binding.incarnation !== row.instance_id) {
+      untrack(binding);
       dispose(binding);
-      instances.delete(id);
     }
   }
   for (const row of rows) {
@@ -322,12 +364,33 @@ export function _tickComponents(delta: number): void {
 export function _shutdownComponents(): void {
   for (const binding of instances.values()) dispose(binding);
   instances.clear();
+  byEntity.clear();
 }
 
 /** @internal Reconcile only this mod's class instances from native scene data. */
 export function _syncSceneComponents(): void {
-  _componentSnapshot(committedComponents(classes.keys()));
+  _componentSnapshot(committedComponents(layouts));
 }
+/** A single scalar draft edit can reuse the same validated native field writer. */
+export function _patchScalar(
+  id: string,
+  ctor: ComponentClass,
+  name: string,
+  value: unknown,
+): boolean {
+  const def = definitionFor(ctor);
+  const index = def.fields.findIndex((f) => f.name === name);
+  if (index < 0 || !isScalar(def.fields[index]!.schema.kind)) return false;
+  const row = _readComponentRow(id, def.id);
+  if (!row?.instance_id) return false;
+  writeScalar(id, def.id, row.instance_id, index, Number(value));
+  _commitScalarRow(id, def.id, {
+    instance_id: row.instance_id,
+    data: { ...row.data, [name]: value },
+  });
+  return true;
+}
+
 /** @internal Create a detached editable copy, without attaching a lifecycle instance. */
 export function _componentDraft<T extends Component>(ctor: ComponentClass<T>, data: any): T {
   const instance = new ctor();

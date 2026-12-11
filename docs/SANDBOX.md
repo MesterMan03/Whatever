@@ -27,6 +27,10 @@ are added explicitly; there is no unrestricted resolver or permission grant.
 Each VM has a 256 MiB QuickJS heap limit within a 384 MiB Wasm memory limit, a
 256 KiB JavaScript stack and 1 MiB Wasm stack. Ordinary evaluations have 2 billion
 Wasm fuel units and at most 100,000 host calls, shared with promise-job draining.
+Typed imports share this budget. Each position batch consumes one call per row,
+with a maximum of 65,536 rows. The host checks guest memory ranges, row lengths,
+entity generations and finite positions before moving any entity. Scalar writes
+are restricted to the active mod's declared fields and live component instances.
 Package initialization has a larger finite fuel allowance; static TypeScript
 compilation has its own bounded instance and allowance. Recursively scheduled
 microtasks and infinite loops exhaust fuel. Unhandled rejections and traps fault

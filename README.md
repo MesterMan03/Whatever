@@ -75,7 +75,8 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
     lib.rs              Shared engine services and tooling
     uwp.rs              Rust host boundary for Xbox rendering, input and simulation
     runtime/            Simulation worker, tick clock, modes and headless runner
-      component_rows.rs Active script component membership and data revisions
+      component_rows.rs Active script membership, packed fields and revision deltas
+      simulation/typed.rs  Validated scalar and transform operations on the live world
       editor.rs         Atomic runtime edits and hierarchy projection
       editor_transport.rs  Private authenticated editor/player connection
       performance.rs    Native CPU phase and frame timings
@@ -125,6 +126,7 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
   resources/starter/    Official .wasset source: prefabs, meshes, surfaces, UI, audio and scripts
 script-vm/              Shared Wasmtime/QuickJS library; one embedded VM payload
   src/runtime.rs        Wasmtime instances, execution budgets and synchronous turns
+  src/runtime/typed.rs  Typed Wasm imports and bounded transfer buffers
   src/source_cache.rs   Compiler fingerprint and portable transpiled-source cache
   src/xbox_config.rs    Wasmtime configuration shared by the Xbox player and PC VM baker
   src/tests.rs          JavaScript/Wasm isolation and live-call regression tests
@@ -180,6 +182,7 @@ games/                  Ordinary game mod collections
     mods/core/          Arena, game components and imported Whatever Starter assets
 runtime/                @whatever-engine/api TypeScript package
   guest/                Engine-owned minimal QuickJS Wasm guest (independent Cargo build)
+    src/typed.rs        QuickJS bindings for scalar fields, transforms and packed data
     polyfills.js        Explicit text, buffer, timer and microtask services
     src/lib.rs          Guest ABI, JavaScript evaluation and bounded promise-job pump
   compiler/             Embedded TypeScript transformation and static component metadata
@@ -195,7 +198,8 @@ runtime/                @whatever-engine/api TypeScript package
     time.ts             Read-only simulation tick number and interval
     schema.ts           Shared Type descriptors and value validation
     component.ts        Custom Component classes and lifecycle scheduling
-    scene-store.ts      Native scene reads and explicit retained snapshots
+    scene-store.ts      Native scene reads, packed component data and retained snapshots
+    typed.ts            Private SDK bindings to typed guest operations
     profiler.ts         Native tick/frame measurements and monotonic clock
   dist/                 Built API, declarations and embedded Wasm guest (gitignored)
 tools/                  VM builds, generated assets and integration tests

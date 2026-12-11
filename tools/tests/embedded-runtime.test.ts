@@ -23,7 +23,7 @@ beforeAll(() => {
 });
 afterAll(() => rmSync(directory, { recursive: true, force: true }));
 
-async function run(source: string, files: Record<string, string> = {}, expected = "PORTABLE_OK") {
+async function run(source: string, files: Record<string, string> = {}, expected = "PORTABLE_OK", observer?: string) {
   const project = mkdtempSync(join(directory, "game-"));
   const put = (name: string, value: string) => {
     const path = join(project, name);
@@ -34,7 +34,7 @@ async function run(source: string, files: Record<string, string> = {}, expected 
   put("mods/core/meta.toml", '[game]\nid="portable_vm"\nname="Portable"\ntick_rate=60\n');
   put("mods/core/scripts/index.ts", source);
   put("mods/observer/mod.toml", '[mod]\nid="observer"\nname="Observer"\nversion="1.0.0"\n[dependencies]\ncore="*"\n[script]\nentry="index.ts"\n');
-  put("mods/observer/index.ts", "import {Engine} from '@whatever-engine/api';let first=true;Engine.on('tick',()=>{if(first){first=false;Engine.log('info','HEALTHY_RUNNING');}});");
+  put("mods/observer/index.ts", observer ?? "import {Engine} from '@whatever-engine/api';let first=true;Engine.on('tick',()=>{if(first){first=false;Engine.log('info','HEALTHY_RUNNING');}});");
   for (const [name, value] of Object.entries(files)) put("mods/core/" + name, value);
   const active = spawnCaptured([player, "--mode", "server", "--mods", join(project, "mods")], {
     cwd: directory,
@@ -145,4 +145,94 @@ test("an embedded mod can atomically replace a save and read empty server input"
       if(await File.read("checks/atomic.txt")!=="two" || Input.gamepads.length)throw Error("save or input");
       await File.delete("checks/atomic.txt");Engine.log("info","PORTABLE_OK");
     });`);
+});
+
+test("typed component pages, write visibility and ordered position batches survive multiple ticks", async () => {
+  const game = `import { Engine, Scene, Component, Type, field, BuiltInComponents as C } from "@whatever-engine/api";
+    let disposed = 0;
+    export class Stats extends Component {
+      hp = field(Type.I32.with({ min: 0, max: 100 }), 10);
+      history = field(Type.Array(Type.F64), [1, 2, 3]);
+      active = true;
+      speed = 1.5;
+      points = field(Type.VarInt, 0);
+      name = "初";
+      override destroy() { disposed++ }
+    }
+    function rejects(fn: () => unknown) {
+      try { fn() } catch { return }
+      throw Error("expected rejection");
+    }
+    let a, b, held, step = 0;
+    Engine.on("init", () => {
+      a = Scene.createEntity().setComponent(new Stats()).addTag("probe");
+      b = Scene.createEntity().setParent(a).setComponent(new C.Transform()).setComponent(new Stats());
+      const dead = Scene.createEntity();
+      const batch = Scene.positionBatch([a, b]);
+      batch.set(0, 3, 4, 5);
+      rejects(() => batch.commit());
+      if (a.hasComponent("core:transform")) throw Error("partial writes");
+      batch.set(1, 1, 2, 3).commit();
+      if (b.getComponent("core:world_transform").position[0] !== 4) throw Error("initial batch");
+      batch.set(0, 5, 4, 3).commit();
+      if (b.getComponent("core:world_transform").position[0] !== 6) throw Error("stale ancestry");
+
+      const stale = Scene.positionBatch([a, dead]).set(0, 40, 1, 1).set(1, 1, 1, 1);
+      dead.destroy();
+      Scene.createEntity();
+      rejects(() => stale.commit());
+      rejects(() => batch.set(2, 1, 2, 3));
+      rejects(() => batch.set(1, Infinity, 1, 1).commit());
+      if (a.getComponent("core:transform").position[0] !== 5) throw Error("bad batch changed first row");
+      Scene.positionBatch([]).commit();
+      Scene.positionBatch([a, a]).set(0, 2, 0, 0).set(1, 7, 0, 0).commit();
+      if (a.getComponent("core:transform").position[0] !== 7) throw Error("duplicate order");
+    });
+    Engine.on("tick", () => {
+      const s = a.getComponent(Stats);
+      if (++step === 1) {
+        held = s;
+        const before = Scene.snapshot();
+        s.hp = 71;
+        s.active = false;
+        s.speed = -0.25;
+        s.points = -5;
+        if (s.hp !== 71 || s.active || s.speed !== -0.25 || s.points !== -5) throw Error("scalar write");
+        if (before.get(a.id).components["core:Stats"].hp !== 10 ||
+            Scene.snapshot().get(a.id).components["core:Stats"].hp !== 71) throw Error("snapshot consistency");
+        rejects(() => { s.hp = 120 });
+        rejects(() => { s.hp = 1.25 });
+        a.move([8, 1, 1]);
+        if (s.hp !== 71 || s.history[1] !== 2) throw Error("lost cached row");
+      } else if (step === 2) {
+        if (s !== held || s.hp !== 71 || s.active || s.speed !== -0.25 || s.points !== -5 ||
+            b.getComponent(Stats).hp !== 10) throw Error("scalar sync");
+        s.name = "次";
+        s.history[1] = 7;
+        a.editComponent(Stats, d => { d.hp = 50; d.speed = 2 });
+      } else if (step === 3) {
+        if (s.hp !== 50 || s.history[1] !== 7 || s.name !== "次" || s.speed !== 2) throw Error("mixed delta");
+        a.removeComponent(Stats).setComponent(new Stats());
+        rejects(() => { held.hp = 1 });
+        if (disposed !== 1) throw Error("unrelated removal");
+      } else if (step === 4) {
+        if (s.hp !== 10 || s === held) throw Error("stale incarnation");
+        a.destroy();
+        if (disposed !== 3) throw Error("descendant removal");
+        Engine.log("info", "PAGES_OK");
+      }
+    })`;
+  const observer = `import { Engine, Scene } from "@whatever-engine/api";
+    let step = 0;
+    Engine.on("tick", () => {
+      const e = Scene.findByTag("probe")[0];
+      if (++step <= 3) {
+        if (!e || e.getComponent("core:Stats").hp !== [0, 71, 50, 10][step] ||
+            e.getComponent("core:transform").position[0] !== 8) throw Error("cross-mod state at tick " + step);
+        if (step === 3) Engine.log("info", "OBSERVER_OK");
+      }
+    })`;
+  const output = await run(game, {}, "PAGES_OK", observer);
+  expect(output).toContain("OBSERVER_OK");
+  expect(output).not.toContain("mod execution failed");
 });
