@@ -93,7 +93,7 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
       library_archive.rs Portable ZIP pack/read validation and bounded extraction
       library_tests.rs  Archive, import, prefab and official-content integration checks
       workflow_tests.rs Project, asset, SDK and dependency regression tests
-    renderer/           wgpu, cameras, meshes, sprites, text and shared world rendering
+    renderer/           wgpu, scene rendering, mesh instancing and GPU timestamp queries
       model.rs          Static glTF scene, geometry and base-color material import
       model_tests.rs    Binary glTF fixtures and importer regression checks
       render.rs         Renderer, pipelines and render passes
@@ -171,7 +171,7 @@ games/                  Ordinary game mod collections
   test/                 Development/test game; default player project in source builds
     whatever.wproject   Test project identity, mod selection and build settings
     mods/               Its own core, debug, markbench and network_example mods
-    mods/markbench/     Deterministic workloads, scoring and reports
+    mods/markbench/     Animated desktop scenes, headless workloads and scores
     mods_user/          User-local development mods (gitignored)
   lane_duel/            Two-player lane shooter with a headless QUIC server and desktop/Xbox clients
   physics_demo/         Standalone Rapier playground with an authored startup scene
@@ -199,6 +199,8 @@ runtime/                @whatever-engine/api TypeScript package
     profiler.ts         Native tick/frame measurements and monotonic clock
   dist/                 Built API, declarations and embedded Wasm guest (gitignored)
 tools/                  VM builds, generated assets and integration tests
+  markbench.ts          Isolated desktop benchmark runner
+  markbench-trace.ts    Frame and GPU timing analysis
   build-script-assets.ts Embedded SDK/compiler bundle generation
   build-script-guest.ts Reproducible QuickJS Wasm guest build and Windows LLVM support
   build-native.ts       Shared native build, loader setup and standalone game launcher
@@ -367,7 +369,7 @@ bun run build:runtime
 
 ## Debug suite and network API example
 
-New games own their main scripts, scenes and assets in `core`. The editor imports editable starter assets from its separate library when needed. The source checkout's test game keeps its own shaders and font. Diagnostic scripts and sample assets live in [`games/test/mods/debug`](games/test/mods/debug/README.md). Open F2 and enter `help dev`; nested help works too, such as `help dev render light`. Tests that delay ticks, log every tick or exercise the sandbox run only when requested. The client debug suite provides the demonstration camera; the server entry imports only headless tools. [Markbench](games/test/mods/markbench/README.md) replaces the Mandelbrot test with deterministic engine workloads, native timings and automatic scores. Run `markbench run quick` or `markbench run standard`.
+New games own their main scripts, scenes and assets in `core`. The editor imports editable starter assets from its separate library when needed. The source checkout's test game keeps its own shaders and font. Diagnostic scripts and sample assets live in [`games/test/mods/debug`](games/test/mods/debug/README.md). Open F2 and enter `help dev`; nested help works too, such as `help dev render light`. Tests that delay ticks, log every tick or exercise the sandbox run only when requested. The client debug suite provides the demonstration camera; the server entry imports only headless tools. [Markbench](games/test/mods/markbench/README.md) runs two animated scenes on desktop and eight microbenchmarks on the server. Build the release player with `bun run build:native --release --runtime-only`, then use `bun run markbench standard` for a frame trace or `bun run markbench quick` for a smoke test. Use `--no-instancing` to measure the [GPU mesh batching](docs/SHADER.md#mesh-instancing) savings.
 
 [`games/test/mods/network_example`](games/test/mods/network_example/README.md) is a QUIC messenger with separate client/server entries and a shared typed specification. Start a headless server and run `netdemo host 4444`; in each client (F2), run `netdemo connect localhost:4444`. Clients receive increasing player IDs and can use `netdemo tell 2 "hello"`, `netdemo say "hello everyone"`, `netdemo players` and `netdemo ping` (QUIC datagram). The demo defaults to TOFU; add `strict` after the address to require a trusted certificate. See [Network API](docs/SCRIPTING.md#network) for transport, trust and client-data details.
 

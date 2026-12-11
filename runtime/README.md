@@ -107,7 +107,7 @@ provides autocomplete for supported key names. Existing `.includes()` checks wor
 ### `Profiler`
 
 - `Profiler.now()` → monotonic milliseconds
-- `Profiler.latest()` → `DeepReadonly<TickTimings> | null`
+- `Profiler.latest()` → `DeepReadonly<TickTimings> | null` (frame counters include `draw_calls` and `unbatched_draw_calls`)
 - `Profiler.runtime()` → previous VM tick/script timings (scene-replication fields remain zero)
 - `Profiler.memory()` → read-only Wasm memory bytes
 - `SceneSnapshot.revision`, `.has(id)`, `.get(id)`, `.entities()`

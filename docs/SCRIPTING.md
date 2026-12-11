@@ -469,14 +469,19 @@ entity and host counts, `build`, `platform`, and optional `frame`.
 and the telemetry message's own encoding;
 individual phases may not sum exactly to it. Initialization is excluded by benchmark warmup.
 `FrameTimings` carries `frame_number`, `frame_ms` (wall interval between successful presentations), `cpu_ms`,
-`acquire_ms`, `encode_ms`, `submit_ms`, `present_ms`, `draw_calls` (scene only),
+`acquire_ms`, `encode_ms`, `submit_ms`, `present_ms`, `draw_calls` (scene submissions after batching),
+`unbatched_draw_calls` (scene items before batching),
 resolution, adapter/backend, vsync and FPS cap. The most recent frame may repeat
 across several simulation ticks; consumers must deduplicate by frame number.
 In the player, `cpu_ms` measures the frame work after acquiring a surface buffer.
 Time spent acquiring the buffer, including any wait for VSync, is in `acquire_ms`.
-`gpu_ms` is null: GPU timestamp queries are not implemented, and CPU submission
-measurements must not be described as GPU execution time. Server `frame` is null.
+The synchronous `gpu_ms` field remains null. The optional desktop frame trace
+joins asynchronous scene-pass GPU timestamps by frame number when supported.
+CPU submit time measures the host call. Server `frame` is null.
 Trusted clock/memory captures expose no process, file descriptor, or built-in module.
+Subtract `draw_calls` from `unbatched_draw_calls` to count the draws saved by
+[mesh instancing](SHADER.md#mesh-instancing). A mesh with multiple primitives
+contributes a draw item per primitive. The counts also include sprites and text.
 See [Markbench](../games/test/mods/markbench/README.md) for workload and score definitions.
 
 ## `Type`, `Struct`, and custom `Component` classes

@@ -10,6 +10,8 @@ pub struct FrameTimings {
     pub submit_ms: f64,
     pub present_ms: f64,
     pub draw_calls: u32,
+    #[serde(default)]
+    pub unbatched_draw_calls: u32,
     pub width: u32,
     pub height: u32,
     pub vsync: bool,

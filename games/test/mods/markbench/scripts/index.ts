@@ -10,6 +10,7 @@ import {
   type Entity,
   type TickTimings,
 } from "@whatever-engine/api";
+import { scenes } from "./scenes.ts";
 import { Counter, Payload } from "./components.ts";
 import { distribution, geometricMean, score } from "./scoring.ts";
 
@@ -19,9 +20,11 @@ type Stage = {
   setup: () => void;
   step: (tick: number) => void;
   graphics?: boolean;
+  draws?: number;
 };
 type Sample = {
   native: TickTimings;
+  interval_ms: number;
   runtime: ReturnType<typeof Profiler.runtime>;
   workload_ms: number;
 };
@@ -43,6 +46,7 @@ type Run = {
   memory: ReturnType<typeof Profiler.memory>;
   started: number;
   lastFrame: number;
+  lastTick: number;
   frames: TickTimings["frame"][][];
   pending: number;
   codecs: number;
@@ -93,6 +97,7 @@ function transforms(count: number, component = false): void {
   }
 }
 function stages(quick: boolean): Stage[] {
+  if (Engine.mode === "client") return scenes(entity, quick);
   const n = quick ? 64 : 2048;
   const result: Stage[] = [
     {
@@ -240,58 +245,6 @@ function stages(quick: boolean): Stage[] {
       },
     },
   ];
-  if (Engine.mode === "client") {
-    const graphics =
-      (fill: boolean, text: boolean): (() => void) =>
-      () => {
-        const camera = entity()
-          .setComponent(new C.Transform({ position: [0, 0, 30] }))
-          .setComponent(new C.Camera({ zfar: 200 }));
-        Engine.setMainCamera(camera);
-        const count = text ? (quick ? 16 : 256) : fill ? (quick ? 16 : 192) : n;
-        for (let i = 0; i < count; i++) {
-          const position: [number, number, number] = fill
-            ? [0, 0, -i * 0.001]
-            : [(i % 32) - 16, Math.floor(i / 32) * 0.4 - 10, 0];
-          const e = entity().setComponent(
-            new C.Transform({ position, scale: fill ? [24, 24, 1] : [0.3, 0.3, 1] }),
-          );
-          if (text)
-            e.setComponent(
-              new C.TextRenderer({
-                text: "Markbench 0123456789",
-                font: "core://fonts/default.ttf",
-                shader: "core://shaders/sprite.wgsl",
-                font_size: 24,
-              }),
-            );
-          else e.setComponent(new C.SpriteRenderer({ shader: "core://shaders/sprite.wgsl" }));
-        }
-      };
-    result.push(
-      {
-        id: "render_draws",
-        count: n,
-        graphics: true,
-        setup: graphics(false, false),
-        step: () => {},
-      },
-      {
-        id: "render_overdraw",
-        count: quick ? 16 : 192,
-        graphics: true,
-        setup: graphics(true, false),
-        step: () => {},
-      },
-      {
-        id: "render_text",
-        count: quick ? 16 : 256,
-        graphics: true,
-        setup: graphics(false, true),
-        step: () => {},
-      },
-    );
-  }
   return result;
 }
 function cleanup(r: Run): void {
@@ -319,6 +272,7 @@ function beginStage(r: Run): void {
   const stage = r.stages[r.index]!;
   stage.setup();
   r.frame = -3;
+  r.lastFrame = Profiler.latest()?.frame?.frame_number ?? 0;
   Engine.log("info", `Markbench stage ${stage.id} (${stage.count} work units/tick)`);
 }
 function summarize(r: Run) {
@@ -350,15 +304,35 @@ function summarize(r: Run) {
     return {
       id: stage.id,
       units_per_tick: stage.count,
+      expected_draws: stage.draws,
       samples: samples.length,
-      valid: samples.length === r.measured,
+      first_tick: samples[0]?.native.tick_number ?? null,
+      last_tick: samples[samples.length - 1]?.native.tick_number ?? null,
+      interval_ms: distribution(samples.map((sample) => sample.interval_ms)),
+      valid:
+        samples.length === r.measured &&
+        (!stage.graphics ||
+          (frames.length >= 2 &&
+            frames.every(
+              (frame) =>
+                (frame.unbatched_draw_calls ?? frame.draw_calls) >= (stage.draws ?? stage.count) &&
+                frame.draw_calls > 0 &&
+                !frame.vsync &&
+                frame.fps_cap === null,
+            ))),
       native,
       workload_ms: distribution(samples.map((sample) => sample.workload_ms)),
       runtime_script_ms: distribution(samples.map((sample) => sample.runtime.script_ms)),
       runtime_snapshot_ms: distribution(samples.map((sample) => sample.runtime.snapshot_ms)),
       frame_ms,
+      encode_ms: distribution(frames.map((frame) => frame.encode_ms)),
+      submit_ms: distribution(frames.map((frame) => frame.submit_ms)),
+      present_ms: distribution(frames.map((frame) => frame.present_ms)),
       render_cpu_ms: distribution(frames.map((frame) => frame.cpu_ms)),
       surface_wait_ms: distribution(frames.map((frame) => frame.acquire_ms)),
+      unbatched_draw_calls: distribution(
+        frames.map((frame) => frame.unbatched_draw_calls ?? frame.draw_calls),
+      ),
       draw_calls: distribution(frames.map((frame) => frame.draw_calls)),
       score: score(native.total_ms.p95),
       presentation_score: stage.graphics ? score(frame_ms.p95) : null,
@@ -366,8 +340,8 @@ function summarize(r: Run) {
   });
   const complete = results.every((stage) => stage.valid) && r.pending === 0 && !r.failure;
   return {
-    schema: 1,
-    suite: "markbench-1",
+    schema: 2,
+    suite: Engine.mode === "client" ? "markbench-2-desktop" : "markbench-2-micro",
     preset: r.preset,
     mode: Engine.mode,
     complete,
@@ -382,14 +356,12 @@ function summarize(r: Run) {
     codec_round_trips: r.codecs,
     checksum,
     results,
-    score: complete
-      ? geometricMean(results.filter((_, i) => !r.stages[i]!.graphics).map((stage) => stage.score))
-      : null,
+    score: complete ? geometricMean(results.map((stage) => stage.score)) : null,
     presentation_score: complete
       ? geometricMean(results.map((stage) => stage.presentation_score))
       : null,
     score_note:
-      "1000 = p95 within a 60 Hz budget. Compare the same preset, mode, build, resolution and mod set. GPU execution timestamps unavailable.",
+      "1000 = p95 within a 60 Hz budget. Compare the same preset, mode, build, resolution and mod set. In-game frame statistics sample the latest frame per tick. Use the desktop trace for all frames and GPU pass timings.",
   };
 }
 function finish(r: Run): void {
@@ -416,6 +388,51 @@ function cancel(reason: string): string {
   run = null;
   return `Markbench stopped: ${reason}`;
 }
+function start(name: string) {
+  if (run) throw new Error("Markbench is already running");
+
+  if (!["quick", "standard"].includes(name)) throw new Error("Preset must be quick or standard");
+  if (!Profiler.latest() || !endpoint || (Engine.mode === "client" && !Profiler.latest()?.frame))
+    throw new Error("Wait for Markbench ready before running");
+  const quick = name === "quick";
+  const list = stages(quick);
+  const r: Run = {
+    preset: name,
+    warmup: quick ? (Engine.mode === "client" ? 16 : 4) : 60,
+    measured: quick ? (Engine.mode === "client" ? 36 : 12) : 240,
+    stages: list,
+    index: 0,
+    frame: 0,
+    samples: list.map(() => []),
+    frames: list.map(() => []),
+    scheduled: new Map(),
+    roots: [],
+    entities: [],
+    root: null,
+    previousCamera: Engine.mode === "client" ? Engine.getMainCamera() : null,
+    previous: Profiler.latest(),
+    baseline: Scene.listEntities().length,
+    memory: Profiler.memory(),
+    started: Profiler.now(),
+    lastFrame: 0,
+    lastTick: Profiler.now(),
+    pending: 0,
+    codecs: 0,
+    failure: null,
+  };
+  checksum = 0;
+  run = r;
+  try {
+    if (Engine.mode === "client") {
+      Engine.setVsync(false);
+      Engine.setFpsCap(null);
+    }
+    beginStage(r);
+  } catch (error) {
+    throw new Error(cancel(String(error)));
+  }
+  return `Markbench ${name} started; ${list.length} stages. Use markbench status or cancel.`;
+}
 Console.register({
   name: "markbench",
   description: "Deterministic engine stress suite",
@@ -424,45 +441,7 @@ Console.register({
       name: "run",
       args: [{ name: "preset", type: "string", suggest: () => ["quick", "standard"] }],
       handler: ({ preset }) => {
-        if (run) throw new Error("Markbench is already running");
-        const name = String(preset ?? "standard");
-        if (!["quick", "standard"].includes(name))
-          throw new Error("Preset must be quick or standard");
-        if (!Profiler.latest() || !endpoint)
-          throw new Error("Wait for Markbench ready before running");
-        const quick = name === "quick";
-        const list = stages(quick);
-        const r: Run = {
-          preset: name,
-          warmup: quick ? 4 : 60,
-          measured: quick ? 12 : 240,
-          stages: list,
-          index: 0,
-          frame: 0,
-          samples: list.map(() => []),
-          frames: list.map(() => []),
-          scheduled: new Map(),
-          roots: [],
-          entities: [],
-          root: null,
-          previousCamera: Engine.mode === "client" ? Engine.getMainCamera() : null,
-          previous: Profiler.latest(),
-          baseline: Scene.listEntities().length,
-          memory: Profiler.memory(),
-          started: Profiler.now(),
-          lastFrame: 0,
-          pending: 0,
-          codecs: 0,
-          failure: null,
-        };
-        checksum = 0;
-        run = r;
-        if (Engine.mode === "client") {
-          Engine.setVsync(false);
-          Engine.setFpsCap(null);
-        }
-        beginStage(r);
-        return `Markbench ${name} started; ${list.length} stages. Use markbench status or cancel.`;
+        return start(String(preset ?? "standard"));
       },
     },
     {
@@ -480,12 +459,16 @@ Engine.on("tick", ({ tick_number }) => {
   const r = run;
   if (!r) return;
   try {
+    const now = Profiler.now();
+    const interval_ms = now - r.lastTick;
+    r.lastTick = now;
     const sample = Profiler.latest();
     if (sample) {
       const scheduled = r.scheduled.get(sample.tick_number);
       if (scheduled) {
         r.samples[scheduled.stage]!.push({
           native: sample as TickTimings,
+          interval_ms,
           runtime: Profiler.runtime(),
           workload_ms: scheduled.workload_ms,
         });
@@ -497,7 +480,7 @@ Engine.on("tick", ({ tick_number }) => {
       }
     }
     if (r.failure) {
-      cancel(r.failure);
+      Engine.log("error", cancel(r.failure));
       return;
     }
     if (r.index >= r.stages.length) {
@@ -511,7 +494,7 @@ Engine.on("tick", ({ tick_number }) => {
     }
     if (r.frame >= 0) {
       const started = Profiler.now();
-      r.stages[r.index]!.step(tick_number);
+      r.stages[r.index]!.step(r.frame);
       if (r.frame >= r.warmup)
         r.scheduled.set(tick_number, { stage: r.index, workload_ms: Profiler.now() - started });
     }

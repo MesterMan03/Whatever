@@ -80,6 +80,7 @@ pub enum RuntimeCommand {
     },
 }
 pub struct Presentation {
+    pub tick_number: u64,
     pub world: World,
     pub motion: crate::presentation::MotionHistory,
     pub main_camera: Option<EntityId>,
@@ -91,6 +92,7 @@ pub struct Presentation {
 }
 impl Presentation {
     pub fn merge(&mut self, newer: Self) {
+        self.tick_number = newer.tick_number;
         self.world = newer.world;
         self.motion = newer.motion;
         self.main_camera = newer.main_camera;
@@ -198,6 +200,7 @@ mod tests {
     use super::*;
     fn snapshot(command: RenderCommand) -> Presentation {
         Presentation {
+            tick_number: 0,
             world: World::new(),
             motion: Default::default(),
             main_camera: None,

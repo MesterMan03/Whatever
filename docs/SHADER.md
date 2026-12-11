@@ -56,9 +56,9 @@ struct LightingUniform {
 
 ```wgsl
 struct VertexInput {
-    @location(0) position:   vec3<f32>,  // world-space (transform baked in on CPU)
+    @location(0) position:   vec3<f32>,  // world-space at vs_main or mesh_vertex
     @location(1) tex_coords: vec2<f32>,
-    @location(2) normal:     vec3<f32>,  // world-space normal (transform baked in)
+    @location(2) normal:     vec3<f32>,  // world-space normal
     @location(3) color:      vec4<f32>,  // linear vertex color, white by default
 }
 ```
@@ -75,6 +75,69 @@ The fragment shader must write to `@location(0)` as `vec4<f32>` (RGBA).
 Alpha blending is always enabled — the alpha channel is respected.
 
 ---
+
+## Mesh instancing
+
+The starter mesh shaders opt in to GPU instancing. Give multiple entities the
+same mesh, scene, shader and texture override to let the renderer share geometry
+and combine compatible primitives automatically. No script changes are needed.
+Older shaders and existing copies of starter assets keep their original behavior
+until you opt them in. Sprites and text use their existing paths.
+
+Choose one directive on the **first line** of a mesh shader.
+
+| First line | Behavior |
+|---|---|
+| `// whatever:instanced` | Merge adjacent compatible items in the pipeline's draw list. Use when order matters. |
+| `// whatever:instanced-opaque` | Also group matching geometry and materials within the pipeline. Use only if reordering is safe, including equal-depth fragments. |
+| Neither | Bake vertices on the CPU and draw each primitive separately. |
+
+Keep `vs_main` as a fallback and move its body into `mesh_vertex`. Both paths
+hand that function world-space positions and normals. The following complete
+shader colors an opaque mesh by its world-space normal.
+
+```wgsl
+// whatever:instanced-opaque
+struct Camera { view_proj: mat4x4f }
+@group(0) @binding(0) var<uniform> camera: Camera;
+
+struct VertexInput {
+    @location(0) position: vec3f,
+    @location(2) normal: vec3f,
+}
+struct VertexOutput {
+    @builtin(position) clip: vec4f,
+    @location(0) normal: vec3f,
+}
+fn mesh_vertex(input: VertexInput) -> VertexOutput {
+    return VertexOutput(camera.view_proj * vec4f(input.position, 1), input.normal);
+}
+@vertex
+fn vs_main(input: VertexInput) -> VertexOutput {
+    return mesh_vertex(input);
+}
+@fragment
+fn fs_main(input: VertexOutput) -> @location(0) vec4f {
+    return vec4f(input.normal * 0.5 + 0.5, 1.0);
+}
+```
+
+The names `VertexInput`, `VertexOutput`, `position`, `normal` and `mesh_vertex`
+are part of this optional contract. Inputs can also carry the standard UV and
+color attributes. The engine appends `vs_instanced` and `whatever_rotate` to
+the module and reserves input locations 4–6 for a quaternion (xyzw), position
+and scale. Each instance costs 40 bytes per submitted primitive. Normals use
+the inverse transpose, with zero normals for singular scales. Mirrored meshes
+use reversed winding and batch separately. Different material bindings, index
+ranges, geometry buffers or culling modes split batches. Sharing a texture path
+allows matching overrides to share a binding.
+
+Set `WHATEVER_DISABLE_INSTANCING=1` before launch to force the CPU path,
+then unset it to restore automatic batching. Compare
+`Profiler.latest()?.frame?.unbatched_draw_calls` and `draw_calls` or run
+`bun run markbench standard` with and without `--no-instancing`.
+Instancing saves CPU work but shifts vertex transforms to the GPU. Measure
+both time and submission counts on the target hardware.
 
 ## Minimal working example
 
@@ -288,9 +351,8 @@ fn vs_main(in: VertexInput) -> VertexOutput {
   constants into the shader source; use the texture to carry parameter data.
 - **Light limits**: max 4 directional lights and 8 point lights. Additional lights
   beyond these limits are silently ignored.
-- **Transform baked into vertices** — the engine applies `core:transform` to mesh
-  vertices on the CPU at upload time. Changing a mesh entity's transform re-uploads
-  the vertex buffer.
+- **CPU mesh fallback** — changing an unmarked mesh's transform re-uploads
+  its vertices. Opt into [mesh instancing](#mesh-instancing) to share geometry.
 - **Pipeline compiled on first use** — a shader is compiled when the first entity
   with that shader path is registered. This may cause a brief stall. Use the test
   mod's `spawnmesh` command to trigger compilation before gameplay starts.
@@ -304,5 +366,4 @@ fn vs_main(in: VertexInput) -> VertexOutput {
 - Time and frame-number uniforms for animated shaders
 - Shader hot-reload via VFS file watcher
 - Multi-texture support (group 1 slots 2–N)
-- Instanced rendering
 - Spot lights

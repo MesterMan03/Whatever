@@ -981,6 +981,7 @@ impl Simulation {
         let now = Instant::now();
         self.motion.capture(&self.world, self.main_camera, now);
         let update = Presentation {
+            tick_number: self.tick_number,
             motion: self.motion.clone(),
             world: self.world.clone(),
             main_camera: self.main_camera,

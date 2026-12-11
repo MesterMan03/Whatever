@@ -1,3 +1,4 @@
+use super::instancing::{Instance, InstanceStream, Mode};
 use super::{AcquiredFrame, GlyphonText, GpuLightingData, Scene, Vertex, WgpuContext, scene};
 use crate::vfs::{Vfs, VfsPath};
 use anyhow::{Context, anyhow};
@@ -40,6 +41,10 @@ pub struct EguiOutput {
 }
 
 pub struct Renderer {
+    timestamps: Option<super::timestamps::Timestamps>,
+    instances: InstanceStream,
+    pub mesh_upload_ms: f64,
+    pub scene_gpu_samples: Vec<(u64, f64)>,
     pub ctx: WgpuContext,
     pub timings: crate::runtime::FrameTimings,
     last_present: std::time::Instant,
@@ -49,10 +54,10 @@ pub struct Renderer {
     pub texture_bind_group_layout: wgpu::BindGroupLayout,
     /// Depth texture view — recreated on resize.
     depth_view: wgpu::TextureView,
-    /// Cache of compiled render pipelines keyed by (shader VFS path, back_cull).
-    pipeline_cache: HashMap<(String, bool), wgpu::RenderPipeline>,
+    /// Cache of compiled render pipelines keyed by (shader VFS path, back_cull, instanced).
+    pipeline_cache: HashMap<(String, bool, bool), wgpu::RenderPipeline>,
     /// Keys that failed to compile — errors are logged once and then suppressed.
-    pipeline_errors: HashSet<(String, bool)>,
+    pipeline_errors: HashSet<(String, bool, bool)>,
     /// Camera uniform buffer — 80 bytes: 64 bytes view_proj + 16 bytes position+pad.
     camera_buffer: wgpu::Buffer,
     camera_bind_group: wgpu::BindGroup,
@@ -165,6 +170,10 @@ impl Renderer {
         let text = GlyphonText::new();
 
         Ok(Renderer {
+            timestamps: super::timestamps::Timestamps::new(&ctx.device),
+            instances: InstanceStream::default(),
+            mesh_upload_ms: 0.0,
+            scene_gpu_samples: Vec::new(),
             aspect,
             scene,
             texture_bind_group_layout: texture_bgl,
@@ -195,12 +204,22 @@ impl Renderer {
         shader_path: &str,
         back_cull: bool,
     ) -> Option<&wgpu::RenderPipeline> {
-        let key = (shader_path.to_owned(), back_cull);
+        self.pipeline_for(vfs, shader_path, back_cull, false)
+    }
+
+    fn pipeline_for(
+        &mut self,
+        vfs: &dyn Vfs,
+        shader_path: &str,
+        back_cull: bool,
+        instanced: bool,
+    ) -> Option<&wgpu::RenderPipeline> {
+        let key = (shader_path.to_owned(), back_cull, instanced);
         if self.pipeline_errors.contains(&key) {
             return None;
         }
         if !self.pipeline_cache.contains_key(&key) {
-            match self.compile_pipeline(vfs, shader_path, back_cull) {
+            match self.compile_pipeline(vfs, shader_path, back_cull, instanced) {
                 Ok(pipeline) => {
                     self.pipeline_cache.insert(key.clone(), pipeline);
                 }
@@ -219,11 +238,18 @@ impl Renderer {
         vfs: &dyn Vfs,
         shader_path: &str,
         back_cull: bool,
+        instanced: bool,
     ) -> anyhow::Result<wgpu::RenderPipeline> {
         let vfs_path = VfsPath::parse(shader_path)
             .ok_or_else(|| anyhow!("invalid VFS path for shader '{shader_path}'"))?;
         let src = vfs.read(&vfs_path).context("read shader source")?;
-        let src = String::from_utf8(src).context("shader source is not valid UTF-8")?;
+        let mut src = String::from_utf8(src).context("shader source is not valid UTF-8")?;
+        let mut layouts = vec![Vertex::desc()];
+        if instanced {
+            src.push('\n');
+            src.push_str(include_str!("instance.wgsl"));
+            layouts.push(Instance::desc());
+        }
 
         let shader = self
             .ctx
@@ -254,8 +280,8 @@ impl Renderer {
                 layout: Some(&pipeline_layout),
                 vertex: wgpu::VertexState {
                     module: &shader,
-                    entry_point: Some("vs_main"),
-                    buffers: &[Vertex::desc()],
+                    entry_point: Some(if instanced { "vs_instanced" } else { "vs_main" }),
+                    buffers: &layouts,
                     compilation_options: Default::default(),
                 },
                 fragment: Some(wgpu::FragmentState {
@@ -335,6 +361,7 @@ impl Renderer {
     ) -> anyhow::Result<()> {
         let frame_start = std::time::Instant::now();
         let mut draws = 0;
+        let mut saved_draws = 0;
         let vp = camera_vp.unwrap_or(Mat4::IDENTITY);
         let pos = camera_pos.unwrap_or(Vec3::ZERO);
         // 80-byte camera uniform: [view_proj (64 bytes)] + [position (12 bytes)] + [pad (4 bytes)]
@@ -354,7 +381,9 @@ impl Renderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("render_encoder"),
             });
+        let upload = std::time::Instant::now();
         self.scene.upload_meshes(&mut encoder, &self.ctx.device);
+        self.mesh_upload_ms = upload.elapsed().as_secs_f64() * 1000.0;
 
         // Upload egui texture deltas before any render pass.
         let egui_staging = if let Some(egui) = egui_output {
@@ -400,24 +429,43 @@ impl Renderer {
         // outside the render pass (pipelines cannot be built mid-pass).
         // Collect (path, back_cull) pairs for every drawable that needs a pipeline.
         if camera_vp.is_some() {
-            let mut pipeline_keys: Vec<(String, bool)> = self
+            let keys: HashSet<_> = self
                 .scene
                 .entity_sprites
                 .values()
-                .map(|q| (q.shader_path.clone(), false))
-                .chain(self.text.quads().map(|q| (q.shader_path.clone(), false)))
+                .map(|q| (q.shader_path.as_str(), false, false))
+                .chain(
+                    self.text
+                        .quads()
+                        .map(|q| (q.shader_path.as_str(), false, false)),
+                )
                 .chain(self.scene.entity_meshes.values().flat_map(|d| {
                     d.batches
                         .iter()
-                        .map(|b| (d.shader_path.clone(), b.back_cull))
+                        .map(|b| (d.shader_path.as_str(), b.back_cull, d.mode != Mode::Cpu))
                 }))
                 .collect();
-            pipeline_keys.sort_unstable();
-            pipeline_keys.dedup();
-            for (path, back_cull) in &pipeline_keys {
-                self.get_or_build_pipeline(vfs, path, *back_cull);
+            let pipeline_keys: Vec<_> = keys
+                .into_iter()
+                .map(|(path, cull, instanced)| (path.to_owned(), cull, instanced))
+                .collect();
+            for (path, back_cull, instanced) in &pipeline_keys {
+                self.pipeline_for(vfs, path, *back_cull, *instanced);
             }
         }
+
+        let meshes = if camera_vp.is_some() {
+            let prepare = std::time::Instant::now();
+            let meshes = self.instances.prepare(
+                self.scene.entity_meshes.values(),
+                &self.ctx.device,
+                &self.ctx.queue,
+            )?;
+            self.mesh_upload_ms += prepare.elapsed().as_secs_f64() * 1000.0;
+            meshes
+        } else {
+            Vec::new()
+        };
 
         // Main scene pass — sprites, meshes, and text share the same pass.
         {
@@ -439,7 +487,7 @@ impl Renderer {
                     }),
                     stencil_ops: None,
                 }),
-                timestamp_writes: None,
+                timestamp_writes: self.timestamps.as_ref().and_then(|timer| timer.writes()),
                 occlusion_query_set: None,
             });
 
@@ -467,7 +515,7 @@ impl Renderer {
                 let mut current_shader: Option<&str> = None;
                 for (shader, idx) in &sprite_by_shader {
                     if current_shader != Some(shader) {
-                        match self.pipeline_cache.get(&(shader.to_string(), false)) {
+                        match self.pipeline_cache.get(&(shader.to_string(), false, false)) {
                             Some(pipeline) => {
                                 rpass.set_pipeline(pipeline);
                                 current_shader = Some(shader);
@@ -494,37 +542,44 @@ impl Renderer {
                 }
 
                 // --- Meshes grouped by shader -------------------------------------
-                let mut meshes: Vec<_> = self
-                    .scene
-                    .entity_meshes
-                    .values()
-                    .flat_map(|d| d.batches.iter().map(move |batch| (d, batch)))
-                    .collect();
-                meshes.sort_unstable_by(|(a, pa), (b, pb)| {
-                    (&a.shader_path, pa.back_cull).cmp(&(&b.shader_path, pb.back_cull))
-                });
+                if let Some(buffer) = &self.instances.buffer {
+                    rpass.set_vertex_buffer(1, buffer.slice(..));
+                }
                 let mut active_pipeline = None;
-                for (drawable, batch) in meshes {
-                    let key = (drawable.shader_path.as_str(), batch.back_cull);
+                let mut active_material = None;
+                let mut active_indices = None;
+                for draw in &meshes {
+                    let drawable = draw.mesh;
+                    let batch = draw.batch;
+                    let key = (
+                        drawable.shader_path.as_str(),
+                        batch.back_cull,
+                        drawable.mode != Mode::Cpu,
+                    );
                     if active_pipeline != Some(key) {
-                        let Some(pipeline) = self.pipeline_cache.get(&(key.0.to_owned(), key.1))
+                        let Some(pipeline) =
+                            self.pipeline_cache.get(&(key.0.to_owned(), key.1, key.2))
                         else {
                             continue;
                         };
                         rpass.set_pipeline(pipeline);
                         active_pipeline = Some(key);
                     }
-                    let material = drawable
-                        .texture_override
-                        .as_ref()
-                        .unwrap_or(&drawable.materials[batch.material]);
-                    rpass.set_bind_group(1, material, &[]);
+                    let material = draw.material();
+                    if active_material != Some(material) {
+                        rpass.set_bind_group(1, material, &[]);
+                        active_material = Some(material);
+                    }
                     rpass.set_vertex_buffer(0, drawable.vertex_buffer.slice(..));
-                    rpass.set_index_buffer(
-                        drawable.index_buffer.slice(..),
-                        wgpu::IndexFormat::Uint32,
-                    );
-                    rpass.draw_indexed(batch.indices.clone(), 0, 0..1);
+                    if active_indices != Some(&drawable.index_buffer) {
+                        rpass.set_index_buffer(
+                            drawable.index_buffer.slice(..),
+                            wgpu::IndexFormat::Uint32,
+                        );
+                        active_indices = Some(&drawable.index_buffer);
+                    }
+                    rpass.draw_indexed(batch.indices.clone(), 0, draw.instances.clone());
+                    saved_draws += draw.instances.len() as u32 - 1;
                     draws += 1;
                 }
 
@@ -539,7 +594,7 @@ impl Renderer {
                 let mut current_text_shader: Option<&str> = None;
                 for (shader, quad) in &text_by_shader {
                     if current_text_shader != Some(shader) {
-                        match self.pipeline_cache.get(&(shader.to_string(), false)) {
+                        match self.pipeline_cache.get(&(shader.to_string(), false, false)) {
                             Some(pipeline) => {
                                 rpass.set_pipeline(pipeline);
                                 current_text_shader = Some(shader);
@@ -562,6 +617,10 @@ impl Renderer {
             }
         }
 
+        let readback = self
+            .timestamps
+            .as_mut()
+            .and_then(|timer| timer.resolve(&mut encoder));
         // egui overlay pass.
         if let Some(egui) = egui_output {
             let mut rpass = encoder
@@ -591,6 +650,14 @@ impl Renderer {
             .queue
             .submit(egui_staging.into_iter().chain(std::iter::once(main_cmd)));
 
+        if let Some(timer) = self.timestamps.as_mut() {
+            timer.collect(
+                readback,
+                self.timings.frame_number + 1,
+                &self.ctx.queue,
+                &mut self.scene_gpu_samples,
+            );
+        }
         let submit_ms = submit_start.elapsed().as_secs_f64() * 1000.0;
         if let Some(egui) = egui_output {
             for id in &egui.textures_delta.free {
@@ -613,6 +680,7 @@ impl Renderer {
             present_ms: present_start.elapsed().as_secs_f64() * 1000.0,
             cpu_ms: frame_start.elapsed().as_secs_f64() * 1000.0,
             draw_calls: draws,
+            unbatched_draw_calls: draws + saved_draws,
             width: self.ctx.config.width,
             height: self.ctx.config.height,
             adapter: self.ctx.adapter_name.clone(),

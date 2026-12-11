@@ -471,7 +471,22 @@ pub fn dispatch(mod_id: &str, msg: ScriptMessage, ctx: EngineContext) -> Dispatc
                 tracing::warn!(mod_id, "EntityMove: invalid entity_id '{entity_id}'");
                 return DispatchResult::default();
             };
-            let mut transform = world.transforms.get(&id.index).cloned().unwrap_or_default();
+            // The message has already decoded a typed position. Keep the normal
+            // component creation path for entities without a transform.
+            if !world.is_alive(&id) || !position.iter().all(|n| n.is_finite()) {
+                return DispatchResult::default();
+            }
+            if let Some(transform) = world.transforms.get_mut(&id.index) {
+                transform.position = position;
+                world.mark_component(id, COMPONENT_TRANSFORM);
+                world.mark_hierarchy(id);
+                physics.component_changed(world, id, COMPONENT_TRANSFORM);
+                return DispatchResult {
+                    render_cmds: RenderCommand::upsert_hierarchy(world, [id]),
+                    ..Default::default()
+                };
+            }
+            let mut transform = crate::ecs::Transform::default();
             transform.position = position;
             if let Ok(data) = serde_json::to_value(transform) {
                 return dispatch(

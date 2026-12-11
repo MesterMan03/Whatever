@@ -48,7 +48,11 @@ impl WgpuContext {
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("Whatever device"),
-                required_features: wgpu::Features::empty(),
+                required_features: if std::env::var_os("WHATEVER_FRAME_TRACE").is_some() {
+                    adapter.features() & wgpu::Features::TIMESTAMP_QUERY
+                } else {
+                    wgpu::Features::empty()
+                },
                 required_limits: wgpu::Limits::default(),
                 memory_hints: Default::default(),
                 trace: wgpu::Trace::Off,

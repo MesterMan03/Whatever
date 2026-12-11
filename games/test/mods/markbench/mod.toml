@@ -1,12 +1,15 @@
 [mod]
 id = "markbench"
 name = "Markbench"
-version = "0.1.0"
+version = "0.2.0"
 description = "Deterministic engine stress workloads and native performance reports"
 sides = ["client", "server"]
 
 [dependencies]
 core = "*"
+
+[assets]
+root = "assets"
 
 [script]
 entry = "scripts/index.ts"

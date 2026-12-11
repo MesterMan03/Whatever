@@ -1,9 +1,10 @@
-use super::mesh::{CpuMesh, load_mesh_scene};
+use super::instancing::Mode;
+use super::mesh::load_mesh_scene;
 use super::texture::{GpuTexture, load_from_vfs, upload_rgba};
 use crate::ecs::{MeshRenderer, SpriteRenderer, Transform};
 use crate::vfs::{Vfs, VfsPath};
 use bytemuck::{Pod, Zeroable};
-use glam::{Quat, Vec3};
+use glam::{Mat3A, Quat, Vec3, Vec3A};
 use std::{collections::HashMap, sync::Arc};
 use wgpu::util::DeviceExt;
 
@@ -44,13 +45,15 @@ pub struct TexturedQuad {
 }
 
 pub struct MeshDrawable {
-    transform: Transform,
-    pending_vertices: Option<Vec<Vertex>>,
+    pub(super) mode: Mode,
+    pub(super) transform: Transform,
+    source: Arc<Vec<Vertex>>,
+    dirty: bool,
     pub vertex_buffer: wgpu::Buffer,
     pub index_buffer: wgpu::Buffer,
     pub batches: Arc<[MeshBatch]>,
     pub materials: Arc<[wgpu::BindGroup]>,
-    pub texture_override: Option<wgpu::BindGroup>,
+    pub texture_override: Option<Arc<wgpu::BindGroup>>,
     mirrored: bool,
     pub texture_path: Option<String>,
     pub mesh_path: String,
@@ -65,7 +68,10 @@ pub struct MeshBatch {
 }
 
 struct CachedMesh {
-    cpu: CpuMesh,
+    vertices: Arc<Vec<Vertex>>,
+    indices: Vec<u32>,
+    index_buffers: [Option<wgpu::Buffer>; 2],
+    local_buffer: Option<wgpu::Buffer>,
     batches: Arc<[MeshBatch]>,
     materials: Arc<[wgpu::BindGroup]>,
 }
@@ -78,6 +84,10 @@ pub struct Scene {
     /// VFS path → parsed CPU-side mesh (avoids re-parsing on every transform change).
     mesh_cpu_cache: HashMap<(String, Option<String>), CachedMesh>,
     mesh_uploads: wgpu::util::StagingBelt,
+    // Identical overrides must bind the same material to share a draw.
+    overrides: HashMap<String, std::sync::Weak<wgpu::BindGroup>>,
+    modes: HashMap<String, Mode>,
+    allow_instancing: bool,
 }
 
 pub struct RenderContext<'a> {
@@ -104,6 +114,9 @@ impl Scene {
             entity_sprites: HashMap::new(),
             entity_meshes: HashMap::new(),
             mesh_cpu_cache: HashMap::new(),
+            overrides: HashMap::new(),
+            modes: HashMap::new(),
+            allow_instancing: std::env::var_os("WHATEVER_DISABLE_INSTANCING").is_none(),
             mesh_uploads: wgpu::util::StagingBelt::new(256 * 1024),
         }
     }
@@ -170,8 +183,8 @@ impl Scene {
 
     /// Create or update the mesh drawable for `entity_idx`.
     ///
-    /// The CPU mesh is cached by VFS path.  On a transform-only change the
-    /// cached vertices are re-transformed and written to the existing buffer.
+    /// Instanced shaders share immutable geometry. Other shaders receive
+    /// world-space vertices baked at upload time for the final sampled pose.
     pub fn update_mesh(
         &mut self,
         vfs: &dyn Vfs,
@@ -185,21 +198,30 @@ impl Scene {
             mesh_renderer,
         } = target;
 
-        let mesh_changed = self.entity_meshes.get(&entity_idx).is_none_or(|d| {
-            d.mesh_path != mesh_renderer.mesh || d.scene_name != mesh_renderer.scene
-        });
-
-        let texture_changed = self
-            .entity_meshes
-            .get(&entity_idx)
-            .is_none_or(|d| d.texture_path.as_deref() != mesh_renderer.texture.as_deref());
-
-        if !mesh_changed
-            && !texture_changed
-            && let Some(drawable) = self.entity_meshes.get_mut(&entity_idx)
-            && drawable.transform == *transform
+        let mode = if !self.allow_instancing {
+            Mode::Cpu
+        } else if let Some(mode) = self.modes.get(&mesh_renderer.shader) {
+            *mode
+        } else {
+            let path = VfsPath::parse(&mesh_renderer.shader)
+                .ok_or_else(|| anyhow::anyhow!("invalid shader path"))?;
+            let mode = Mode::from_source(&vfs.read(&path)?);
+            self.modes.insert(mesh_renderer.shader.clone(), mode);
+            mode
+        };
+        let mirrored = transform.scale.iter().product::<f32>() < 0.0;
+        if let Some(drawable) = self.entity_meshes.get_mut(&entity_idx)
+            && drawable.mesh_path == mesh_renderer.mesh
+            && drawable.scene_name == mesh_renderer.scene
+            && drawable.texture_path == mesh_renderer.texture
+            && drawable.mirrored == mirrored
+            && drawable.mode == mode
         {
             drawable.shader_path.clone_from(&mesh_renderer.shader);
+            if drawable.transform != *transform {
+                drawable.transform.clone_from(transform);
+                drawable.dirty = mode == Mode::Cpu;
+            }
             return Ok(());
         }
 
@@ -244,75 +266,76 @@ impl Scene {
             self.mesh_cpu_cache.insert(
                 key.clone(),
                 CachedMesh {
-                    cpu,
+                    vertices: Arc::new(cpu.vertices),
+                    indices: cpu.indices,
+                    index_buffers: [None, None],
+                    local_buffer: None,
                     batches,
                     materials: materials.into(),
                 },
             );
         }
 
-        let cached = self.mesh_cpu_cache.get(&key).expect("just inserted");
-
-        let cpu = &cached.cpu;
-        let mirrored = transform.scale.iter().product::<f32>() < 0.0;
-
-        // Apply transform to every vertex on the CPU (position + normal).
-        let transformed: Vec<Vertex> = cpu
-            .vertices
-            .iter()
-            .map(|v| Vertex {
-                color: v.color,
-                position: apply_transform(v.position, transform),
-                tex_coords: v.tex_coords,
-                normal: apply_transform_normal(v.normal, transform),
+        let cached = self.mesh_cpu_cache.get_mut(&key).expect("just inserted");
+        let vertex_buffer = if mode == Mode::Cpu {
+            let mut transformed = cached.vertices.as_ref().clone();
+            bake(&cached.vertices, transform, &mut transformed);
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("mesh_vb"),
+                contents: bytemuck::cast_slice(&transformed),
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             })
-            .collect();
-
-        // Fast path: only transform changed — reuse buffers and bind group.
-        if !mesh_changed
-            && !texture_changed
-            && let Some(drawable) = self.entity_meshes.get_mut(&entity_idx)
-            && drawable.mirrored == mirrored
-        {
-            drawable.pending_vertices = Some(transformed);
-            drawable.shader_path = mesh_renderer.shader.clone();
-            drawable.transform.clone_from(transform);
-            return Ok(());
-        }
-
-        // Full (re)build.
-        let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("mesh_vb"),
-            contents: bytemuck::cast_slice(&transformed),
-            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-        });
-        let mut reversed;
-        let indices = if mirrored {
-            reversed = cpu.indices.clone();
-            for tri in reversed.as_chunks_mut::<3>().0 {
-                tri.swap(1, 2);
-            }
-            &reversed
         } else {
-            &cpu.indices
+            cached
+                .local_buffer
+                .get_or_insert_with(|| {
+                    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("shared local mesh"),
+                        contents: bytemuck::cast_slice(&cached.vertices),
+                        usage: wgpu::BufferUsages::VERTEX,
+                    })
+                })
+                .clone()
         };
-        let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("mesh_ib"),
-            contents: bytemuck::cast_slice(indices),
-            usage: wgpu::BufferUsages::INDEX,
-        });
-        let texture_override = mesh_renderer
-            .texture
-            .as_ref()
-            .map(|path| {
-                load_texture(device, queue, vfs, path).map(|tex| make_bind_group(device, bgl, &tex))
+        let index_buffer = cached.index_buffers[usize::from(mirrored)]
+            .get_or_insert_with(|| {
+                let mut reversed;
+                let indices = if mirrored {
+                    reversed = cached.indices.clone();
+                    for tri in reversed.as_chunks_mut::<3>().0 {
+                        tri.swap(1, 2);
+                    }
+                    &reversed
+                } else {
+                    &cached.indices
+                };
+                device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("mesh_ib"),
+                    contents: bytemuck::cast_slice(indices),
+                    usage: wgpu::BufferUsages::INDEX,
+                })
             })
-            .transpose()?;
+            .clone();
+        let texture_override = if let Some(path) = &mesh_renderer.texture {
+            if let Some(binding) = self.overrides.get(path).and_then(std::sync::Weak::upgrade) {
+                Some(binding)
+            } else {
+                let texture = load_texture(device, queue, vfs, path)?;
+                let binding = Arc::new(make_bind_group(device, bgl, &texture));
+                self.overrides
+                    .insert(path.clone(), Arc::downgrade(&binding));
+                Some(binding)
+            }
+        } else {
+            None
+        };
         self.entity_meshes.insert(
             entity_idx,
             MeshDrawable {
+                mode,
                 transform: transform.clone(),
-                pending_vertices: None,
+                source: cached.vertices.clone(),
+                dirty: false,
                 vertex_buffer,
                 index_buffer,
                 batches: cached.batches.clone(),
@@ -338,14 +361,28 @@ impl Scene {
         encoder: &mut wgpu::CommandEncoder,
         device: &wgpu::Device,
     ) {
+        if self.overrides.len() > self.entity_meshes.len() {
+            self.overrides
+                .retain(|_, binding| binding.strong_count() > 0);
+        }
         self.mesh_uploads.recall();
         for mesh in self.entity_meshes.values_mut() {
-            if let Some(vertices) = mesh.pending_vertices.take() {
-                let bytes = bytemuck::cast_slice(&vertices);
-                if let Some(size) = wgpu::BufferSize::new(bytes.len() as u64) {
-                    self.mesh_uploads
-                        .write_buffer(encoder, &mesh.vertex_buffer, 0, size, device)
-                        .copy_from_slice(bytes);
+            if std::mem::take(&mut mesh.dirty) {
+                let vertices = &mesh.source;
+                let bytes = std::mem::size_of_val(vertices.as_slice()) as u64;
+                if let Some(size) = wgpu::BufferSize::new(bytes) {
+                    let mut view = self.mesh_uploads.write_buffer(
+                        encoder,
+                        &mesh.vertex_buffer,
+                        0,
+                        size,
+                        device,
+                    );
+                    bake(
+                        vertices,
+                        &mesh.transform,
+                        bytemuck::cast_slice_mut(&mut view),
+                    );
                 }
             }
         }
@@ -403,26 +440,26 @@ fn build_vertices(transform: &Transform) -> [Vertex; 4] {
     ]
 }
 
-/// Apply a `Transform` (position + rotation + scale) to a model-space vertex position.
-fn apply_transform(pos: [f32; 3], transform: &Transform) -> [f32; 3] {
-    let v = Vec3::from(pos);
-    let scale = Vec3::from(transform.scale);
-    let [qx, qy, qz, qw] = transform.rotation;
-    let rot = Quat::from_xyzw(qx, qy, qz, qw);
-    let origin = Vec3::from(transform.position);
-    (rot * (scale * v) + origin).to_array()
-}
-
-/// Apply a `Transform` to a model-space surface normal.
-///
-/// The normal matrix is `R × S⁻¹` — this correctly handles non-uniform scale
-/// so normals remain perpendicular to their surfaces after stretching.
-fn apply_transform_normal(normal: [f32; 3], transform: &Transform) -> [f32; 3] {
-    let n = Vec3::from(normal);
-    let scale = Vec3::from(transform.scale);
-    let [qx, qy, qz, qw] = transform.rotation;
-    let rot = Quat::from_xyzw(qx, qy, qz, qw);
-    (rot * (n / scale)).normalize_or_zero().to_array()
+/// Precompute the linear and inverse-transpose parts once per changed pose.
+fn bake(source: &[Vertex], transform: &Transform, out: &mut [Vertex]) {
+    let origin = Vec3A::from_array(transform.position);
+    let scale = Vec3A::from_array(transform.scale);
+    let rotation = Mat3A::from_quat(Quat::from_array(transform.rotation));
+    let linear = Mat3A::from_cols(
+        rotation.x_axis * scale.x,
+        rotation.y_axis * scale.y,
+        rotation.z_axis * scale.z,
+    );
+    let inverse = scale.recip();
+    for (dst, v) in out.iter_mut().zip(source) {
+        *dst = Vertex {
+            position: (linear * Vec3A::from_array(v.position) + origin).to_array(),
+            normal: (rotation * (Vec3A::from_array(v.normal) * inverse))
+                .normalize_or_zero()
+                .to_array(),
+            ..*v
+        };
+    }
 }
 
 fn load_texture(
@@ -460,5 +497,37 @@ fn make_bind_group(
 impl Default for Scene {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn upload_preserves_material_and_inverse_transpose_normals() {
+        let v = Vertex {
+            position: [1., 2., 3.],
+            normal: [0.6, 0.8, 0.],
+            tex_coords: [0.5, 0.75],
+            color: [0.1, 0.2, 0.3, 1.],
+        };
+        let rotation = Quat::from_rotation_y(0.7);
+        for scale in [[1., 1., 1.], [-2., 3., 1.], [0., 3., 2.]] {
+            let pose = Transform {
+                scale,
+                position: [-1., 2., 4.],
+                rotation: rotation.to_array(),
+            };
+            let mut out = [v];
+            bake(&[v], &pose, &mut out);
+            let scale = Vec3::from_array(scale);
+            let position =
+                rotation * (scale * Vec3::from_array(v.position)) + Vec3::from_array(pose.position);
+            let normal = (rotation * (Vec3::from_array(v.normal) / scale)).normalize_or_zero();
+            assert!(Vec3::from_array(out[0].position).abs_diff_eq(position, 1e-5));
+            assert!(Vec3::from_array(out[0].normal).abs_diff_eq(normal, 1e-5));
+            assert_eq!(out[0].tex_coords, v.tex_coords);
+            assert_eq!(out[0].color, v.color);
+        }
     }
 }
