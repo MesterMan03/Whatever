@@ -1,4 +1,5 @@
 mod components;
+mod query;
 mod entity;
 mod lifecycle;
 mod references;

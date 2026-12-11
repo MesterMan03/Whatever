@@ -205,6 +205,9 @@ Entity and component management. Methods that accept a raw `entity_id` string ar
 - `Scene.getComponent(entity_id, component_type)` → `ComponentSnapshot<T> | null` — typed for built-in components
 - `Scene.findByTag(tag, { includeDisabled? })` → `readonly Entity[]`
 - `Scene.findByTags({ all?, any?, none?, includeDisabled? })` → `readonly Entity[]`
+- `Scene.createQuery(fields)` → `ColumnQuery<S>`
+- `query.read()` → `ColumnBatch<S>` — detached Float64Array columns with ordered IDs and count
+- `batch.commit()` → `void` — validate and submit numeric changes once
 - `Scene.query(componentIdsOrClasses)` → `readonly { entity: Entity; components: Readonly<Record<string, any>> }[]` — each row has `entity: Entity` and `components`
 - `Scene.spawnSprite(texture, shader, position, scale?)` → `PendingEntity` — convenience
 - `Scene.spawnMesh(mesh, shader, position, options?)` → `PendingEntity` — convenience

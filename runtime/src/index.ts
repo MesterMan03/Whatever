@@ -9,6 +9,7 @@ export type {
   EventName,
   QueryResult,
 } from "./types.ts";
+export type { ColumnBatch, ColumnQuery, ColumnSelector, ColumnSpec } from "./columns.ts";
 export { Component, field } from "./component.ts";
 export type { ComponentClass, ComponentData, FieldEditor } from "./component.ts";
 export { Type, DataType, defineStruct as Struct } from "./schema.ts";

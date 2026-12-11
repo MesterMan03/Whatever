@@ -29,10 +29,13 @@ test("Markbench runs every headless workload, produces native timings and a comp
     const report = JSON.parse(line.slice(line.indexOf("MARKBENCH_RESULT ") + "MARKBENCH_RESULT ".length));
     expect(report.complete).toBe(true);
     expect(report.preset).toBe(preset);
-    const scripting = preset === "scripting";
+    const scripting = preset === "scripting" || preset === "columns";
     const samples = scripting ? 32 : preset === "quick" ? 12 : 240;
     if (scripting) {
-      expect(report.results.map((s: any) => s.id)).toEqual([
+      expect(report.warmup_ticks).toBe(8);
+      expect(report.results.map((s: any) => s.id)).toEqual(preset === "columns" ? [
+        "held_field_reads", "column_reads", "column_writes",
+      ] : [
         "passive", "field_reads", "field_writes_1", "field_writes_8", "field_writes_128",
         "draft_writes", "counter_ticks", "replace_eight", "move_then_read",
         "positions_individual", "positions_batched",

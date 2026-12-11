@@ -1,4 +1,5 @@
 mod typed;
+mod columns;
 use super::{
     LoadedGame, RuntimeMode,
     bridge::{Presentation, RuntimeCommand, Shared},
@@ -723,7 +724,7 @@ impl Simulation {
                 };
                 let kind = request["kind"].as_str().context("invalid component type")?;
                 if kind == "core:world_transform" {
-                    let Some(pose) = self.world.world_transform(&id) else {
+                    let Some(pose) = self.world.script_world_pose(id) else {
                         return Ok(serde_json::Value::Null);
                     };
                     let mut ancestors = vec![id.to_string()];
@@ -802,9 +803,9 @@ impl Simulation {
                     .collect::<anyhow::Result<Vec<_>>>()?;
                 Ok(json!(
                     self.world
-                        .query(&kinds)
+                        .query_ids(&kinds)
                         .into_iter()
-                        .map(|(id, _)| id.to_string())
+                        .map(|id| id.to_string())
                         .collect::<Vec<_>>()
                 ))
             }
@@ -957,10 +958,6 @@ impl Simulation {
         // Rendering never advances this clock.
         match self.physics.step(&mut self.world, tick_delta) {
             Ok(changed) => {
-                for id in &changed {
-                    self.world.mark_component(*id, "core:transform");
-                    self.world.mark_hierarchy(*id);
-                }
                 if self.mode == RuntimeMode::Client {
                     self.render_cmds
                         .extend(crate::script::RenderCommand::upsert_hierarchy(

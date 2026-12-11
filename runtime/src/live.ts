@@ -28,6 +28,7 @@ export function liveValue(read: () => any, write: (value: any) => void, initial 
         };
       const value = current[key];
       if (typeof value === "function") return value.bind(receiver);
+      if (value === null || typeof value !== "object") return value;
       return liveValue(
         () => read()[key],
         (value) => {

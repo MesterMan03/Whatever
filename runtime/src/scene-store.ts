@@ -25,7 +25,13 @@ export type DeepReadonly<T> = T extends Component
 /** @deprecated Ordinary component access now returns live, mutable handles. */
 export type ComponentSnapshot<T> = T;
 
-import { _entityAlive, _native, _readComponentRow, type ComponentRow } from "./transport.ts";
+import {
+  _installScriptRows,
+  _entityAlive,
+  _native,
+  _readComponentRow,
+  type ComponentRow,
+} from "./transport.ts";
 const aliases = new Map<string, string>();
 export function immutable<T>(value: T): DeepReadonly<T> {
   if (value && typeof value === "object" && !Object.isFrozen(value)) {
@@ -77,6 +83,7 @@ type Change = {
   rows?: ComponentMembership[];
   patches?: [number, string, unknown][];
 };
+const byType = new Map<string, Map<string, ComponentMembership>>();
 const pages = new Map<string, Page>();
 const revisions: Record<string, number> = Object.create(null);
 let ordered: ComponentMembership[] = [];
@@ -104,6 +111,7 @@ function installPage(
       });
     }
   }
+  byType.set(def.id, new Map(rows.map((row) => [row.entity_id, row])));
   return { rows, values };
 }
 
@@ -113,6 +121,7 @@ export function committedComponents(
   if (!defs.size) return [];
   for (const kind of defs.keys()) revisions[kind] ??= 0;
   const packet = componentSync(JSON.stringify(revisions));
+  _installScriptRows(byType);
   if (!packet) return ordered;
   const changed: Record<string, Change> = JSON.parse(packet.meta);
   let structural = false;

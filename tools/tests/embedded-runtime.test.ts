@@ -208,7 +208,11 @@ test("typed component pages, write visibility and ordered position batches survi
         if (s !== held || s.hp !== 71 || s.active || s.speed !== -0.25 || s.points !== -5 ||
             b.getComponent(Stats).hp !== 10) throw Error("scalar sync");
         s.name = "次";
-        s.history[1] = 7;
+        let detached;
+        a.editComponent(Stats, d => { detached = d; d.history[1] = 7 });
+        detached.history[1] = 9;
+        rejects(() => a.editComponent(Stats, d => { d.history[1] = 10; throw Error("cancel"); }));
+        if (s.history[1] !== 7) throw Error("draft escaped");
         a.editComponent(Stats, d => { d.hp = 50; d.speed = 2 });
       } else if (step === 3) {
         if (s.hp !== 50 || s.history[1] !== 7 || s.name !== "次" || s.speed !== 2) throw Error("mixed delta");
@@ -235,4 +239,98 @@ test("typed component pages, write visibility and ordered position batches survi
   const output = await run(game, {}, "PAGES_OK", observer);
   expect(output).toContain("OBSERVER_OK");
   expect(output).not.toContain("mod execution failed");
+});
+
+test("live queries and numeric batches preserve instance, hierarchy and validation semantics", async () => {
+  const script = `import { Engine, Component, Scene, Type, field, BuiltInComponents as C } from "@whatever-engine/api";
+    let ticks = 0, stopped = 0;
+    export class Stats extends Component {
+      health = field(Type.I32.with({min:0,max:100}),10);
+      active = true;
+      speed = 0.25;
+      label = "persist";
+      override destroy() { stopped++ }
+    }
+    function check(ok, label) { if (!ok) throw Error(label) }
+    function rejects(fn) { try { fn() } catch { return } throw Error("expected rejection") }
+    const list = () => Scene.query([Stats, "core:transform"]);
+    let query, a, b, parent, held, old, sample;
+    Engine.on("init", () => {
+      parent = Scene.createEntity().move([1,0,0]);
+      a = Scene.createEntity().move([2,0,0]).setParent(parent).setComponent(new Stats());
+      b = Scene.createEntity().move([3,0,0]).setComponent(new Stats());
+      query = Scene.createQuery({
+        x:["core:transform","x"], y:["core:transform","y"], health:[Stats,"health"],
+        speed:[Stats,"speed"], active:[Stats,"active"],
+      });
+      rejects(() => Scene.createQuery({name:[Stats,"label"]}).read());
+      rejects(() => Scene.createQuery({a:[Stats,"speed"],b:[Stats,"speed"]}).read());
+      check(list().length===2, "first query");
+    });
+    Engine.on("tick", () => {
+      if (++ticks === 1) {
+        const rows=list();
+        held=rows[0].components["core:transform"].position;
+        old=rows[0].components["core:Stats"];
+        check(held[0]===2 && old.health===10,"first row");
+        check(a.getComponent("core:world_transform").position[0]===3,"initial world pose");
+        const batch=query.read();
+        check(batch.count===2 && batch.ids[0]===a.id && batch.ids[1]===b.id,"ordered IDs");
+        const c=batch.columns;
+        check(c.health instanceof Float64Array && c.speed[1]===0.25 && c.active[0]===1,"column types");
+        c.x[0]=6;
+        c.y[1]=7;
+        c.health[0]=34;
+        c.speed[1]=1.25;
+        c.active[1]=3;
+        rejects(()=>batch.commit());
+        check(held[0]===2 && old.health===10,"partial commit");
+        c.active[1]=0;
+        c.health[1]=101;
+        rejects(()=>batch.commit());
+        c.health[1]=20;
+        c.y[1]=Infinity;
+        rejects(()=>batch.commit());
+        c.y[1]=7;
+        batch.commit();
+        rejects(()=>batch.commit());
+        check(held[0]===6 && old.health===34 && old.label==="persist","live handles");
+        check(a.getComponent("core:world_transform").position[0]===7,"stale world pose");
+        check(list()[1].components["core:transform"].position[1]===7,"updated query");
+        check(!b.getComponent(Stats).active && b.getComponent(Stats).speed===1.25,"mixed types");
+        check(query.read().columns.health[0]===34,"same-turn read");
+        sample=query.read();
+      } else if (ticks===2) {
+        check(query.read().columns.health[0]===34 && old.health===34,"next tick");
+        old.health=13;
+        rejects(()=>sample.commit());
+        check(query.read().columns.health[0]===13,"scalar overlay");
+        sample=query.read();
+        a.move([4,0,0]);
+        rejects(()=>sample.commit());
+        check(held[0]===4 && list()[0].components["core:transform"].position[0]===4,"pose refresh");
+        parent.move([5,0,0]);
+        check(a.getComponent("core:world_transform").position[0]===9,"parent movement");
+        parent.setEnabled(false);
+        check(list().length===1 && query.read().ids[0]===b.id,"inactive parent");
+        parent.setEnabled(true);
+        sample=query.read();
+        a.removeComponent(Stats).setComponent(new Stats());
+        rejects(()=>sample.commit());
+        rejects(()=>old.health);
+        check(list()[0].components["core:Stats"].health===10 && stopped===1,"reattached");
+      } else if(ticks===3) {
+        sample=query.read();
+        a.destroy();
+        const replacement=Scene.createEntity().setComponent(new Stats()).move([9,0,0]);
+        rejects(()=>sample.commit());
+        rejects(()=>held[0]);
+        check(list().some(row=>row.entity.id===replacement.id),"reused index");
+        replacement.destroy();
+        b.destroy();
+        check(query.read().count===0 && list().length===0,"empty batch");
+        Engine.log("info","COLUMNS_OK");
+      }
+    });`;
+  await run(script, {}, "COLUMNS_OK");
 });

@@ -23,7 +23,8 @@ struct Group {
     data: Weak<HashMap<u32, Value>>,
     members: Vec<(EntityId, Option<u64>)>,
     revision: u64,
-    values: Vec<f64>,
+    layout: u64,
+    columns: Vec<Vec<f64>>,
     other: Vec<Value>,
 }
 
@@ -45,32 +46,57 @@ impl Group {
         let kind = &def.id;
         let data = world.custom.get(kind);
         let instances = world.component_instances.get(kind);
+        let bucket = data.map(Arc::downgrade).unwrap_or_default();
+        let same_layout = self.layout == world.script_state.layout;
+        if same_layout && previous == self.revision && self.data.ptr_eq(&bucket) {
+            return Ok(None);
+        }
         let mut members = Vec::new();
-        if let Some(data) = data {
-            for &idx in data.keys() {
-                if let Some(id) = world.allocator.live_id(idx)
-                    && world.is_active(&id)
-                {
-                    members.push((id, instances.and_then(|m| m.get(&idx)).copied()));
+        if !same_layout {
+            if let Some(data) = data {
+                for &idx in data.keys() {
+                    if let Some(id) = world.allocator.live_id(idx)
+                        && world.is_active(&id)
+                    {
+                        members.push((id, instances.and_then(|m| m.get(&idx)).copied()));
+                    }
                 }
             }
+            members.sort_unstable_by_key(|(id, _)| id.index);
         }
-        members.sort_unstable_by_key(|(id, _)| id.index);
-        let full = previous != self.revision || members != self.members;
-        let bucket = data.map(Arc::downgrade).unwrap_or_default();
+        let full = previous != self.revision || (!same_layout && members != self.members);
+        if !same_layout {
+            self.layout = world.script_state.layout;
+            self.members = members;
+        }
         if !full && self.data.ptr_eq(&bucket) {
             return Ok(None);
         }
         self.data = bucket;
         if full {
-            self.values.clear();
+            self.columns = def
+                .fields
+                .iter()
+                .filter(|f| scalar(&f.schema))
+                .map(|_| Vec::with_capacity(self.members.len()))
+                .collect();
             self.other.clear();
         }
         let offset = values.len();
         let mut rows = Vec::new();
         let mut patches = Vec::new();
-        let mut slot = 0;
-        for (i, (id, instance)) in members.iter().enumerate() {
+        // Only synchronized groups have a journal. A restored world or a missed
+        // revision uses the full comparison path, including non-scalar fields.
+        let dirty = world
+            .script_state
+            .dirty
+            .get(kind)
+            .filter(|d| !d.is_empty() && same_layout && !full);
+        for (i, (id, instance)) in self.members.iter().enumerate() {
+            if dirty.is_some_and(|d| !d.contains(&id.index)) {
+                continue;
+            }
+            let mut column = 0;
             let row = data
                 .and_then(|d| d.get(&id.index))
                 .context("missing component row")?;
@@ -86,12 +112,12 @@ impl Group {
                     };
                     if full {
                         values.push(n);
-                        self.values.push(n);
-                    } else if self.values[slot].to_bits() != n.to_bits() {
-                        self.values[slot] = n;
-                        values.extend([slot as f64, n]);
+                        self.columns[column].push(n);
+                    } else if self.columns[column][i].to_bits() != n.to_bits() {
+                        self.columns[column][i] = n;
+                        values.extend([(i * self.columns.len() + column) as f64, n]);
                     }
-                    slot += 1;
+                    column += 1;
                 } else if full || self.other[i][&field.name] != *v {
                     self.other[i][&field.name] = v.clone();
                     if !full {
@@ -103,7 +129,6 @@ impl Group {
                 rows.push(json!({"entity_id":id.to_string(),"instance_id":instance.map(|n|n.to_string()),"data":self.other[i]}));
             }
         }
-        self.members = members;
         if !full && patches.is_empty() && offset == values.len() {
             return Ok(None);
         }
@@ -150,17 +175,48 @@ impl ComponentRows {
         }
         Ok(Value::Object(changes))
     }
+    pub(super) fn column(
+        &self,
+        world: &World,
+        kind: &str,
+        column: usize,
+        ids: &[EntityId],
+    ) -> Option<&[f64]> {
+        let group = self.groups.get(kind)?;
+        if group.layout != world.script_state.layout
+            || !group.data.ptr_eq(&Arc::downgrade(world.custom.get(kind)?))
+            || ids.len() != group.members.len()
+            || !ids.iter().eq(group.members.iter().map(|(id, _)| id))
+        {
+            return None;
+        }
+        group.columns.get(column).map(Vec::as_slice)
+    }
     pub(super) fn packet(
         &mut self,
-        world: &World,
+        world: &mut World,
         owner: &str,
         versions: &Value,
     ) -> Result<Vec<u8>> {
         let mut values = Vec::new();
         let meta = self.changes(world, owner, versions, &mut values)?;
+        if let Some(types) = versions.as_object() {
+            for kind in types.keys() {
+                world
+                    .script_state
+                    .dirty
+                    .entry(kind.clone())
+                    .or_default()
+                    .clear();
+            }
+        }
         if meta.as_object().is_some_and(|map| map.is_empty()) {
             return Ok(Vec::new());
         }
+        Self::encode(&meta, values)
+    }
+    pub(super) fn encode(meta: &Value, values: Vec<f64>) -> Result<Vec<u8>> {
+        ensure!(values.len() <= 8 * 1024 * 1024, "numeric buffer limit");
         let mut bytes = vec![0; 4];
         serde_json::to_writer(&mut bytes, &meta)?;
         let header = u32::try_from(bytes.len() - 4)?;
@@ -209,7 +265,7 @@ mod tests {
         let mut cache = ComponentRows::default();
         let mut values = Vec::new();
         let versions = json!({(kind):0});
-        assert!(cache.packet(&world, "wrong", &versions).is_err());
+        assert!(cache.packet(&mut world, "wrong", &versions).is_err());
         let first = cache
             .changes(&world, "test", &versions, &mut values)
             .expect("full");

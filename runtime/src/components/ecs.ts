@@ -4,8 +4,10 @@ import {
   _native,
   _readComponentRow,
   _requestNow,
+  poseEpoch,
   _turn,
 } from "../transport.ts";
+import { liveQuery, createQuery } from "../columns.ts";
 import { liveValue } from "../live.ts";
 import {
   worldTransform,
@@ -25,7 +27,7 @@ import {
   _serializeComponent,
   _componentId,
   _hydrateComponent,
-  _componentDraft,
+  _editComponentDraft,
   _patchScalar,
   _componentFields,
   _componentReference,
@@ -657,8 +659,14 @@ export function hydrateReferences(value: any): any {
       Object.keys(value).length === 2 &&
       typeof value.$entity === "string" &&
       typeof value.$component === "string"
-    )
-      return _componentReference(value.$entity, value.$component);
+    ) {
+      let ref = references.get(value);
+      if (!ref) {
+        ref = _componentReference(value.$entity, value.$component);
+        references.set(value, ref);
+      }
+      return ref;
+    }
     if (Object.keys(value).length === 1 && typeof value.$entity === "string")
       return new Entity(value.$entity);
     return Object.fromEntries(
@@ -750,6 +758,8 @@ function snapshotComponent(id: string, kind: any): any {
 }
 const liveComponents = new Map<string, any>();
 let componentTurn = -1;
+const transforms = new Map<string, any>();
+const references = new WeakMap<object, Component>();
 function readComponent(entity_id: string, selector: string | ComponentClass): any {
   if (componentTurn !== _turn()) {
     componentTurn = _turn();
@@ -772,10 +782,17 @@ function readComponent(entity_id: string, selector: string | ComponentClass): an
   if (!row) return null;
   const { data, instance_id: incarnation } = row;
   const key = id + "|" + kind + "|" + incarnation;
-  if (liveComponents.has(key)) return liveComponents.get(key);
+  const handles = kind === "core:transform" ? transforms : liveComponents;
+  if (handles.has(key)) return handles.get(key);
+  let last = data,
+    verified = poseEpoch;
+  const vectors = kind === "core:transform" ? new Map<PropertyKey, any>() : undefined;
   const read = () => {
+    if (vectors && poseEpoch === verified) return last;
     const row = _readComponentRow(id, kind);
     if (!row || row.instance_id !== incarnation) throw new Error("Component handle is stale");
+    verified = poseEpoch;
+    last = row.data;
     return row.data;
   };
   const patch = (field: PropertyKey, value: any) => {
@@ -792,12 +809,16 @@ function readComponent(entity_id: string, selector: string | ComponentClass): an
       if (field === "id") return kind;
       if (field === "entity") return new Entity(id);
       const current = read();
-      if (Object.hasOwn(current, field))
-        return liveValue(
+      if (vectors?.has(field)) return vectors.get(field);
+      if (Object.hasOwn(current, field)) {
+        const view = liveValue(
           () => read()[field],
           (value) => patch(field, value),
           current[field],
         );
+        vectors?.set(field, view);
+        return view;
+      }
       return Reflect.get(target, field, receiver);
     },
     set(_target, field, value) {
@@ -806,7 +827,8 @@ function readComponent(entity_id: string, selector: string | ComponentClass): an
       return true;
     },
   });
-  liveComponents.set(key, proxy);
+  if (handles.size >= 8192) handles.clear();
+  handles.set(key, proxy);
   return proxy;
 }
 
@@ -944,34 +966,29 @@ export class Entity {
         _send({ type: "ComponentPatch", entity_id: this._entityId, component_type: id, data });
       return this;
     }
-    // Custom draft hydration already copies nested containers and references.
-    const draft =
-      typeof kind === "string"
-        ? _componentHydrators[id]?.(JSON.parse(JSON.stringify(raw)))
-        : _componentDraft(kind, raw);
+    if (typeof kind !== "string") {
+      const data = _editComponentDraft(kind, raw, edit);
+      const keys = Object.keys(data);
+      if (keys.length === 1 && _patchScalar(this.id, kind, keys[0]!, data[keys[0]!])) return this;
+      if (keys.length)
+        _send({ type: "ComponentPatch", entity_id: this._entityId, component_type: id, data });
+      return this;
+    }
+    const draft = _componentHydrators[id]?.(JSON.parse(JSON.stringify(raw)));
     if (!draft) throw new Error(`Component '${id}' is read-only`);
-    const serialize = () =>
-      typeof kind === "string" ? JSON.parse(JSON.stringify(draft)) : _serializeComponent(draft);
+    const serialize = () => JSON.parse(JSON.stringify(draft));
     const before = serialize();
     const result = edit(draft);
     if (result && typeof (result as any).then === "function")
       throw new Error("Component edits must be synchronous");
     const after = serialize();
-    if (typeof kind === "string") {
-      delete before.id;
-      delete after.id;
-    }
+    delete before.id;
+    delete after.id;
     const data: Record<string, unknown> = {};
     for (const key of new Set([...Object.keys(before), ...Object.keys(after)]))
       if (before[key] !== after[key] && JSON.stringify(before[key]) !== JSON.stringify(after[key]))
         data[key] = after[key] ?? null;
     const keys = Object.keys(data);
-    if (
-      keys.length === 1 &&
-      typeof kind !== "string" &&
-      _patchScalar(this.id, kind, keys[0]!, data[keys[0]!])
-    )
-      return this;
     if (keys.length)
       _send({ type: "ComponentPatch", entity_id: this._entityId, component_type: id, data });
     return this;
@@ -1167,6 +1184,8 @@ function validateTag(tag: string): void {
 }
 
 export const Scene = {
+  /** Compile a reusable numeric query. read() captures a detached batch, commit() writes it once. */
+  createQuery,
   /** Reusable movement buffer. Initialize every row before the first commit. */
   positionBatch(entities: readonly Entity[]): PositionBatch {
     return new PositionBatch(entities);
@@ -1236,18 +1255,18 @@ export const Scene = {
     const kinds = selectors.map((selector) =>
       typeof selector === "string" ? selector : _componentId(selector),
     );
-    return Object.freeze(
-      queryEntityIds(kinds).map((id) =>
-        Object.freeze({
-          entity: new Entity(id),
-          components: Object.freeze(
-            Object.fromEntries(
-              selectors.map((selector, i) => [kinds[i], readComponent(id, selector)]),
-            ),
+    const make = (id: string) =>
+      Object.freeze({
+        entity: new Entity(id),
+        components: Object.freeze(
+          Object.fromEntries(
+            selectors.map((selector, i) => [kinds[i], readComponent(id, selector)]),
           ),
-        }),
-      ),
-    );
+        ),
+      });
+    if (kinds.length && selectors.every((s) => typeof s !== "string" || s === "core:transform"))
+      return liveQuery(kinds, make);
+    return Object.freeze(queryEntityIds(kinds).map(make));
   },
 
   /** Query all entities that have every listed component type. */

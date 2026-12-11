@@ -12,6 +12,30 @@ export function _installRemovalObserver(callback: RemovalObserver): void {
 const metadata = new Map<string, any>();
 const reads = new Map<string, any>();
 export type ComponentRow = { data: any; instance_id: string | null; ancestors?: string[] };
+// Immutable page indexes can be reinstalled in O(1). Same-turn edits shadow
+// them in componentRows until the next authoritative sync.
+type RowIndex = ReadonlyMap<string, ComponentRow>;
+let scripted: ReadonlyMap<string, RowIndex> | undefined;
+let poses: RowIndex | undefined;
+export let customEpoch = 0;
+export let poseEpoch = 0;
+export function _installScriptRows(rows: ReadonlyMap<string, RowIndex>): void {
+  scripted = rows;
+  customEpoch++;
+}
+export function _installPoseRows(rows: RowIndex): void {
+  poses = rows;
+}
+export function _invalidateColumns(): void {
+  reads.clear();
+  scripted = undefined;
+  poses = undefined;
+  customEpoch++;
+  poseEpoch++;
+  componentRows.clear();
+  poseReaders.clear();
+  aliasedKinds.clear();
+}
 const componentRows = new Map<string, Map<string, ComponentRow | null>>();
 // Reverse dependencies only for poses actually read within this delivery.
 const poseReaders = new Map<string, Set<string>>();
@@ -21,6 +45,7 @@ const liveEntities = new Map<string, boolean>();
 export function _entityAlive(id: string): boolean {
   const cached = liveEntities.get(id);
   if (cached !== undefined) return cached;
+  if (poses?.has(id)) return true;
   const alive = _native("entity_alive", { id }) as boolean;
   liveEntities.set(id, alive);
   return alive;
@@ -36,11 +61,8 @@ const readOperations = new Set([
 ]);
 export function _beginTurn(): void {
   turn++;
-  reads.clear();
+  _invalidateColumns();
   metadata.clear();
-  componentRows.clear();
-  poseReaders.clear();
-  aliasedKinds.clear();
   liveEntities.clear();
 }
 function rowsFor(kind: string): Map<string, ComponentRow | null> {
@@ -59,6 +81,8 @@ export function _readComponentRow(id: string, kind: string): ComponentRow | null
   const rows = rowsFor(kind);
   const cached = rows.get(id);
   if (cached !== undefined) return cached;
+  const seeded = kind === "core:transform" ? poses?.get(id) : scripted?.get(kind)?.get(id);
+  if (seeded) return seeded;
   const row =
     (kind === "core:transform" || kind === "core:world_transform") && nativeHandle.test(id)
       ? (readPose(id, kind === "core:world_transform") ?? null)
@@ -76,6 +100,7 @@ export function _readComponentRow(id: string, kind: string): ComponentRow | null
   return row;
 }
 export function _commitScalarRow(id: string, kind: string, row: ComponentRow): void {
+  customEpoch++;
   // Scene.snapshot reads entity_record through the generic cache.
   reads.clear();
   if (aliasedKinds.has(kind)) componentRows.delete(kind);
@@ -84,6 +109,8 @@ export function _commitScalarRow(id: string, kind: string, row: ComponentRow): v
 function invalidateWrite(op: string, args: object, payload: string): void {
   reads.clear();
   metadata.clear();
+  poseEpoch++;
+  poses = undefined;
   const call = args as {
     id?: string;
     kind?: string;
@@ -124,12 +151,12 @@ function invalidateWrite(op: string, args: object, payload: string): void {
     kind === "core:collider" ||
     payload.includes('"default:physics_world"')
   ) {
-    componentRows.clear();
-    poseReaders.clear();
-    aliasedKinds.clear();
+    _invalidateColumns();
     liveEntities.clear();
     return;
   }
+  if (scripted?.has(kind)) scripted = undefined;
+  customEpoch++;
   if (nativeHandle.test(id) && !aliasedKinds.has(kind)) componentRows.get(kind)?.delete(id);
   else componentRows.delete(kind);
   if (kind === "core:transform") {
@@ -158,6 +185,8 @@ export function _pose(id: string, field: number, v: unknown): boolean {
   if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z) || !Number.isFinite(w))
     throw new Error("Non-finite transform");
   reads.clear();
+  poseEpoch++;
+  poses = undefined;
   if (aliasedKinds.has("core:transform")) componentRows.delete("core:transform");
   else componentRows.get("core:transform")?.delete(id);
   const dependent = poseReaders.get(id);
@@ -169,6 +198,8 @@ export function _pose(id: string, field: number, v: unknown): boolean {
   return true;
 }
 export function _submitPositions(bytes: Uint8Array): void {
+  poseEpoch++;
+  poses = undefined;
   reads.clear();
   metadata.clear();
   componentRows.delete("core:transform");

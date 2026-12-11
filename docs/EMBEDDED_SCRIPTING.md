@@ -72,6 +72,14 @@ a whole group. With stable membership the SDK receives only changed numeric
 slots and changed non-scalar data. Local writes update the live view immediately
 and leave the last synchronized copy intact for reconciliation.
 
+Live component queries intersect native storage indexes. Queries consisting of
+local script classes and local transforms can reuse membership and checked
+handles across turns. Structural changes refresh the rows. Transform changes
+refresh pose data. Derived world poses are invalidated for affected subtrees.
+The owner cache stores numeric columns in entity order and uses dirty row
+indices to compare updated data. Bulk numeric reads reuse matching columns
+and fall back to current world data for partial joins and pending updates.
+
 Transform reads use packed poses. A position batch sends one little-endian
 buffer of 20-byte rows (u32 index, u32 generation and three f32 coordinates).
 The guest and host copy across the sandbox boundary. Other operations continue

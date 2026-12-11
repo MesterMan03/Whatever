@@ -31,6 +31,9 @@ Typed imports share this budget. Each position batch consumes one call per row,
 with a maximum of 65,536 rows. The host checks guest memory ranges, row lengths,
 entity generations and finite positions before moving any entity. Scalar writes
 are restricted to the active mod's declared fields and live component instances.
+Numeric queries accept up to 64 fields and 100,000 cells. Each commit is
+charged by cell. Rust derives the row IDs from the current world, verifies
+revision tokens and validates all field permissions and values before writes.
 Package initialization has a larger finite fuel allowance; static TypeScript
 compilation has its own bounded instance and allowance. Recursively scheduled
 microtasks and infinite loops exhaust fuel. Unhandled rejections and traps fault

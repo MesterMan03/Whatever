@@ -3,6 +3,8 @@ import type { ComponentRow } from "./transport.ts";
 // Capture once when the engine installs the SDK. No mutable public global
 // participates in dispatch after module initialization.
 type Imports = {
+  __readColumns(request: string): { meta: string; values: Float64Array } | null;
+  __commitColumns(request: string, values: Float64Array): void;
   __writeScalar(id: string, kind: string, instance: string, field: number, value: number): void;
   __componentSync(versions: string): { meta: string; values: Float64Array } | null;
   __readPose(id: string, world: boolean): ComponentRow | null;
@@ -10,6 +12,8 @@ type Imports = {
   __moveMany(rows: Uint8Array): string;
 };
 const host = globalThis as unknown as Imports;
+export const readColumns = host.__readColumns;
+export const commitColumns = host.__commitColumns;
 export const writeScalar = host.__writeScalar;
 export const componentSync = host.__componentSync;
 export const readPose = host.__readPose;

@@ -124,6 +124,13 @@ only the stage callback, so it excludes lifecycle callbacks and reconciliation.
 Compare individual stages against the same stage on the other build. A 60 Hz
 score can stay flat while script CPU cost falls.
 
+Run `bun run test:markbench:columns` in the same environment or use
+`markbench run columns` on a server. It compares 2,048 live rows with
+a packed query using the same eight reads per row and checksum. The live
+stage also checks tag membership and entity existence. The packed write
+stage edits 4,096 fields per tick and verifies the previous tick's values
+and position checksum. Compare these stages separately from the standard score.
+
 ## First desktop comparison before GPU instancing
 
 Measured on Windows x64, GeForce GTX 1660 Ti, DX12, release, 1280 × 720.

@@ -7,7 +7,7 @@ import {
   _native,
   _installRemovalObserver,
   _readComponentRow,
-  _rememberComponentRow,
+  customEpoch,
   _commitScalarRow,
   type ComponentRow,
 } from "./transport.ts";
@@ -66,6 +66,7 @@ export abstract class Component {
 
 type Binding = {
   order: number;
+  verified: number;
   instance: Component;
   entity: Entity;
   definition: ComponentDefinition;
@@ -85,8 +86,13 @@ const classes = new Map<string, ComponentClass>();
 const bindings = new WeakMap<Component, Binding>();
 const instances = new Map<string, Binding>();
 let nextOrder = 0;
+const emptyTick = Component.prototype.tick;
+let lastMembership: ComponentMembership[] | undefined;
+export let bindingVersion = 0;
 const byEntity = new Map<string, Set<Binding>>();
 function untrack(binding: Binding): void {
+  lastMembership = undefined;
+  bindingVersion++;
   const id = binding.entity.id;
   const bucket = byEntity.get(id);
   bucket?.delete(binding);
@@ -184,6 +190,7 @@ export function _hydrateComponent(
     const instance = new ctor();
     binding = {
       order: ++nextOrder,
+      verified: customEpoch,
       instance,
       entity: new Entity(entityId),
       definition: definitionFor(ctor),
@@ -199,6 +206,7 @@ export function _hydrateComponent(
     };
     bindings.set(instance, binding);
     instances.set(id, binding);
+    lastMembership = undefined;
     let bucket = byEntity.get(entityId);
     if (!bucket) byEntity.set(entityId, (bucket = new Set()));
     bucket.add(binding);
@@ -207,17 +215,19 @@ export function _hydrateComponent(
       const state = binding;
       const read = () => {
         if (state.dead) throw new Error("Component handle is stale");
+        if (state.verified === customEpoch && !state.disposing) return state.baseline[field.name];
         const row = _readComponentRow(state.entity.id, type);
         if (state.disposing) return (row?.data ?? state.baseline)[field.name];
         if (row === null || row.instance_id !== state.incarnation)
           throw new Error("Component handle is stale");
         state.baseline = row.data;
+        state.verified = customEpoch;
         return row.data[field.name];
       };
       const write = (value: any) => {
         const previous = read();
         const next = toWire(field.schema, value);
-        if (equal(previous, next)) return;
+        if (scalar ? previous === next : equal(previous, next)) return;
         if (scalar && state.incarnation !== null) {
           const id = state.entity.id;
           writeScalar(id, type, state.incarnation, index, Number(next));
@@ -225,6 +235,7 @@ export function _hydrateComponent(
           // old value before the next sync, in which case there is no delta.
           state.baseline = { ...state.baseline, [field.name]: next };
           _commitScalarRow(id, type, { instance_id: state.incarnation, data: state.baseline });
+          state.verified = customEpoch;
           return;
         }
         _native("component_patch", {
@@ -236,12 +247,13 @@ export function _hydrateComponent(
       Object.defineProperty(instance, field.name, {
         enumerable: true,
         configurable: true,
-        get: () => {
-          const value = read();
-          if (scalar) return value;
-          if (field.schema.kind === "optional" && value === null) return undefined;
-          return liveValue(read, write, value);
-        },
+        get: scalar
+          ? read
+          : () => {
+              const value = read();
+              if (field.schema.kind === "optional" && value === null) return undefined;
+              return liveValue(read, write, value);
+            },
         set: write,
       });
     }
@@ -310,9 +322,9 @@ _installRemovalObserver((removed, kind) => {
 
 /** @internal Authoritative membership and field updates arrive before each Tick. */
 export function _componentSnapshot(rows: ComponentMembership[]): void {
+  if (rows === lastMembership) return;
   let unchanged = rows.length === instances.size;
   for (const row of rows) {
-    _rememberComponentRow(row.entity_id, row.component_type, row);
     if (unchanged) {
       const binding = instances.get(key(row.entity_id, row.component_type));
       unchanged =
@@ -321,7 +333,10 @@ export function _componentSnapshot(rows: ComponentMembership[]): void {
         binding.active === row.active;
     }
   }
-  if (unchanged) return;
+  if (unchanged) {
+    lastMembership = rows;
+    return;
+  }
   const present = new Map(rows.map((row) => [key(row.entity_id, row.component_type), row]));
   for (const [id, binding] of instances) {
     const row = present.get(id);
@@ -356,7 +371,7 @@ export function _tickComponents(delta: number): void {
     if (binding.busy || binding.faulted || binding.dead || !binding.active) continue;
     const elapsed = binding.delta;
     binding.delta = 0;
-    invoke(binding, () => binding.instance.tick(elapsed));
+    if (binding.instance.tick !== emptyTick) invoke(binding, () => binding.instance.tick(elapsed));
   }
 }
 
@@ -364,6 +379,8 @@ export function _tickComponents(delta: number): void {
 export function _shutdownComponents(): void {
   for (const binding of instances.values()) dispose(binding);
   instances.clear();
+  lastMembership = undefined;
+  bindingVersion++;
   byEntity.clear();
 }
 
@@ -391,12 +408,56 @@ export function _patchScalar(
   return true;
 }
 
-/** @internal Create a detached editable copy, without attaching a lifecycle instance. */
-export function _componentDraft<T extends Component>(ctor: ComponentClass<T>, data: any): T {
+/** @internal Leave untouched containers in wire format. A first read materializes
+ * a detached value, so nested mutations still participate in the final diff. */
+export function _editComponentDraft<T extends Component>(
+  ctor: ComponentClass<T>,
+  data: Record<string, unknown>,
+  edit: (draft: T) => unknown,
+): Record<string, unknown> {
   const instance = new ctor();
-  for (const field of definitionFor(ctor).fields)
-    (instance as any)[field.name] = hydrateReferences(fromWire(field.schema, data[field.name]));
-  return instance;
+  const fields = definitionFor(ctor).fields;
+  const deferred = new Map<string, () => unknown>();
+  for (const { name, schema } of fields) {
+    const raw = data[name];
+    if (isScalar(schema.kind) || raw === null || typeof raw !== "object") {
+      (instance as any)[name] = hydrateReferences(fromWire(schema, raw));
+      continue;
+    }
+    const assign = (value: unknown) => {
+      Object.defineProperty(instance, name, {
+        value,
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      });
+      deferred.delete(name);
+      return value;
+    };
+    const get = () => assign(hydrateReferences(fromWire(schema, raw)));
+    deferred.set(name, get);
+    Object.defineProperty(instance, name, {
+      get,
+      set: assign,
+      enumerable: true,
+      configurable: true,
+    });
+  }
+  const result = edit(instance);
+  if (result && typeof (result as any).then === "function")
+    throw new Error("Component edits must be synchronous");
+  const patch: Record<string, unknown> = Object.create(null);
+  for (const { name, schema } of fields) {
+    if (
+      deferred.has(name) &&
+      Object.getOwnPropertyDescriptor(instance, name)?.get === deferred.get(name)
+    )
+      continue;
+    const value = toWire(schema, (instance as any)[name]);
+    if (isScalar(schema.kind) ? data[name] !== value : !equal(data[name], value))
+      patch[name] = value;
+  }
+  return patch;
 }
 /** @internal */
 export function _componentFields(ctor: ComponentClass, data: any): Record<string, unknown> {

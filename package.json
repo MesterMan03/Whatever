@@ -27,6 +27,7 @@
     "test:snapshots": "bun test ./tools/tests/snapshots.test.ts",
     "markbench": "bun tools/markbench.ts",
     "test:markbench:scripting": "WHATEVER_MARKBENCH_PRESET=scripting bun test ./tools/tests/markbench.test.ts --timeout 180000",
+    "test:markbench:columns": "WHATEVER_MARKBENCH_PRESET=columns bun test ./tools/tests/markbench.test.ts --timeout 180000",
     "test:markbench": "bun test ./tools/tests/markbench.test.ts ./tools/tests/markbench-trace.test.ts --timeout 180000",
     "test:components": "bun test ./tools/tests/components.test.ts",
     "test:runtime": "bun test ./tools/tests/input.test.ts && bun run --bun tsc --project tools/tests/tsconfig.runtime.json",

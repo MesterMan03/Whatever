@@ -186,6 +186,8 @@ impl EmbeddedRuntime {
                             | "read_pose"
                             | "component_sync"
                             | "move_many"
+                            | "read_columns"
+                            | "commit_columns"
                     ) | ("env", "__rquickjs_host_now_us")
                 ),
                 "unsupported guest import '{}::{}'",

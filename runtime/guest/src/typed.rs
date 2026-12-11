@@ -17,6 +17,8 @@ unsafe extern "C" {
     fn pose(p: *const u8, n: usize, field: i32, x: f32, y: f32, z: f32, w: f32) -> i32;
     fn read_pose(p: *const u8, n: usize, world: i32) -> i32;
     fn move_many(p: *const u8, n: usize) -> i32;
+    fn read_columns(p: *const u8, n: usize) -> i32;
+    fn commit_columns(p: *const u8, n: usize, v: *const u8, len: usize) -> i32;
     fn component_sync(p: *const u8, n: usize) -> i32;
 }
 
@@ -117,7 +119,12 @@ fn read<'js>(ctx: Ctx<'js>, entity: String, world: bool) -> Result<Option<Object
     data.set("rotation", coords[3..7].to_vec())?;
     data.set("scale", coords[7..].to_vec())?;
     row.set("data", data)?;
-    row.set("instance_id", (instance != 0).then(|| instance.to_string()))?;
+    // Match JSON and packed query rows for transforms added implicitly by physics.
+    if instance == 0 {
+        row.set("instance_id", rquickjs::Null)?;
+    } else {
+        row.set("instance_id", instance.to_string())?;
+    }
     if world {
         let mut ids = Vec::new();
         while !rest.is_empty() {
@@ -131,6 +138,20 @@ fn read<'js>(ctx: Ctx<'js>, entity: String, world: bool) -> Result<Option<Object
 }
 fn sync<'js>(ctx: Ctx<'js>, versions: String) -> Result<Option<Object<'js>>> {
     let size = unsafe { component_sync(versions.as_ptr(), versions.len()) };
+    packet(ctx, size)
+}
+fn columns<'js>(ctx: Ctx<'js>, request: String) -> Result<Option<Object<'js>>> {
+    let size = unsafe { read_columns(request.as_ptr(), request.len()) };
+    packet(ctx, size)
+}
+fn commit(ctx: Ctx<'_>, request: String, view: TypedArray<f64>) -> Result<()> {
+    // No script runs or can detach the array before the host copies this view.
+    let bytes = unsafe { view.as_bytes() }.ok_or(Error::Unknown)?;
+    let size =
+        unsafe { commit_columns(request.as_ptr(), request.len(), bytes.as_ptr(), bytes.len()) };
+    receive(&ctx, size).map(|_| ())
+}
+fn packet<'js>(ctx: Ctx<'js>, size: i32) -> Result<Option<Object<'js>>> {
     if size == 0 {
         return Ok(None);
     }
@@ -157,6 +178,8 @@ pub(super) fn install(ctx: &Ctx<'_>) -> Result<()> {
     globals.set("__writePose", Func::from(write_pose))?;
     globals.set("__readPose", Func::from(read))?;
     globals.set("__moveMany", Func::from(batch))?;
+    globals.set("__readColumns", Func::from(columns))?;
+    globals.set("__commitColumns", Func::from(commit))?;
     globals.set("__componentSync", Func::from(sync))?;
     Ok(())
 }

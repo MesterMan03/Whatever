@@ -7,6 +7,8 @@ use wasmtime::{Caller, Linker};
 pub enum HostRequest {
     Json(Value),
     Sync(Value),
+    Columns(Value),
+    Commit(Value, Vec<u8>),
     ReadPose {
         entity: String,
         world: bool,
@@ -129,6 +131,34 @@ pub(super) fn link(linker: &mut Linker<HostState>) -> Result<()> {
                 Ok(HostRequest::Sync(serde_json::from_slice(&input(
                     c, p, n, MAX_BUFFER,
                 )?)?))
+            })
+        },
+    )?;
+    linker.func_wrap(
+        "whatever",
+        "read_columns",
+        |c: Caller<'_, HostState>, p: i32, n: i32| {
+            invoke(c, 1, |c| {
+                Ok(HostRequest::Columns(serde_json::from_slice(&input(
+                    c,
+                    p,
+                    n,
+                    64 * 1024,
+                )?)?))
+            })
+        },
+    )?;
+    linker.func_wrap(
+        "whatever",
+        "commit_columns",
+        |c: Caller<'_, HostState>, p: i32, n: i32, v: i32, len: i32| {
+            let cells = (len.max(0) as usize / 8).max(1);
+            invoke(c, cells, |c| {
+                ensure!(len % 8 == 0, "invalid numeric column length");
+                Ok(HostRequest::Commit(
+                    serde_json::from_slice(&input(c, p, n, 64 * 1024)?)?,
+                    input(c, v, len, 8 * 100000)?,
+                ))
             })
         },
     )?;

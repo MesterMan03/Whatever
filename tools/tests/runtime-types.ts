@@ -19,6 +19,17 @@ function checkComponentReferenceTypes(pickup: ReferencingPickup, entity: Entity)
   pickup.explicit?.award("ten");
 }
 
+function testColumns(): void {
+  const batch = Scene.createQuery({ x: ["core:transform", "x"], score: [ReferencedSession, "score"] }).read();
+  const scores: Float64Array = batch.columns.score;
+  if (batch.count) batch.columns.x[0] = scores[0]!;
+  // @ts-expect-error Only requested fields exist.
+  batch.columns.speed;
+  // @ts-expect-error Position selectors must name one of the three axes.
+  Scene.createQuery({ w: ["core:transform", "w"] });
+  batch.commit();
+}
+
 function readCurrentTick(): void {
   const delta: number = Time.deltaSeconds;
   const tick: number = Time.tickNumber;

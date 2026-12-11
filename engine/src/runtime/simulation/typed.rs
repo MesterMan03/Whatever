@@ -6,6 +6,33 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 impl Simulation {
+    pub(super) fn patch_transform(
+        &mut self,
+        id: EntityId,
+        field: i32,
+        values: [f32; 4],
+    ) -> Result<()> {
+        let [x, y, z, _] = values;
+        if self.world.is_alive(&id)
+            && let Some(pose) = self.world.transforms.get_mut(&id.index)
+        {
+            match field {
+                1 => pose.position = [x, y, z],
+                2 => pose.rotation = values,
+                3 => pose.scale = [x, y, z],
+                _ => anyhow::bail!("invalid transform field"),
+            }
+            self.world.mark_component(id, COMPONENT_TRANSFORM);
+            self.world.mark_hierarchy(id);
+            self.physics
+                .component_changed(&self.world, id, COMPONENT_TRANSFORM);
+            self.render_cmds
+                .extend(RenderCommand::upsert_hierarchy(&self.world, [id]));
+            self.changed = true;
+        }
+
+        Ok(())
+    }
     pub(super) fn typed_call(
         &mut self,
         owner: &str,
@@ -14,14 +41,20 @@ impl Simulation {
     ) -> Result<Vec<u8>> {
         match request {
             HostRequest::Json(_) => anyhow::bail!("unexpected generic operation"),
+            HostRequest::Columns(request) => return self.columns(owner, request),
+            HostRequest::Commit(request, bytes) => {
+                return self.commit_columns(owner, request, &bytes);
+            }
             HostRequest::Sync(versions) => {
-                return self.component_rows.packet(&self.world, owner, &versions);
+                return self
+                    .component_rows
+                    .packet(&mut self.world, owner, &versions);
             }
             HostRequest::ReadPose { entity, world } => {
                 let Some(id) = EntityId::parse(&entity) else {
                     return Ok(Vec::new());
                 };
-                return read_pose(&self.world, id, world);
+                return read_pose(&mut self.world, id, world);
             }
             HostRequest::Scalar {
                 entity,
@@ -54,23 +87,7 @@ impl Simulation {
                     );
                 } else {
                     let id = EntityId::parse(&entity).context("invalid entity handle")?;
-                    if self.world.is_alive(&id)
-                        && let Some(pose) = self.world.transforms.get_mut(&id.index)
-                    {
-                        match field {
-                            1 => pose.position = [x, y, z],
-                            2 => pose.rotation = values,
-                            3 => pose.scale = [x, y, z],
-                            _ => anyhow::bail!("invalid transform field"),
-                        }
-                        self.world.mark_component(id, COMPONENT_TRANSFORM);
-                        self.world.mark_hierarchy(id);
-                        self.physics
-                            .component_changed(&self.world, id, COMPONENT_TRANSFORM);
-                        self.render_cmds
-                            .extend(RenderCommand::upsert_hierarchy(&self.world, [id]));
-                        self.changed = true;
-                    }
+                    self.patch_transform(id, field, values)?;
                 }
             }
             HostRequest::MoveMany(bytes) => {
@@ -125,7 +142,12 @@ fn write_scalar(
         .get(kind)
         .and_then(|d| d.fields.get(field))
         .context("invalid field")?;
-    let value = match field.schema {
+    let value = normalize_number(&field.schema, n)?;
+    assign_scalar(world, id, kind, &field.name.clone(), value)
+}
+
+pub(super) fn normalize_number(schema: &Schema, n: f64) -> Result<Value> {
+    let value = match *schema {
         Schema::Bool if n == 0.0 || n == 1.0 => Value::Bool(n != 0.0),
         Schema::I32 { .. } | Schema::Varint { .. }
             if n.fract() == 0.0 && n >= i32::MIN as f64 && n <= i32::MAX as f64 =>
@@ -135,26 +157,35 @@ fn write_scalar(
         Schema::F64 { .. } if n.is_finite() => json!(n),
         _ => anyhow::bail!("invalid scalar value"),
     };
-    let value = field.schema.normalize(&value)?;
+    schema.normalize(&value)
+}
+
+pub(super) fn assign_scalar(
+    world: &mut crate::ecs::World,
+    id: EntityId,
+    kind: &str,
+    name: &str,
+    value: Value,
+) -> Result<()> {
     let bucket = world
         .custom
         .get_mut(kind)
         .context("component unavailable")?;
     let slot = Arc::make_mut(bucket)
         .get_mut(&id.index)
-        .and_then(|row| row.get_mut(&field.name))
+        .and_then(|row| row.get_mut(name))
         .context("missing component field")?;
     *slot = value;
     world.mark_component(id, kind);
     Ok(())
 }
 
-fn read_pose(world: &crate::ecs::World, id: EntityId, absolute: bool) -> Result<Vec<u8>> {
+fn read_pose(world: &mut crate::ecs::World, id: EntityId, absolute: bool) -> Result<Vec<u8>> {
     if !world.is_alive(&id) {
         return Ok(Vec::new());
     }
     let pose = if absolute {
-        world.world_transform(&id)
+        world.script_world_pose(id)
     } else {
         world.transforms.get(&id.index).cloned()
     };

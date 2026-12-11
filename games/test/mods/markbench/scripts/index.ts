@@ -210,6 +210,49 @@ function readHeldFields(count: number): void {
   if (sum !== count * 31.5 * 8) throw new Error("Live field checksum mismatch");
   checksum += sum;
 }
+function columnStages(): Stage[] {
+  const count = 2048;
+  const setup = { setupParts: 8, setup: (part: number) => transforms(256, true, part * 256) };
+  const query = Scene.createQuery({ x: ["core:transform", "x"], value: [Payload, "value"] });
+  return [
+    { ...setup, id: "held_field_reads", count: count * 8, step: () => readHeldFields(count) },
+    {
+      ...setup,
+      id: "column_reads",
+      count: count * 8,
+      step: () => {
+        const batch = query.read();
+        if (batch.count !== count) throw new Error("Column membership mismatch");
+        const { x, value } = batch.columns;
+        let sum = 0;
+        for (let i = 0; i < count; i++)
+          for (let repeat = 0; repeat < 8; repeat++) sum += value[i]! + x[i]!;
+        if (sum !== count * 31.5 * 8) throw new Error("Column checksum mismatch");
+        checksum += sum;
+      },
+    },
+    {
+      ...setup,
+      id: "column_writes",
+      count: count * 2,
+      step: (tick) => {
+        const batch = query.read();
+        if (batch.count !== count) throw new Error("Column membership mismatch");
+        const { x, value } = batch.columns;
+        let sum = 0;
+        for (let i = 0; i < count; i++) {
+          if (value[i] !== tick) throw new Error("Column value mismatch");
+          sum += x[i]!;
+          value[i] = tick + 1;
+          x[i] = (i % 64) + tick + 1;
+        }
+        if (sum !== count * (31.5 + tick)) throw new Error("Position checksum mismatch");
+        batch.commit();
+        checksum += sum;
+      },
+    },
+  ];
+}
 function stages(quick: boolean): Stage[] {
   if (Engine.mode === "client") return scenes(entity, quick);
   const n = quick ? 64 : 2048;
@@ -470,9 +513,11 @@ function summarize(r: Run) {
     suite:
       Engine.mode === "client"
         ? "markbench-2-desktop"
-        : r.preset === "standard"
-          ? "markbench-2-micro-held"
-          : "markbench-2-micro",
+        : r.preset === "columns"
+          ? "markbench-2-columns"
+          : r.preset === "standard"
+            ? "markbench-2-micro-held"
+            : "markbench-2-micro",
     preset: r.preset,
     mode: Engine.mode,
     complete,
@@ -520,7 +565,9 @@ function cancel(reason: string): string {
   return `Markbench stopped: ${reason}`;
 }
 function presets(): string[] {
-  return Engine.mode === "client" ? ["quick", "standard"] : ["quick", "standard", "scripting"];
+  return Engine.mode === "client"
+    ? ["quick", "standard"]
+    : ["quick", "standard", "scripting", "columns"];
 }
 function start(name: string) {
   if (run) throw new Error("Markbench is already running");
@@ -529,8 +576,8 @@ function start(name: string) {
   if (!Profiler.latest() || !endpoint || (Engine.mode === "client" && !Profiler.latest()?.frame))
     throw new Error("Wait for Markbench ready before running");
   const quick = name === "quick";
-  const scripting = name === "scripting";
-  const list = scripting ? scriptingStages() : stages(quick);
+  const scripting = name === "scripting" || name === "columns";
+  const list = name === "columns" ? columnStages() : scripting ? scriptingStages() : stages(quick);
   const r: Run = {
     preset: name,
     warmup: scripting ? 8 : quick ? (Engine.mode === "client" ? 16 : 4) : 60,

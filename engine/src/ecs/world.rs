@@ -12,6 +12,8 @@ use std::sync::Arc;
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct World {
     #[serde(skip)]
+    pub(crate) script_state: super::query::ScriptState,
+    #[serde(skip)]
     pub(crate) scene_changes: super::snapshot::SceneChanges,
     #[serde(skip)]
     pub(crate) skip_scene_journal: bool,
@@ -51,6 +53,7 @@ pub struct World {
 impl World {
     pub fn new() -> Self {
         World {
+            script_state: Default::default(),
             scene_changes: Default::default(),
             skip_scene_journal: false,
             names: HashMap::new(),
@@ -78,6 +81,7 @@ impl World {
     }
 
     pub fn create_entity(&mut self) -> EntityId {
+        self.script_state.structure();
         let id = self.allocator.alloc();
         self.root_order.push(id);
         if !self.skip_scene_journal {
@@ -112,6 +116,7 @@ impl World {
                 }
             }
         }
+        self.script_state.structure();
         self.mark_hierarchy(child_id);
         if let Some(old_parent) = self.get_parent(&child_id) {
             self.mark_metadata(old_parent);
@@ -262,6 +267,7 @@ impl World {
             siblings.retain(|&i| i != id.index);
         }
 
+        self.script_state.structure();
         // Free every entity in the subtree.
         for idx in to_destroy {
             let eid = self.allocator.live_id(idx);
@@ -269,6 +275,7 @@ impl World {
                 if !self.skip_scene_journal {
                     self.scene_changes.removed.insert(eid);
                 }
+                self.script_state.absolute.remove(&eid);
                 self.disabled.remove(&idx);
                 self.root_order.retain(|id| *id != eid);
                 self.allocator.free(eid);
@@ -328,7 +335,8 @@ impl World {
             self.mark_hierarchy(*id);
         }
         let idx = id.index;
-        if self.get_component(id, type_id).is_none() {
+        if !self.has_stored_component(idx, type_id) {
+            self.script_state.structure();
             let Some(next) = self.next_component_instance.checked_add(1) else {
                 return false;
             };
@@ -442,6 +450,7 @@ impl World {
             self.mark_hierarchy(*id);
         }
         let idx = id.index;
+        self.script_state.structure();
         if let Some(instances) = self.component_instances.get_mut(type_id) {
             instances.remove(&idx);
         }
@@ -519,12 +528,8 @@ impl World {
     /// Return all alive entities that have every component in `type_ids`,
     /// together with the values for those components.
     pub fn query(&self, type_ids: &[&str]) -> Vec<(EntityId, HashMap<String, serde_json::Value>)> {
-        if type_ids.is_empty() {
-            return Vec::new();
-        }
-        self.allocator
-            .alive_entity_ids()
-            .filter(|id| self.is_active(id))
+        self.query_ids(type_ids)
+            .into_iter()
             .filter_map(|id| {
                 let mut components = HashMap::new();
                 for &type_id in type_ids {

@@ -76,6 +76,7 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
     uwp.rs              Rust host boundary for Xbox rendering, input and simulation
     runtime/            Simulation worker, tick clock, modes and headless runner
       component_rows.rs Active script membership, packed fields and revision deltas
+      simulation/columns.rs  Bulk field selection and validated commits
       simulation/typed.rs  Validated scalar and transform operations on the live world
       editor.rs         Atomic runtime edits and hierarchy projection
       editor_transport.rs  Private authenticated editor/player connection
@@ -101,6 +102,7 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
       world.rs          Shared ECS-to-render updates for player and editor
     schema/             Shared value schemas and native validation
     ecs/                Generational entities, typed components, hierarchy, references and tags
+      query.rs          Indexed joins, script revisions and cached world poses
       registry.rs       Registered custom component schemas and defaults
       snapshot.rs       Mutation journals and revisioned scene deltas
       tags.rs           Bounded entity tags and queries
@@ -198,6 +200,7 @@ runtime/                @whatever-engine/api TypeScript package
     time.ts             Read-only simulation tick number and interval
     schema.ts           Shared Type descriptors and value validation
     component.ts        Custom Component classes and lifecycle scheduling
+    columns.ts          Live query reuse and detached numeric batches
     scene-store.ts      Native scene reads, packed component data and retained snapshots
     typed.ts            Private SDK bindings to typed guest operations
     profiler.ts         Native tick/frame measurements and monotonic clock

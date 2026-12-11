@@ -870,6 +870,49 @@ for (const { entity, components } of results) {
 
 Synchronous rows contain live component handles. `Scene.requestQuery` keeps the ordered pending result form.
 
+### `Scene.createQuery(fields)` → `ColumnQuery`
+
+Use an ordinary `Scene.query` for live reads or immediate edits. For a loop that
+only needs a few numbers, create a reusable query and call `read()` once per
+update. This example moves active entities that have both components.
+
+```ts
+import { Component, Engine, Scene } from "@whatever-engine/api";
+
+export class Drift extends Component {
+  speed = 2;
+}
+
+let motion: ReturnType<typeof makeMotion>;
+function makeMotion() {
+  return Scene.createQuery({
+    x: ["core:transform", "x"],
+    speed: [Drift, "speed"],
+  });
+}
+Engine.on("init", () => { motion = makeMotion(); });
+Engine.on("tick", ({ delta_seconds }) => {
+  const batch = motion.read();
+  const { x, speed } = batch.columns;
+  for (let i = 0; i < batch.count; i++) x[i] = x[i]! + speed[i]! * delta_seconds;
+  batch.commit();
+});
+```
+
+- A key names a column. Each selector pairs a local custom component class and
+  top-level numeric or boolean field, or `"core:transform"` and local position
+  axis `"x"`, `"y"` or `"z"`. Select 1–64 distinct fields and up to 100,000
+  total cells. Booleans use 0 and 1.
+- `read()` returns detached `Float64Array` columns, a row `count` and frozen
+  entity `ids` in entity index order. Skip `commit()` for read-only work.
+- `commit()` validates the whole batch and synchronously applies changed cells.
+  Positions round to finite f32 values. Each cell consumes one host call from
+  the turn budget. Leave room for other calls.
+- A successful commit consumes that batch. Read again after structural changes,
+  including activation or parenting, or a conflicting write. The revision
+  checks are conservative. Changes elsewhere to custom data or transforms
+  can invalidate batches selecting the corresponding category.
+
 ### `Scene.spawnText(text, position, options)` → `PendingEntity`
 
 Convenience: create an entity with `core:transform` and `core:text_renderer` pre-attached. Returns the entity.
