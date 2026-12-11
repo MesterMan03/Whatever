@@ -26,6 +26,7 @@ await build({
 mkdirSync(output, { recursive: true });
 for (const [name, entry, compiler] of [
   ["api", "runtime/embedded/entry.ts", false],
+  ["api-jsc", "runtime/embedded/entry.ts", false],
   ["compiler", "runtime/compiler/index.ts", true],
 ] as const) {
   const result = await build({
@@ -34,7 +35,7 @@ for (const [name, entry, compiler] of [
     bundle: true,
     write: false,
     platform: "browser",
-    format: compiler ? "cjs" : "esm",
+    format: name === "api" ? "esm" : "cjs",
     minify: true,
     loader: { ".d.ts": "text" },
     plugins: compiler ? [compilerEnvironment] : [],

@@ -1,7 +1,69 @@
 # Embedded scripting
 
-Every scripted mod runs inside the engine, in its own QuickJS Wasm instance hosted
+By default each scripted mod runs inside its own QuickJS Wasm instance hosted
 by Wasmtime. Games distribute ordinary JavaScript, TypeScript and JSON sources.
+
+## Trusted Windows development
+
+An experimental Windows x64 backend embeds JavaScriptCore directly in the
+simulation worker. It applies to **all mods loaded by that process**. Use
+only trusted projects and dependencies. Read the [limits](SANDBOX.md) first.
+The default player, portable exports and Xbox use QuickJS Wasm.
+
+From the repository root in PowerShell, after installing the normal build prerequisites,
+build and test the release player with the following commands.
+
+```powershell
+bun run build:runtime
+bun run build:guest
+bun run build:native --release --runtime-only
+./tools/setup-jsc.ps1
+$env:WHATEVER_TEST_PROFILE = "release"
+bun run test:jsc
+```
+
+The setup script verifies the SHA-256 digest of Microsoft Playwright's pinned
+Windows WebKit archive, then extracts JavaScriptCore, ICU and the required
+Visual C++ runtime DLLs to `target/release/jsc`. Use `-Profile debug` for
+a debug player. These optional libraries stay in the local build tree.
+The loader resolves the private directory beside the executable and fails
+if the requested runtime is unavailable. No Bun installation, browser process
+or package resolver participates in gameplay.
+
+Select the backend in a session scoped to trusted tests. Reset the setting
+afterwards. The startup log identifies native JavaScriptCore explicitly.
+
+```powershell
+$env:WHATEVER_TEST_PROFILE = "release"
+$env:WHATEVER_SCRIPT_VM = "jsc-trusted"
+try {
+  bun run test:markbench:columns
+  bun run test:markbench:scripting
+  bun run test:coinwatch
+} finally {
+  Remove-Item Env:WHATEVER_SCRIPT_VM
+}
+```
+
+For a paired comparison, run `bun run markbench:vms` or select presets with
+`bun run markbench:vms standard columns`. It runs each VM sequentially,
+checks workload sizes and checksums, and writes the comparison and raw logs
+to `target/markbench-qa`. Use the default release profile for performance tests.
+
+The existing Wasm TypeScript compiler inspects components and converts
+normalized modules into System.register records. The engine stores these
+under a distinct cache key. Each mod gets a separate JSC context group,
+an embedded SDK, a contained in-memory loader and the same synchronous
+host operations including typed columns. Deliveries call a retained JavaScript
+function directly. A warm source cache lets this backend skip initializing
+the Wasm compiler.
+
+The [JavaScriptCore watchdog](https://github.com/WebKit/WebKit/blob/main/Source/JavaScriptCore/API/JSContextRefPrivate.h)
+allows 5 seconds for module initialization and 0.5 seconds per ordinary
+delivery. Heap metrics use JavaScriptCore heap size and capacity, so the RSS
+field is an estimate. This backend depends on private WebKit exports. When
+changing WebKit revisions, verify the exports, rerun both VM suites and
+repeat the comparison before changing the pinned digest.
 
 ## Loading on an end-user machine
 

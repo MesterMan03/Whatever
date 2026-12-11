@@ -7,6 +7,8 @@ use wasmtime::{
     StoreLimitsBuilder,
 };
 
+#[cfg(all(windows, target_arch = "x86_64", not(target_vendor = "uwp")))]
+mod jsc;
 mod typed;
 pub use typed::{HostReply, HostRequest};
 
@@ -53,6 +55,73 @@ struct Guest {
     instance: Instance,
     faulted: bool,
 }
+/// Execution and compilation are separate. A warm JSC player can load its
+/// source cache without compiling the Wasm compiler or starting another VM.
+pub struct SimulationRuntime(Backend);
+enum Backend {
+    Wasm(EmbeddedRuntime),
+    #[cfg(all(windows, target_arch = "x86_64", not(target_vendor = "uwp")))]
+    Jsc(jsc::Runtime),
+}
+
+impl SimulationRuntime {
+    pub fn from_environment() -> anyhow::Result<Self> {
+        #[cfg(not(target_vendor = "uwp"))]
+        if let Some(value) = std::env::var_os("WHATEVER_SCRIPT_VM") {
+            match value.to_str() {
+                Some("wasm" | "") => (),
+                #[cfg(all(windows, target_arch = "x86_64", not(target_vendor = "uwp")))]
+                Some("jsc-trusted") => return Ok(Self(Backend::Jsc(jsc::Runtime::new()?))),
+                _ => anyhow::bail!("unsupported WHATEVER_SCRIPT_VM selection on this platform"),
+            }
+        }
+        Ok(Self(Backend::Wasm(EmbeddedRuntime::bundled()?)))
+    }
+
+    pub fn uses_jsc(&self) -> bool {
+        !matches!(self.0, Backend::Wasm(_))
+    }
+
+    pub fn scoped_calls(
+        &mut self,
+        mod_id: &str,
+        export: &str,
+        input: &str,
+        handler: &mut dyn FnMut(HostRequest) -> anyhow::Result<HostReply>,
+    ) -> anyhow::Result<Value> {
+        match &mut self.0 {
+            Backend::Wasm(vm) if export == "deliver" => vm.scoped_calls(
+                mod_id,
+                "evaluate",
+                &format!("__deliver({input});null"),
+                handler,
+            ),
+            Backend::Wasm(vm) => vm.scoped_calls(mod_id, export, input, handler),
+            #[cfg(all(windows, target_arch = "x86_64", not(target_vendor = "uwp")))]
+            Backend::Jsc(vm) => {
+                ensure!(valid_mod_id(mod_id), "invalid mod identity");
+                ensure!(input.len() <= MAX_BUFFER, "script source exceeds limit");
+                HOST.set(handler, || {
+                    vm.execute(
+                        mod_id,
+                        export,
+                        input,
+                        EmbeddedLimits::default().calls_per_turn,
+                    )
+                })
+            }
+        }
+    }
+
+    pub fn reset(&mut self, mod_id: &str) {
+        match &mut self.0 {
+            Backend::Wasm(vm) => vm.reset(mod_id),
+            #[cfg(all(windows, target_arch = "x86_64", not(target_vendor = "uwp")))]
+            Backend::Jsc(vm) => vm.reset(mod_id),
+        }
+    }
+}
+
 pub struct EmbeddedRuntime {
     engine: Engine,
     module: Module,
@@ -133,12 +202,21 @@ impl EmbeddedRuntime {
         owner: &str,
         files: &std::collections::BTreeMap<String, String>,
     ) -> anyhow::Result<Value> {
+        self.compile_modules(owner, files, false)
+    }
+
+    pub fn compile_modules(
+        &mut self,
+        owner: &str,
+        files: &std::collections::BTreeMap<String, String>,
+        system: bool,
+    ) -> anyhow::Result<Value> {
         let previous = self.limits.fuel_per_turn;
         self.limits.fuel_per_turn = 100_000_000_000;
         let result = self.execute(
             "compiler",
             "compile_sources",
-            &serde_json::to_string(&json!({"owner":owner,"files":files}))?,
+            &serde_json::to_string(&json!({"owner":owner,"files":files,"system":system}))?,
         );
         self.limits.fuel_per_turn = previous;
         if result.is_err() {

@@ -27,3 +27,6 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 scoped-tls-hkt = "0.1"
 wasmtime = { version = "50", default-features = false, features = ["anyhow", "cranelift", "runtime", "std"] }
+
+[target.'cfg(all(windows, target_arch = "x86_64", not(target_vendor = "uwp")))'.dependencies]
+libloading = "0.8"

@@ -112,6 +112,7 @@ impl Simulation {
                 &loaded_mod.root,
                 mod_id,
                 registry.packs.owners.get(mod_id).map(AsRef::as_ref),
+                script_host.runtime.as_ref().is_some_and(|vm| vm.uses_jsc()),
             )?;
             script_host.register(mod_id, package, script_entry, mode)?;
         }
@@ -698,8 +699,8 @@ impl Simulation {
             for message in messages {
                 runtime.scoped_calls(
                     id,
-                    "evaluate",
-                    &format!("__deliver({});null", serde_json::to_string(&message)?),
+                    "deliver",
+                    &serde_json::to_string(&message)?,
                     &mut handler,
                 )?;
             }

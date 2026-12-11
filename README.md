@@ -129,6 +129,8 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
 script-vm/              Shared Wasmtime/QuickJS library; one embedded VM payload
   src/runtime.rs        Wasmtime instances, execution budgets and synchronous turns
   src/runtime/typed.rs  Typed Wasm imports and bounded transfer buffers
+  src/runtime/jsc.rs    Optional trusted Windows desktop JavaScriptCore runtime
+  src/runtime/jsc/      JavaScriptCore C bindings and in-memory module loader
   src/source_cache.rs   Compiler fingerprint and portable transpiled-source cache
   src/xbox_config.rs    Wasmtime configuration shared by the Xbox player and PC VM baker
   src/tests.rs          JavaScript/Wasm isolation and live-call regression tests
@@ -208,8 +210,10 @@ runtime/                @whatever-engine/api TypeScript package
 tools/                  VM builds, generated assets and integration tests
   markbench.ts          Isolated desktop benchmark runner
   markbench-trace.ts    Frame and GPU timing analysis
+  markbench-vms.ts      Headless release comparisons of both Windows script runtimes
   build-script-assets.ts Embedded SDK/compiler bundle generation
   build-script-guest.ts Reproducible QuickJS Wasm guest build and Windows LLVM support
+  setup-jsc.ps1         Verify and stage Windows development JavaScriptCore libraries
   build-native.ts       Shared native build, loader setup and standalone game launcher
   xbox-player/          Development tools for building the Xbox engine, VM image and runtime kit
   xbox-probe/           Visual Studio x64 UWP graphics, controller and script VM test
@@ -360,7 +364,7 @@ my_game://textures/player.png
 
 ## Scripting
 
-Scripted mods run in isolated QuickJS Wasm instances inside Wasmtime. The engine discovers raw JS/TS/JSON sources, extracts metadata and compiles them on the destination machine using its embedded TypeScript compiler. Installed games are self-contained and mods distribute source. Entity/component operations and physics queries execute immediately against native state. See [embedded scripting](docs/EMBEDDED_SCRIPTING.md).
+By default scripted mods run in isolated QuickJS Wasm instances inside Wasmtime. Windows x64 developers can [test trusted mods with JavaScriptCore](docs/EMBEDDED_SCRIPTING.md#trusted-windows-development). The engine discovers raw JS/TS/JSON sources, extracts metadata and compiles them on the destination machine using its embedded TypeScript compiler. Installed games are self-contained and mods distribute source. Entity/component operations and physics queries execute immediately against native state. See [embedded scripting](docs/EMBEDDED_SCRIPTING.md).
 
 The VM embeds `@whatever-engine/api`. Leave it external in mod bundles. Installing the package is optional for editor types. The VM resolves only this package and contained local sources. See [runtime policy](docs/SANDBOX.md).
 

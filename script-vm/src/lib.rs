@@ -8,7 +8,9 @@ pub use source_cache::SourceCacheKey;
 #[path = "../../tools/xbox-probe/vm.rs"]
 mod xbox_probe;
 
-pub use runtime::{HostRequest, HostReply,EmbeddedLimits, EmbeddedRuntime, valid_mod_id};
+pub use runtime::{
+    EmbeddedLimits, EmbeddedRuntime, HostReply, HostRequest, SimulationRuntime, valid_mod_id,
+};
 
 #[cfg(test)]
 mod tests;

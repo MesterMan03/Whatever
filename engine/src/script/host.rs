@@ -1,7 +1,8 @@
-//! Engine-local message routing and persistent Wasm instances. No processes or pipes.
-use super::{EmbeddedRuntime, ipc::EngineMessage, runtime::ScriptPackage};
+//! Engine-local message routing and persistent VM instances. No processes or pipes.
+use super::{ipc::EngineMessage, runtime::ScriptPackage};
 use crate::debug::DebugLogger;
 use std::collections::{HashMap, HashSet, VecDeque};
+use whatever_script_vm::SimulationRuntime;
 
 pub struct PendingReply {
     pub sender_mod_id: String,
@@ -14,7 +15,7 @@ pub struct LoadedScript {
     pub booted: bool,
 }
 pub struct ScriptHost {
-    pub runtime: Option<EmbeddedRuntime>,
+    pub runtime: Option<SimulationRuntime>,
     pub scripts: HashMap<String, LoadedScript>,
     messages: HashMap<String, VecDeque<EngineMessage>>,
     pending_replies: HashMap<String, PendingReply>,
@@ -22,8 +23,14 @@ pub struct ScriptHost {
 }
 impl ScriptHost {
     pub fn new() -> anyhow::Result<Self> {
+        let runtime = SimulationRuntime::from_environment()?;
+        if runtime.uses_jsc() {
+            tracing::warn!(
+                "JavaScriptCore enabled for trusted mods. Native execution has no hard Wasm memory or fuel limits."
+            );
+        }
         Ok(Self {
-            runtime: Some(EmbeddedRuntime::bundled()?),
+            runtime: Some(runtime),
             scripts: HashMap::new(),
             messages: HashMap::new(),
             pending_replies: HashMap::new(),

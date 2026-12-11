@@ -3,13 +3,14 @@ import { spawnCaptured } from "../process.ts";
 import { collectNativeLibraries } from "../native-libraries.ts";
 import { nativeBinary } from "./native.ts";
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 
 const repository = resolve(import.meta.dirname, "../..");
 const suffix = process.platform === "win32" ? ".exe" : "";
 const built = nativeBinary("Whatever");
+const jsc = process.env.WHATEVER_SCRIPT_VM === "jsc-trusted";
 let directory: string;
 let player: string;
 beforeAll(() => {
@@ -18,6 +19,7 @@ beforeAll(() => {
   player = join(directory, "Whatever" + suffix);
   copyFileSync(built, player);
   collectNativeLibraries(dirname(built), directory, [basename(built)]);
+  if (jsc) cpSync(join(dirname(built), "jsc"), join(directory, "jsc"), { recursive: true });
   // A leftover old host must never be launched, even when placed beside the player.
   writeFileSync(join(directory, "runtime" + suffix), "not an executable");
 });
@@ -39,6 +41,7 @@ async function run(source: string, files: Record<string, string> = {}, expected 
   const active = spawnCaptured([player, "--mode", "server", "--mods", join(project, "mods")], {
     cwd: directory,
     env: {
+      WHATEVER_SCRIPT_VM: jsc ? "jsc-trusted" : "wasm",
       PATH: "", RUST_LOG: "whatever_engine=info", NO_COLOR: "1",
       SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR,
       TEMP: tmpdir(), TMP: tmpdir(),
@@ -59,6 +62,7 @@ async function run(source: string, files: Record<string, string> = {}, expected 
   try {
     const [stderr, code] = await Promise.all([text(active.stderr), active.exited, reading]);
     if (code !== 0 || !finished) throw Error(`Portable player exited ${code}\n${output}\n${stderr}`);
+    if (jsc) expect(output).toContain("JavaScriptCore enabled for trusted mods");
     return output;
   } finally {
     if (active.exitCode === null) { active.kill(); await active.exited; }
@@ -130,11 +134,72 @@ test.each(["node:fs", "node:child_process", "some-package", "../../outside.ts", 
   },
 );
 
-test("a runaway mod exhausts fuel while another mod keeps running", async () => {
+test("modules share live exports, support dynamic imports and reject outside sources", async () => {
+  await run(`import {Engine} from "@whatever-engine/api";
+    import {count, increment} from "./counter";
+    Engine.on("init", async () => {
+      increment();
+      const other = await import("./counter.ts");
+      if (count !== 1 || other.count !== 1 || other.echo() !== 1) throw Error("module identity");
+      let denied = false;
+      try { await import("../../outside.js"); } catch { denied = true; }
+      if (!denied) throw Error("escaped module root");
+      Engine.log("info","MODULES_OK");
+    });`, {
+      "scripts/counter.ts": "export {echo} from './echo'; export let count=0; export function increment(){count++}",
+      "scripts/echo.ts": "import {count} from './counter'; export function echo(){return count}",
+    }, "MODULES_OK");
+});
+
+test("a runaway mod hits its execution limit while another mod keeps running", async () => {
   const output = await run(`import {Engine} from '@whatever-engine/api';Engine.on('tick',()=>{while(true){}});`, {}, "mod execution failed");
   expect(output).toContain("mod execution failed");
   expect(output).toContain("HEALTHY_RUNNING");
   expect(output).toContain("simulation stopped");
+});
+
+test("an unhandled rejection faults only its owner", async () => {
+  const output = await run(`import {Engine} from "@whatever-engine/api";
+    Engine.on("tick",()=> { Promise.reject(new Error("rejection sentinel")); });`,
+    {}, "mod execution failed");
+  expect(output).toContain("rejection sentinel");
+  expect(output).toContain("HEALTHY_RUNNING");
+});
+
+test("repeated microtasks cannot monopolize the simulation", async () => {
+  const output = await run(`import {Engine} from "@whatever-engine/api";
+    function again(){queueMicrotask(again)}
+    Engine.on("tick",again);`, {}, "mod execution failed");
+  expect(output).toContain("HEALTHY_RUNNING");
+});
+
+test("typed movement respects view offsets and rejects malformed rows", async () => {
+  await run(`import {Engine, Scene} from "@whatever-engine/api";
+    Engine.on("init", () => {
+      const entity = Scene.createEntity().move([1, 2, 3]);
+      const [index, generation] = entity.id.split(":").map(Number);
+      const data = new Uint8Array(29);
+      const view = new DataView(data.buffer, 5, 20);
+      view.setUint32(0, index, true);
+      view.setUint32(4, generation, true);
+      view.setFloat32(8, 41, true);
+      __moveMany(data.subarray(5, 25));
+      let rejected = false;
+      try { __moveMany(data.subarray(5, 24)); } catch { rejected = true; }
+      if (!rejected || entity.getComponent("core:transform").position[0] !== 41)
+        throw Error("wrong subview");
+      Engine.log("info", "VIEW_OK");
+    });`, {}, "VIEW_OK");
+});
+
+test("a caught host budget error still faults the offending mod", async () => {
+  const output = await run(`import { Engine } from "@whatever-engine/api";
+    Engine.on("tick", () => {
+      try { __commitColumns("{}", new Float64Array(100000)); } catch {}
+      try { __engineCall('{"op":"clock"}'); } catch {}
+    });`, {}, "mod execution failed");
+  expect(output).toContain("budget exhausted");
+  expect(output).toContain("HEALTHY_RUNNING");
 });
 
 test("an embedded mod can atomically replace a save and read empty server input",async()=>{

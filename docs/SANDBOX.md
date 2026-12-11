@@ -1,6 +1,14 @@
 # Mod runtime policy
 
-Mods execute in independent engine-owned QuickJS Wasm instances hosted by Wasmtime.
+This policy describes the default QuickJS Wasm backend hosted by Wasmtime.
+
+**The optional Windows x64 development setting `WHATEVER_SCRIPT_VM=jsc-trusted`
+runs all loaded mods in native JavaScriptCore. Use it only with trusted code,
+including dependencies and user mods.** Separate context groups, the module
+allowlist, native call budgets and validation still apply. The execution watchdog
+does not enforce Wasm fuel or a hard per-mod memory ceiling. Memory exhaustion
+or a native VM failure can bring down the process. Leave the setting unset for
+untrusted mods. See [trusted Windows development](EMBEDDED_SCRIPTING.md#trusted-windows-development).
 The engine owns the VM, SDK and TypeScript compiler. Source compilation and
 metadata inspection happen on the destination machine without evaluating mod code
 or loading project plugins. See [embedded scripting](EMBEDDED_SCRIPTING.md).
