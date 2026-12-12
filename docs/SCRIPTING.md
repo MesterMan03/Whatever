@@ -9,8 +9,9 @@ the required component type. Missing targets throw on access; forward/cyclic sce
 validated atomically after instantiation. References cannot call behavior in another mod's runtime
 and are not supported in network schemas. See [embedded scripting](EMBEDDED_SCRIPTING.md).
 
-Mods with a `[script]` section run inside an isolated engine-owned QuickJS Wasm
-instance. The embedded TypeScript compiler transforms distributed JS/TS/JSON source
+By default, each scripted mod runs in an isolated QuickJS Wasm instance.
+Trusted Windows x64 and Xbox builds can use JavaScriptCore instead.
+Both backends use the same SDK. The embedded TypeScript compiler transforms distributed JS/TS/JSON source
 on the destination machine without a development toolchain. Native SDK calls execute
 synchronously against authoritative engine state.
 

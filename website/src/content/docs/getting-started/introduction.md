@@ -16,7 +16,7 @@ The native engine owns the window, GPU rendering, input, virtual file system, en
 | Scene | A versioned `.wscene` JSON document containing entities and their components |
 | Entity | An identity with a hierarchy, tags, enabled state, and components |
 | Component | Native data such as a Transform, or an exported custom class with fields and lifecycle hooks |
-| Script VM | One isolated, embedded QuickJS Wasm instance per scripted mod on each active runtime side |
+| Script VM | QuickJS Wasm by default, with optional JavaScriptCore for trusted Windows x64 and Xbox games |
 
 ## Choose your path
 
@@ -31,4 +31,4 @@ The native engine owns the window, GPU rendering, input, virtual file system, en
 
 Scripts import the engine-provided `@whatever-engine/api`. A development dependency can provide editor types. The embedded VM resolves the SDK and local JS/TS/JSON sources within your mod. See the [sandbox policy](/reference/sandbox/).
 
-The TypeScript API records commands. The engine applies them in batches during simulation ticks. That distinction matters for reads and promises; the [timing reference](/reference/api/timing/) explains exactly when work becomes visible.
+Native SDK calls run synchronously on the simulation worker. Later queries see live component edits immediately. See the [timing reference](/reference/api/timing/) for the order of callbacks, physics and snapshots.

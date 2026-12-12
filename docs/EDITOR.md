@@ -100,6 +100,12 @@ remain future work.
 
 **Project & Build Settings → Build target** selects the project default. **Desktop (host platform)** produces the launcher layout described below. On Windows, **Xbox (UWP x64)** produces an unsigned Developer Mode MSIX, its loose layout and its Visual C++ dependency. The installed Windows editor includes the Xbox player and uses MakeAppx from the Windows SDK. To override the saved target for one export, use `wmod package <project> --target xbox --output <folder>`. See [Xbox export and deployment](XBOX_UWP.md).
 
+**Project & Build Settings → Script runtime** applies to both Play and Build Game.
+QuickJS (Wasm) is the default. Windows x64 developers can choose
+**JavaScriptCore (trusted mods only)** for desktop and Xbox builds. Every loaded
+mod then runs without the Wasm memory and instruction limits. Press **F1** in
+the player to check the active VM. See [runtime selection](EMBEDDED_SCRIPTING.md#trusted-windows-development).
+
 Choose **Build Game** in the toolbar or Build menu, select an output folder, and
 wait for the build log to report completion. The editor packages the player with
 its embedded VM, native libraries and selected mods, then generates
@@ -115,7 +121,7 @@ no development toolchain or manually assembled runtime directory for
 game builds. From a source checkout, Build automatically compiles the release
 player and launcher with the already-built embedded guest; the normal engine
 development prerequisites apply. Play automatically prepares a debug player.
-Builds currently target the editor's host platform.
+The following example shows a Windows desktop export.
 
 ```text
 My Game.exe                    Small launcher with the game's name and icon
@@ -124,7 +130,8 @@ bin/
   whatever_engine.dll          Shared engine services
   whatever_script_vm.dll       Embedded VM, SDK and compiler
   whatever_render_deps.dll     Graphics dependencies
-  native-libraries.json        Required private library closure
+  native-libraries.json        Required private libraries and selected script runtime
+  jsc/                         JavaScriptCore and dependencies for JSC exports only
   ...                          Matching Rust/MSVC support libraries
 branding/
   icon.png                     Icon used by the player window
@@ -140,7 +147,7 @@ RUNTIME-LICENSES.md
 Linux uses the same layout without `.exe`; PE icon/version resources apply to
 Windows launchers. The launcher resolves the engine beside itself, forwards
 arguments and returns its exit status. The player finds game data beside its
-installation, independently of the working directory. Each scripted mod has an isolated Wasm VM inside the player. Its embedded compiler
+installation, independently of the working directory. Its embedded compiler
 loads distributed JS/TS/JSON sources without external build tools.
 
 The launcher filename sanitizes invalid filename characters and Windows reserved
