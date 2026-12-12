@@ -72,6 +72,9 @@ fn run_get(args: ParsedArgs, ctx: &CommandContext) -> CommandResult {
             "script:      shared={:?}, client={:?}, server={:?}",
             script.entry, script.client, script.server
         ));
+        if let Some(path) = &script.sdk {
+            lines.push(format!("SDK:         @mods/{id} ({path})", id = meta.id));
+        }
     }
     Ok(lines)
 }

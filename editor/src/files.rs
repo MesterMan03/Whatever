@@ -286,6 +286,12 @@ impl Tabs {
     pub fn dirty(&self) -> bool {
         self.items.iter().any(FileTab::dirty)
     }
+    pub fn dirty_path(&self, root: &Path, name: &str) -> bool {
+        self.items.iter().any(|file| {
+            file.dirty()
+                && matches!(&file.origin, Origin::Local(path, file) if path==root && file==name)
+        })
+    }
     pub fn selected(&self, root: &Path, name: &str) -> bool {
         self.active.is_some_and(
             |i| matches!(&self.items[i].origin,Origin::Local(r,n) if r==root && n==name),
@@ -472,9 +478,17 @@ impl Editor {
             if self.studio.root.is_some() {
                 self.refresh_workspace()?;
                 if self.studio.target.is_some() {
+                    if let (Some(game), Some(root)) = (&self.studio.target, &self.studio.root) {
+                        game.bind_mod_sdks(root)?;
+                    }
                     self.reload_mod_scene()?;
                 }
             } else {
+                if let Some(project) = &self.project
+                    && !project.build.packed
+                {
+                    project.bind_sdks()?;
+                }
                 self.refresh_resources()?;
             }
         }

@@ -152,6 +152,10 @@ fn load_types(
     });
     if project.build.packed
         || project
+            .manifests()?
+            .iter()
+            .any(|(_, m)| m.script.as_ref().is_some_and(|s| s.sdk.is_some()))
+        || project
             .roots()?
             .iter()
             .any(|root| root.join("changes").is_dir())

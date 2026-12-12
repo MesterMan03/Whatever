@@ -1512,6 +1512,16 @@ sfx.stop();
 
 ## `Mods`
 
+### Public mod SDKs
+
+A mod publishes one executable TypeScript file by setting `sdk = "scripts/sdk.ts"`
+under `[script]` in `mod.toml`. The provider can omit its startup entry. Consumers
+declare the provider in `[dependencies]` and import from `@mods/<id>`. See
+[the complete example](MODDING.md#publish-a-mod-sdk). `Mods.list()` and
+`Mods.get()` expose the mod-relative path as `manifest.script?.sdk` (nullable).
+An SDK executes in its importer's VM. Its own dependencies follow its provider's
+manifest. Use `Message` when you need the provider's live state.
+
 ### `Mods.list()` → `Promise<ModManifest[]>`
 
 Returns the manifests of all currently loaded mods in load order.

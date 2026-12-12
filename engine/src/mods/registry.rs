@@ -12,6 +12,7 @@ pub struct ModRegistry {
     pub(crate) review: Option<PathBuf>,
     pub(crate) game: Option<(String, String)>,
     pub(crate) script_edits: std::collections::BTreeMap<String, super::ScriptEdits>,
+    pub(crate) sdks: std::collections::BTreeMap<String, String>,
     pub modifications: Vec<String>,
     mods: Vec<LoadedMod>,
     pub(super) excluded: std::collections::HashSet<String>,
@@ -25,6 +26,7 @@ impl ModRegistry {
             review: None,
             game: None,
             script_edits: Default::default(),
+            sdks: Default::default(),
             modifications: Vec::new(),
             mods: Vec::new(),
             excluded: Default::default(),
@@ -59,9 +61,11 @@ impl ModRegistry {
     }
 
     pub fn get(&self, id: &str) -> Option<&ModManifest> {
-        self.id_to_index
-            .get(id)
-            .map(|&idx| &self.mods[idx].manifest)
+        self.loaded(id).map(|item| &item.manifest)
+    }
+
+    pub(crate) fn loaded(&self, id: &str) -> Option<&LoadedMod> {
+        self.id_to_index.get(id).map(|&idx| &self.mods[idx])
     }
 }
 

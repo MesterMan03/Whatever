@@ -250,11 +250,18 @@ impl Editor {
                             self.report(result);
                         }
                     }
-                    if self.studio.root.is_some() && ui.button("Refresh").clicked() {
-                        let r = self
-                            .refresh_workspace()
-                            .and_then(|_| self.reload_mod_scene());
-                        self.report(r)
+                    if self.studio.root.is_some() {
+                        if ui.button("New script").clicked() {
+                            let r = self.new_script();
+                            self.report(r);
+                        }
+                        if ui.button("Refresh").clicked() {
+                            let r = self
+                                .refresh_workspace()
+                                .and_then(|_| self.refresh_target_types())
+                                .and_then(|_| self.reload_mod_scene());
+                            self.report(r)
+                        }
                     }
                     ui.add(
                         egui::TextEdit::singleline(&mut self.asset_search)

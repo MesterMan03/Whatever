@@ -354,6 +354,10 @@ Play audio files loaded from the VFS. Supported formats: WAV, OGG/Vorbis, MP3.
 
 ### `Mods`
 
+Public mod SDKs use `import { helper } from "@mods/<id>"` for a direct dependency.
+`(await Mods.get(id)).script?.sdk` gives its published TypeScript path or null.
+See [Mod SDKs](../docs/MODDING.md#publish-a-mod-sdk).
+
 - `Mods.list()` → `Promise<ModManifest[]>` — all loaded mods in load order
 - `Mods.get(id)` → `Promise<ModManifest>` — manifest for a specific mod
 

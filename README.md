@@ -117,6 +117,7 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
     physics/            Native Rapier configuration, state and lifecycle
     network/            QUIC, schemas/codecs, TLS and per-client data
     script/             Source compiler, native capabilities and synchronous dispatch
+      sdk.rs            Public TypeScript modules and direct dependency imports
     sandbox/            Native file/VFS broker containment
     mods/               Manifests, discovery, deterministic ordering and registry
       changes.rs        Working files, patch compilation and script overlays
@@ -201,6 +202,7 @@ runtime/                @whatever-engine/api TypeScript package
     polyfills.js        Explicit text, buffer, timer and microtask services
     src/lib.rs          Guest ABI, JavaScript evaluation and bounded promise-job pump
   compiler/             Embedded TypeScript transformation and static component metadata
+    sdks.ts             Dependency SDK bindings for scripts and mixins
     components.ts       Read-only class/field metadata extraction
     mixins.ts           Script hook selection and source transformation
     environment.ts      Contained virtual source filesystem

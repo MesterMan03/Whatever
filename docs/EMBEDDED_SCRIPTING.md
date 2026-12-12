@@ -120,7 +120,11 @@ memory and the same host imports. Mods cannot supply native images. Changing
 the guest requires a new player build. This is separate from baking the mod
 source cache, which saves TypeScript compilation time at startup.
 
-Only `@whatever-engine/api` and local source imports are available. ESM supports
+Imports resolve to `@whatever-engine/api`, local sources and the single
+`[script].sdk` module of each direct dependency via `@mods/<id>`. The compiler
+tracks the dependency list of each SDK and injected mixin separately and includes
+published sources in the consumer's cache key. See [Mod SDKs](MODDING.md).
+ESM supports
 relative static/dynamic imports, JSON and top-level await that completes during
 module initialization. CommonJS helpers support literal `require()` dependencies;
 these use the same contained resolver. Runtime package/config/plugin resolution,

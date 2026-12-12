@@ -3,6 +3,8 @@ mod host;
 pub mod ipc;
 mod render_updates;
 mod runtime;
+mod sdk;
+pub(crate) use sdk::read_sdk;
 pub(crate) use runtime::bake_sources;
 pub(crate) use runtime::compile_with_packs;
 

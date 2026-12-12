@@ -165,6 +165,7 @@ pub(super) struct Studio {
     pub target: Option<Project>,
     pub draft_target: Option<Project>,
     pub creating: bool,
+    pub new_script: Option<(String, String)>,
     pub universal: bool,
     pub tab: u8,
     pub settings: u8,
@@ -319,7 +320,7 @@ fn target(path: &Path) -> Result<Project> {
     }
     Ok(p)
 }
-fn inspect(game: &Project, workspace: Option<&Path>) -> Result<Vec<String>> {
+pub(super) fn inspect(game: &Project, workspace: Option<&Path>) -> Result<Vec<String>> {
     let mut report = Vec::new();
     for mode in [RuntimeMode::Client, RuntimeMode::Server] {
         let (registry, _) = game.registry_with_mod(mode, workspace)?;
@@ -427,10 +428,11 @@ impl Editor {
         }
         Ok(())
     }
-    fn refresh_target_types(&self) -> Result<()> {
+    pub(super) fn refresh_target_types(&self) -> Result<()> {
         let (Some(game), Some(root)) = (&self.studio.target, &self.studio.root) else {
             return Ok(());
         };
+        game.bind_mod_sdks(root)?;
         let mut ids: std::collections::BTreeSet<_> = self
             .studio
             .files
@@ -453,6 +455,11 @@ impl Editor {
     }
     pub(super) fn refresh_workspace(&mut self) -> Result<()> {
         let root = self.studio.root.as_deref().context("open a mod")?;
+        if let Ok(manifest) =
+            toml::from_str::<engine::mods::ModManifest>(&fs::read_to_string(root.join("mod.toml"))?)
+        {
+            self.studio.name = manifest.meta.name;
+        }
         self.studio.thumbs.clear();
         self.studio.files = engine::mods::workspace_files(root)?;
         self.studio.info = Some(ModProject::parse(&fs::read(root.join("mod.wproject"))?)?);
@@ -548,11 +555,7 @@ impl Editor {
         Ok(())
     }
     pub(super) fn workspace_settings(&mut self) -> Result<()> {
-        self.refresh_workspace()?;
-        self.studio.tab = 0;
-        self.studio.hide_right = false;
-        self.select(vec![])?;
-        Ok(())
+        self.edit_mod()
     }
     pub(super) fn workspace_dialog(&mut self, ctx: &egui::Context) {
         if !self.studio.creating {
@@ -728,7 +731,6 @@ impl Editor {
             } else {
                 &root
             };
-            engine::project::bind_sdk(sdk_root)?;
             engine::script::bind_target_types(sdk_root, &pair.0, &file.owner)?;
         }
         let path = engine::mods::begin_change(
@@ -737,6 +739,13 @@ impl Editor {
             file.target.as_deref().context("not an editable resource")?,
             &bytes,
         )?;
+        if mode == "mixin" {
+            if self.studio.root.is_none() {
+                game.bind_sdks()?;
+            } else {
+                game.bind_mod_sdks(&root)?;
+            }
+        }
         if self.studio.root.is_some() {
             self.refresh_workspace()?;
         } else {
@@ -1263,7 +1272,11 @@ impl Editor {
             ui.horizontal_wrapped(|ui| {
                 for (label, file) in [("Details", "mod.toml"), ("Compatibility", "mod.wproject")] {
                     if ui.button(label).clicked() {
-                        let r = self.open_script(&root.join(file));
+                        let r = if file == "mod.toml" {
+                            self.edit_mod()
+                        } else {
+                            self.open_local(&root, file)
+                        };
                         self.report(r);
                     }
                 }

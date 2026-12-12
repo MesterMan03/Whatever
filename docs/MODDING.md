@@ -27,6 +27,81 @@ it. The target scene is read-only. Work on your copies in **Files** and use
 failed Play or Build. On Windows, hold Shift while clicking Play to use a
 separate player window.
 
+## Publish a mod SDK
+
+In **Mod settings → Scripts & SDK**, choose an existing TypeScript file or
+select **Create SDK template** and **Save settings**. The template opens in
+a new tab. Edit its exports, then save. Consumers select the provider under
+**Dependencies**, save the settings, and use **Copy import** to get started.
+
+Give other authors one stable import path. A mod named `scores` can publish
+`scripts/sdk.ts` in `mod.toml`, with or without a startup script.
+
+```toml
+[script]
+entry = "scripts/index.ts"
+sdk = "scripts/sdk.ts"
+```
+
+Implement a regular TypeScript module. It can export values, classes, functions,
+types, a default export or re-exports. Here the provider keeps a live high
+score and the file wraps its message protocol.
+
+```ts
+// scores/scripts/index.ts
+import { Message } from "@whatever-engine/api";
+
+let high = 100;
+Message.registerMessageHandler(({ message }) =>
+  message === "high" ? { points: high } : null,
+);
+```
+
+```ts
+// scores/scripts/sdk.ts
+import { Message } from "@whatever-engine/api";
+
+export type Score = { points: number };
+export function readHighScore(): Promise<Score> {
+  return Message.send("scores", "high", 3000);
+}
+export const formatScore = ({ points }: Score) => points.toString();
+```
+
+The other mod declares `scores` as a direct dependency with a compatible version.
+If the provider is a user mod, install its `.wmod` in the game's `mods_user`
+folder before opening the consumer. Set a compatible runtime side for both.
+
+```toml
+[dependencies]
+scores = "^1.0.0"
+```
+
+```ts
+import { Engine } from "@whatever-engine/api";
+import { readHighScore, formatScore, type Score } from "@mods/scores";
+
+let requested = false;
+Engine.on("tick", async () => {
+  if (requested) return;
+  requested = true;
+  const score: Score = await readHighScore();
+  Engine.log("info", formatScore(score));
+});
+```
+
+- The SDK runs once per importing VM on first use. Module state belongs to that
+  VM. Use `Message` for live provider state. Pure functions need no messages.
+- Publish one self-contained `.ts` file. It may import `@whatever-engine/api`
+  and the provider's direct `@mods/…` dependencies. Keep private sibling imports
+  in the provider's normal scripts. Consumers cannot load private subpaths.
+- SDK files retain their TypeScript source in WPAK and WMOD builds. Studio
+  updates the ignored `.whatever/tsconfig.sdk.json` paths for VS Code. Refresh
+  them manually with `wmod project bind-sdk <directory>`. A custom tsconfig
+  must extend that file and avoid overriding its `paths`.
+- A mixin uses its author's SDK dependencies but runs in its target VM. Its
+  messages therefore originate from the target mod.
+
 ## Working on an asset
 
 1. Open **Game Assets** beside **Inspector**. In a game project first select

@@ -1,4 +1,5 @@
 import ts from "typescript";
+import { sdkName, sdkPath } from "./sdks.ts";
 import { readdirSync, readFileSync, realpathSync } from "node:fs";
 import { resolve, relative, isAbsolute, extname, sep } from "node:path";
 import apiDeclarations from "../dist/index.d.ts?raw";
@@ -11,6 +12,7 @@ export function inspectComponents(
   directory: string,
   owner: string,
   declarations?: Record<string, string>,
+  published?: string,
 ): ComponentDefinition[] {
   const root = realpathSync(directory);
   const apiPath = resolve(root, "__whatever_api__.d.ts");
@@ -83,6 +85,9 @@ export function inspectComponents(
     names.map((name) => {
       if (name === "@whatever-engine/api")
         return { resolvedFileName: apiPath, extension: ts.Extension.Dts };
+      const sdk = sdkPath(name);
+      if (sdk && sources.has(resolve(root, sdk)))
+        return { resolvedFileName: resolve(root, sdk), extension: ts.Extension.Ts };
       if (!name.startsWith(".")) return undefined;
       const base = resolve(containing, "..", name);
       for (const candidate of [
@@ -102,7 +107,8 @@ export function inspectComponents(
       undefined,
       (path, text) => {
         const local = relative(root, path);
-        if (contained(path) && /\.d\.[cm]?ts$/.test(local)) declarations[local] = text;
+        if (contained(path) && !sdkName(local) && /\.d\.[cm]?ts$/.test(local))
+          declarations[local] = text;
       },
       undefined,
       true,
@@ -356,7 +362,8 @@ export function inspectComponents(
   const result: ComponentDefinition[] = [];
   const ids = new Set<string>();
   for (const source of program.getSourceFiles()) {
-    if (source.isDeclarationFile) continue;
+    const local = relative(root, source.fileName).split(sep).join("/");
+    if (source.isDeclarationFile || sdkName(local) || local === published) continue;
     for (const node of source.statements) {
       if (
         !ts.isClassDeclaration(node) ||

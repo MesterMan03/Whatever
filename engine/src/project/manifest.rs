@@ -326,6 +326,29 @@ impl Project {
     pub fn registry(&self, mode: RuntimeMode) -> anyhow::Result<(ModRegistry, LayeredVfs)> {
         self.registry_with_mod(mode, None)
     }
+    /// Studio's workspace view and the player must discover the same installed
+    /// dependency mods. Game projects and exports still use base mods alone.
+    pub(crate) fn add_installed_mods(&self, roots: &mut Vec<PathBuf>) -> anyhow::Result<()> {
+        let directory = self
+            .path
+            .parent()
+            .context("missing game root")?
+            .join("mods_user");
+        if directory.is_dir() {
+            for entry in std::fs::read_dir(directory)? {
+                let path = entry?.path();
+                if path.extension().is_some_and(|e| e == "wmod")
+                    || path.join("mod.wproject").is_file()
+                {
+                    let path = path.canonicalize()?;
+                    if !roots.contains(&path) {
+                        roots.push(path);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
     pub fn registry_with_mod(
         &self,
         mode: RuntimeMode,
@@ -355,7 +378,8 @@ impl Project {
     ) -> anyhow::Result<(ModRegistry, LayeredVfs)> {
         let mut roots = self.roots()?;
         if let Some(path) = user {
-            roots.push(path.canonicalize()?)
+            roots.push(path.canonicalize()?);
+            self.add_installed_mods(&mut roots)?;
         }
         let sink = whatever_platform::tooling::null_file()?;
         let mut debug = DebugLogger::new(

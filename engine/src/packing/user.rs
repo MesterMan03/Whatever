@@ -90,7 +90,8 @@ impl ModProject {
         )?;
         crate::project::configure_types(root)?;
         if let Some(game) = game {
-            Self::bind(root, game)?
+            Self::bind(root, game)?;
+            game.bind_mod_sdks(root)?;
         }
         Ok(())
     }
@@ -122,6 +123,7 @@ pub(crate) fn open_mod(path: &Path) -> Result<(ModProject, ModManifest, Arc<File
         manifest.meta.id == *owner && owner != "core",
         "invalid WMOD owner"
     );
+    crate::script::read_sdk(&manifest, path, Some(&files))?;
     Ok((project, manifest, Arc::new(files)))
 }
 pub fn build_mod(root: &Path, output: &Path) -> Result<()> {

@@ -338,15 +338,15 @@ impl Editor {
         self.show_prefabs = false;
         self.preview_camera = None;
         self.component_reload.reset();
-        if project.path.parent().is_some_and(|root| {
-            root.join(".whatever").exists() || root.join("tsconfig.json").exists()
-        }) {
-            engine::project::bind_sdk(project.path.parent().context("project directory")?)?;
-        }
-        for root in project.roots()? {
-            if root.join("tsconfig.json").exists() {
-                engine::project::bind_sdk(&root)?;
-            }
+        if !project.build.packed
+            && (project.path.parent().is_some_and(|root| {
+                root.join(".whatever").exists() || root.join("tsconfig.json").exists()
+            }) || project
+                .roots()?
+                .iter()
+                .any(|root| root.join("tsconfig.json").exists()))
+        {
+            project.bind_sdks()?;
         }
         self.preferences.remember(&project.path);
         self.component_handle = None;

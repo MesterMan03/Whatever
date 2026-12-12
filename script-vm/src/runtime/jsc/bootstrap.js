@@ -52,12 +52,15 @@ const describe = (error) => {
   }
 };
 const apiName = "@whatever-engine/api";
-function createLoader(modules) {
+function createLoader(modules, sdkImports = {}) {
   const records = new Map();
   const suffixes = ["", ".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs", ".json", "/index.ts", "/index.js"];
   function resolve(base, specifier) {
     if (specifier === apiName) return apiName;
-    if (typeof specifier !== "string" || !specifier.startsWith(".") || specifier.includes("\\"))
+    const allowed = Object.hasOwn(sdkImports, base) ? sdkImports[base] : sdkImports[""];
+    if (typeof specifier === "string" && specifier.startsWith("@mods/") &&
+        allowed?.includes(specifier) && Object.hasOwn(modules,specifier)) return specifier;
+    if (base.startsWith("@mods/") || typeof specifier !== "string" || !specifier.startsWith(".") || specifier.includes("\\"))
       throw Error("Whatever module policy denied: " + specifier);
     const parts = base.split("/");
     parts.pop();
@@ -69,6 +72,7 @@ function createLoader(modules) {
       } else parts.push(part);
     }
     const path = parts.join("/");
+    if (path.startsWith("@mods/")) throw Error("Import a public SDK by its @mods/ name");
     for (const suffix of suffixes) if (Object.hasOwn(modules, path + suffix)) return path + suffix;
     throw Error("Local source not found: " + specifier);
   }
@@ -136,8 +140,8 @@ function createLoader(modules) {
   }
   return load;
 }
-async function boot({ modules, definitions, mode, entry }) {
-  const load = createLoader(modules);
+async function boot({ modules, definitions, mode, entry, sdk_imports }) {
+  const load = createLoader(modules, sdk_imports);
   api.__mode(mode);
   globalThis.console = Object.freeze(Object.fromEntries(
     ["log", "info", "warn", "error", "debug", "trace"].map(level => [level, (...args) =>

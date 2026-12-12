@@ -263,6 +263,7 @@ pub fn discover_and_load(
     }
 
     registry.resolve_changes(vfs)?;
+    registry.load_sdks()?;
     // Warn about dangling overrides: source asset doesn't physically exist
     for (source_str, declaring_mod) in &first_overriders {
         let Some(from) = VfsPath::parse(source_str) else {

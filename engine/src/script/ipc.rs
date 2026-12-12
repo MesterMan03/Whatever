@@ -34,6 +34,7 @@ pub struct ScriptConfigDto {
     pub entry: Option<String>,
     pub client: Option<String>,
     pub server: Option<String>,
+    pub sdk: Option<String>,
     pub runtime: String,
 }
 
@@ -56,6 +57,7 @@ impl From<&ModManifest> for ModManifestDto {
                 entry: s.entry.clone(),
                 client: s.client.clone(),
                 server: s.server.clone(),
+                sdk: s.sdk.clone(),
                 runtime: s.runtime.clone(),
             }),
         }

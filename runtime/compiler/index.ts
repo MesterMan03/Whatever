@@ -2,13 +2,20 @@ import ts from "typescript";
 import { weave } from "./mixins.ts";
 import { setSources } from "./environment.ts";
 import { inspectComponents } from "./components.ts";
+import { sdkBindings, sdkName, checkImport } from "./sdks.ts";
 
-function commonJs(text: string, name: string, output: string): string {
+function commonJs(
+  text: string,
+  name: string,
+  output: string,
+  bindings: ReturnType<typeof sdkBindings>,
+): string {
   const source = ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true);
   const dependencies = new Set<string>();
   const exports = new Set<string>();
   let usesCommonJs = /\.[cm]?[jt]s$/.test(name) && /\.(cjs|cts)$/.test(name);
   function visit(node: ts.Node): void {
+    checkImport(node, name, bindings.imports, bindings.published);
     if (
       ts.isCallExpression(node) &&
       ts.isIdentifier(node.expression) &&
@@ -75,14 +82,16 @@ export function compileSources(
   system = false,
   typesOnly = false,
 ) {
-  files = weave(files);
+  const hooks = new Map<string, string>();
+  files = weave(files, hooks);
+  const bindings = sdkBindings(files, owner, hooks);
   setSources(files);
   if (typesOnly) {
     const files: Record<string, string> = Object.create(null);
-    inspectComponents("/mod", owner, files);
+    inspectComponents("/mod", owner, files, bindings.published);
     return files;
   }
-  const definitions = inspectComponents("/mod", owner);
+  const definitions = inspectComponents("/mod", owner, undefined, bindings.published);
   const modules: Record<string, string> = Object.create(null);
   for (const [name, text] of Object.entries(files)) {
     if (name.endsWith(".json")) {
@@ -108,8 +117,9 @@ export function compileSources(
           ": " +
           failures.map((d) => ts.flattenDiagnosticMessageText(d.messageText, "\n")).join("\n"),
       );
-    modules[name] =
-      commonJs(text, name, result.outputText) + "\n//# sourceURL=" + owner + "://" + name;
+    const key = sdkName(name) ?? name;
+    modules[key] =
+      commonJs(text, key, result.outputText, bindings) + "\n//# sourceURL=" + owner + "://" + key;
   }
   if (system) {
     // The JSC C API has no public module loader. Lower the normalized ESM
@@ -126,6 +136,6 @@ export function compileSources(
       }).outputText;
     }
   }
-  return { definitions, modules };
+  return { definitions, modules, sdk_imports: bindings.imports };
 }
 (globalThis as any).__compileSources = compileSources;

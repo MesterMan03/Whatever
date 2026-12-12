@@ -237,24 +237,7 @@ impl GameSource {
         let mut directories = self.directories.clone();
         if let Some(p) = &project {
             registry.game = Some((p.game_id(), p.build.version.clone()));
-            let user = p
-                .path
-                .parent()
-                .context("missing game root")?
-                .join("mods_user");
-            if user.is_dir() {
-                for entry in std::fs::read_dir(user)? {
-                    let path = entry?.path();
-                    if path.extension().is_some_and(|e| e == "wmod")
-                        || path.join("mod.wproject").is_file()
-                    {
-                        let path = path.canonicalize()?;
-                        if !directories.contains(&path) {
-                            directories.push(path)
-                        }
-                    }
-                }
-            }
+            p.add_installed_mods(&mut directories)?;
         }
         registry.packs = packs;
         let roots: Vec<&Path> = directories.iter().map(PathBuf::as_path).collect();

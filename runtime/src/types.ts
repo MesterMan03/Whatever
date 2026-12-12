@@ -26,7 +26,14 @@ export type ModManifest = {
   license: string;
   dependencies: Record<string, string>;
   load_order: { after: string[]; before: string[] };
-  script?: { entry: string | null; client: string | null; server: string | null; runtime: string };
+  script?: {
+    entry: string | null;
+    client: string | null;
+    server: string | null;
+    /** Public module available to direct dependencies as `@mods/<id>`. */
+    sdk: string | null;
+    runtime: string;
+  };
 };
 
 /** Payload types for each public event name. */

@@ -120,13 +120,7 @@ impl Simulation {
             };
             let mod_id = &loaded_mod.manifest.meta.id;
             shared.startup.set(format!("Loading scripts · {mod_id}"));
-            let package = crate::script::compile_with_packs(
-                &loaded_mod.root,
-                mod_id,
-                registry.packs.owners.get(mod_id).map(AsRef::as_ref),
-                system,
-                registry.script_edits.get(mod_id),
-            )?;
+            let package = crate::script::compile_with_packs(&registry, mod_id, system)?;
             script_host.register(mod_id, package, script_entry, mode)?;
         }
         let mut world = World::new();
@@ -671,7 +665,7 @@ impl Simulation {
         let package = if boot {
             let script = self.script_host.scripts.get(id).context("mod sources")?;
             Some(serde_json::to_string(
-                &serde_json::json!({"modules":script.package.modules,"definitions":script.package.definitions,"entry":script.entry,"mode":script.mode.to_string()}),
+                &serde_json::json!({"modules":script.package.modules,"definitions":script.package.definitions,"sdk_imports":script.package.sdk_imports,"entry":script.entry,"mode":script.mode.to_string()}),
             )?)
         } else {
             None

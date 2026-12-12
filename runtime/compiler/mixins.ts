@@ -243,7 +243,7 @@ function body(
  `,
   };
 }
-export function weave(input: Record<string, string>) {
+export function weave(input: Record<string, string>, origins = new Map<string, string>()) {
   const files = Object.assign(Object.create(null), input);
   const targets = new Map<string, { hooks: Hook[]; imports: string[] }>();
   for (const path of Object.keys(files).sort()) {
@@ -259,6 +259,7 @@ export function weave(input: Record<string, string>) {
     entry.hooks.push(...describe(path, files[path], alias));
     entry.imports.push(`import * as ${alias} from "./${filename}";`);
     files[module] = files[path];
+    origins.set(module, id!);
     delete files[path];
     targets.set(target, entry);
   }

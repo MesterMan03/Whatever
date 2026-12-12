@@ -209,12 +209,22 @@ fn main() -> anyhow::Result<()> {
         ("project", "bind-sdk") => {
             let args = Arguments::parse(tail, &[])?;
             args.count(1)?;
-            let project = Project::open(Path::new(args.at(0, "project")?))?;
-            project::bind_sdk(project.path.parent().context("project directory")?)?;
-            for root in project.roots()? {
-                if root.join("tsconfig.json").exists() {
-                    project::bind_sdk(&root)?;
+            let path = Path::new(args.at(0, "project")?);
+            let root = if path.is_file() {
+                path.parent().context("project directory")?
+            } else {
+                path
+            };
+            if root.join("mod.wproject").is_file() {
+                let target = root.join(".whatever/game.path");
+                if target.is_file() {
+                    Project::open(Path::new(std::fs::read_to_string(target)?.trim()))?
+                        .bind_mod_sdks(root)?;
+                } else {
+                    project::bind_sdk(root)?;
                 }
+            } else {
+                Project::open(path)?.bind_sdks()?;
             }
             tracing::info!("SDK binding updated");
         }

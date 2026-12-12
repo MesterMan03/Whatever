@@ -26,11 +26,14 @@ or loading project plugins. See [embedded scripting](EMBEDDED_SCRIPTING.md).
 
 ## Imports and globals
 
-Only `@whatever-engine/api` and JS/TS/JSON source within the current mod are
-resolvable. The engine enumerates bounded source files; symlinks, node_modules,
+Scripts can resolve `@whatever-engine/api`, local JS/TS/JSON and `@mods/<id>`
+for direct dependencies with a published TypeScript SDK. The SDK runs in the
+consumer's VM with the consumer's identity. It can import the engine API and
+its own declared SDK dependencies. Private provider files stay outside this
+module graph. The engine enumerates bounded source files. Symlinks, node_modules,
 assets, logs and development metadata are excluded. Canonical paths must stay in
 the mod root. The guest's module resolver rejects traversal, absolute mod imports,
-backslashes, bare packages other than the SDK, built-ins, native addons and URL
+backslashes, unrelated bare packages, built-ins, native addons and URL
 imports. Static/dynamic ESM and literal CommonJS helper imports share this policy.
 Project package/TypeScript configuration cannot widen it.
 

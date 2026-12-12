@@ -725,6 +725,7 @@ impl Drop for Editor {
 impl Editor {
     pub(super) fn has_dialog(&self) -> bool {
         self.studio.creating
+            || self.studio.new_script.is_some()
             || self.show_prefabs
             || self.show_settings
             || self.show_new_project

@@ -6,6 +6,8 @@ use whatever_platform::{NativePlatform, Platform};
 pub struct ScriptPackage {
     pub modules: BTreeMap<String, String>,
     pub definitions: Vec<crate::ecs::ComponentDefinition>,
+    #[serde(default)]
+    pub sdk_imports: BTreeMap<String, Vec<String>>,
 }
 
 fn source_name(path: &Path) -> bool {
@@ -52,6 +54,10 @@ pub fn source_files(root: &Path) -> anyhow::Result<BTreeMap<String, String>> {
                 "mod source directory exceeds entry limit"
             );
             let name = entry.file_name();
+            ensure!(
+                depth != 0 || name != "__whatever_sdks__",
+                "Reserved script source directory __whatever_sdks__"
+            );
             if [
                 "node_modules",
                 ".git",
@@ -110,29 +116,36 @@ pub fn source_files(root: &Path) -> anyhow::Result<BTreeMap<String, String>> {
 }
 
 pub fn compile_sources(root: &Path, owner: &str) -> anyhow::Result<ScriptPackage> {
-    compile_with_packs(root, owner, None, false, None)
+    compile_resolved(root, owner, None, false, source_files(root)?, false)
 }
 pub(crate) fn bake_sources(
     root: &Path,
     owner: &str,
     path: &Path,
     system: bool,
+    registry: &crate::mods::ModRegistry,
 ) -> anyhow::Result<()> {
-    let files = source_files(root)?;
+    let mut files = source_files(root)?;
+    apply_edits(&mut files, owner, registry.script_edits.get(owner))?;
+    ensure!(
+        !registry.link_sdks(owner, &mut files, true)?,
+        "encrypted SDKs cannot be cached in exports"
+    );
     let package = super::EmbeddedRuntime::bundled()?.compile_modules(owner, &files, system)?;
     let key = whatever_script_vm::SourceCacheKey::new(owner, &files);
     if system { key.system_modules() } else { key }.write(path, &package)
 }
 pub(crate) fn compile_with_packs(
-    root: &Path,
+    registry: &crate::mods::ModRegistry,
     owner: &str,
-    packed: Option<&crate::packing::Files>,
     system: bool,
-    edits: Option<&crate::mods::ScriptEdits>,
 ) -> anyhow::Result<ScriptPackage> {
+    let root = &registry.loaded(owner).context("unknown script owner")?.root;
+    let packed = registry.packs.owners.get(owner).map(AsRef::as_ref);
     let mut files = collect_sources(root, packed)?;
-    apply_edits(&mut files, owner, edits)?;
-    compile_resolved(root, owner, packed, system, files)
+    apply_edits(&mut files, owner, registry.script_edits.get(owner))?;
+    let protected = registry.link_sdks(owner, &mut files, true)?;
+    compile_resolved(root, owner, packed, system, files, protected)
 }
 
 pub fn bind_target_types(
@@ -148,7 +161,10 @@ pub fn bind_target_types(
     if packed.is_some_and(|p| p.encrypted()) {
         return Ok(0);
     }
-    let files = collect_sources(&item.root, packed)?;
+    let mut files = collect_sources(&item.root, packed)?;
+    if registry.link_sdks(owner, &mut files, false)? {
+        return Ok(0);
+    }
     let declarations = super::EmbeddedRuntime::bundled()?.declarations(owner, &files)?;
     for (name, source) in &declarations {
         crate::packing::portable(name)?;
@@ -243,6 +259,7 @@ fn compile_resolved(
     packed: Option<&crate::packing::Files>,
     system: bool,
     files: BTreeMap<String, String>,
+    protected: bool,
 ) -> anyhow::Result<ScriptPackage> {
     let identity = whatever_script_vm::SourceCacheKey::new(owner, &files);
     let bundle_key = if system {
@@ -251,6 +268,7 @@ fn compile_resolved(
         identity
     };
     if NativePlatform::USE_BUNDLED_SCRIPT_CACHE
+        && !protected
         && packed.is_some_and(|p| !p.encrypted())
         && let Some(base) = root.parent().and_then(Path::parent)
         && let Some(value) =
@@ -270,7 +288,7 @@ fn compile_resolved(
         identity.hex()
     };
     let cache = NativePlatform::cache_dir()
-        .filter(|_| !packed.is_some_and(|p| p.encrypted()))
+        .filter(|_| !protected && !packed.is_some_and(|p| p.encrypted()))
         .map(|directory| {
             directory
                 .join("Whatever/script-cache")
@@ -326,15 +344,7 @@ pub fn load_component_types(
         .filter(|item| item.manifest.script.is_some())
     {
         let owner = &item.manifest.meta.id;
-        for definition in compile_with_packs(
-            &item.root,
-            owner,
-            registry.packs.owners.get(owner).map(AsRef::as_ref),
-            false,
-            registry.script_edits.get(owner),
-        )?
-        .definitions
-        {
+        for definition in compile_with_packs(registry, owner, false)?.definitions {
             world.register_component(owner, definition)?;
         }
     }
