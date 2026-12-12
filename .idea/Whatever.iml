@@ -10,6 +10,9 @@
       <sourceFolder url="file://$MODULE_DIR$/player/src" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/render-deps/src" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/script-vm/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/platform/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/player/uwp/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/project-build/src" isTestSource="false" />
       <excludeFolder url="file://$MODULE_DIR$/target" />
     </content>
     <orderEntry type="inheritedJdk" />
