@@ -1310,10 +1310,19 @@ Engine.on("tick",({tick_number})=>{
         }
         let _stop = Stop(Arc::clone(&shared));
         let (tx, rx) = mpsc::channel();
+        let (initialized, startup) = mpsc::channel();
         let worker_shared = Arc::clone(&shared);
         let worker = std::thread::spawn(move || {
-            Simulation::with_audio(game, worker_shared, rx, AudioManager::headless())?.run()
+            let simulation =
+                Simulation::with_audio(game, worker_shared, rx, AudioManager::headless())?;
+            let _ = initialized.send(());
+            simulation.run()
         });
+        // Cold VM compilation can take longer than the tick deadline on debug
+        // runners. Bound startup separately and only then allow the first tick.
+        startup
+            .recv_timeout(Duration::from_secs(60))
+            .expect("client worker must initialize before the no-redraw test");
         tx.send(RuntimeCommand::Ready).expect("ready");
         // Leave the presentation mailbox unread: there is no renderer or redraw loop.
         let deadline = Instant::now() + Duration::from_secs(5);
