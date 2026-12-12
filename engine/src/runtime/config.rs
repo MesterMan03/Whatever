@@ -237,7 +237,7 @@ impl GameSource {
         let mut directories = self.directories.clone();
         if let Some(p) = &project {
             registry.game = Some((p.game_id(), p.build.version.clone()));
-            p.add_installed_mods(&mut directories)?;
+            p.add_installed_mods(&mut directories, &mut registry)?;
         }
         registry.packs = packs;
         let roots: Vec<&Path> = directories.iter().map(PathBuf::as_path).collect();

@@ -201,13 +201,21 @@ fn matching_player(player: &Path) -> bool {
     })
 }
 
-pub fn prepare_player(vm: ScriptVm, mut progress: impl FnMut(String)) -> anyhow::Result<PathBuf> {
+pub fn prepare_player(vm: ScriptVm, progress: impl FnMut(String)) -> anyhow::Result<PathBuf> {
+    prepare_player_for(&std::env::current_exe()?, vm, progress)
+}
+
+/// Use the same player discovery when Studio is hosted by a separate test executable.
+pub fn prepare_player_for(
+    exe: &Path,
+    vm: ScriptVm,
+    mut progress: impl FnMut(String),
+) -> anyhow::Result<PathBuf> {
     progress(format!("Script runtime: {}", vm.label()));
     // The Windows development editor keeps the shared engine DLLs mapped.
     // Rebuilding the workspace here can try to relink those running binaries.
     if installed()?.is_none() {
         vm.check_host()?;
-        let exe = std::env::current_exe()?;
         let player = exe.with_file_name(format!("Whatever{}", std::env::consts::EXE_SUFFIX));
         if exe.file_stem().is_some_and(|s| s == "whatever-editor") && matching_player(&player) {
             if vm == ScriptVm::JscTrusted && !exe.with_file_name("jsc/JavaScriptCore.dll").is_file()

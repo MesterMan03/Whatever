@@ -4,7 +4,7 @@ mod changes;
 mod delta;
 pub use changes::{Content, begin_change, workspace_files};
 pub(crate) use changes::{ScriptEdits, compile_changes, compile_stage};
-pub use delta::{changed_lines, preview_png};
+pub use delta::{changed_lines, encode_png, preview_png, recolor_png};
 mod loader;
 mod manifest;
 pub(crate) mod meta;

@@ -40,6 +40,8 @@ impl Editor {
         style.visuals = visuals;
         style.spacing.item_spacing = egui::vec2(7.0, 5.0);
         style.spacing.interact_size.y = 29.0;
+        style.spacing.window_margin = egui::Margin::same(18);
+        style.spacing.menu_margin = egui::Margin::same(7);
         style.spacing.button_padding = egui::vec2(10.0, 5.0);
         style.spacing.combo_width = 162.0;
         style.spacing.scroll = egui::style::ScrollStyle {
@@ -66,6 +68,10 @@ impl Editor {
     }
     pub(super) fn ui(&mut self, ctx: &egui::Context) {
         self.workspace_dialog(ctx);
+        self.mixin_dialog(ctx);
+        self.studio
+            .tabs
+            .edit_dialog(ctx, self.studio.target.as_ref().or(self.project.as_ref()));
         self.dialogs(ctx);
         self.preferences_ui(ctx);
         self.mod_editor_ui(ctx);

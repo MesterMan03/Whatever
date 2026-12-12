@@ -58,6 +58,8 @@ mod tests {
 
 #[derive(Default)]
 pub(super) struct Tabs {
+    fields: Option<fields::Fields>,
+    tools: Option<(u64, BinaryTool)>,
     items: Vec<FileTab>,
     active: Option<usize>,
     serial: u64,
@@ -66,6 +68,7 @@ pub(super) struct Tabs {
 
 #[derive(PartialEq)]
 enum Origin {
+    Guide,
     Local(PathBuf, String),
     Game(studio::Asset),
 }
@@ -73,12 +76,14 @@ enum Origin {
 impl Origin {
     fn name(&self) -> &str {
         match self {
+            Self::Guide => "Modding guide",
             Self::Local(_, name) => name,
             Self::Game(file) => &file.name,
         }
     }
     fn label(&self) -> String {
         match self {
+            Self::Guide => "Studio guide and scripting reference".into(),
             Self::Local(root, name) => format!(
                 "{}/{}",
                 root.file_name().unwrap_or_default().to_string_lossy(),
@@ -118,14 +123,30 @@ impl Content {
 enum View {
     Working,
     Changes,
+    Compare,
     Original,
 }
 
+enum BinaryTool {
+    Pick(asset_picker::Picker),
+    Recolor(asset_picker::Recolor),
+}
+struct BinaryBuffer {
+    disk: Vec<u8>,
+    pending: Option<Vec<u8>>,
+}
+impl BinaryBuffer {
+    fn data(&self) -> &[u8] {
+        self.pending.as_deref().unwrap_or(&self.disk)
+    }
+}
 struct FileTab {
+    find: source::Find,
     id: u64,
     origin: Origin,
     content: Content,
     saved: Option<String>,
+    binary: Option<BinaryBuffer>,
     original: Option<Content>,
     changes: Option<source::Changes>,
     view: View,
@@ -140,12 +161,71 @@ fn read(root: &Path, name: &str) -> Result<Vec<u8>> {
     Ok(fs::read(path)?)
 }
 
+fn image_panel(
+    ui: &Ui,
+    rect: egui::Rect,
+    texture: &egui::TextureHandle,
+    title: &str,
+    color: Color32,
+) {
+    let [w, h] = texture.size();
+    let font = egui::FontId::proportional(14.);
+    if rect.width() < 12. || rect.height() < 48. {
+        return;
+    }
+    let available = rect.size() - vec2(0., 39.);
+    let side = (available.x.min(available.y) * 0.84).min(690.);
+    let long = w.max(h) as f32;
+    let scale = if side > long {
+        (side / long).floor().min(64.)
+    } else {
+        side / long
+    };
+    let size = texture.size_vec2() * scale;
+    let area = egui::Rect::from_center_size(rect.center() - vec2(0., 19.), size);
+    let tile = 12.;
+    for row in 0..(size.y / tile).ceil() as i32 {
+        for col in 0..(size.x / tile).ceil() as i32 {
+            let r = egui::Rect::from_min_size(
+                area.min + vec2(col as f32, row as f32) * tile,
+                vec2(tile, tile),
+            );
+            ui.painter().rect_filled(
+                r.intersect(area),
+                0.,
+                Color32::from_gray(if (row + col) % 2 == 0 { 44 } else { 53 }),
+            );
+        }
+    }
+    asset_picker::texture(ui, area, texture);
+    ui.painter().rect_stroke(
+        area,
+        1.,
+        egui::Stroke::new(1.0_f32, Color32::from_gray(72)),
+        egui::StrokeKind::Outside,
+    );
+    let center = egui::pos2(rect.center().x, area.bottom() + 19.);
+    ui.painter()
+        .text(center, egui::Align2::CENTER_CENTER, title, font, color);
+    ui.painter().text(
+        center + vec2(0., 21.),
+        egui::Align2::CENTER_CENTER,
+        format!("{w} × {h} px  ·  {:.0}%", scale * 100.),
+        egui::FontId::proportional(12.),
+        DIM,
+    );
+}
+
 impl FileTab {
     fn editor_id(&self) -> egui::Id {
         egui::Id::new(("source_text", self.id, self.view, self.origin.label()))
     }
     fn local(ctx: &egui::Context, root: &Path, name: &str) -> Result<Self> {
-        let content = Content::load(ctx, name, read(root, name)?);
+        let data = read(root, name)?;
+        let binary=(matches!(name.split_once('/'),Some(("changes",rest)) if rest.starts_with("binary/") || rest.starts_with("replace/"))
+            && (data.starts_with(b"\x89PNG") || data.contains(&0) || std::str::from_utf8(&data).is_err()))
+            .then(||BinaryBuffer{disk:data.clone(),pending:None});
+        let content = Content::load(ctx, name, data);
         let mut original = None;
         if let Some((method, key)) = name
             .strip_prefix("changes/")
@@ -165,10 +245,12 @@ impl FileTab {
             _ => None,
         };
         let mut tab = Self {
+            find: Default::default(),
             id: 0,
             origin: Origin::Local(root.into(), name.into()),
             content,
             saved,
+            binary,
             original,
             changes: None,
             view: View::Working,
@@ -189,9 +271,24 @@ impl FileTab {
         }
     }
     fn dirty(&self) -> bool {
-        matches!((&self.saved,&self.content),(Some(saved),Content::Text(text)) if saved != text)
+        self.binary
+            .as_ref()
+            .is_some_and(|buf| buf.pending.is_some())
+            || matches!((&self.saved,&self.content),(Some(saved),Content::Text(text)) if saved != text)
     }
     fn save(&mut self) -> Result<()> {
+        if let (Origin::Local(root, name), Some(buf)) = (&self.origin, &mut self.binary) {
+            if let Some(data) = &buf.pending {
+                let path = engine::sandbox::resolve_contained(root, name)?;
+                ensure!(
+                    read(root, name)? == buf.disk,
+                    "{name} changed on disk. Reload before editing again."
+                );
+                engine::sandbox::atomic_write(&path, data)?;
+                buf.disk = buf.pending.take().context("missing working file")?;
+            }
+            return Ok(());
+        }
         let (Origin::Local(root, name), Some(saved), Content::Text(text)) =
             (&self.origin, &mut self.saved, &mut self.content)
         else {
@@ -226,27 +323,36 @@ impl FileTab {
             diff.ui(ui, ext);
             return;
         }
+        if self.view == View::Compare
+            && let (Some(Content::Image(old)), Content::Image(new)) =
+                (&self.original, &self.content)
+        {
+            let (r, _) = ui.allocate_exact_size(ui.available_size(), egui::Sense::hover());
+            let (left, right) = r.split_left_right_at_x(r.center().x);
+            ui.painter().vline(
+                r.center().x,
+                r.y_range(),
+                (1., Color32::from_rgb(50, 56, 66)),
+            );
+            image_panel(ui, left, old, "Original", DIM);
+            image_panel(ui, right, new, "Working copy", BLUE);
+            return;
+        }
         let content = if self.view == View::Original {
             self.original.as_mut().unwrap_or(&mut self.content)
         } else {
             &mut self.content
         };
         match content {
-            Content::Text(s) if editable => {
-                if source::code(ui, id, ext, s) {
+            Content::Text(s) => {
+                if source::code(ui, id, ext, s, editable, &mut self.find) {
                     self.changes = None;
                 }
             }
-            Content::Text(s) => {
-                source::code(ui, id, ext, &mut s.as_str());
-            }
             Content::Image(texture) => {
-                let avail = ui.available_size();
-                let size = texture.size_vec2();
-                let scale = (avail.x / size.x).min(avail.y / size.y).min(8.) * 0.88;
-                ui.centered_and_justified(|ui| {
-                    ui.add(egui::Image::new(&*texture).fit_to_exact_size(size * scale))
-                });
+                let (r, _) = ui.allocate_exact_size(ui.available_size(), egui::Sense::hover());
+                let name = self.origin.name().rsplit('/').next().unwrap_or("");
+                image_panel(ui, r, texture, name, DIM);
             }
             Content::Info(info) => {
                 ui.centered_and_justified(|ui| ui.weak(info.as_str()));
@@ -256,6 +362,59 @@ impl FileTab {
 }
 
 impl Tabs {
+    pub(super) fn has_dialog(&self) -> bool {
+        self.fields.is_some() || self.tools.is_some()
+    }
+    pub(super) fn edit_dialog(&mut self, ctx: &egui::Context, game: Option<&Project>) {
+        if let Some((id, mut tool)) = self.tools.take() {
+            let Some(tab) = self.items.iter_mut().find(|f| f.id == id) else {
+                return;
+            };
+            let Some(buffer) = tab.binary.as_mut() else {
+                return;
+            };
+            let (close, next) = match &mut tool {
+                BinaryTool::Pick(picker) => match picker.dialog(ctx, false) {
+                    asset_picker::Picked::Use(file) => (true, Some(file.data)),
+                    asset_picker::Picked::Cancel => (true, None),
+                    asset_picker::Picked::Wait => (false, None),
+                },
+                BinaryTool::Recolor(form) => form.dialog(ctx, buffer.data()),
+            };
+            if let Some(next) = next {
+                buffer.pending = (buffer.disk != next).then_some(next);
+                tab.content = Content::load(ctx, tab.origin.name(), buffer.data().to_vec());
+                tab.view = if matches!(
+                    (&tab.original, &tab.content),
+                    (Some(Content::Image(_)), Content::Image(_))
+                ) {
+                    View::Compare
+                } else {
+                    View::Working
+                };
+            }
+            if !close {
+                self.tools = Some((id, tool));
+            }
+            return;
+        }
+        let Some(mut form) = self.fields.take() else {
+            return;
+        };
+        let Some(tab) = self.items.iter_mut().find(|f| f.id == form.id) else {
+            return;
+        };
+        if let Content::Text(text) = &mut tab.content {
+            if !form.dialog(ctx, text, game) {
+                self.fields = Some(form);
+            } else if form.changed(text) {
+                tab.compare();
+                if tab.changes.is_some() {
+                    tab.view = View::Changes;
+                }
+            }
+        }
+    }
     #[cfg(test)]
     pub fn active_editor_id(&self) -> Option<egui::Id> {
         Some(self.items[self.active?].editor_id())
@@ -263,6 +422,28 @@ impl Tabs {
     pub fn scene(&mut self) {
         self.active = None;
         self.reveal = true;
+    }
+    pub fn guide(&mut self) {
+        if let Some(i) = self
+            .items
+            .iter()
+            .position(|tab| tab.origin == Origin::Guide)
+        {
+            self.active = Some(i);
+            self.reveal = true;
+        } else {
+            self.open(FileTab {
+                find: Default::default(),
+                id: 0,
+                origin: Origin::Guide,
+                content: Content::Info(String::new()),
+                saved: None,
+                binary: None,
+                original: None,
+                changes: None,
+                view: View::Working,
+            });
+        }
     }
     // A rename, move or delete can affect all tabs under a directory.
     // The asset operation saves edits first. Never drop a newer dirty buffer.
@@ -326,10 +507,12 @@ impl Tabs {
         }
         let content = Content::load(ctx, origin.name(), bytes);
         self.open(FileTab {
+            find: Default::default(),
             id: 0,
             origin,
             content,
             saved: None,
+            binary: None,
             original: None,
             changes: None,
             view: View::Working,
@@ -352,11 +535,98 @@ impl Tabs {
         }
     }
     fn strip(&mut self, ui: &mut Ui, scene: &str) -> Option<usize> {
+        if ui.is_enabled() {
+            use egui::{Key, Modifiers};
+            if ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::W)) {
+                return self.active;
+            }
+            let backwards =
+                ui.input_mut(|i| i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Tab));
+            if backwards || ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Tab)) {
+                let count = self.items.len() + 1;
+                let old = self.active.map_or(0, |i| i + 1);
+                let next = (old + if backwards { count - 1 } else { 1 }) % count;
+                self.active = next.checked_sub(1);
+                self.reveal = true;
+            }
+        }
+        let mut close = None;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.;
+            let width = (ui.available_width() - 65.).max(40.);
+            ui.set_min_width(ui.available_width());
+            close = ui
+                .allocate_ui_with_layout(
+                    vec2(width, 40.),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| self.tab_list(ui, scene),
+                )
+                .inner;
+            ui.separator();
+            ui.menu_button(egui::RichText::new("Tabs").color(DIM), |ui| {
+                ui.set_min_width(245.);
+                ui.set_max_width(410.);
+                ui.spacing_mut().item_spacing = vec2(6., 4.);
+                ui.weak("Ctrl+Tab to switch  ·  Ctrl+W to close");
+                ui.separator();
+                egui::ScrollArea::vertical()
+                    .max_height((ui.ctx().screen_rect().height() - 190.).clamp(120., 600.))
+                    .show(ui, |ui| {
+                        if ui
+                            .selectable_label(self.active.is_none(), format!("Scene  ·  {scene}"))
+                            .clicked()
+                        {
+                            self.scene();
+                            ui.close();
+                        }
+                        for game in [false, true] {
+                            let group =
+                                self.items.iter().enumerate().filter(|(_, item)| {
+                                    matches!(item.origin, Origin::Game(_)) == game
+                                });
+                            if group.clone().next().is_none() {
+                                continue;
+                            }
+                            ui.separator();
+                            ui.weak(if game { "Game previews" } else { "Workspace" });
+                            for (i, item) in group {
+                                let name = item.origin.name().rsplit('/').next().unwrap_or("");
+                                let kind = match &item.origin {
+                                    Origin::Game(_) => "Game",
+                                    Origin::Local(_, path) => studio::Change::parse(path)
+                                        .map_or("File", |change| change.method),
+                                    Origin::Guide => "Help",
+                                };
+                                let mark = if item.dirty() { "  •" } else { "" };
+                                let label = format!("{kind}  ·  {name}{mark}");
+                                if ui
+                                    .push_id(item.id, |ui| {
+                                        ui.selectable_label(self.active == Some(i), label)
+                                            .on_hover_text(item.origin.label())
+                                    })
+                                    .inner
+                                    .clicked()
+                                {
+                                    self.active = Some(i);
+                                    self.reveal = true;
+                                    ui.close();
+                                }
+                            }
+                        }
+                    });
+            })
+            .response
+            .on_hover_text("Switch tabs  Ctrl+Tab");
+        });
+        close
+    }
+    fn tab_list(&mut self, ui: &mut Ui, scene: &str) -> Option<usize> {
         let mut close = None;
         let reveal = std::mem::take(&mut self.reveal);
         let width = ui.available_width();
         egui::ScrollArea::horizontal()
             .id_salt("open_tabs")
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
             .auto_shrink([false, true])
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
@@ -373,10 +643,15 @@ impl Tabs {
                     ui.add_space(8.);
                     for (i, item) in self.items.iter().enumerate() {
                         let name = item.origin.name().rsplit('/').next().unwrap_or("");
+                        let label = if matches!(item.origin, Origin::Game(_)) {
+                            format!("Game · {name}")
+                        } else {
+                            name.to_owned()
+                        };
                         let active = Some(i) == self.active;
                         let color = if active { Color32::WHITE } else { DIM };
                         let mut job = egui::text::LayoutJob::simple_singleline(
-                            name.into(),
+                            label,
                             egui::FontId::proportional(13.),
                             color,
                         );
@@ -574,11 +849,18 @@ impl Editor {
             return false;
         };
         self.viewport = egui::Rect::NOTHING;
+        if self.studio.tabs.items[i].origin == Origin::Guide {
+            self.guide_ui(ui);
+            return true;
+        }
         let file = &mut self.studio.tabs.items[i];
         let mut save = false;
         let mut reload = false;
         let mut external = None;
         let mut modify = None;
+        let mut edit_fields = false;
+        let mut pick = false;
+        let mut recolor = false;
         let path = file.origin.label();
         let bg = Color32::from_rgb(21, 24, 30);
         ui.painter()
@@ -591,6 +873,7 @@ impl Editor {
                 ui.spacing_mut().item_spacing = vec2(7., 6.);
                 ui.horizontal_wrapped(|ui| {
                     match &file.origin {
+                        Origin::Guide => {}
                         Origin::Game(asset) => {
                             ui.label(egui::RichText::new("Read only").color(DIM));
                             if asset.target.is_some() {
@@ -607,8 +890,17 @@ impl Editor {
                                 for (v, title) in [
                                     (View::Working, "Working copy"),
                                     (View::Changes, "Changes"),
+                                    (View::Compare, "Compare"),
                                     (View::Original, "Original"),
                                 ] {
+                                    if v == View::Compare
+                                        && !matches!(
+                                            (&file.original, &file.content),
+                                            (Some(Content::Image(_)), Content::Image(_))
+                                        )
+                                    {
+                                        continue;
+                                    }
                                     if v == View::Changes
                                         && !matches!(
                                             (&file.original, &file.content),
@@ -648,7 +940,32 @@ impl Editor {
                                 }
                                 ui.separator();
                             }
-                            if file.saved.is_some() {
+                            if file.saved.is_some()
+                                && file.view == View::Working
+                                && matches!(
+                                    name.rsplit('.').next(),
+                                    Some("json" | "wprefab" | "wscene")
+                                )
+                            {
+                                edit_fields = ui
+                                    .button("Edit fields")
+                                    .on_hover_text("Change a property, vector or texture path")
+                                    .clicked();
+                            }
+                            if file.binary.is_some() && file.view == View::Working {
+                                if matches!(file.content, Content::Image(_)) {
+                                    recolor = ui.button("Recolor").clicked();
+                                }
+                                if self.studio.target.is_some() || self.project.is_some() {
+                                    pick = ui
+                                        .button("Use game file")
+                                        .on_hover_text(
+                                            "Copy a compatible game asset into the working file",
+                                        )
+                                        .clicked();
+                                }
+                            }
+                            if file.saved.is_some() || file.binary.is_some() {
                                 save = ui
                                     .add_enabled(file.dirty(), studio::primary("Save"))
                                     .on_hover_text("Save file  Ctrl+S")
@@ -664,17 +981,53 @@ impl Editor {
                             }
                         }
                     }
-                    if ui.available_width() > 135. {
-                        ui.add(
-                            egui::Label::new(egui::RichText::new(&path).size(12.).color(DIM))
-                                .truncate(),
-                        )
-                        .on_hover_text(&path);
+                    if file.view != View::Changes && matches!(file.content, Content::Text(_)) {
+                        let shortcut = ui.is_enabled()
+                            && ui.input_mut(|input| {
+                                input.consume_key(egui::Modifiers::COMMAND, egui::Key::F)
+                            });
+                        if ui
+                            .button("Find")
+                            .on_hover_text("Find in file  Ctrl+F")
+                            .clicked()
+                            || shortcut
+                        {
+                            file.find.open(false);
+                        }
+                        if ui.is_enabled()
+                            && file.saved.is_some()
+                            && ui.input_mut(|input| {
+                                input.consume_key(egui::Modifiers::COMMAND, egui::Key::H)
+                            })
+                        {
+                            file.find.open(true);
+                        }
+                    }
+                    let remaining = ui.available_rect_before_wrap().width();
+                    if remaining > 155. {
+                        let (rect, response) =
+                            ui.allocate_exact_size(vec2(remaining - 2., 26.), egui::Sense::hover());
+                        studio::fit_text(ui, rect, &path, 12., DIM);
+                        response.on_hover_text(&path);
                     }
                 });
             });
         ui.push_id((file.id, file.view), |ui| file.body(ui));
-        let result = if save {
+        let result = if pick {
+            let ext = file.origin.name().rsplit('.').next().unwrap_or_default();
+            self.studio
+                .target
+                .as_ref()
+                .or(self.project.as_ref())
+                .context("Choose a game")
+                .and_then(|game| asset_picker::Picker::new(game, ext))
+                .map(|form| self.studio.tabs.tools = Some((file.id, BinaryTool::Pick(form))))
+        } else if recolor && let (Some(buf), Content::Image(img)) = (&file.binary, &file.content) {
+            asset_picker::Recolor::new(buf.data(), img)
+                .map(|form| self.studio.tabs.tools = Some((file.id, BinaryTool::Recolor(form))))
+        } else if edit_fields && let Content::Text(text) = &file.content {
+            fields::Fields::new(file.id, text).map(|d| self.studio.tabs.fields = Some(d))
+        } else if save {
             self.save_files(false)
         } else if reload {
             self.reload_file(i)

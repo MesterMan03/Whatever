@@ -75,6 +75,17 @@ impl PackPassword {
     pub fn for_editor_build() -> Result<Self> {
         Self::choose(false, dialog)
     }
+    pub fn for_editor_open() -> Result<Self> {
+        dialog("Enter the password for this game build.")
+    }
+
+    /// Send only through the child pipe, never the command line or editor log.
+    pub fn send_to_player(&self, pipe: &mut std::process::ChildStdin) -> Result<()> {
+        use std::io::Write;
+        pipe.write_all(self.bytes())?;
+        pipe.write_all(b"\n")?;
+        Ok(())
+    }
     fn choose(stdin: bool, request: fn(&str) -> Result<Self>) -> Result<Self> {
         if stdin {
             return Self::from_stdin();

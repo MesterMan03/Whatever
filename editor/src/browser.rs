@@ -1,5 +1,34 @@
 use super::*;
 
+// Keep full timestamps in Copy log, but leave room for the message on screen.
+fn console_text(line: &str) -> egui::RichText {
+    let text = if let Some((stamp, message)) = line.split_once(' ')
+        && stamp.as_bytes().get(10) == Some(&b'T')
+        && stamp.ends_with('Z')
+        && let Some(time) = stamp.get(11..19)
+        && time.as_bytes().get(2) == Some(&b':')
+        && time.as_bytes().get(5) == Some(&b':')
+    {
+        let body = message.trim_start();
+        format!("{time}   {}", body.strip_prefix("INFO ").unwrap_or(body))
+    } else {
+        line.to_owned()
+    };
+    let lower = text.to_ascii_lowercase();
+    let color = if line.starts_with("> ") {
+        studio::BLUE
+    } else if lower.contains("error") || lower.contains("failed") {
+        egui::Color32::LIGHT_RED
+    } else if lower.contains("warn") {
+        egui::Color32::LIGHT_YELLOW
+    } else if line.starts_with("Build complete") || line.starts_with("Changes checked") {
+        egui::Color32::from_rgb(122, 221, 172)
+    } else {
+        studio::DIM
+    };
+    egui::RichText::new(text).monospace().color(color)
+}
+
 pub(super) fn kind(name: &str) -> (&'static str, egui::Color32) {
     let (label, color) = match name
         .rsplit('.')
@@ -264,7 +293,7 @@ impl Editor {
                         }
                     }
                     ui.add(
-                        egui::TextEdit::singleline(&mut self.asset_search)
+                        studio::input(&mut self.asset_search)
                             .hint_text("Search files")
                             .desired_width((ui.available_width() - 12.).clamp(54., 190.)),
                     );
@@ -276,30 +305,35 @@ impl Editor {
                 if ui.button("Copy log").clicked() {
                     ui.ctx().copy_text(self.logs.join("\n"));
                 }
+                self.server_controls(ui);
             }
         });
         ui.add_space(4.0);
         ui.separator();
         if self.browser_tab == BrowserTab::Log {
+            let controls = if self.studio.server.is_some() {
+                ui.spacing().interact_size.y + ui.spacing().item_spacing.y + 6.
+            } else {
+                0.
+            };
             egui::ScrollArea::vertical()
                 .id_salt("editor_log")
+                .max_height((ui.available_height() - controls).max(28.))
                 .auto_shrink([false, false])
                 .stick_to_bottom(true)
                 .show(ui, |ui| {
+                    if self.logs.is_empty() {
+                        ui.weak("Play and Build output appears here. Test server runs the game's commands without opening a window.");
+                    }
                     for line in &self.logs {
-                        let error = line.to_ascii_lowercase();
-                        let color = if error.contains("error") || error.contains("failed") {
-                            egui::Color32::LIGHT_RED
-                        } else {
-                            studio::DIM
-                        };
                         ui.add(
-                            egui::Label::new(egui::RichText::new(line).monospace().color(color))
+                            egui::Label::new(console_text(line))
                                 .wrap()
                                 .selectable(true),
                         );
                     }
                 });
+            self.server_command(ui);
             return;
         }
         if self.studio.root.is_some() {

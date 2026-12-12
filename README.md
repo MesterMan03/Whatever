@@ -61,6 +61,9 @@ libraries; keep binaries and libraries from the same build together.
 Windows and Xbox use Direct3D 12, Linux uses Vulkan, and macOS uses Metal. The platform crate selects the wgpu backend at build time. The desktop and Xbox hosts provide the window and drive the shared engine.
 
 See [Modding](docs/MODDING.md) to create a mod for an installed game or try Coinwatch Prism.
+After `bun run build:native`, run `bun run test:studio` for the
+[windowless Studio walkthrough](docs/EDITOR.md#replay-the-studio-walkthrough).
+It builds three user mods through editor controls and produces a local HTML report.
 
 ## Project Layout
 
@@ -78,6 +81,7 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
     uwp.rs              Rust host boundary for Xbox rendering, input and simulation
     runtime/            Simulation worker, tick clock, modes and headless runner
       component_rows.rs Active script membership, packed fields and revision deltas
+      studio_client_tests.rs  Windowless player input and HUD verification
       simulation/columns.rs  Bulk field selection and validated commits
       simulation/typed.rs  Validated scalar and transform operations on the live world
       editor.rs         Atomic runtime edits and hierarchy projection
@@ -158,7 +162,16 @@ editor/                 Separate native editor application (own Cargo.toml)
   windows/editor.ico    Windows executable and installer icon
   src/app.rs            Window, renderer, input and background build jobs
   src/studio.rs         Mod workspaces, Game Assets and update review
+  src/server_preview.rs Windowless server sessions and interactive Studio console
+  src/workspace.rs      Game selection, workspace setup and package review
+  src/guide.rs          First-use guidance and bundled API reference
+  src/mixin_editor.rs   Script method picker and typed hook templates
+  src/walkthrough.rs    Windowless Studio workflow test driven by visible controls
+  src/studio_render.rs  CPU rendering for the Studio UI test captures
   src/files.rs          Studio file tabs, working copies and external editor handoff
+  src/fields.rs         Property edits that keep untouched JSON formatting intact
+  src/asset_picker.rs   Mounted file chooser and PNG recoloring
+  src/changes.rs        Mod validation, change review and removal with backup
   src/source.rs         Syntax highlighting, line numbers and contextual diffs
   src/actions.rs        Project/scene commands and native file dialogs
   src/menus.rs          Native menus and keyboard shortcuts
@@ -238,6 +251,8 @@ tools/                  VM builds, generated assets and integration tests
   test-msi.ps1          Disposable-runner install, repair, upgrade and uninstall checks
   process.ts            Native child-process capture for packaging and tests
   tests/native.ts       Shared debug/release binary selection for integration tests
+  tests/studio.ts       Packed-game Studio workflow and headless player checks
+  tests/studio-report.ts  Local walkthrough, screenshots and validation results
   generate-starter.py   Reproducible official library content generation
 .github/workflows/
   editor.yml            Build/test portable archives and installers on Windows/Linux/macOS

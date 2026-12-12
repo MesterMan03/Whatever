@@ -1,5 +1,30 @@
 import { expect, test } from "bun:test";
-import { weave } from "../../runtime/compiler/mixins.ts";
+import { mixinTargets, weave } from "../../runtime/compiler/mixins.ts";
+
+test("Studio shows only callable selectors, flags unsupported hooks and never runs initializers", () => {
+  const targets = mixinTargets(
+    "lib.ts",
+    `
+    throw Error("do not run");
+    async function run(n:number){function hidden(){}}
+    export function count():number{return 1}
+    export class Bag {
+      tick(this:Bag, dt:number) {}
+      private *next() {}
+      split({n}:{n:number}) {}
+    }
+    class Dupe { go(){} go(){} }`,
+  );
+  expect(targets.map((t) => [t.target, t.method, t.args, t.typed])).toEqual([
+    ["", "run", ["n"], false],
+    ["", "count", [], true],
+    ["Bag", "tick", ["dt"], true],
+    ["Bag", "next", [], false],
+    ["Bag", "split", ["{n}"], true],
+    ["Dupe", "go", [], false],
+  ]);
+  expect(targets.filter((t) => !t.reason).map((t) => t.method)).toEqual(["run", "count", "tick"]);
+});
 
 // Execute generated targets with test callbacks. The Prism test also exercises
 // the real decorator modules through the embedded compiler on both loaders.

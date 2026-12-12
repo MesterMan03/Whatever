@@ -123,6 +123,8 @@ pub(crate) fn compile_stage(root: &Path) -> Result<()> {
 pub fn workspace_files(root: &Path) -> Result<Vec<String>> {
     Content::new(root, None).paths(false)
 }
+/// Start a working copy. Supply the selected hook template for mixins and the
+/// original game bytes for other modes. Existing edits are never overwritten.
 pub fn begin_change(root: &Path, mode: &str, target: &str, bytes: &[u8]) -> Result<PathBuf> {
     ensure!(
         matches!(mode, "mixin" | "text" | "json" | "binary" | "replace"),
@@ -140,26 +142,7 @@ pub fn begin_change(root: &Path, mode: &str, target: &str, bytes: &[u8]) -> Resu
         fs::File::create_new(p)?.write_all(data)?;
         Ok(())
     };
-    if mode == "mixin" {
-        let name = path.file_stem().context("script name")?.to_string_lossy();
-        let stub = format!(
-            "import {{ Mixin, Inject, At, type MixinContext }} from \"@whatever-engine/api\";\n\n@Mixin({})\nexport class MyMixin {{\n  @Inject(\"tick\", At.HEAD)\n  static before(ctx: MixinContext) {{\n    // Edit this hook and select the target class and method above.\n  }}\n}}\n",
-            serde_json::to_string(&name)?
-        );
-        let stub = if name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-            && name.starts_with(|c: char| c.is_ascii_alphabetic())
-        {
-            let module = key.rsplit_once('.').map(|(stem, _)| stem).unwrap_or(&key);
-            let module = serde_json::to_string(&format!("@game/{module}"))?;
-            stub.replace(
-                "ctx: MixinContext)",
-                &format!("ctx: MixinContext<import({module}).{name}>)"),
-            )
-        } else {
-            stub
-        };
-        write(&path, stub.as_bytes())?;
-    } else {
+    if mode != "mixin" {
         for other in ["text", "json", "binary", "replace"] {
             ensure!(
                 !root.join(format!("changes/{other}/{key}")).exists(),
@@ -175,8 +158,8 @@ pub fn begin_change(root: &Path, mode: &str, target: &str, bytes: &[u8]) -> Resu
                 write(&original, bytes)?
             }
         }
-        write(&path, bytes)?;
     }
+    write(&path, bytes)?;
     Ok(path)
 }
 

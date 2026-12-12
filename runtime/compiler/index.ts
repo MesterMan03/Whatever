@@ -1,5 +1,5 @@
 import ts from "typescript";
-import { weave } from "./mixins.ts";
+import { weave, mixinTargets } from "./mixins.ts";
 import { setSources } from "./environment.ts";
 import { inspectComponents } from "./components.ts";
 import { sdkBindings, sdkName, checkImport } from "./sdks.ts";
@@ -81,7 +81,13 @@ export function compileSources(
   owner: string,
   system = false,
   typesOnly = false,
+  inspectTargets = false,
 ) {
+  if (inspectTargets) {
+    const inputs = Object.entries(files);
+    if (inputs.length !== 1) throw Error("Choose one mixin target script");
+    return mixinTargets(inputs[0]![0], inputs[0]![1]);
+  }
   const hooks = new Map<string, string>();
   files = weave(files, hooks);
   const bindings = sdkBindings(files, owner, hooks);

@@ -12,7 +12,7 @@ const LINE: f32 = 21.;
 const PLUS: Color = Color::from_rgb(112, 221, 165);
 const MINUS: Color = Color::from_rgb(249, 142, 149);
 
-fn highlight(text: &str, ext: &str) -> LayoutJob {
+pub(super) fn highlight(text: &str, ext: &str) -> LayoutJob {
     let mut job = LayoutJob::default();
     let mut rest = text;
     let config = matches!(ext, "toml" | "wproject");
@@ -108,7 +108,166 @@ fn scroll() -> egui::ScrollArea {
         })
 }
 
-pub(super) fn code(ui: &mut Ui, id: egui::Id, ext: &str, text: &mut dyn egui::TextBuffer) -> bool {
+#[derive(Default)]
+pub(super) struct Find {
+    open: bool,
+    focus: bool,
+    needle: String,
+    substitution: String,
+    current: usize,
+    jump: bool,
+    replace: bool,
+}
+impl Find {
+    pub fn open(&mut self, replace: bool) {
+        self.open = true;
+        self.focus = true;
+        self.jump = true;
+        self.replace |= replace;
+    }
+    fn matches(&self, text: &str) -> usize {
+        if self.needle.is_empty() {
+            0
+        } else {
+            text.matches(&self.needle).count()
+        }
+    }
+    fn selected(&self, text: &str) -> Option<std::ops::Range<usize>> {
+        if !self.open || self.needle.is_empty() {
+            return None;
+        }
+        let (start, _) = text.match_indices(&self.needle).nth(self.current)?;
+        Some(start..start + self.needle.len())
+    }
+    fn bar(&mut self, ui: &mut Ui, text: &mut String, editable: bool) -> bool {
+        if !self.open {
+            return false;
+        }
+        if ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            self.open = false;
+            return false;
+        }
+        let mut changed = false;
+        egui::Frame::new()
+            .fill(Color::from_rgb(34, 39, 47))
+            .inner_margin(egui::Margin::symmetric(12, 6))
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.spacing_mut().item_spacing = vec2(6., 5.);
+                ui.horizontal_wrapped(|ui| {
+                    let query = ui.add(
+                        super::studio::input(&mut self.needle)
+                            .desired_width(168.)
+                            .hint_text("Find in file"),
+                    );
+                    if std::mem::take(&mut self.focus) {
+                        query.request_focus();
+                    }
+                    if query.changed() {
+                        self.current = 0;
+                        self.jump = true;
+                    }
+                    let count = self.matches(text);
+                    if self.current >= count {
+                        self.current = 0;
+                    }
+                    if !self.needle.is_empty() {
+                        ui.colored_label(
+                            if count > 0 { INK } else { MINUS },
+                            if count == 0 {
+                                "No matches".to_owned()
+                            } else {
+                                format!("{} of {count}", self.current + 1)
+                            },
+                        );
+                    }
+                    let enter =
+                        query.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+                    let prev = enter && ui.input(|input| input.modifiers.shift);
+                    if enter {
+                        query.request_focus();
+                    }
+                    if ui
+                        .add_enabled(count > 0, egui::Button::new("Previous"))
+                        .clicked()
+                        || prev && count > 0
+                    {
+                        self.current = (self.current + count - 1) % count;
+                        self.jump = true;
+                    }
+                    if ui
+                        .add_enabled(count > 0, egui::Button::new("Next"))
+                        .clicked()
+                        || enter && !prev && count > 0
+                    {
+                        self.current = (self.current + 1) % count;
+                        self.jump = true;
+                    }
+                    if editable {
+                        ui.toggle_value(&mut self.replace, "Replace");
+                    }
+                    if ui.button("Close").clicked() {
+                        self.open = false;
+                    }
+                });
+                if self.replace && editable {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.add(
+                            super::studio::input(&mut self.substitution)
+                                .hint_text("Replace with")
+                                .desired_width(168.),
+                        );
+                        let count = self.matches(text);
+                        let extra = self.substitution.len().saturating_sub(self.needle.len());
+                        let can_replace = count > 0 && text.len() + extra <= 1024 * 1024;
+                        if ui
+                            .add_enabled(can_replace, egui::Button::new("Replace one"))
+                            .clicked()
+                            && let Some(range) = self.selected(text)
+                        {
+                            text.replace_range(range, &self.substitution);
+                            if self.current >= self.matches(text) {
+                                self.current = 0;
+                            }
+                            changed = true;
+                            self.jump = true;
+                        }
+                        if ui
+                            .add_enabled(
+                                can_replace
+                                    && text.len() + extra.saturating_mul(count) <= 1024 * 1024,
+                                egui::Button::new(format!("Replace all ({count})")),
+                            )
+                            .clicked()
+                        {
+                            *text = text.replace(&self.needle, &self.substitution);
+                            self.current = 0;
+                            changed = true;
+                            self.jump = true;
+                        }
+                    });
+                }
+            });
+        changed
+    }
+}
+
+pub(super) fn code(
+    ui: &mut Ui,
+    id: egui::Id,
+    ext: &str,
+    text: &mut String,
+    editable: bool,
+    find: &mut Find,
+) -> bool {
+    let replaced = find.bar(ui, text, editable);
+    let mut slice;
+    let buffer: &mut dyn egui::TextBuffer = if editable {
+        text
+    } else {
+        slice = text.as_str();
+        &mut slice
+    };
     scroll()
         .show(ui, |ui| {
             let mut layout = |ui: &Ui, buf: &dyn egui::TextBuffer, _: f32| {
@@ -119,7 +278,7 @@ pub(super) fn code(ui: &mut Ui, id: egui::Id, ext: &str, text: &mut dyn egui::Te
                 });
                 ui.fonts(|fonts| fonts.layout_job(job))
             };
-            let output = egui::TextEdit::multiline(text)
+            let output = egui::TextEdit::multiline(buffer)
                 .id(id)
                 .code_editor()
                 .font(FontId::monospace(14.))
@@ -134,6 +293,22 @@ pub(super) fn code(ui: &mut Ui, id: egui::Id, ext: &str, text: &mut dyn egui::Te
                 .desired_rows(1)
                 .layouter(&mut layout)
                 .show(ui);
+            if let Some(range) = find.selected(buffer.as_str()) {
+                let a = buffer.as_str()[..range.start].chars().count();
+                let b = a + find.needle.chars().count();
+                let point = |i| {
+                    output
+                        .galley
+                        .pos_from_cursor(egui::text::CCursor::new(i))
+                        .translate(output.galley_pos.to_vec2())
+                };
+                let rect = point(a).union(point(b)).expand(1.);
+                ui.painter()
+                    .rect_filled(rect, 2., Color::from_rgba_unmultiplied(255, 189, 76, 58));
+                if std::mem::take(&mut find.jump) {
+                    ui.scroll_to_rect(rect.expand(16.), None);
+                }
+            }
             let x = output.galley_pos.x - 22.;
             let clip = ui.clip_rect();
             let p = ui.painter();
@@ -153,7 +328,7 @@ pub(super) fn code(ui: &mut Ui, id: egui::Id, ext: &str, text: &mut dyn egui::Te
                     );
                 }
             }
-            output.response.changed()
+            replaced || output.response.changed()
         })
         .inner
 }

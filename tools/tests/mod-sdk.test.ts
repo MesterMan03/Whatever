@@ -24,6 +24,7 @@ function checkTypes(root: string, file: string) {
   expect(errors.map((d) => d.messageText)).toEqual([]);
   const service = ts.createLanguageService({
     ...ts.sys,
+    useCaseSensitiveFileNames: () => ts.sys.useCaseSensitiveFileNames,
     getCompilationSettings: () => options,
     getScriptFileNames: () => fileNames,
     getScriptVersion: () => "0",
@@ -158,6 +159,10 @@ import {scale} from "@mods/board";
     const generated = join(consumer, ".whatever/sdks/node_modules/@mods/board/index.ts");
     expect(readFileSync(generated, "utf8")).toEqual(api.replace("times(value)", "times(value)+1"));
     cli("mod", "build", consumer, "--output", join(packed, "mods_user/overlay.wmod"));
+    await play(packed, [], "SDK_OK 43 overlay scripts/public.ts");
+    put(script, readFileSync(script, "utf8").replace("SDK_OK", "EDITED"));
+    cli("project", "bind-sdk", consumer);
+    await play(packed, ["--user-mod", consumer], "EDITED 43 overlay scripts/public.ts");
     await play(packed, [], "SDK_OK 43 overlay scripts/public.ts");
   } finally {
     rmSync(temp, { recursive: true, force: true });

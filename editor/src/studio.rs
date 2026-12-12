@@ -150,6 +150,14 @@ mod tests {
     }
 }
 
+/// Match the Studio toolbar controls even for shorter monospace fonts.
+pub(super) fn input(text: &mut String) -> egui::TextEdit<'_> {
+    egui::TextEdit::singleline(text)
+        .min_size(egui::vec2(0., 29.))
+        .margin(egui::Margin::symmetric(6, 2))
+        .vertical_align(egui::Align::Center)
+}
+
 pub(super) fn primary(label: &str) -> egui::Button<'_> {
     egui::Button::new(
         egui::RichText::new(label)
@@ -163,10 +171,10 @@ pub(super) fn primary(label: &str) -> egui::Button<'_> {
 pub(super) struct Studio {
     pub root: Option<PathBuf>,
     pub target: Option<Project>,
-    pub draft_target: Option<Project>,
-    pub creating: bool,
+    pub creating: Option<workspace::NewWorkspace>,
+    pub mixin: Option<mixin_editor::Wizard>,
+    pub export: Option<workspace::Export>,
     pub new_script: Option<(String, String)>,
-    pub universal: bool,
     pub tab: u8,
     pub settings: u8,
     info: Option<ModProject>,
@@ -178,10 +186,42 @@ pub(super) struct Studio {
     search: String,
     assets: Option<Tree>,
     pub(super) tabs: files::Tabs,
+    pub guide: guide::Guide,
     files: Vec<String>,
-    report: Vec<String>,
+    pub report: Vec<String>,
+    pub review: changes::Review,
+    pub server: Option<server_preview::Server>,
+}
+pub(super) struct Change<'a> {
+    pub method: &'static str,
+    pub target: &'a str,
+    pub file: &'a str,
+}
+impl<'a> Change<'a> {
+    pub(super) fn parse(file: &'a str) -> Option<Self> {
+        let (kind, target) = file.strip_prefix("changes/")?.split_once('/')?;
+        let method = match kind {
+            "replace" => "Replacement",
+            "binary" => "Binary patch",
+            "text" => "Text patch",
+            "json" => "Structural patch",
+            "mixin" => "Script mixin",
+            _ => return None,
+        };
+        Some(Self {
+            method,
+            target,
+            file,
+        })
+    }
 }
 impl Studio {
+    pub(super) fn changes(&self) -> Vec<Change<'_>> {
+        self.files
+            .iter()
+            .filter_map(|file| Change::parse(file))
+            .collect()
+    }
     pub(super) fn invalidate_assets(&mut self) {
         self.assets = None;
         self.thumbs.clear();
@@ -222,6 +262,10 @@ impl Tree {
             if !folder.matches(q) {
                 continue;
             }
+            if !q.is_empty() {
+                ui.push_id(name, |ui| folder.ui(ui, q, request, false));
+                continue;
+            }
             egui::CollapsingHeader::new(egui::RichText::new(name).strong())
                 .default_open(top)
                 .open((!q.is_empty()).then_some(true))
@@ -232,8 +276,10 @@ impl Tree {
                 continue;
             }
             let short = file.name.rsplit('/').next().unwrap_or(&file.name);
-            let (r, response) =
-                ui.allocate_exact_size(egui::vec2(ui.available_width(), 26.), egui::Sense::click());
+            let (r, response) = ui.allocate_exact_size(
+                egui::vec2(ui.available_width(), if q.is_empty() { 26. } else { 46. }),
+                egui::Sense::click(),
+            );
             if ui.is_rect_visible(r) {
                 if response.hovered() {
                     ui.painter()
@@ -249,8 +295,30 @@ impl Tree {
                 job.wrap.max_rows = 1;
                 job.wrap.break_anywhere = true;
                 let g = ui.fonts(|f| f.layout_job(job));
-                ui.painter()
-                    .galley(r.left_center() + egui::vec2(26., -g.size().y / 2.), g, DIM);
+                let offset = if q.is_empty() { 0. } else { -9. };
+                ui.painter().galley(
+                    r.left_center() + egui::vec2(26., offset - g.size().y / 2.),
+                    g,
+                    DIM,
+                );
+                if !q.is_empty() {
+                    let folder = if let Some((parent, _)) = file.name.rsplit_once('/') {
+                        format!("{} / {parent}", file.owner)
+                    } else {
+                        file.owner.clone()
+                    };
+                    let mut job = egui::text::LayoutJob::simple_singleline(
+                        folder,
+                        egui::FontId::proportional(12.),
+                        DIM,
+                    );
+                    job.wrap.max_width = (r.width() - 30.).max(1.);
+                    job.wrap.max_rows = 1;
+                    job.wrap.break_anywhere = true;
+                    let g = ui.fonts(|f| f.layout_job(job));
+                    ui.painter()
+                        .galley(r.left_center() + egui::vec2(26., 2.), g, DIM);
+                }
             }
             let response = response.on_hover_text(&file.name);
             if response.clicked() {
@@ -277,9 +345,45 @@ pub(super) fn methods(ui: &mut egui::Ui, file: &Asset) -> Option<&'static str> {
         "ts" | "js" | "jsx" | "tsx" | "mjs" | "cjs" | "cts" | "mts"
     );
     let structured = matches!(ext, "json" | "wprefab" | "wscene");
-    ui.separator();
-    if ui.button("Replace asset").clicked() {
-        return Some("replace");
+    let choice = |ui: &mut egui::Ui, title: &str, detail: &str| {
+        let (r, response) = ui.allocate_exact_size(egui::vec2(276., 44.), egui::Sense::click());
+        if response.hovered() {
+            ui.painter()
+                .rect_filled(r, 5., egui::Color32::from_rgb(46, 62, 81));
+        }
+        ui.painter().text(
+            r.min + egui::vec2(9., 3.),
+            egui::Align2::LEFT_TOP,
+            title,
+            egui::FontId::proportional(14.),
+            egui::Color32::WHITE,
+        );
+        ui.painter().text(
+            r.min + egui::vec2(9., 23.),
+            egui::Align2::LEFT_TOP,
+            detail,
+            egui::FontId::proportional(12.),
+            DIM,
+        );
+        response.clicked()
+    };
+    if script
+        && choice(
+            ui,
+            "Add script mixin",
+            "Attach code to a method in this script.",
+        )
+    {
+        return Some("mixin");
+    }
+    if structured
+        && choice(
+            ui,
+            "Structural patch",
+            "Change selected fields in a JSON document.",
+        )
+    {
+        return Some("json");
     }
     if (structured
         || script
@@ -297,26 +401,35 @@ pub(super) fn methods(ui: &mut egui::Ui, file: &Asset) -> Option<&'static str> {
                 | "yaml"
                 | "yml"
         ))
-        && ui.button("Text patch").clicked()
+        && choice(
+            ui,
+            "Text patch",
+            "Match and update lines using nearby text.",
+        )
     {
         return Some("text");
     }
-    if structured && ui.button("Structural patch").clicked() {
-        return Some("json");
-    }
-    if ui.button("Binary patch").clicked() {
+    if choice(
+        ui,
+        "Binary patch",
+        "Compare bytes or pixels when you build.",
+    ) {
         return Some("binary");
     }
-    if script && ui.button("Add script mixin").clicked() {
-        return Some("mixin");
+    if choice(
+        ui,
+        "Replace asset",
+        "Overwrite the entire file when your mod loads.",
+    ) {
+        return Some("replace");
     }
     None
 }
 
-fn target(path: &Path) -> Result<Project> {
+pub(super) fn target(path: &Path) -> Result<Project> {
     let mut p = Project::open(path)?;
     if p.build.encrypt_packs && p.build.packed {
-        p.build.password = Some(engine::packing::PackPassword::for_editor_build()?)
+        p.build.password = Some(engine::packing::PackPassword::for_editor_open()?)
     }
     Ok(p)
 }
@@ -352,13 +465,14 @@ impl Editor {
         let info = ModProject::parse(&fs::read(path)?)?;
         let manifest: engine::mods::ModManifest =
             toml::from_str(&fs::read_to_string(root.join("mod.toml"))?)?;
+        let saved = fs::read_to_string(root.join(".whatever/game.path"))
+            .ok()
+            .map(PathBuf::from)
+            .filter(|p| p.is_file());
         let game = if info.universal {
-            None
+            saved.as_deref().map(target).transpose()?
         } else {
-            let saved = fs::read_to_string(root.join(".whatever/game.path"))
-                .ok()
-                .map(PathBuf::from);
-            let path = match saved.filter(|p| p.is_file()) {
+            let path = match saved {
                 Some(p) => p,
                 None => {
                     let Some(p) = self
@@ -396,7 +510,7 @@ impl Editor {
         self.vfs = LayeredVfs::new();
         self.studio = Studio {
             root: Some(root),
-            tab: 0,
+            tab: if info.universal { 0 } else { 1 },
             name: manifest.meta.name,
             info: Some(info),
             target: game,
@@ -462,6 +576,7 @@ impl Editor {
         }
         self.studio.thumbs.clear();
         self.studio.files = engine::mods::workspace_files(root)?;
+        self.studio.review.validation = None;
         self.studio.info = Some(ModProject::parse(&fs::read(root.join("mod.wproject"))?)?);
         self.studio.info_universal = self.studio.info.as_ref().is_some_and(|p| p.universal);
         if self.studio.info_universal && self.studio.tab == 1 {
@@ -488,18 +603,22 @@ impl Editor {
         if self.studio.target.is_some() {
             self.compatible_game()?;
         }
-        let Some(output) = self
-            .file_dialog("Build mod")
-            .set_directory(root.parent().context("mod parent")?)
-            .set_file_name(format!(
-                "{}.wmod",
-                root.file_name().unwrap_or_default().to_string_lossy()
-            ))
-            .add_filter("Whatever mod", &["wmod"])
-            .save_file()
-        else {
-            return Ok(());
-        };
+        let manifest: engine::mods::ModManifest =
+            toml::from_str(&fs::read_to_string(root.join("mod.toml"))?)?;
+        let output = root
+            .parent()
+            .context("mod parent")?
+            .join(format!("{}.wmod", manifest.meta.id));
+        self.studio.export = Some(workspace::Export::new(&output));
+        Ok(())
+    }
+    pub(super) fn export_workspace(&mut self, output: PathBuf) -> Result<()> {
+        let root = self.studio.root.clone().context("open a mod")?;
+        self.logs.push(format!(
+            "Build · Checking {} and writing {}",
+            self.studio.name,
+            display_path(&output)
+        ));
         let project = self.studio.target.clone();
         let (tx, rx) = mpsc::channel();
         self.job = Some(rx);
@@ -517,140 +636,36 @@ impl Editor {
         });
         Ok(())
     }
-    pub(super) fn test_workspace(&mut self) -> Result<()> {
-        self.refresh_workspace()?;
-        if self.studio.target.is_none() {
-            let Some(p) = self
-                .file_dialog("Choose a test game")
-                .add_filter("Game project", &["wproject"])
-                .pick_file()
-            else {
-                return Ok(());
-            };
-            self.studio.target = Some(target(&p)?);
-        }
-        let project = self.compatible_game()?.clone();
-        let root = self.studio.root.clone().context("open a mod")?;
-        let vm = project.build.script_vm;
-        vm.check_host()?;
-        if vm == ScriptVm::JscTrusted && !self.jsc_play_trusted {
-            if rfd::MessageDialog::new().set_title("Play with JavaScriptCore?").set_description("This game runs all mods without Wasm memory or instruction limits. Only continue if you trust the installed mods.").set_buttons(rfd::MessageButtons::OkCancel).show()!=rfd::MessageDialogResult::Ok{return Ok(())}
-            self.jsc_play_trusted = true;
-        }
-        let (tx, rx) = mpsc::channel();
-        self.job = Some(rx);
-        self.job_label = "Preparing preview…".into();
-        self.logs
-            .push("Play · Checking game and mod compatibility…".into());
-        std::thread::spawn(move || {
-            let result = (|| -> Result<PathBuf> {
-                inspect(&project, Some(&root))?;
-                whatever_project_build::prepare_player(vm, |line| {
-                    let _ = tx.send(JobEvent::Line(line));
-                })
-            })()
-            .map_err(|e| format!("{e:#}"));
-            let _ = tx.send(JobEvent::Player(vm, result));
-        });
+    pub(super) fn choose_test_game(&mut self) -> Result<()> {
+        ensure!(
+            self.studio.info_universal,
+            "Only universal mods can switch test games"
+        );
+        ensure!(
+            self.job.is_none() && self.player.is_none() && self.studio.server.is_none(),
+            "Stop the preview or wait for the current job first."
+        );
+        let Some(p) = self
+            .file_dialog("Choose a test game")
+            .add_filter("Game project", &["wproject"])
+            .pick_file()
+        else {
+            return Ok(());
+        };
+        let game = target(&p)?;
+        let root = self.studio.root.as_ref().context("Open a mod")?;
+        ModProject::bind(root, &game)?;
+        self.studio.target = Some(game);
+        self.jsc_play_trusted = false;
+        self.studio.review.validation = None;
+        self.studio.report.clear();
+        self.reload_mod_scene()?;
+        self.refresh_target_types()?;
+        self.status = "Test game selected. Mod compatibility is still universal.".into();
         Ok(())
     }
     pub(super) fn workspace_settings(&mut self) -> Result<()> {
         self.edit_mod()
-    }
-    pub(super) fn workspace_dialog(&mut self, ctx: &egui::Context) {
-        if !self.studio.creating {
-            return;
-        }
-        egui::Modal::new(egui::Id::new("new_user_mod")).show(ctx, |ui| {
-            ui.set_width(440.0);
-            ui.heading("Create a mod");
-            ui.separator();
-            egui::Grid::new("mod_form")
-                .min_col_width(115.0)
-                .spacing([14.0, 12.0])
-                .show(ui, |ui| {
-                    ui.label("Display name");
-                    ui.text_edit_singleline(&mut self.draft_name);
-                    ui.end_row();
-                    ui.label("Mod ID");
-                    ui.text_edit_singleline(&mut self.draft_id);
-                    ui.end_row();
-                    ui.label("Compatibility");
-                    ui.horizontal(|ui| {
-                        ui.selectable_value(&mut self.studio.universal, false, "Game specific");
-                        ui.selectable_value(&mut self.studio.universal, true, "Universal");
-                    });
-                    ui.end_row();
-                    if !self.studio.universal {
-                        ui.label("Target game");
-                        if ui
-                            .button(
-                                self.studio
-                                    .draft_target
-                                    .as_ref()
-                                    .map(|p| format!("{}  ·  {}", p.name, p.build.version))
-                                    .unwrap_or("Choose game…".into()),
-                            )
-                            .clicked()
-                            && let Some(path) = self
-                                .file_dialog("Choose whatever.wproject")
-                                .add_filter("Game project", &["wproject"])
-                                .pick_file()
-                        {
-                            match target(&path) {
-                                Ok(p) => self.studio.draft_target = Some(p),
-                                Err(e) => self.status = format!("{e:#}"),
-                            }
-                        }
-                        ui.end_row();
-                    }
-                    ui.label("Workspace");
-                    if ui.button("Choose parent folder…").clicked() {
-                        self.draft_directory = self
-                            .file_dialog("Choose where to create the mod")
-                            .pick_folder()
-                    }
-                    ui.end_row();
-                });
-            if let Some(p) = &self.draft_directory {
-                ui.weak(display_path(&p.join(&self.draft_id)));
-            }
-            ui.separator();
-            ui.horizontal(|ui| {
-                if ui.button("Cancel").clicked() {
-                    self.studio.creating = false
-                }
-                if ui
-                    .add_enabled(
-                        self.draft_directory.is_some()
-                            && (self.studio.universal || self.studio.draft_target.is_some()),
-                        primary("Create mod"),
-                    )
-                    .clicked()
-                {
-                    let result = (|| -> Result<()> {
-                        let root = self
-                            .draft_directory
-                            .as_ref()
-                            .context("choose folder")?
-                            .join(&self.draft_id);
-                        let game = if self.studio.universal {
-                            None
-                        } else {
-                            self.studio.draft_target.as_ref()
-                        };
-                        ModProject::create(&root, &self.draft_id, &self.draft_name, game)?;
-                        self.studio.creating = false;
-                        self.open_workspace(&root.join("mod.wproject"))
-                    })();
-                    self.report(result)
-                }
-            });
-            ui.weak(&self.status);
-        });
-        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-            self.studio.creating = false
-        }
     }
     fn catalog(&self) -> Result<Tree> {
         let game = self
@@ -731,19 +746,47 @@ impl Editor {
             } else {
                 &root
             };
-            engine::script::bind_target_types(sdk_root, &pair.0, &file.owner)?;
+            let sdk_root = sdk_root.to_owned();
+            let key = file
+                .target
+                .as_deref()
+                .context("Missing script path")?
+                .replacen("://", "/", 1);
+            let name = format!("changes/mixin/{key}");
+            if engine::sandbox::resolve_contained(&root, &name)?.is_file() {
+                return self.open_local(&root, &name);
+            }
+            self.studio.mixin = Some(mixin_editor::Wizard::new(
+                root, sdk_root, file, pair.0, bytes,
+            )?);
+            return Ok(());
         }
-        let path = engine::mods::begin_change(
+        self.create_working_copy(
             &root,
             mode,
             file.target.as_deref().context("not an editable resource")?,
             &bytes,
-        )?;
+        )
+    }
+
+    pub(super) fn create_working_copy(
+        &mut self,
+        root: &Path,
+        mode: &str,
+        target: &str,
+        bytes: &[u8],
+    ) -> Result<()> {
+        let path = engine::mods::begin_change(root, mode, target, bytes)?;
         if mode == "mixin" {
+            let game = self
+                .project
+                .as_ref()
+                .or(self.studio.target.as_ref())
+                .context("Choose game")?;
             if self.studio.root.is_none() {
                 game.bind_sdks()?;
             } else {
-                game.bind_mod_sdks(&root)?;
+                game.bind_mod_sdks(root)?;
             }
         }
         if self.studio.root.is_some() {
@@ -752,17 +795,18 @@ impl Editor {
             self.refresh_file_inventory()?;
         }
         let relative = path
-            .strip_prefix(&root)?
+            .strip_prefix(root)?
             .to_string_lossy()
             .replace('\\', "/");
-        self.open_local(&root, &relative)?;
+        self.open_local(root, &relative)?;
         self.status = format!("Working copy · {}", display_path(&path));
-        if mode == "binary" {
-            self.edit_working_file(&path)?;
-        }
         Ok(())
     }
     pub(super) fn edit_working_file(&mut self, path: &Path) -> Result<()> {
+        ensure!(
+            !cfg!(test),
+            "Cannot launch an external application during tests"
+        );
         let ext = path
             .extension()
             .and_then(|v| v.to_str())
@@ -821,34 +865,9 @@ impl Editor {
         .spawn()?;
         Ok(())
     }
-    fn check_changes(&mut self) -> Result<()> {
-        let game = self
-            .project
-            .as_ref()
-            .or(self.studio.target.as_ref())
-            .context("choose a game")?;
-        if self.studio.root.is_some() {
-            self.compatible_game()?;
-        }
-        self.studio.report = match inspect(game, self.studio.root.as_deref()) {
-            Ok(r) => r,
-            Err(e) => vec![format!("Conflict · {e:#}")],
-        };
-        Ok(())
-    }
     pub(super) fn game_assets_ui(&mut self, ui: &mut egui::Ui) {
         if self.studio.tab == 2 {
-            if ui.button("Check changes").clicked() {
-                let r = self.check_changes();
-                self.report(r)
-            }
-            ui.separator();
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                for item in &self.studio.report {
-                    ui.label(item);
-                    ui.separator();
-                }
-            });
+            self.changes_ui(ui);
             return;
         }
         if let Some((id, _)) = self.mod_roots.get(self.active_mod) {
@@ -856,14 +875,24 @@ impl Editor {
         }
         ui.horizontal(|ui| {
             ui.add(
-                egui::TextEdit::singleline(&mut self.studio.search)
+                input(&mut self.studio.search)
+                    .id(egui::Id::new("asset_query"))
                     .hint_text("Find game assets")
-                    .desired_width((ui.available_width() - 85.0).max(100.0)),
+                    .desired_width((ui.available_width() - 89.0).max(100.0)),
             );
-            if ui.button("Refresh").clicked() {
-                self.studio.assets = None
+            if self.studio.search.is_empty() {
+                if ui.button("Refresh").clicked() {
+                    self.studio.assets = None
+                }
+            } else if ui.button("Clear").clicked() {
+                self.studio.search.clear();
             }
         });
+        ui.label(
+            egui::RichText::new("Click to preview · Right-click to modify")
+                .size(12.)
+                .color(DIM),
+        );
         if self.studio.assets.is_none() {
             match self.catalog() {
                 Ok(t) => self.studio.assets = Some(t),
@@ -877,7 +906,7 @@ impl Editor {
         ui.separator();
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
-            .id_salt("game_asset_tree")
+            .id_salt(("game_asset_tree", &self.studio.search))
             .show(ui, |ui| {
                 if let Some(tree) = &self.studio.assets {
                     tree.ui(ui, &self.studio.search.to_lowercase(), &mut request, true)
@@ -1000,12 +1029,7 @@ impl Editor {
             self.studio.thumbs.insert(name.to_owned(), thumb);
         }
         if let Some(Some(image)) = self.studio.thumbs.get(name) {
-            ui.painter().image(
-                image.id(),
-                bg.shrink(2.),
-                egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
-                egui::Color32::WHITE,
-            );
+            asset_picker::texture(ui, bg.shrink(2.), image);
 
             true
         } else {
@@ -1281,9 +1305,15 @@ impl Editor {
                     }
                 }
             });
-            if self.studio.info.as_ref().is_some_and(|p| !p.universal)
-                && ui.button("Review game update").clicked()
-            {
+            if self.studio.info_universal {
+                if let Some(game) = &self.studio.target {
+                    ui.weak(format!("Test game  ·  {}", game.name));
+                }
+                if ui.button("Choose test game…").clicked() {
+                    let r = self.choose_test_game();
+                    self.report(r);
+                }
+            } else if ui.button("Review game update").clicked() {
                 let r = self.review_update();
                 self.report(r);
             }
@@ -1374,6 +1404,34 @@ pub(super) fn tab(ui: &mut egui::Ui, label: &str, active: bool) -> bool {
     }
     r.clicked()
 }
+pub(super) fn fit_text(
+    ui: &egui::Ui,
+    rect: egui::Rect,
+    text: &str,
+    size: f32,
+    color: egui::Color32,
+) -> bool {
+    if rect.width() < 6. || !ui.is_rect_visible(rect) {
+        return false;
+    }
+    let mut job = egui::text::LayoutJob::simple_singleline(
+        text.to_owned(),
+        egui::FontId::proportional(size),
+        color,
+    );
+    job.wrap.max_width = rect.width();
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    let galley = ui.fonts(|f| f.layout_job(job));
+    let clipped = galley.elided;
+    ui.painter().galley(
+        rect.left_center() - egui::vec2(0., galley.size().y * 0.5),
+        galley,
+        color,
+    );
+    clipped
+}
+
 pub(super) fn cube(ui: &egui::Ui, c: egui::Pos2, r: f32, col: egui::Color32) {
     let p = |x: f32, y: f32| c + egui::vec2(x * r, y * r);
     let s = egui::Stroke::new(1.15_f32, col);
@@ -1526,6 +1584,13 @@ impl Editor {
                                 }
                             });
                         }
+                        if ui
+                            .button(egui::RichText::new("Guide").strong())
+                            .on_hover_text("Modding guide and API reference")
+                            .clicked()
+                        {
+                            self.guide(self.studio.guide.topic);
+                        }
                     });
                 });
                 let outer = ui.max_rect();
@@ -1595,7 +1660,15 @@ impl Editor {
                             });
                             self.report(result);
                         }
-                        if self.player.is_some() {
+                        if self.studio.server.is_some() {
+                            if ui
+                                .button("■  Stop")
+                                .on_hover_text("Stop test server")
+                                .clicked()
+                            {
+                                self.request_server_stop();
+                            }
+                        } else if self.player.is_some() {
                             if ui.button("■  Stop").clicked() {
                                 self.stop()
                             }
@@ -1660,16 +1733,12 @@ impl Editor {
                     } else {
                         &self.status
                     };
-                    let r = ui
-                        .add_sized(
-                            [ui.available_width() - 156., 19.],
-                            egui::Label::new(egui::RichText::new(text).size(12.).color(DIM))
-                                .truncate()
-                                .halign(egui::Align::Min)
-                                .sense(egui::Sense::click()),
-                        )
-                        .on_hover_text(text);
-                    if r.clicked() {
+                    let (rect, r) = ui.allocate_exact_size(
+                        egui::vec2((ui.available_width() - 169.).max(20.), 20.),
+                        egui::Sense::click(),
+                    );
+                    fit_text(ui, rect, text, 12., if r.hovered() { BLUE } else { DIM });
+                    if r.on_hover_text(text).clicked() {
                         self.browser_tab = browser::BrowserTab::Log
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

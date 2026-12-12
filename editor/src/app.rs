@@ -26,8 +26,12 @@ use winit::{
 mod actions;
 #[path = "asset_actions.rs"]
 mod asset_actions;
+#[path = "asset_picker.rs"]
+mod asset_picker;
 #[path = "browser.rs"]
 mod browser;
+#[path = "changes.rs"]
+mod changes;
 #[path = "component_fields.rs"]
 mod component_fields;
 #[path = "component_handles.rs"]
@@ -36,8 +40,12 @@ mod component_handles;
 mod component_reload;
 #[path = "entity_picker.rs"]
 mod entity_picker;
+#[path = "fields.rs"]
+mod fields;
 #[path = "files.rs"]
 mod files;
+#[path = "guide.rs"]
+mod guide;
 #[path = "hierarchy.rs"]
 mod hierarchy;
 #[path = "inspector.rs"]
@@ -48,6 +56,8 @@ mod libraries;
 mod live;
 #[path = "menus.rs"]
 mod menus;
+#[path = "mixin_editor.rs"]
+mod mixin_editor;
 #[path = "mod_editor.rs"]
 mod mod_editor;
 #[path = "player.rs"]
@@ -56,6 +66,8 @@ mod player;
 mod preferences;
 #[path = "presets.rs"]
 mod presets;
+#[path = "server_preview.rs"]
+mod server_preview;
 #[path = "source.rs"]
 mod source;
 #[path = "studio.rs"]
@@ -66,6 +78,11 @@ mod ui;
 mod viewport;
 #[path = "viewport_geometry.rs"]
 mod viewport_geometry;
+#[cfg(test)]
+#[path = "walkthrough.rs"]
+mod walkthrough;
+#[path = "workspace.rs"]
+mod workspace;
 use menus::{Action, Menus};
 
 pub fn run() -> anyhow::Result<()> {
@@ -150,8 +167,10 @@ struct Resource {
 }
 enum JobEvent {
     Line(String),
+    Checked(Result<Vec<String>, String>),
     Built(Result<PathBuf, String>),
     Player(ScriptVm, Result<PathBuf, String>),
+    Server(ScriptVm, Result<PathBuf, String>),
     ModValidated(Result<(), String>),
     AssetChanged(asset_actions::AssetAction, Result<PathBuf, String>),
     LibraryImported(
@@ -264,7 +283,7 @@ impl Editor {
             ctx: egui::Context::default(),
             state: None,
             menus,
-            status: "Open a project to begin".into(),
+            status: String::new(),
             logs: Vec::new(),
             job: None,
             job_label: String::new(),
@@ -307,7 +326,7 @@ impl Editor {
                 editor.report(result);
             }
             Some(Err(error)) => editor.status = format!("{error:#}"),
-            None => editor.status = "Choose a project to get started".into(),
+            None => {}
         }
         editor
     }
@@ -319,6 +338,7 @@ impl Editor {
         }
     }
     fn poll_jobs(&mut self) {
+        self.poll_server();
         if let Some(messages) = &self.player_messages {
             self.logs.extend(messages.try_iter().take(256));
             let excess = self.logs.len().saturating_sub(2000);
@@ -347,14 +367,29 @@ impl Editor {
                         self.logs.remove(0);
                     }
                 }
+                JobEvent::Checked(result) => {
+                    self.job = None;
+                    self.status = match &result {
+                        Ok(_) => "Changes checked on client and server".into(),
+                        Err(error) => format!("Check failed · {error}"),
+                    };
+                    self.logs.push(self.status.clone());
+                    self.studio.review.validation = Some(result);
+                }
                 JobEvent::Built(result) => {
                     self.job = None;
                     match result {
                         Ok(path) => {
                             self.status = format!("Build complete — {}", display_path(&path));
+                            if let Some(dialog) = self.studio.export.as_mut() {
+                                dialog.finished(&path);
+                            }
                             self.logs.push(self.status.clone());
                         }
                         Err(error) => {
+                            if let Some(dialog) = self.studio.export.as_mut() {
+                                dialog.failed(&error);
+                            }
                             self.report(Err(anyhow::Error::msg(error)));
                         }
                     }
@@ -364,6 +399,13 @@ impl Editor {
                     let result = result
                         .map_err(anyhow::Error::msg)
                         .and_then(|path| self.launch_player(&path, vm));
+                    self.report(result);
+                }
+                JobEvent::Server(vm, result) => {
+                    self.job = None;
+                    let result = result
+                        .map_err(anyhow::Error::msg)
+                        .and_then(|path| self.launch_server(&path, vm));
                     self.report(result);
                 }
                 JobEvent::ModValidated(result) => {
@@ -724,7 +766,10 @@ impl Drop for Editor {
 
 impl Editor {
     pub(super) fn has_dialog(&self) -> bool {
-        self.studio.creating
+        self.studio.creating.is_some()
+            || self.studio.mixin.is_some()
+            || self.studio.tabs.has_dialog()
+            || self.studio.export.is_some()
             || self.studio.new_script.is_some()
             || self.show_prefabs
             || self.show_settings

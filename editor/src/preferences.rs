@@ -34,6 +34,9 @@ impl Preferences {
             .join("Whatever/editor.json")
     }
     pub fn load() -> Self {
+        if cfg!(test) {
+            return Self::default();
+        }
         let Ok(bytes) = std::fs::read(Self::path()) else {
             return Self::default();
         };
@@ -57,6 +60,9 @@ impl Preferences {
         }
     }
     pub fn save(&self) -> anyhow::Result<()> {
+        if cfg!(test) {
+            return Ok(());
+        }
         let path = Self::path();
         std::fs::create_dir_all(path.parent().context("settings directory")?)?;
         std::fs::write(
@@ -128,6 +134,7 @@ impl Preferences {
 }
 impl Editor {
     pub(super) fn open_script(&mut self, path: &Path) -> anyhow::Result<()> {
+        ensure!(!cfg!(test), "Cannot launch an external editor during tests");
         let exe = self.preferences.executable()?;
         let mut command = Command::new(exe);
         if matches!(
@@ -150,11 +157,50 @@ impl Editor {
         }
         let mut close = false;
         let mut changed = false;
-        egui::Modal::new(egui::Id::new("editor_preferences")).show(ctx,|ui| {ui.set_width(440.0);ui.heading("Editor Settings");ui.separator();ui.label("Open scripts with");
-            egui::ComboBox::from_id_salt("script_editor").selected_text(&self.preferences.editor).show_ui(ui,|ui| {for name in ["Visual Studio Code","Notepad","Notepad++","VSCodium","Sublime Text","Custom"] {if !cfg!(windows)&&matches!(name,"Notepad"|"Notepad++"){continue;}changed|=ui.selectable_value(&mut self.preferences.editor,name.into(),name).changed();}});
-            if self.preferences.editor=="Custom" {ui.label(display_path(Path::new(&self.preferences.custom)));if ui.button("Choose executable…").clicked()&&let Some(path)=self.file_dialog("Choose a text editor executable").pick_file(){self.preferences.custom=display_path(&path);changed=true;}}
-            ui.weak("Scripts open as text in the selected editor. Double-click a script in the Scripts browser.");ui.separator();close=ui.button("Done").clicked();
-        });
+        egui::Modal::new(egui::Id::new("editor_preferences"))
+            .frame(egui::Frame::window(&ctx.style()))
+            .show(ctx, |ui| {
+                ui.set_width(440.);
+                ui.heading("Editor settings");
+                ui.separator();
+                ui.label("Open scripts with");
+                egui::ComboBox::from_id_salt("script_editor")
+                    .selected_text(&self.preferences.editor)
+                    .show_ui(ui, |ui| {
+                        for name in [
+                            "Visual Studio Code",
+                            "Notepad",
+                            "Notepad++",
+                            "VSCodium",
+                            "Sublime Text",
+                            "Custom",
+                        ] {
+                            if !cfg!(windows) && matches!(name, "Notepad" | "Notepad++") {
+                                continue;
+                            }
+                            changed |= ui
+                                .selectable_value(&mut self.preferences.editor, name.into(), name)
+                                .changed();
+                        }
+                    });
+                if self.preferences.editor == "Custom" {
+                    ui.label(display_path(Path::new(&self.preferences.custom)));
+                    if ui.button("Choose executable…").clicked()
+                        && let Some(path) = self
+                            .file_dialog("Choose a text editor executable")
+                            .pick_file()
+                    {
+                        self.preferences.custom = display_path(&path);
+                        changed = true;
+                    }
+                }
+                ui.weak(
+                    "Use Open externally on a script tab to launch this editor. \
+                    You can also edit and save directly in Studio.",
+                );
+                ui.separator();
+                close = ui.button("Done").clicked();
+            });
         close |= ctx.input(|i| i.key_pressed(egui::Key::Escape));
         if changed {
             let result = self.preferences.save();
@@ -165,53 +211,201 @@ impl Editor {
         }
     }
     pub(super) fn welcome_ui(&mut self, ctx: &egui::Context) {
+        use egui::{Color32, RichText, vec2};
         egui::CentralPanel::default().show(ctx, |ui| {
             if self.has_dialog() {
                 ui.disable();
             }
-            ui.add_space(65.0);
-            ui.vertical_centered(|ui| {
-                ui.heading(
-                    egui::RichText::new("Whatever")
-                        .size(44.0)
-                        .color(egui::Color32::from_rgb(129, 174, 248)),
-                );
-                ui.label(egui::RichText::new("Make a mod. Build a game.").size(22.0));
-                ui.add_space(12.0);
-                ui.label(
-                    "Every game is a mod. A project brings your mods, scenes and assets together.",
-                );
-                ui.add_space(30.0);
-                for (label, action) in [
-                    ("Create a new project", Action::NewProject),
-                    ("Open a project…", Action::OpenProject),
-                    ("Create a mod…", Action::CreateMod),
-                    ("Editor Settings…", Action::Preferences),
-                ] {
-                    if ui
-                        .add_sized([310.0, 36.0], egui::Button::new(label))
-                        .clicked()
-                    {
-                        let result = self.action(action);
-                        self.report(result);
-                    }
-                }
-                if !self.preferences.recent.is_empty() {
-                    ui.add_space(25.0);
-                    ui.heading("Recent projects");
-                    for path in self.preferences.recent.clone() {
-                        if ui.button(&path).clicked() {
-                            let result = self.open_workspace(Path::new(&path));
-                            self.report(result);
-                        }
-                    }
-                }
-                ui.add_space(20.0);
-                ui.weak("Open whatever.wproject for a game or mod.wproject for a user mod.");
-                if !self.status.is_empty() {
-                    ui.label(&self.status);
-                }
+            let height = ui.available_height();
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                ui.add_space(((height - 460.) * 0.4).clamp(12., 242.));
+                ui.vertical_centered(|ui| {
+                    let width = (ui.available_width() - 44.).clamp(270., 832.);
+                    ui.allocate_ui_with_layout(
+                        vec2(width, 0.),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            ui.set_width(width);
+                            ui.horizontal(|ui| {
+                                let (mark, _) =
+                                    ui.allocate_exact_size(vec2(49., 49.), egui::Sense::hover());
+                                browser::icon(ui, mark.center(), 20., "whatever.wproject");
+                                ui.label(
+                                    RichText::new("Whatever Studio")
+                                        .size(30.)
+                                        .strong()
+                                        .color(Color32::WHITE),
+                                );
+                                if width > 590. {
+                                    ui.label(
+                                        RichText::new(env!("CARGO_PKG_VERSION")).color(studio::DIM),
+                                    );
+                                }
+                                if width >= 470. {
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            if ui.button("Editor settings").clicked() {
+                                                self.show_preferences = true;
+                                            }
+                                        },
+                                    );
+                                }
+                            });
+                            ui.add_space(13.);
+                            ui.separator();
+                            ui.add_space(18.);
+                            if width >= 700. {
+                                ui.spacing_mut().item_spacing.x = 40.;
+                                ui.columns(2, |cols| {
+                                    self.start_actions(&mut cols[0]);
+                                    self.recents(&mut cols[1]);
+                                });
+                            } else {
+                                self.start_actions(ui);
+                                if width < 470. && ui.button("Editor settings").clicked() {
+                                    self.show_preferences = true;
+                                }
+                                ui.add_space(16.);
+                                self.recents(ui);
+                            }
+                            if !self.status.is_empty() {
+                                ui.add_space(14.);
+                                ui.colored_label(Color32::from_rgb(255, 172, 140), &self.status);
+                            }
+                        },
+                    );
+                });
             });
         });
     }
+
+    fn start_actions(&mut self, ui: &mut egui::Ui) {
+        ui.spacing_mut().item_spacing = egui::vec2(8., 11.);
+        ui.heading("Get started");
+        for (title, description, icon, action) in [
+            (
+                "Create a mod…",
+                "Change an installed game or start a universal mod.",
+                "new.wprefab",
+                Action::CreateMod,
+            ),
+            (
+                "Open a project…",
+                "Continue a mod or game from a .wproject file.",
+                "open.wproject",
+                Action::OpenProject,
+            ),
+            (
+                "Create a new project",
+                "Build a game with its own scripts and scenes.",
+                "new.wscene",
+                Action::NewProject,
+            ),
+        ] {
+            if start_row(ui, title, description, icon, false) {
+                let result = self.action(action);
+                self.report(result);
+            }
+        }
+    }
+
+    fn recents(&mut self, ui: &mut egui::Ui) {
+        ui.spacing_mut().item_spacing = egui::vec2(8., 11.);
+        if self.preferences.recent.is_empty() {
+            ui.heading("Your first mod");
+            ui.add_space(1.);
+            for (i,(title,help)) in [
+                ("Find the game","Choose Create a mod and select the folder containing whatever.wproject."),
+                ("Keep your own workspace","Save your mod outside the installation. Studio leaves the original game files alone."),
+                ("Explore Game Assets","Preview a file, then choose Modify. The Guide tab explains each patch type and the scripting API."),
+            ].into_iter().enumerate(){
+                ui.horizontal_top(|ui|{
+                    let (r,_)=ui.allocate_exact_size(egui::vec2(24.,24.),egui::Sense::hover());
+                    ui.painter().circle_filled(r.center(),11.5,egui::Color32::from_rgb(41,58,81));
+                    ui.painter().text(r.center(),egui::Align2::CENTER_CENTER,(i+1).to_string(),egui::FontId::proportional(13.),studio::BLUE);
+                    ui.vertical(|ui|{
+                        ui.spacing_mut().item_spacing.y=4.;
+                        ui.strong(title);
+                        ui.colored_label(studio::DIM,help);
+                    });
+                });
+            }
+        } else {
+            ui.heading("Recent projects");
+            egui::ScrollArea::vertical()
+                .max_height(360.)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    for path in self.preferences.recent.clone() {
+                        let file = Path::new(&path);
+                        let is_mod = file.file_name().is_some_and(|s| s == "mod.wproject");
+                        let title = file
+                            .parent()
+                            .and_then(Path::file_name)
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("Project");
+                        let icon = if is_mod {
+                            "mod.wprefab"
+                        } else {
+                            "game.wproject"
+                        };
+                        if start_row(ui, title, &path, icon, true) {
+                            let result = self.open_workspace(file);
+                            self.report(result);
+                            break;
+                        }
+                    }
+                });
+        }
+    }
+}
+
+fn start_row(ui: &mut egui::Ui, title: &str, description: &str, icon: &str, recent: bool) -> bool {
+    use egui::{Color32, Stroke, StrokeKind, vec2};
+    let (r, response) = ui.allocate_exact_size(
+        vec2(ui.available_width(), if recent { 64. } else { 74. }),
+        egui::Sense::click(),
+    );
+    let highlighted = response.hovered() || response.has_focus();
+    let fill = if highlighted {
+        Color32::from_rgb(42, 54, 72)
+    } else {
+        Color32::from_rgb(35, 39, 47)
+    };
+    let edge = if highlighted {
+        studio::BLUE
+    } else {
+        Color32::from_rgb(55, 61, 73)
+    };
+    ui.painter().rect_filled(r, 7., fill);
+    ui.painter()
+        .rect_stroke(r, 7., Stroke::new(1.0_f32, edge), StrokeKind::Inside);
+    browser::icon(ui, r.left_center() + vec2(28., 0.), 12., icon);
+    let mut line = r;
+    line.min.x += 53.;
+    line.max.x -= 9.;
+    studio::fit_text(
+        ui,
+        line.translate(vec2(0., -11.)),
+        title,
+        16.,
+        Color32::WHITE,
+    );
+    let clipped = studio::fit_text(
+        ui,
+        line.translate(vec2(0., 12.)),
+        description,
+        13.,
+        studio::DIM,
+    );
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), title)
+    });
+    if clipped || recent {
+        response.clone().on_hover_text(description);
+    }
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
 }

@@ -111,8 +111,7 @@ function body(
   hooks: Hook[],
 ): Change {
   const block = fn.body!;
-  if (fn.asteriskToken || fn.parameters.some((p) => !ts.isIdentifier(p.name)))
-    throw Error("Generator or destructured mixin target is unsupported");
+  if (!supported(fn)) throw Error("Generator or destructured mixin target is unsupported");
   const async = fn.modifiers?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword);
   const args = fn.parameters.map((p) => p.name.getText(file)).filter((x) => x !== "this");
   let prefix = "__wm";
@@ -243,6 +242,70 @@ function body(
  `,
   };
 }
+type Callable = ts.MethodDeclaration | ts.FunctionDeclaration;
+
+// Use one definition of an addressable method in Studio and in the weaver.
+function visitTargets(
+  file: ts.SourceFile,
+  accept: (node: Callable, target: string, method: string) => void,
+) {
+  function visit(n: ts.Node) {
+    if ((ts.isFunctionDeclaration(n) || ts.isMethodDeclaration(n)) && n.body && n.name) {
+      const cls = ts.isClassLike(n.parent)
+        ? n.parent.name?.text
+        : ts.isFunctionDeclaration(n) && ts.isSourceFile(n.parent)
+          ? ""
+          : undefined;
+      if (cls !== undefined) accept(n, cls, n.name.getText(file));
+    }
+    ts.forEachChild(n, visit);
+  }
+  visit(file);
+}
+
+function supported(fn: Callable) {
+  return !fn.asteriskToken && fn.parameters.every((p) => ts.isIdentifier(p.name));
+}
+
+export function mixinTargets(path: string, source: string) {
+  const file = parse(path, source);
+  const items = new Map<
+    string,
+    { target: string; method: string; args: string[]; typed: boolean; reason: string }
+  >();
+  visitTargets(file, (node, target, method) => {
+    const key = JSON.stringify([target, method]);
+    const previous = items.get(key);
+    if (previous) {
+      previous.reason = "Multiple implementations have the same selector";
+      return;
+    }
+    const parent = ts.isClassDeclaration(node.parent) ? node.parent : node;
+    const named =
+      parent.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) &&
+      !parent.modifiers?.some((m) => m.kind === ts.SyntaxKind.DefaultKeyword);
+    const typed =
+      !!named &&
+      !!node.name &&
+      ts.isIdentifier(node.name) &&
+      !node.modifiers?.some(
+        (m) =>
+          m.kind === ts.SyntaxKind.PrivateKeyword ||
+          m.kind === ts.SyntaxKind.ProtectedKeyword ||
+          m.kind === ts.SyntaxKind.StaticKeyword,
+      );
+    const args = node.parameters.map((p) => p.name.getText(file)).filter((name) => name !== "this");
+    items.set(key, {
+      target,
+      method,
+      args,
+      typed,
+      reason: supported(node) ? "" : "Generators and destructured parameters are unsupported",
+    });
+  });
+  return [...items.values()];
+}
+
 export function weave(input: Record<string, string>, origins = new Map<string, string>()) {
   const files = Object.assign(Object.create(null), input);
   const targets = new Map<string, { hooks: Hook[]; imports: string[] }>();
@@ -267,25 +330,16 @@ export function weave(input: Record<string, string>, origins = new Map<string, s
     const file = parse(target, files[target]);
     const changes: Change[] = [];
     const used = new Set<Hook>();
-    function visit(n: ts.Node) {
-      if ((ts.isFunctionDeclaration(n) || ts.isMethodDeclaration(n)) && n.body && n.name) {
-        const cls = ts.isClassLike(n.parent)
-          ? n.parent.name?.text
-          : ts.isFunctionDeclaration(n) && ts.isSourceFile(n.parent)
-            ? ""
-            : undefined;
-        const matched = hooks.filter((h) => h.target === cls && h.method === n.name!.getText(file));
-        if (matched.length) {
-          for (const h of matched) {
-            if (used.has(h)) throw Error("Ambiguous mixin target " + h.method);
-            used.add(h);
-          }
-          changes.push(body(file, n, matched));
+    visitTargets(file, (n, cls, method) => {
+      const matched = hooks.filter((h) => h.target === cls && h.method === method);
+      if (matched.length) {
+        for (const h of matched) {
+          if (used.has(h)) throw Error("Ambiguous mixin target " + h.method);
+          used.add(h);
         }
+        changes.push(body(file, n, matched));
       }
-      ts.forEachChild(n, visit);
-    }
-    visit(file);
+    });
     for (const h of hooks)
       if (!used.has(h)) throw Error(h.source + ": missing target " + h.target + "." + h.method);
     files[target] = imports.join("\n") + "\n" + rewrite(file.text, 0, file.end, changes);

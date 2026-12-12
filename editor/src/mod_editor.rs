@@ -12,7 +12,11 @@ export function status(): Promise<Status> {
   return Message.send("OWNER", { type: "status" }, 3000);
 }
 
-// Register a handler for "status" in the provider's entry script.
+// In scripts/index.ts, import Message and register the handler below.
+// Message.registerMessageHandler(({ message }) =>
+//   message && typeof message === "object" && "type" in message && message.type === "status"
+//     ? { ready: true } : null,
+// );
 // You can also export pure TypeScript helpers without messaging.
 "#;
 
@@ -27,14 +31,17 @@ pub(super) struct ModDraft {
     create_sdk: bool,
 }
 fn field(ui: &mut egui::Ui, table: &mut Table, key: &str, label: &str) -> bool {
+    ui.label(label);
+    text_field(ui, table, key, 325.)
+}
+fn text_field(ui: &mut egui::Ui, table: &mut Table, key: &str, width: f32) -> bool {
     let mut value = table
         .get(key)
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_owned();
-    ui.label(label);
     if !ui
-        .add(egui::TextEdit::singleline(&mut value).desired_width(325.))
+        .add_sized([width, 29.], studio::input(&mut value))
         .changed()
     {
         return false;
@@ -65,11 +72,7 @@ fn list(ui: &mut egui::Ui, table: &mut Table, key: &str, label: &str) -> bool {
         items = s;
     }
     if !ui
-        .add(
-            egui::TextEdit::singleline(&mut items)
-                .id(id)
-                .desired_width(325.),
-        )
+        .add(studio::input(&mut items).id(id).desired_width(325.))
         .changed()
     {
         return false;
@@ -174,7 +177,7 @@ impl ModDraft {
                                 .to_owned();
                             if ui
                                 .add(
-                                    egui::TextEdit::singleline(&mut v)
+                                    studio::input(&mut v)
                                         .desired_width(98.)
                                         .hint_text("e.g. ^1"),
                                 )
@@ -200,7 +203,7 @@ impl ModDraft {
         }
         ui.separator();
         ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.dependency).hint_text("Mod ID"));
+            ui.add(studio::input(&mut self.dependency).hint_text("Mod ID"));
             let id = self.dependency.trim();
             let valid =
                 engine::sandbox::valid_storage_id(id) && id != owner && !table.contains_key(id);
@@ -242,20 +245,19 @@ impl ModDraft {
             ui.push_id(key, |ui| {
                 ui.horizontal(|ui| {
                     ui.allocate_ui_with_layout(
-                        egui::vec2(418., 30.),
+                        egui::vec2(80., 29.),
                         egui::Layout::left_to_right(egui::Align::Center),
                         |ui| {
-                            egui::Grid::new(key).min_col_width(73.).show(ui, |ui| {
-                                if field(ui, table, key, label) {
-                                    if key == "sdk" {
-                                        self.create_sdk = false;
-                                    }
-                                    changed = true;
-                                }
-                                ui.end_row();
-                            });
+                            ui.set_min_width(80.);
+                            ui.label(label);
                         },
                     );
+                    if text_field(ui, table, key, (ui.available_width() - 98.).max(80.)) {
+                        if key == "sdk" {
+                            self.create_sdk = false;
+                        }
+                        changed = true;
+                    }
                     if ui.button("Browse…").clicked()
                         && let Some(root) = self.path.parent()
                     {
@@ -550,56 +552,58 @@ impl Editor {
         let Some((mut name, mut error)) = self.studio.new_script.take() else {
             return;
         };
-        let response = egui::Modal::new(egui::Id::new("new_script")).show(ctx, |ui| {
-            ui.set_width(434.);
-            ui.heading("New script");
-            ui.weak(
+        let response = egui::Modal::new(egui::Id::new("new_script"))
+            .frame(egui::Frame::window(&ctx.style()))
+            .show(ctx, |ui| {
+                ui.set_width(434.);
+                ui.heading("New script");
+                ui.weak(
                 "Enter a path inside your mod. Import this file from a startup script to run it.",
             );
-            ui.add_space(5.);
-            ui.add(egui::TextEdit::singleline(&mut name).desired_width(f32::INFINITY));
-            if !error.is_empty() {
-                ui.colored_label(egui::Color32::LIGHT_RED, &error);
-            }
-            ui.separator();
-            ui.horizontal(|ui| {
-                if ui.add(studio::primary("Create script")).clicked() {
-                    let result = (|| -> Result<()> {
-                        let root = self.editing_root()?;
-                        let relative = name.trim().replace('\\', "/");
-                        ensure!(
-                            (relative.ends_with(".ts") || relative.ends_with(".js"))
-                                && !relative.ends_with(".d.ts"),
-                            "Use a .ts or .js file."
-                        );
-                        ensure!(
-                            relative.starts_with("scripts/"),
-                            "Choose a location under scripts/."
-                        );
-                        let path = engine::sandbox::resolve_contained(&root, &relative)?;
-                        std::fs::create_dir_all(path.parent().context("missing folder")?)?;
-                        use std::io::Write;
-                        std::fs::File::create_new(&path)
-                            .context("Choose an unused script name")?
-                            .write_all(
-                                b"// Import this module from your entry script.\nexport {};\n",
-                            )?;
-                        if self.studio.root.is_some() {
-                            self.refresh_workspace()?;
-                        } else {
-                            self.refresh_file_inventory()?;
-                        }
-                        self.open_local(&root, &relative)
-                    })();
-                    match result {
-                        Ok(()) => return true,
-                        Err(e) => error = format!("{e:#}"),
-                    }
+                ui.add_space(5.);
+                ui.add(studio::input(&mut name).desired_width(f32::INFINITY));
+                if !error.is_empty() {
+                    ui.colored_label(egui::Color32::LIGHT_RED, &error);
                 }
-                ui.button("Cancel").clicked()
-            })
-            .inner
-        });
+                ui.separator();
+                ui.horizontal(|ui| {
+                    if ui.add(studio::primary("Create script")).clicked() {
+                        let result = (|| -> Result<()> {
+                            let root = self.editing_root()?;
+                            let relative = name.trim().replace('\\', "/");
+                            ensure!(
+                                (relative.ends_with(".ts") || relative.ends_with(".js"))
+                                    && !relative.ends_with(".d.ts"),
+                                "Use a .ts or .js file."
+                            );
+                            ensure!(
+                                relative.starts_with("scripts/"),
+                                "Choose a location under scripts/."
+                            );
+                            let path = engine::sandbox::resolve_contained(&root, &relative)?;
+                            std::fs::create_dir_all(path.parent().context("missing folder")?)?;
+                            use std::io::Write;
+                            std::fs::File::create_new(&path)
+                                .context("Choose an unused script name")?
+                                .write_all(
+                                    b"// Import this module from your entry script.\nexport {};\n",
+                                )?;
+                            if self.studio.root.is_some() {
+                                self.refresh_workspace()?;
+                            } else {
+                                self.refresh_file_inventory()?;
+                            }
+                            self.open_local(&root, &relative)
+                        })();
+                        match result {
+                            Ok(()) => return true,
+                            Err(e) => error = format!("{e:#}"),
+                        }
+                    }
+                    ui.button("Cancel").clicked()
+                })
+                .inner
+            });
         if !response.inner && !response.should_close() {
             self.studio.new_script = Some((name, error));
         }
@@ -613,33 +617,37 @@ impl Editor {
         let mut close = false;
         let mut save = false;
         let validating = self.job.is_some();
-        egui::Modal::new(egui::Id::new("mod_settings")).show(ctx, |ui| {
-            ui.set_width(566.);
-            ui.spacing_mut().item_spacing.y = 7.;
-            ui.heading("Mod settings");
-            ui.add(
-                egui::Label::new(egui::RichText::new(display_path(&draft.path)).color(studio::DIM))
+        egui::Modal::new(egui::Id::new("mod_settings"))
+            .frame(egui::Frame::window(&ctx.style()))
+            .show(ctx, |ui| {
+                ui.set_width(566.);
+                ui.spacing_mut().item_spacing.y = 7.;
+                ui.heading("Mod settings");
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(display_path(&draft.path)).color(studio::DIM),
+                    )
                     .truncate(),
-            );
-            if validating {
-                ui.disable();
-            }
-            draft.ui(self, ui);
-            if let Some(error) = &draft.error {
-                egui::ScrollArea::vertical().max_height(88.).show(ui, |ui| {
-                    ui.colored_label(egui::Color32::LIGHT_RED, error);
-                });
-            }
-            ui.separator();
-            ui.horizontal(|ui| {
-                save = ui.add(studio::primary("Save settings")).clicked();
-                close = ui.button("Cancel").clicked();
+                );
                 if validating {
-                    ui.spinner();
-                    ui.weak("Checking dependencies and scripts…");
+                    ui.disable();
                 }
+                draft.ui(self, ui);
+                if let Some(error) = &draft.error {
+                    egui::ScrollArea::vertical().max_height(88.).show(ui, |ui| {
+                        ui.colored_label(egui::Color32::LIGHT_RED, error);
+                    });
+                }
+                ui.separator();
+                ui.horizontal(|ui| {
+                    save = ui.add(studio::primary("Save settings")).clicked();
+                    close = ui.button("Cancel").clicked();
+                    if validating {
+                        ui.spinner();
+                        ui.weak("Checking dependencies and scripts…");
+                    }
+                });
             });
-        });
         close |= !validating && ctx.input(|i| i.key_pressed(egui::Key::Escape));
         if save {
             draft.error = self

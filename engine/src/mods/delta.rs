@@ -236,6 +236,26 @@ pub fn preview_png(data: &[u8]) -> Result<egui::ColorImage> {
         im.as_raw(),
     ))
 }
+/// Encode straight RGBA pixels without changing their RGB or alpha channels.
+pub fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>> {
+    use image::ImageEncoder;
+    ensure!(
+        width > 0
+            && height > 0
+            && rgba.len() <= LIMIT
+            && u64::from(width) * u64::from(height) == (rgba.len() as u64) / 4
+            && rgba.len() % 4 == 0,
+        "Invalid texture size"
+    );
+    let mut png = Vec::new();
+    image::codecs::png::PngEncoder::new(&mut png).write_image(
+        rgba,
+        width,
+        height,
+        image::ExtendedColorType::Rgba8,
+    )?;
+    Ok(png)
+}
 fn png(data: &[u8]) -> Result<image::RgbaImage> {
     let mut reader = image::ImageReader::with_format(Cursor::new(data), image::ImageFormat::Png);
     let mut limits = image::Limits::default();
@@ -247,6 +267,32 @@ fn png(data: &[u8]) -> Result<image::RgbaImage> {
         "image too large"
     );
     Ok(im.into_rgba8())
+}
+/// Change a sampled color (or all visible colors) while preserving the original
+/// alpha channel, including RGB under transparent pixels.
+pub fn recolor_png(data: &[u8], from: Option<[u8; 3]>, to: [u8; 3]) -> Result<Vec<u8>> {
+    let mut image = png(data)?;
+    let mut count = 0usize;
+    for pixel in image.pixels_mut() {
+        if pixel[3] != 0 && from.is_none_or(|rgb| pixel.0[..3] == rgb) {
+            pixel.0[..3].copy_from_slice(&to);
+            count += 1;
+        }
+    }
+    ensure!(count > 0, "No matching visible pixels in this texture");
+    encode_png(image.width(), image.height(), image.as_raw())
+}
+
+#[test]
+fn recoloring_preserves_alpha_and_unselected_pixels() -> Result<()> {
+    let bytes = encode_png(3, 1, &[9, 8, 7, 128, 9, 8, 7, 0, 9, 8, 6, 255])?;
+    let colored = recolor_png(&bytes, Some([9, 8, 7]), [1, 2, 3])?;
+    assert_eq!(
+        png(&colored)?.as_raw(),
+        &[1, 2, 3, 128, 9, 8, 7, 0, 9, 8, 6, 255]
+    );
+    ensure!(encode_png(1, 1, &[]).is_err(), "rejected empty image");
+    Ok(())
 }
 fn binary(a: &[u8], b: &[u8]) -> Delta {
     const BLOCK: usize = 64;

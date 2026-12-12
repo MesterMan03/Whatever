@@ -18,6 +18,9 @@ pub fn discover_and_load(
 ) -> anyhow::Result<()> {
     let mut manifests: Vec<(ModManifest, std::path::PathBuf)> = Vec::new();
 
+    // Only compatible, explicitly opened workspaces take priority over an
+    // installed copy. Duplicate IDs within an installation still fail below.
+    let mut workspaces = HashSet::new();
     for dir in search_dirs {
         if !dir.exists() {
             continue;
@@ -38,6 +41,10 @@ pub fn discover_and_load(
                     continue;
                 }
                 let id = manifest.meta.id.clone();
+                if registry.installed.contains(&mod_root) && workspaces.contains(&id) {
+                    tracing::info!(%id, "previewing workspace in place of installed package");
+                    continue;
+                }
                 anyhow::ensure!(
                     !registry.packs.owners.contains_key(&id),
                     "duplicate mod ID: {id}"
@@ -53,7 +60,8 @@ pub fn discover_and_load(
             if !toml_path.exists() {
                 continue;
             }
-            if mod_root.join("mod.wproject").is_file() {
+            let user = mod_root.join("mod.wproject").is_file();
+            if user {
                 let info = crate::packing::ModProject::parse(&std::fs::read(
                     mod_root.join("mod.wproject"),
                 )?)?;
@@ -66,6 +74,14 @@ pub fn discover_and_load(
                 .with_context(|| format!("reading {}", toml_path.display()))?;
             let manifest: ModManifest =
                 toml::from_str(&src).with_context(|| format!("parsing {}", toml_path.display()))?;
+            if user {
+                if !registry.installed.contains(&mod_root) {
+                    workspaces.insert(manifest.meta.id.clone());
+                } else if workspaces.contains(&manifest.meta.id) {
+                    tracing::info!(id=%manifest.meta.id,"previewing workspace in place of installed mod");
+                    continue;
+                }
+            }
             debug.modloader(&format!(
                 "discovered mod '{}' at {}",
                 manifest.meta.id,

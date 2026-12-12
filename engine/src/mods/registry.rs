@@ -10,6 +10,8 @@ pub struct LoadedMod {
 pub struct ModRegistry {
     pub(crate) packs: crate::packing::Catalog,
     pub(crate) review: Option<PathBuf>,
+    /// User mods discovered automatically, after explicit Studio/CLI workspaces.
+    pub(crate) installed: std::collections::HashSet<PathBuf>,
     pub(crate) game: Option<(String, String)>,
     pub(crate) script_edits: std::collections::BTreeMap<String, super::ScriptEdits>,
     pub(crate) sdks: std::collections::BTreeMap<String, String>,
@@ -24,6 +26,7 @@ impl ModRegistry {
         ModRegistry {
             packs: Default::default(),
             review: None,
+            installed: Default::default(),
             game: None,
             script_edits: Default::default(),
             sdks: Default::default(),

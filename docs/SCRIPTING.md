@@ -2,7 +2,14 @@
 
 ## Script mixins
 
-Choose **Add script mixin** on a target in [Game Assets](MODDING.md).
+Preview a script in [Game Assets](MODDING.md) and choose **Modify → Add
+script mixin**. Studio reads the syntax tree without executing the script.
+Pick a class method or top-level function. Choose **Before** (HEAD), **At the
+end** (TAIL), **Every return** (RETURN) or **Wrap call**. **Create mixin**
+opens a new tab with the matching selectors. When a declaration is available,
+the template uses `@game` types for the selected call. Save your changes and
+use **Check changes** to catch invalid selectors.
+
 The compiler reads these decorators from exported, named classes in
 `changes/mixin/<owner>/<script path>`. Use the marker names as written,
 literal selectors and static handler methods. An empty class name targets

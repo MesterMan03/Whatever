@@ -29,6 +29,9 @@ use whatever_script_vm::{HostReply, HostRequest};
 #[cfg(test)]
 #[path = "network_demo_tests.rs"]
 mod network_demo_tests;
+#[cfg(test)]
+#[path = "studio_client_tests.rs"]
+mod studio_client_tests;
 pub struct Simulation {
     mode: RuntimeMode,
     meta: GameMeta,

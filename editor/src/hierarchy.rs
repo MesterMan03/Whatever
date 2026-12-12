@@ -199,13 +199,18 @@ fn rows(
         } else {
             &entity.name
         };
-        ui.painter().text(
-            egui::pos2(x + 44.0, rect.center().y),
-            egui::Align2::LEFT_CENTER,
+        let mut label = rect;
+        label.min.x = x + 44.;
+        label.max.x -= 6.;
+        if studio::fit_text(
+            ui,
+            label,
             name,
-            egui::FontId::proportional(13.0),
+            13.,
             egui::Color32::from_gray(if entity.enabled { 217 } else { 95 }),
-        );
+        ) {
+            response.clone().on_hover_text(name);
+        }
         if response.clicked() && !toggle {
             events.push(TreeEvent::Select(path.clone()));
         }

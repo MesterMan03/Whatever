@@ -22,6 +22,7 @@
     "build:native": "bun tools/build-native.ts",
     "test:embedded": "bun test ./tools/tests/embedded-runtime.test.ts --timeout 60000",
     "test:jsc": "WHATEVER_SCRIPT_VM=jsc-trusted bun run test:embedded && WHATEVER_SCRIPT_VM=jsc-trusted bun run test:markbench:columns",
+    "test:studio": "bun tools/tests/studio.ts",
     "test:coinwatch": "bun test ./tools/tests/coinwatch.test.ts --timeout 120000",
     "test:modding": "bun test ./tools/tests/mixins.test.ts ./tools/tests/prism.test.ts ./tools/tests/mod-sdk.test.ts --timeout 120000",
     "test:mods": "bun test ./tools/tests/shipped-mods.test.ts --timeout 30000",

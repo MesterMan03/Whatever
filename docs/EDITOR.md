@@ -34,10 +34,41 @@ dependencies, including dependencies used only on the other runtime side. Build
 settings are optional; older projects use the default Whatever icon, an empty
 company and version `0.1.0`. The display name also determines the launcher name.
 
-Use **Open Project** to edit a game or an existing `mod.wproject`. Use **Create Mod**
+Use **Open a project…** to edit a game or an existing `mod.wproject`. Use **Create a mod…**
 to work on a separate [mod workspace](MODDING.md) targeting an installed game.
 The player also uses an adjacent manifest and
 `--project <file-or-directory>` selects another and cannot be combined with `--mods`.
+
+## Replay the Studio walkthrough
+
+After building the guest and native binaries, run `bun run test:studio`.
+The runner packs Coinwatch into a fresh directory, records its file hashes
+and drives the native editor's egui frames with in-memory pointer, keyboard,
+paste and scroll events. It uses labels visible on screen, records each
+action, and renders the UI to PNGs on the CPU. The run leaves the OS
+clipboard, pointer and desktop alone. It never writes authoring files on
+behalf of Studio.
+
+- Create Pulse Lab, explore the built-in guide and game, author five changes,
+  review the diffs, remove and restore an edit, check both sides and build.
+  The walkthrough opens the bundled examples from `docs/MODDING.md`,
+  clicks **Copy code** and pastes the editor's own output into file tabs.
+  Its clipboard stays entirely inside the test.
+- Choose Console → Test server → Start in Wasm and enter `prism` twice.
+  Verify both mode names in the running game's output, then stop the server.
+- Publish Beacon's message helper, install its package in a private game
+  copy, then create Receiver and select Beacon in Dependencies. Start
+  Receiver's test server and verify the provider's reply in Console.
+- Verify resolved client and server assets, package contents, unchanged
+  installation hashes, TypeScript completion and signature, and real server
+  behavior from the workspace and installed packages. A separate client
+  simulation uses silent audio and synthetic keyboard, mouse and gamepad
+  input to check actual HUD text and projectile entities. It leaves physical
+  devices, native file dialogs and 3D rendering to a desktop playtest.
+
+Open `index.html` in the printed evidence directory. Each replay uses a
+new directory under `target/studio-proof-*`. It contains editable workspaces,
+their packages, screen captures, the interaction trace and player logs.
 
 ## Editor workspace
 
@@ -53,7 +84,10 @@ file onto the window to open it.
 
 Click a local file in **Files** to open a tab beside the scene. Select the scene
 tab to return to the viewport. Switch between tabs without losing edits and use
-the × or middle-click to close a file. **Game Assets** opens read-only tabs.
+the × or middle-click to close a file. **Tabs** lists open files by workspace
+and game, including tabs outside the visible strip. Ctrl+Tab and Ctrl+Shift+Tab
+cycle through them. Ctrl+W closes the active file. **Guide** opens the bundled
+modding and API reference. **Game Assets** opens read-only tabs.
 Use **Modify** there to make a local working copy. Studio supports highlighted
 quick edits in UTF-8 files up to 1 MiB. **Save** (Ctrl+S) writes the active file.
 Play and Build save pending file edits. **Open externally** opens the on-disk

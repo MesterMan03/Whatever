@@ -1,10 +1,14 @@
 # Modding a Whatever game
 
-Choose **Create Mod** in Studio. Pick a game’s `whatever.wproject`, give
-the mod a unique ID and choose a parent directory outside the game installation.
-Use **Open Project** on the resulting `mod.wproject` to resume. Studio remembers
-the target locally in `.whatever/game.path`. When moving a workspace to another
-machine, select the game again.
+Choose **Create a mod…** on the Studio welcome screen. Give it a name and
+check the suggested mod ID. Choose **Game specific** and paste the installed
+game folder or browse for its `whatever.wproject`. Check the game name and
+version. Pick a workspace parent outside the installation and click **Create
+mod**. Studio creates a subfolder named after the mod ID.
+
+Use **Open a project…** on the resulting `mod.wproject` to resume. Studio
+remembers the target locally in `.whatever/game.path`. When moving the
+workspace to another machine, select the game again.
 
 A base mod ships with a game. A user mod has the same `mod.toml`, assets and
 optional script entry, plus a `mod.wproject`. For example, Prism requires
@@ -17,15 +21,32 @@ game_version = "=0.1.0"
 
 A plain version is exact. Semver requirements such as `^0.1.0` are also accepted.
 For a universal workspace use `version = 1` and `universal = true` and omit both
-game fields. A universal mod can use the engine API and choose a test game at
-Play time. It has no fixed Game Assets tree.
+game fields. Universal mods can choose an optional local test game during
+creation or from Inspector. This makes installed SDKs available in Dependencies
+and enables local checks. The test game stays out of the compatibility
+manifest and package. A universal mod has no fixed Game Assets tree.
 
-Studio opens a game-specific workspace on the target's scene, including your
-mod's asset changes. Select an entity in the viewport or hierarchy to inspect
-it. The target scene is read-only. Work on your copies in **Files** and use
-**Refresh** to reload changes. **Console** is beside Files and opens on a
-failed Play or Build. On Windows, hold Shift while clicking Play to use a
-separate player window.
+New workspaces start on **Guide**. It includes a searchable offline API
+reference, patching instructions and examples. Switch to the scene tab to
+inspect the game, including your mod's asset changes. The scene and Game
+Assets previews are read-only. Work on your copies in **Files**. The **Tabs**
+menu groups your work separately from game previews. Use Ctrl+Tab to switch
+tabs, Ctrl+Shift+Tab to go back and Ctrl+W to close a file.
+
+**Console** is beside Files and in the status bar. It opens on a failed Play
+or Build. On Windows, hold Shift while clicking Play to use a separate player
+window.
+
+## Test scripts without a game window
+
+Open **Console → Test server → Start in Wasm**. Studio saves your work,
+checks the project and starts the game's server scripts without graphics or
+sound. Enter `help` and press Enter or **Send** to see available commands.
+Use the up and down arrow keys to recall commands from this session.
+Try your mod's command and check the response in Console. **Stop server**
+ends the test. Start again after changing a script. Use **Play** for
+client-only code, graphics and live input. Games set to JavaScriptCore also
+offer a native test option for trusted mods.
 
 ## Publish a mod SDK
 
@@ -102,25 +123,86 @@ Engine.on("tick", async () => {
 - A mixin uses its author's SDK dependencies but runs in its target VM. Its
   messages therefore originate from the target mod.
 
+## A pair of mods with a shared SDK
+
+Start with two blank mod workspaces named **Beacon** and **Receiver**.
+The examples below use the SDK template exactly as Studio generates it.
+Give both workspaces the same test game. Receiver can still be universal.
+
+### Publish Beacon
+
+In Beacon, go to **Mod settings → Scripts & SDK**. Select **Create SDK
+template**, then **Save settings**. Keep the generated `scripts/sdk.ts`.
+Copy this handler into Beacon's `scripts/index.ts`, replacing the starter
+comment. Save it, then use **Build mod** and **Build package**. Put
+`beacon.wmod` in the test game's `mods_user` folder before opening Receiver.
+
+```ts
+import { Message } from "@whatever-engine/api";
+
+Message.registerMessageHandler(({ message }) =>
+  message && typeof message === "object" && "type" in message && message.type === "status"
+    ? { ready: true } : null,
+);
+```
+
+### Call Beacon from Receiver
+
+Open Receiver's **Mod settings → Dependencies**, select `beacon` and save.
+The import below matches **Copy import** on that dependency. Replace the
+contents of Receiver's `scripts/index.ts` with this example. Save it and
+run **Console → Test server → Start in Wasm**. Look for `BEACON_READY true`.
+
+```ts
+import { Engine } from "@whatever-engine/api";
+import * as api from "@mods/beacon";
+
+let requested = false;
+Engine.on("tick", async () => {
+  if (requested) return;
+  requested = true;
+  const beacon: api.Status = await api.status();
+  Engine.log("info", "BEACON_READY " + beacon.ready);
+});
+```
+
+The status type and function come from Beacon's public module. Receiver
+waits until its first tick so the provider can register the handler.
+
 ## Working on an asset
 
 1. Open **Game Assets** beside **Inspector**. In a game project first select
    the destination base mod in Files. Choose an asset owned by another mod.
    Declare dependencies in `mod.toml` for required mods and their load order.
 2. Browse the tree or search by path. Studio reads individual entries directly
-   from mounted WPAKs. Select a file to preview it, then right-click to modify.
+   from mounted WPAKs. Select a file to preview, then click **Modify**. A
+   right-click on the file also opens the menu. Check the full path if
+   multiple results have the same name.
 3. Save your changes to the working file. Repeating the same action opens
    that file again. Keep `changes/original` intact for subsequent builds.
    Click a working file in **Files** to open a tab. For text and structural
    patches, **Changes** highlights removed and added lines against the saved
    baseline, including unsaved edits. Use **Working copy** to edit, **Original**
    to inspect the baseline, and **Open externally** for your system editor.
-   **Reload** reads the latest saved file from disk.
-4. Use **Changes → Check changes** to resolve client and server content and
-   inspect conflicts. Use **Play** to test a workspace without installing it.
-5. Choose **Build mod**. Copy the resulting `.wmod` into `mods_user/` beside
-   the game's `mods/`. Remove that file to uninstall. Avoid loading the same
-   mod ID from both a workspace and an installed package.
+   **Reload** reads the latest saved file from disk. **Find** (Ctrl+F)
+   searches the active text tab. Ctrl+H opens replacement in an editable tab.
+4. For prefabs, scenes and JSON files, choose **Edit fields**, search for
+   the property and **Apply edit**. **All axes** keeps a scale uniform.
+   **Browse game assets** inserts a mounted resource path. For a PNG, use
+   **Recolor** or **Use game file**. **Compare** shows both images for a
+   binary patch. You can also edit externally, then reload.
+5. The right-hand **Changes** tab lists your working copies. **Check changes**
+   saves edits and validates client and server content. Expand **Resolved
+   changes** for the applied operations. **Remove** keeps a backup in
+   `.whatever/removed`. **Undo removal** brings back the last removed edit
+   during this session.
+6. **Play** previews the workspace. A compatible open workspace takes
+   precedence over an installed user mod with the same ID. Leave only one
+   installed copy of each mod for ordinary play.
+7. Choose **Build mod**, review the changes and output path, then click
+   **Build package**. Copy the resulting `.wmod` into `mods_user/` beside
+   the game's `mods/`. Remove that file to uninstall. **Build log** opens
+   the detailed output in Console.
 
 | Action | What is applied |
 |---|---|
@@ -128,7 +210,7 @@ Engine.on("tick", async () => {
 | Text patch | UTF-8 line edits with surrounding context. Moved lines can still match. Ambiguous matches are rejected. |
 | Structural patch | Changes to JSON values, including scene and prefab data. Checks old values and follows named entities by `script_id` when available. |
 | Binary patch | Compares compressed costs of copy/insert data, a full payload and, for same-size PNGs, changed pixels. Byte-based forms check the input hash. Pixel patches check the affected colors, so separate regions can compose. |
-| Add script mixin | A [decorated handler](SCRIPTING.md#script-mixins) compiled alongside the target script. Adjust its class and method selectors to match the actual source. |
+| Add script mixin | A [decorated handler](SCRIPTING.md#script-mixins) compiled alongside the target script. Select a method or named function, choose when to run it and click **Create mixin**. |
 
 A `core://textures/coin.png` binary edit lives in
 `changes/binary/core/textures/coin.png`. Its reference copy lives in
@@ -146,6 +228,126 @@ against the new source before distributing it. **Inspector → Review game updat
 checks a new version of the same game and asks before updating compatibility.
 Test behavioral changes in Play even after a successful review. Patch inputs,
 serialized patches and outputs each have a 64 MiB limit.
+
+## Try the Coinwatch example
+
+Start a game-specific mod for Coinwatch. You can make four changes without
+writing any code.
+
+1. Find `sentinel.wprefab`. Create a **Text patch**. In **Edit fields**
+   search for scale, keep **All axes** on and enter `1.25`. Check the
+   three changed coordinates and save.
+2. Open `pulse.wprefab` and choose **Structural patch**. Edit its texture,
+   browse game assets and choose `pink.png`. Apply the edit and save.
+3. Search for `coin.png`. Select the one under `core / assets/textures`.
+   The other file is a HUD sprite. Create a **Binary patch**, then use
+   **Use game file** to choose `mint.png`. Compare the colors and save.
+4. Right-click `textures/orange.png` in the starter library. Choose
+   **Replace asset**, use `purple.png` as its source and save.
+
+For a fifth change, preview `ProjectileWeapon.ts`. Choose **Modify → Add
+script mixin**, select `fireProjectile(options)` and **Wrap call**. Create
+the mixin. The generated wrapper passes through to the game until you edit
+it. See **Guide → Mixins** for the other hook points. In the Pulse Lab replay,
+a tick hook listens for Q or the west controller button. One wrapper keeps
+the original projectile path or resolves an instant hit. A return hook
+updates the name shown on screen. The `prism` command switches modes in a
+headless player too.
+
+### Pulse Lab mixin
+
+For Coinwatch 0.1.0, use **Copy code** here. Return to your new
+`ProjectileWeapon.ts` mixin in **Files**, select the entire generated stub,
+paste and save. Leave the game source read-only. Use **Check changes** in
+the Changes panel, then **Console → Test server → Start in Wasm**. Send
+`prism` twice to see both mode names. Stop the server before using **Play**
+to try Q or the west controller button.
+
+```ts
+import {
+  At,
+  Console,
+  Inject,
+  Input,
+  Mixin,
+  Physics,
+  Time,
+  Wrap,
+  type MixinContext,
+  type WrapContext,
+} from "@whatever-engine/api";
+import type { ShotOptions } from "@game/core/scripts/ProjectileWeapon";
+import { emit, playing, resolve, run } from "./session.ts";
+
+const keys = Input.defineActions({
+  switchMode: Input.button(Input.key("KeyQ"), Input.padButton("west")),
+});
+let instant = false;
+let switchedAt = -1;
+
+function swap() {
+  instant = !instant;
+  return instant ? "Prism hitscan" : "Pulse projectile";
+}
+Console.register({
+  name: "prism",
+  description: "Switch between Pulse and Prism (Q or west button)",
+  handler: swap,
+});
+
+@Mixin("ProjectileWeapon")
+export class SwitchMode {
+  @Inject("tick", At.HEAD)
+  static handleKey() {
+    if (keys.switchMode.wasPressed && switchedAt !== Time.tickNumber) {
+      switchedAt = Time.tickNumber;
+      swap();
+    }
+  }
+}
+
+@Mixin("")
+export class PulseLab {
+  @Inject("weaponName", At.RETURN)
+  static label(ctx: MixinContext) {
+    ctx.returnValue = instant ? "PRISM / HITSCAN" : "PULSE / PROJECTILE";
+  }
+
+  @Wrap("fireProjectile")
+  static async fire(ctx: WrapContext<unknown, { options: ShotOptions }, Promise<void>>) {
+    if (!instant) return ctx.next();
+    const shot = ctx.args.options;
+    const world = resolve(shot.world);
+    const session = shot.session;
+    if (!world || !playing(session)) return;
+    const generation = run(session)?.generation;
+    emit(session, { type: "fired" });
+    const hit = await Physics.world(world).castRay(shot.origin, shot.direction, {
+      maxDistance: shot.range,
+      excludeBody: resolve(shot.owner) ?? undefined,
+      flags: Physics.QueryFilterFlag.EXCLUDE_SENSORS,
+    });
+    if (!playing(session) || run(session)?.generation !== generation) return;
+    if (hit) {
+      emit(session, {
+        type: "damage",
+        target: hit.body?.id ?? hit.collider.id,
+        amount: shot.damage,
+      });
+    }
+    emit(session, {
+      type: "projectileEnd",
+      reason: hit ? "collider" : "range",
+      distance: hit?.distance ?? shot.range,
+    });
+  }
+}
+```
+
+The tick hook switches modes at most once per simulation tick. The return
+hook changes the HUD label. In projectile mode the wrapper calls `ctx.next()`
+so Coinwatch handles the shot. In instant mode it reuses the game's events
+and checks that the run did not restart while the query was pending.
 
 ## Command line
 
