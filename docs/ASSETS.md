@@ -134,7 +134,7 @@ Placed copies obey the scene-owning mod's dependency rules as ordinary entities.
 ```ts
 import { Prefab } from "@whatever-engine/api";
 
-const instance = await Prefab.spawn("core://prefabs/crate.wprefab");
+const instance = Prefab.spawn("core://prefabs/crate.wprefab");
 instance.root.editComponent("core:transform", (pose) => {
   pose.position = [2, 1, 0];
 });

@@ -23,74 +23,74 @@ export type PhysicsJointAxis =
 export type PhysicsCombineRule = "Average" | "Min" | "Multiply" | "Max";
 export type PhysicsMotorModel = "AccelerationBased" | "ForceBased";
 export interface PhysicsSpringCoefficients {
-  natural_frequency: number;
-  damping_ratio: number;
+  naturalFrequency: number;
+  dampingRatio: number;
 }
 export interface PhysicsMassProperties {
   mass: number;
-  center_of_mass: PhysicsVec3;
-  principal_angular_inertia: PhysicsVec3;
-  principal_inertia_local_frame?: PhysicsQuat;
+  centerOfMass: PhysicsVec3;
+  principalAngularInertia: PhysicsVec3;
+  principalInertiaLocalFrame?: PhysicsQuat;
 }
 export interface PhysicsGroups {
   memberships?: number;
   filter?: number;
-  test_mode?: "And" | "Or";
+  testMode?: "And" | "Or";
 }
 /** Native Rapier 0.36.1 integration knobs. dt belongs to the engine tick clock. */
 export interface PhysicsIntegrationOptions {
-  min_ccd_dt?: number;
-  contact_softness?: Partial<PhysicsSpringCoefficients>;
-  static_contact_softness?: Partial<PhysicsSpringCoefficients>;
-  warmstart_coefficient?: number;
-  length_unit?: number;
-  normalized_allowed_linear_error?: number;
-  normalized_max_corrective_velocity?: number;
-  normalized_prediction_distance?: number;
-  normalized_max_linear_velocity?: number;
-  num_solver_iterations?: number;
-  num_internal_pgs_iterations?: number;
-  num_internal_stabilization_iterations?: number;
-  max_ccd_substeps?: number;
-  contact_clustering?: boolean;
-  contact_recycling?: boolean;
-  normalized_contact_recycle_distance?: number;
-  friction_in_bias_pass?: boolean;
-  warmstart_joints?: boolean;
-  friction_model?: "Simplified" | "Coulomb";
+  minCcdDt?: number;
+  contactSoftness?: Partial<PhysicsSpringCoefficients>;
+  staticContactSoftness?: Partial<PhysicsSpringCoefficients>;
+  warmstartCoefficient?: number;
+  lengthUnit?: number;
+  normalizedAllowedLinearError?: number;
+  normalizedMaxCorrectiveVelocity?: number;
+  normalizedPredictionDistance?: number;
+  normalizedMaxLinearVelocity?: number;
+  numSolverIterations?: number;
+  numInternalPgsIterations?: number;
+  numInternalStabilizationIterations?: number;
+  maxCcdSubsteps?: number;
+  contactClustering?: boolean;
+  contactRecycling?: boolean;
+  normalizedContactRecycleDistance?: number;
+  frictionInBiasPass?: boolean;
+  warmstartJoints?: boolean;
+  frictionModel?: "Simplified" | "Coulomb";
   /** Native tuning retained for backend completeness; soft-body ECS components are not exposed yet. */
-  soft_bodies?: {
-    resweep_strain?: number;
-    max_extra_substeps?: number;
-    contact_stiffening?: number;
+  softBodies?: {
+    resweepStrain?: number;
+    maxExtraSubsteps?: number;
+    contactStiffening?: number;
     recovery?: {
-      authored_velocity_margin?: boolean;
-      edge_speculation?: boolean;
-      inverted_cell_detection?: boolean;
-      self_crossing_detection?: boolean;
-      detection_motion_gating?: boolean;
-      cross_body_detection?: boolean;
-      self_stand_down?: boolean;
-      cross_body_expel_gate?: boolean;
-      edge_stand_down?: boolean;
-      crossing_repulsion?: boolean;
-      crossing_repulsion_guide?: boolean;
-      crossing_repulsion_self_guide?: boolean;
-      recovery_pace?: number;
-      overlap_constraints?: boolean;
-      overlap_rigid?: boolean;
-      overlap_skip_self_tangled?: boolean;
-      overlap_edge_stand_down?: boolean;
-      overlap_constraint_pace?: number;
-      overlap_patch_constraints?: "Keep" | "StandDown" | "AlongNormal";
-      overlap_skin_volume?: boolean;
-      overlap_kept_depth?: number;
-      overlap_self_regions?: boolean;
-      overlap_normal_push?: boolean;
-      overlap_multi_volume?: boolean;
-      overlap_split?: number;
-      overlap_patience?: number;
-      overlap_progress_margin?: number;
+      authoredVelocityMargin?: boolean;
+      edgeSpeculation?: boolean;
+      invertedCellDetection?: boolean;
+      selfCrossingDetection?: boolean;
+      detectionMotionGating?: boolean;
+      crossBodyDetection?: boolean;
+      selfStandDown?: boolean;
+      crossBodyExpelGate?: boolean;
+      edgeStandDown?: boolean;
+      crossingRepulsion?: boolean;
+      crossingRepulsionGuide?: boolean;
+      crossingRepulsionSelfGuide?: boolean;
+      recoveryPace?: number;
+      overlapConstraints?: boolean;
+      overlapRigid?: boolean;
+      overlapSkipSelfTangled?: boolean;
+      overlapEdgeStandDown?: boolean;
+      overlapConstraintPace?: number;
+      overlapPatchConstraints?: "Keep" | "StandDown" | "AlongNormal";
+      overlapSkinVolume?: boolean;
+      overlapKeptDepth?: number;
+      overlapSelfRegions?: boolean;
+      overlapNormalPush?: boolean;
+      overlapMultiVolume?: boolean;
+      overlapSplit?: number;
+      overlapPatience?: number;
+      overlapProgressMargin?: number;
     };
   };
 }
@@ -102,21 +102,21 @@ export interface PhysicsWorldOptions {
   rapier?: { integration?: PhysicsIntegrationOptions };
 }
 export interface PhysicsBodyRapierOptions {
-  additional_solver_iterations?: number;
-  additional_pgs_iterations?: number;
-  dominance_group?: number;
-  soft_ccd_prediction?: number;
-  allow_fast_rotation?: boolean;
-  gyroscopic_forces_enabled?: boolean;
-  additional_mass?: number;
-  additional_mass_properties?: PhysicsMassProperties | null;
+  additionalSolverIterations?: number;
+  additionalPgsIterations?: number;
+  dominanceGroup?: number;
+  softCcdPrediction?: number;
+  allowFastRotation?: boolean;
+  gyroscopicForcesEnabled?: boolean;
+  additionalMass?: number;
+  additionalMassProperties?: PhysicsMassProperties | null;
   activation?: {
-    normalized_linear_threshold?: number;
-    angular_threshold?: number;
-    time_until_sleep?: number;
+    normalizedLinearThreshold?: number;
+    angularThreshold?: number;
+    timeUntilSleep?: number;
   };
   /** A decimal u128 string, preserving all 128 bits across IPC. */
-  user_data?: string;
+  userData?: string;
 }
 export interface PhysicsBodyOptions {
   world?: PhysicsEntityInput;
@@ -149,16 +149,16 @@ export type PhysicsShapeData =
       parts: { position?: PhysicsVec3; rotation?: PhysicsQuat; shape: PhysicsShapeData }[];
     };
 export interface PhysicsColliderRapierOptions {
-  friction_combine_rule?: PhysicsCombineRule;
-  restitution_combine_rule?: PhysicsCombineRule;
-  collision_groups?: PhysicsGroups;
-  solver_groups?: PhysicsGroups;
+  frictionCombineRule?: PhysicsCombineRule;
+  restitutionCombineRule?: PhysicsCombineRule;
+  collisionGroups?: PhysicsGroups;
+  solverGroups?: PhysicsGroups;
   /** Native ActiveCollisionTypes bitmask. */
-  active_collision_types?: number;
-  contact_skin?: number;
-  contact_force_event_threshold?: number;
-  mass_properties?: PhysicsMassProperties | null;
-  user_data?: string;
+  activeCollisionTypes?: number;
+  contactSkin?: number;
+  contactForceEventThreshold?: number;
+  massProperties?: PhysicsMassProperties | null;
+  userData?: string;
 }
 export interface PhysicsColliderOptions {
   /** Omitted: same entity. null: standalone fixed collider. Otherwise: explicit body entity. */
@@ -192,16 +192,18 @@ export interface PhysicsMotor {
 }
 export interface PhysicsJointRapierOptions {
   /** Override the factory's locked degrees of freedom (particularly useful for generic joints). */
-  locked_axes?: PhysicsJointAxis[] | null;
-  coupled_axes?: PhysicsJointAxis[];
+  lockedAxes?: PhysicsJointAxis[] | null;
+  coupledAxes?: PhysicsJointAxis[];
   limits?: Partial<Record<PhysicsJointAxis, PhysicsLimits>>;
   motors?: Partial<Record<PhysicsJointAxis, PhysicsMotor>>;
   softness?: PhysicsSpringCoefficients;
-  user_data?: string;
+  userData?: string;
 }
 export type PhysicsJointType = "fixed" | "revolute" | "prismatic" | "spherical" | "generic";
-export interface PhysicsJointOptions {
-  connectedBody?: PhysicsEntityInput;
+export type PhysicsJointOptions = (
+  | { connectedBody: PhysicsEntityInput }
+  | { /** @deprecated Use connectedBody */ bodyB: PhysicsEntityInput; connectedBody?: undefined }
+) & {
   /** @deprecated Put the joint on body A and use connectedBody. */
   bodyA?: PhysicsEntityInput;
   /** @deprecated Use connectedBody. */
@@ -220,7 +222,7 @@ export interface PhysicsJointOptions {
   limits?: PhysicsLimits | null;
   motor?: PhysicsMotor | null;
   rapier?: PhysicsJointRapierOptions;
-}
+};
 export interface PhysicsBodyState {
   readonly world: Entity;
   readonly position: PhysicsVec3;

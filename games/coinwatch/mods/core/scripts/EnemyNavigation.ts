@@ -1,5 +1,5 @@
 import type { RunSession } from "./RunSession.ts";
-import { Component, Physics, Type, field } from "@whatever-engine/api";
+import { type Entity, Component, Physics, Type, field } from "@whatever-engine/api";
 import { advanceHunt, distance, nearest, route, type HuntState, type Node } from "./navigation.ts";
 import { readGraph } from "./NavNode.ts";
 import { id, playing, position, resolve } from "./session.ts";
@@ -7,9 +7,9 @@ import { id, playing, position, resolve } from "./session.ts";
 export class EnemyNavigation extends Component {
   static readonly type = "core:EnemyNavigation";
   session: RunSession | null = null;
-  world = field(Type.Nullable(Type.Entity), null);
-  graph = field(Type.Nullable(Type.Entity), null);
-  target = field(Type.Nullable(Type.Entity), null);
+  world: Entity | null = null;
+  graph: Entity | null = null;
+  target: Entity | null = null;
   roamSpeed = field(Type.F64.with({ min: 0.1, max: 20 }), 1.6);
   chaseSpeed = field(Type.F64.with({ min: 0.1, max: 20 }), 3.2);
   chaseSeconds = field(Type.F64.with({ min: 0.1, max: 120 }), 20);
@@ -24,9 +24,7 @@ export class EnemyNavigation extends Component {
   private path: Node[] = [];
   private pathTimer = 0;
   private sightTimer = 0;
-  private checking = false;
   private visible = false;
-  private active = true;
   private facing: Physics.Vec3 = [0, 0, -1];
   override tick(dt: number): void {
     const graph = resolve(this.graph),
@@ -39,11 +37,9 @@ export class EnemyNavigation extends Component {
       target = position(targetEntity);
     this.sightTimer -= dt;
     this.pathTimer -= dt;
-    if (this.sightTimer <= 0 && !this.checking && this.hunt.mode !== "cooldown") {
+    if (this.sightTimer <= 0 && this.hunt.mode !== "cooldown") {
       this.sightTimer = this.sightInterval;
-      void this.checkSight(p, target).catch(() => {
-        this.visible = false;
-      });
+      this.checkSight(p, target);
     }
     const old = this.hunt.mode;
     this.hunt = advanceHunt(this.hunt, dt, this.visible, this.chaseSeconds, this.cooldownSeconds);
@@ -79,7 +75,7 @@ export class EnemyNavigation extends Component {
       { axes: ["x", "z"] },
     );
   }
-  private async checkSight(p: Physics.Vec3, target: Physics.Vec3): Promise<void> {
+  private checkSight(p: Physics.Vec3, target: Physics.Vec3): void {
     const world = resolve(this.world);
     this.visible = false;
     if (!world) return;
@@ -92,20 +88,16 @@ export class EnemyNavigation extends Component {
       Math.cos((this.sightFov * Math.PI) / 360)
     )
       return;
-    this.checking = true;
     try {
-      const hit = await Physics.world(world).castRay(p, direction, {
+      const hit = Physics.world(world).castRay(p, direction, {
         maxDistance: length + 0.2,
         excludeBody: this.entity,
         flags: Physics.QueryFilterFlag.EXCLUDE_SENSORS,
       });
-      if (this.active && playing(this.session))
+      if (playing(this.session))
         this.visible = hit?.body?.id === id(this.target) || hit?.collider.id === id(this.target);
-    } finally {
-      this.checking = false;
+    } catch (error) {
+      this.visible = false;
     }
-  }
-  override destroy(): void {
-    this.active = false;
   }
 }

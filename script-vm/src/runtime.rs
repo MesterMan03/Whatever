@@ -426,7 +426,7 @@ impl EmbeddedRuntime {
                         )),
                         Some("memory") => {
                             let size = memory(&mut caller)?.data_size(&caller);
-                            Ok(json!({"heap_used":size,"rss":size}))
+                            Ok(json!({"backend":"wasm","linearMemoryBytes":size,"heapUsedBytes":null,"heapCapacityBytes":null,"heap_used":size,"rss":size}))
                         }
                         _ if HOST.is_set() => {
                             HOST.with(|callback| match callback(HostRequest::Json(operation))? {

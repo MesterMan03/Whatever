@@ -33,7 +33,7 @@ Open `scenes/main.wscene` in Assets and create a **Cube** from the Hierarchy men
 ```ts title="mods/core/scripts/index.ts"
 import { Engine, Input, Scene, Time, Window } from "@whatever-engine/api";
 
-Engine.on("init", async ({ mod_id }) => {
+Engine.on("init", async ({ modId }) => {
   const scene = Scene.initialScene();
   if (!scene) throw new Error("Configure core://main as the initial scene");
 
@@ -44,7 +44,7 @@ Engine.on("init", async ({ mod_id }) => {
 
   scene.get("cube").addTag("tutorial.cube");
 
-  Engine.log("info", `${mod_id} is ready`);
+  Engine.log("info", `${modId} is ready`);
 });
 
 Engine.on("tick", () => {
@@ -72,7 +72,7 @@ Replace the tick callback with this version, which reads the shared `Input` obje
 
 ```ts
 Engine.on("tick", () => {
-  const speed = Input.isPressed("Space") ? 180 : 45;
+  const speed = Input.isKeyDown("Space") ? 180 : 45;
 
   for (const cube of Scene.findByTag("tutorial.cube")) {
     cube.editComponent("core:transform", (transform) => {

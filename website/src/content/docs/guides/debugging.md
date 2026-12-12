@@ -8,8 +8,8 @@ description: Log through the engine, register a console command, and reason abou
 ```ts
 import { Engine } from "@whatever-engine/api";
 
-Engine.on("init", ({ mod_id, mode }) => {
-  Engine.log("info", `${mod_id} initialized on ${mode}`);
+Engine.on("init", ({ modId, mode }) => {
+  Engine.log("info", `${modId} initialized on ${mode}`);
 });
 ```
 
@@ -36,20 +36,20 @@ The engine uses the same command registry for the client console and server stdi
 
 ## Know what a read means
 
-`entity.getComponent()` reads an immutable local view. To ask the engine for a value at a particular point in command order:
+`getComponent` returns a live handle. Use `copyComponent` to record field values before another edit.
 
 ```ts
 import { BuiltInComponents, Engine, Scene } from "@whatever-engine/api";
 
-Engine.on("init", async () => {
+Engine.on("init", () => {
   const entity = Scene.createEntity()
     .setComponent(new BuiltInComponents.Transform());
-  const transform = await entity.requestComponent("core:transform").get();
+  const transform = entity.copyComponent(BuiltInComponents.Transform);
   Engine.log("info", `Native position: ${transform?.position.join(", ")}`);
 });
 ```
 
-`.get()` waits for an already recorded result. It does not flush or rerun a command. Async handlers can span ticks; a busy tick handler is skipped, and elapsed simulation time accumulates. Use the [timing reference](/reference/api/timing/) when diagnosing apparent stale reads or delayed continuations.
+Busy async handlers skip ticks and accumulate elapsed simulation time. Use the [timing reference](/reference/api/timing/) when diagnosing apparent stale reads or delayed continuations.
 
 ## Inspect live state
 

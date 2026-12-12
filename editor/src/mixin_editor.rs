@@ -64,6 +64,8 @@ fn template(target: &str, method: &MixinTarget, point: Point, types: bool) -> Re
     let wrap = point == Point::Wrap;
     let (imports, context) = if wrap {
         ("Wrap, type WrapContext", "WrapContext")
+    } else if point == Point::Head {
+        ("Inject, At, type HeadContext", "HeadContext")
     } else {
         ("Inject, At, type MixinContext", "MixinContext")
     };

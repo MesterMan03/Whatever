@@ -1,10 +1,10 @@
 import type { RunSession } from "./RunSession.ts";
 import { controls } from "./controls.ts";
 import {
+  type Entity,
   BuiltInComponents as C,
   Component,
   Engine,
-  Input,
   Prefab,
   Scene,
   Type,
@@ -12,14 +12,14 @@ import {
   type Physics,
 } from "@whatever-engine/api";
 import { Projectile } from "./Projectile.ts";
-import { emit, playing, run, type Ref } from "./session.ts";
+import { emit, playing, run } from "./session.ts";
 export function weaponName(): string {
   return "PULSE";
 }
 export type ShotOptions = {
   session: RunSession;
-  world: Ref;
-  owner: Ref;
+  world: Entity;
+  owner: Entity;
   prefab: string;
   speed: number;
   range: number;
@@ -30,7 +30,7 @@ export type ShotOptions = {
 export async function fireProjectile(options: ShotOptions): Promise<void> {
   if (!playing(options.session)) return;
   const generation = run(options.session)?.generation;
-  const instance = await Prefab.spawn(options.prefab);
+  const instance = Prefab.spawn(options.prefab);
   if (!playing(options.session) || generation !== run(options.session)?.generation) {
     instance.root.destroy();
     return;
@@ -52,8 +52,8 @@ export async function fireProjectile(options: ShotOptions): Promise<void> {
 export class ProjectileWeapon extends Component {
   static readonly type = "core:ProjectileWeapon";
   session: RunSession | null = null;
-  world = field(Type.Nullable(Type.Entity), null);
-  owner = field(Type.Nullable(Type.Entity), null);
+  world: Entity | null = null;
+  owner: Entity | null = null;
   prefab = field(Type.Asset, "core://prefabs/pulse.wprefab");
   speed = field(Type.F64.with({ min: 1, max: 200 }), 30);
   range = field(Type.F64.with({ min: 1, max: 200 }), 40);
@@ -73,14 +73,7 @@ export class ProjectileWeapon extends Component {
       !this.owner
     )
       return;
-    if (
-      controls.fire.value < 0.25 &&
-      !(
-        Input.mouseCaptured &&
-        (Input.isMouseButtonDown("Left") || Input.wasMouseButtonPressed("Left"))
-      )
-    )
-      return;
+    if (!controls.fire.value && !controls.fire.wasPressed) return;
     if (Scene.findByTag("projectile").length >= this.maxProjectiles) return;
     const pose = this.entity.getComponent("core:world_transform");
     if (!pose) return;

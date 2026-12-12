@@ -1,11 +1,13 @@
 use super::*;
 
 impl Editor {
+    #[cfg(test)]
     pub(super) fn file_dialog(&self, title: &str) -> rfd::FileDialog {
-        assert!(
-            !cfg!(test),
-            "A windowless test tried to open a native dialog: {title}"
-        );
+        panic!("A windowless test tried to open a native dialog: {title}")
+    }
+
+    #[cfg(not(test))]
+    pub(super) fn file_dialog(&self, title: &str) -> rfd::FileDialog {
         let mut dialog = rfd::FileDialog::new().set_title(title);
         if let Some(window) = &self.window {
             dialog = dialog.set_parent(window.as_ref());

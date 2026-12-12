@@ -140,9 +140,8 @@ scene/prefab loading and physics queries execute before returning. Later command
 and later mods see those writes immediately. Physics integration remains a separate
 phase after scripts. Successful writes are not rolled back by a later exception.
 
-Ordinary component reads return live checked handles. `editComponent` and legacy
-`Pending.get()` requests remain compatibility helpers; neither is necessary for
-ordinary reads/writes. `Scene.snapshot()` explicitly requests an immutable retained
+Ordinary component reads return live checked handles. `editComponent` applies changes
+from a synchronous draft. `Scene.snapshot()` explicitly requests an immutable retained
 copy. Turn-local reads reuse component data from lifecycle reconciliation.
 Component patches invalidate affected entries, including world transforms for
 local transform patches. Structural writes and message delivery clear the

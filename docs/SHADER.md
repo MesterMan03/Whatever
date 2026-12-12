@@ -185,7 +185,7 @@ Set the `shader` field when creating or updating a `SpriteRenderer`:
 ```typescript
 import { BuiltInComponents, Scene } from "@whatever-engine/api";
 
-const entity = await Scene.spawnSprite(
+const entity = Scene.spawnSprite(
   "my_mod://textures/player.png",
   [0, 0, 0],
   [1, 1, 1],
@@ -208,7 +208,7 @@ When `shader` is omitted it defaults to `"core://shaders/sprite.wgsl"`.
 ```typescript
 import { Scene } from "@whatever-engine/api";
 
-const entity = await Scene.spawnMesh(
+const entity = Scene.spawnMesh(
   "my_mod://meshes/triangle.glb",      // mesh file path
   "my_mod://shaders/solid.wgsl",   // shader path
   [0, 0, -5],                      // world position

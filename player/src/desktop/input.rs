@@ -8,6 +8,7 @@ pub struct InputState {
     pub mouse_captured: bool,
     pub mouse_buttons: HashSet<MouseButton>,
     pub mouse_buttons_pressed: HashSet<MouseButton>,
+    pub mouse_buttons_released: HashSet<MouseButton>,
 }
 
 impl InputState {
@@ -18,6 +19,7 @@ impl InputState {
             mouse_captured: false,
             mouse_buttons: HashSet::new(),
             mouse_buttons_pressed: HashSet::new(),
+            mouse_buttons_released: HashSet::new(),
         }
     }
 
@@ -34,14 +36,15 @@ impl InputState {
             if self.mouse_buttons.insert(button) {
                 self.mouse_buttons_pressed.insert(button);
             }
-        } else {
-            self.mouse_buttons.remove(&button);
+        } else if self.mouse_buttons.remove(&button) && self.mouse_captured {
+            self.mouse_buttons_released.insert(button);
         }
     }
 
     pub fn clear_mouse_buttons(&mut self) {
         self.mouse_buttons.clear();
         self.mouse_buttons_pressed.clear();
+        self.mouse_buttons_released.clear();
     }
 
     pub fn button_name(button: &MouseButton) -> String {
@@ -89,8 +92,10 @@ mod tests {
         input.mouse_button(MouseButton::Left, false);
         assert!(input.mouse_buttons.is_empty());
         assert!(input.mouse_buttons_pressed.contains(&MouseButton::Left));
+        assert!(input.mouse_buttons_released.contains(&MouseButton::Left));
         input.clear_mouse_buttons();
         assert!(input.mouse_buttons_pressed.is_empty());
+        assert!(input.mouse_buttons_released.is_empty());
     }
     #[test]
     fn motion_requires_capture_and_does_not_leak_after_release() {

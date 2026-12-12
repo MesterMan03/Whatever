@@ -34,7 +34,7 @@
     "test:markbench:columns": "WHATEVER_MARKBENCH_PRESET=columns bun test ./tools/tests/markbench.test.ts --timeout 180000",
     "test:markbench": "bun test ./tools/tests/markbench.test.ts ./tools/tests/markbench-trace.test.ts --timeout 180000",
     "test:components": "bun test ./tools/tests/components.test.ts",
-    "test:runtime": "bun test ./tools/tests/input.test.ts && bun run --bun tsc --project tools/tests/tsconfig.runtime.json",
+    "test:runtime": "bun test ./tools/tests/input.test.ts ./tools/tests/sdk.test.ts && bun run --bun tsc --project tools/tests/tsconfig.runtime.json",
     "test:server": "bun test ./tools/tests/server.test.ts --timeout 30000",
     "test:project": "bun test ./tools/tests/project.test.ts --timeout 60000",
     "package:editor": "bun tools/package-editor.ts",

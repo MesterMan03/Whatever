@@ -9,13 +9,20 @@ const SDK_TEMPLATE: &str = r#"import { Message } from "@whatever-engine/api";
 export type Status = { ready: boolean };
 
 export function status(): Promise<Status> {
-  return Message.send("OWNER", { type: "status" }, 3000);
+  return Message.request("OWNER", { type: "status" }, {
+    timeoutMs: 3000,
+    parse(value) {
+      if (value && typeof value === "object" && "ready" in value && typeof value.ready === "boolean")
+        return { ready: value.ready };
+      throw new Error("Invalid status reply from OWNER");
+    },
+  });
 }
 
 // In scripts/index.ts, import Message and register the handler below.
-// Message.registerMessageHandler(({ message }) =>
+// Message.onRequest(({ message }) =>
 //   message && typeof message === "object" && "type" in message && message.type === "status"
-//     ? { ready: true } : null,
+//     ? { ready: true } : undefined,
 // );
 // You can also export pure TypeScript helpers without messaging.
 "#;

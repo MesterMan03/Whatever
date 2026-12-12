@@ -21,18 +21,18 @@ export type { BindingPrompt } from "./actions.ts";
 export { Input, PressedKeys } from "./input.ts";
 export type { KeyCode, MouseButtonCode } from "./input.ts";
 export { Time } from "./time.ts";
+export type { MemoryUsage } from "./profiler.ts";
+export type { WindowMode } from "./components/window.ts";
 export { Window } from "./components/window.ts";
 export { File } from "./components/file.ts";
 export {
   BuiltInComponents,
   Entity,
-  PendingEntity,
   PositionBatch,
   LoadedScene,
   Scene,
 } from "./components/ecs.ts";
 export { Prefab, PrefabInstance } from "./components/ecs.ts";
-export type { Pending } from "./pending.ts";
 export { EntityRef } from "./references.ts";
 export { Physics } from "./components/physics.ts";
 export type {
@@ -46,7 +46,7 @@ export { Mods, Message } from "./components/mods.ts";
 export { Console } from "./components/console.ts";
 export type { ArgType, ArgSpec, CommandSpec } from "./components/console.ts";
 export { Audio } from "./components/audio.ts";
-export type { AudioHandle, AudioMetadata, CloseStrategy } from "./components/audio.ts";
+export type { AudioHandle, AudioMetadata, AudioState, CloseStrategy } from "./components/audio.ts";
 
 export { Network } from "./components/network.ts";
 

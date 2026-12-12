@@ -1,5 +1,28 @@
 # Scripting API
 
+## Upgrading to 0.12.0
+
+Open the workspace in Studio to refresh the SDK used by TypeScript. Rebuild the game so the player and its embedded runtime match. Existing assets, component IDs and saved data need no conversion for these API changes.
+
+**Breaking changes.** The SDK no longer exports `Pending<T>` or `PendingEntity`. Entity creation, hierarchy lookups and component queries run synchronously. Remove `isPending()` checks. File access, audio loading and message requests still return promises.
+
+Use camelCase for SDK fields, options and event names. Keep the existing spelling of component IDs, VFS paths, TOML keys, saved scene fields and your own data. For example, a camera uses `fovyDegrees` in TypeScript and `fovy_degrees` in a scene file.
+
+| Previous script | 0.12.0 equivalent |
+|---|---|
+| `await Scene.createEntity().get()` or `await entity.clone().get()` | Use the returned entity directly. Removing an `await` also removes a scheduling break, so check the order of dependent work. |
+| `requestComponent(...).get()` | `entity.getComponent(...)` for live edits or `entity.copyComponent(...)` to retain detached data. Custom copies contain fields. Linked entities and components remain references. |
+| `requestParent()`, `requestChildren()`, `Scene.requestQuery(...)`, `Engine.requestMainCamera()` | Call `entity.getParent()`, `entity.getChildren()`, `Scene.query(...)` or `Engine.getMainCamera()` directly. |
+| `Physics.defaultWorld.get()`, `body.get()` | Use `Physics.defaultWorld.resolve()` for the entity. Body commands apply immediately. Read `body.state()` for current state. |
+| `mod_id`, `tick_number`, `delta_seconds`, `mod_message` | `modId`, `tickNumber`, `deltaSeconds`, `modMessage`. The same rule applies to event payloads, profiler samples, audio metadata, network schemas, console argument types and Rapier options. |
+| Component getters such as `getX()` and `setText(s)` | Read `pose.position[0]` or assign `label.text = s`. Vector copy helpers and conversions remain useful. |
+| Indexed query results | `Scene.query({ pose: BuiltInComponents.Transform, health: Health })` infers the named fields and includes `entity` on every row. |
+| `Input.isPressed(key)` and hand-written edge tracking | `Input.isKeyDown(key)` for held keys. Use actions for keyboard, mouse and controller bindings. |
+| `Message.send` and `registerMessageHandler` | `Message.request` with a reply parser and `Message.onRequest`. Return `undefined` to ignore a request. A `null` reply is now valid with these methods. |
+| `Mods.list()` and `Mods.get(id)` | `Mods.all()` and `Mods.find(id)` return immediately. Missing IDs yield `null` from `find`. |
+
+Stricter types flag invalid selectors, asynchronous draft edits, unsupported network fields and joints without a target. If a previously inferred internal type import fails, use the public namespace, for example `Physics.Vec3` or `Network.PacketInfo`. Import `AudioHandle` with `import type` and obtain one with `Audio.load`.
+
 ## Script mixins
 
 Preview a script in [Game Assets](MODDING.md) and choose **Modify → Add
@@ -26,6 +49,8 @@ export class StackLimit {
   }
 }
 ```
+
+`HeadContext<Self, Args, Result>` starts with an undefined return value. Wrappers and redirects expose `next()` and `original()`. Only cancellable boundary injections may cancel. Use `RedirectContext<Self, Args, Result>` for a call replacement.
 
 `MixinContext<Self, Args, Result>` exposes `self`, live named parameters
 in `args` and a writable `returnValue`. Use `{ cancellable: true }` on a
@@ -89,31 +114,33 @@ host built-ins and external URLs are denied. See [runtime policy](SANDBOX.md).
 
 ### `Engine.mode`
 
-Read-only `"client" | "server"`, available during top-level mod evaluation as well as event handlers. The VM bootstrap sets it before importing the mod. `init` includes the same `mode` alongside `mod_id` and `engine_version`.
+Read-only `"client" | "server"`, available during top-level mod evaluation as well as event handlers. The VM bootstrap sets it before importing the mod. `init` includes the same `mode` alongside `modId` and `engineVersion`.
 
 Simulation ticks run on a separate engine worker. Mods execute directly in dependency order; native calls take effect before returning. The server runs this worker without a window, GPU or audio output device. FPS and vsync affect presentation only. Invalid tick rates (nonpositive, nonfinite or unrepresentable) are logged and ignored.
 
 Window and audio methods, `Engine.setFpsCap`, `setVsync`, `setMainCamera`, `getMainCamera` and `clearCamera` reject use in server mode. ECS component data, native physics and entity operations remain available there, including components a client may later render.
 
-### `Engine.on(event, handler)`
+### `Engine.on(event, handler)` → `() => void`
 
-Subscribe to an engine event. Registering a handler also sends a `Subscribe`
-message to the engine automatically (except `mod_message`, which is routed
+Call the returned function to unsubscribe. Components can keep it in a private field and call it in `destroy()`. Tick handlers serialize their own async work. Other events deliver immediately and log rejected promises. Finish essential saves before exit because shutdown does not wait for future ticks.
+
+The first handler for each event also sends a `Subscribe`
+message to the engine automatically (except `modMessage`, which is routed
 unconditionally). Every mod receives ticks for component lifecycle scheduling, even without
 a public tick listener. Async tick handlers may span ticks; a still-running handler
 is skipped until it finishes. Its next invocation accumulates simulation time and
 mouse deltas from skipped ticks, with the latest held keys and global tick number.
 
 ```ts
-Engine.on("init", ({ mod_id, engine_version, mode }) => {
-  Engine.log("info", `loaded as ${mod_id}, engine v${engine_version}`);
+Engine.on("init", ({ modId, engineVersion, mode }) => {
+  Engine.log("info", `loaded as ${modId}, engine v${engineVersion}`);
 });
 
-Engine.on("exit", ({ exit_code }) => {
-  Engine.log("info", `shutting down (code ${exit_code})`);
+Engine.on("exit", ({ exitCode }) => {
+  Engine.log("info", `shutting down (code ${exitCode})`);
 });
 
-Engine.on("tick", async () => {
+Engine.on("tick", () => {
   // Input and Time are available in any function, including component hooks.
   // Engine data queries and mutations take effect immediately.
 });
@@ -127,15 +154,16 @@ initialization must complete; use `init` for work waiting on later events/timers
 
 | Event | Payload | Description |
 |---|---|---|
-| `init` | `{ mod_id, engine_version, mode }` | Fired once after engine initialization; server has no window |
-| `exit` | `{ exit_code }` | Fired on shutdown; VM is released after exit delivery |
-| `tick` | `{ tick_number, delta_seconds, keys_pressed, mouse_delta, mouse_captured }` | Runs on ticks when this handler is free; no overlapping invocations |
-| `mod_message` | `{ source_mod_id, message, request_id? }` | Message from another mod (see `Message`) |
+| `init` | `{ modId, engineVersion, mode }` | Fired once after engine initialization; server has no window |
+| `exit` | `{ exitCode }` | Fired on shutdown; VM is released after exit delivery |
+| `suspending` / `resumed` | `{}` | Host lifecycle notifications before suspension and after resuming |
+| `tick` | `{ tickNumber, deltaSeconds, keysPressed, mouseDelta, mouseCaptured, mouseButtons, mouseButtonsPressed, mouseButtonsReleased }` | Runs on ticks when this handler is free; no overlapping invocations |
+| `modMessage` | `{ sourceModId, message, requestId? }` | Message from another mod (see `Message`) |
 | `physics` | `{ event: Physics.Event }` | Native collision/contact-force event after physics |
 
 ### Tick keyboard input: `PressedKeys` and `KeyCode`
 
-`Input.keysPressed` (also `tick.keys_pressed`) is an immutable `PressedKeys` snapshot. Its query methods accept
+`Input.keysPressed` (also `tick.keysPressed`) is an immutable `PressedKeys` snapshot. Its query methods accept
 the exported `KeyCode` string union, so TypeScript suggests supported names and
 rejects typos. The union covers all 194 physical key codes emitted by the engine's
 current winit version: letters (`KeyA`–`KeyZ`), digits (`Digit0`–`Digit9`), arrows,
@@ -147,7 +175,7 @@ active keyboard layout; `KeyW` is the key at the QWERTY W position.
 Engine.on("tick", () => {
   const forward = Input.isAnyPressed("KeyW", "ArrowUp");
   const sprinting = forward && Input.isShiftPressed();
-  const controlS = Input.isControlPressed() && Input.isPressed("KeyS");
+  const controlS = Input.isControlPressed() && Input.isKeyDown("KeyS");
   const leftControlS = Input.areAllPressed("ControlLeft", "KeyS");
 });
 ```
@@ -172,12 +200,12 @@ key remains down. They do not detect a new press or release. Each snapshot stays
 unchanged across awaits; a busy async handler receives the latest held keys on
 its next invocation. Server ticks contain an empty snapshot.
 
-Existing `keys_pressed.includes("KeyW")` checks keep working and gain autocomplete.
+Existing `keysPressed.includes("KeyW")` checks keep working and gain autocomplete.
 The payload is no longer an array: use `keys.size` for its count,
 `keys.toArray()` for read-only array operations, or `[...keys]` for a mutable copy.
 `new PressedKeys(codes)` also creates an independent snapshot from a
 `readonly KeyCode[]` (default: empty). The internal `Tick` delivery contains a
-`keys_pressed` array; the API wraps it before delivering public tick handlers.
+`keys_pressed` array. The SDK wraps it as `keysPressed` for tick handlers.
 
 ### `Engine.log(level, message)`
 
@@ -196,7 +224,7 @@ Engine.log("error", "something broke");
 
 The embedded SDK receives native performance samples; there is no separate host protocol.
 Mouse motion is relative and only delivered while the player owns mouse capture.
-`mouse_captured` is false and `mouse_delta` is `[0, 0]` while uncaptured, while the
+`mouseCaptured` is false and `mouseDelta` is `[0, 0]` while uncaptured, while the
 console is open, or while the editor owns input. Release also clears accumulated
 motion for busy async tick handlers; it cannot be replayed after console/editor
 interaction. Held keys retain their normal focus/console behavior.
@@ -206,7 +234,7 @@ This adds roughly one tick of visual delay; it never changes ECS queries, physic
 or tick timing. FPS caps are maximum presentation rates, not guaranteed throughput;
 vsync, display refresh, GPU load and OS scheduling can keep measured FPS below them.
 
-### `Engine.setTickRate(ticks_per_second)`
+### `Engine.setTickRate(ticksPerSecond)`
 
 Override the game tick rate at runtime. Takes effect on the next tick.
 
@@ -243,13 +271,13 @@ Designate an entity as the scene's active camera.  The entity must have both
 `core:camera` and `core:transform` components attached; the engine reads them
 every frame to produce the view-projection matrix.
 
-Accepts `Entity`, `PendingEntity`, `EntityRef`, or an opaque ID string. Pending cameras
+Accepts `Entity`, `EntityRef`, or an opaque ID string. Cameras
 can be created, configured and selected in the same synchronous callback.
 
 ```ts
-const cam = await Scene.createEntity().get();
+const cam = Scene.createEntity();
 cam.setComponent(new BuiltInComponents.Transform({ position: [0, 5, 10] }));
-cam.setComponent(new BuiltInComponents.Camera({ fovy_degrees: 60 }));
+cam.setComponent(new BuiltInComponents.Camera({ fovyDegrees: 60 }));
 Engine.setMainCamera(cam);
 ```
 
@@ -275,11 +303,25 @@ Engine.clearCamera();
 
 ## Controllers and actions
 
+Use one action per intent. Here the same action works with a key, a mouse button or an analog trigger.
+
+```ts
+import { Input } from "@whatever-engine/api"
+const controls = Input.defineActions({
+  confirm: Input.button(Input.key("Enter"), Input.mouseButton("Left"), Input.triggerButton("right", 0.6))
+})
+```
+
+- `wasPressed` and `wasReleased` report individual binding edges, including mouse taps completed between ticks. `becameDown` and `becameUp` compare the combined held state at consecutive ticks. Pressing a second binding while holding the first keeps the action down.
+- `Input.triggerButton(side, threshold)` is down at or above the threshold, which defaults to 0.5 and must be greater than zero and at most one. For an analog value use `Input.axis(Input.trigger(side))`.
+- `Input.isKeyDown` is the held-key query. `Input.isPressed` is the legacy spelling. `Input.wasMouseButtonReleased(button)` and `Input.mouseButtonsReleased` complement the press edges. Losing capture clears the mouse state.
+
+
 Each client tick includes a `controllers` snapshot. `Input.gamepads` contains connected devices with
 opaque connection IDs. `connectedGamepads` and `disconnectedGamepads` list IDs since the last tick.
 Snapshots can be retained across awaits. Keyboard `wasKeyPressed/wasKeyReleased` and pad
 `wasPressed/wasReleased` report edges once per tick, including a press followed by a release.
-Readers do not consume them. `Input.isPressed(key)` and `pad.isDown(button)` query held state.
+Readers do not consume them. `Input.isKeyDown(key)` and `pad.isDown(button)` query held state.
 Mouse capture does not gate controllers. A headless server has no local controllers.
 
 ```ts
@@ -323,7 +365,7 @@ TypeScript.
 | Member | Result |
 |---|---|
 | `Input.keysPressed` | Immutable `PressedKeys` snapshot for the current tick |
-| `Input.isPressed(key: KeyCode)` | Whether the physical key is held |
+| `Input.isKeyDown(key: KeyCode)` | Whether the physical key is held |
 | `Input.isAnyPressed(...keys: KeyCode[])` | Whether any supplied key is held |
 | `Input.areAllPressed(...keys: KeyCode[])` | Whether every supplied key is held |
 | `Input.isShiftPressed()` / `Input.isControlPressed()` | Whether either side of the modifier is held |
@@ -346,7 +388,7 @@ report zero mouse motion.
 tick. To retain the original input, save `const keys = Input.keysPressed` and
 `const mouse = Input.mouseDelta` before awaiting; those snapshots never change.
 Mouse deltas in this object cover one tick, while a busy tick handler's existing
-`mouse_delta` argument still accumulates motion from skipped ticks.
+`mouseDelta` argument still accumulates motion from skipped ticks.
 
 ## `Time`
 
@@ -362,7 +404,7 @@ without a tick listener. Both properties are read-only.
 Timing advances on clients and headless servers. `deltaSeconds` uses the current
 tick's configured interval; a tick-rate change appears with the next tick. It
 does not measure wall-clock time and does not accumulate skipped async ticks.
-Existing `tick.delta_seconds` and `Component.tick(deltaSeconds)` arguments retain
+Existing `tick.deltaSeconds` and `Component.tick(deltaSeconds)` arguments retain
 their accumulated-time behavior. Save timing values before an `await` when they
 must stay associated with that invocation.
 
@@ -371,7 +413,7 @@ import { Component, Input, Time } from "@whatever-engine/api";
 
 export class Movement extends Component {
   override tick() {
-    if (!Input.isPressed("KeyW")) return;
+    if (!Input.isKeyDown("KeyW")) return;
     const speed = Input.isShiftPressed() ? 6 : 3;
     this.entity.editComponent("core:transform", (transform) => {
       transform.position[2] -= speed * Time.deltaSeconds;
@@ -479,14 +521,19 @@ The native handle cache also expires each turn, so entity churn cannot retain
 unreferenced handles indefinitely.
 
 ```ts
+import { BuiltInComponents, Scene } from "@whatever-engine/api";
+import { Health } from "./Health.ts";
+
+const entity = Scene.createEntity()
+  .setComponent(new BuiltInComponents.Transform())
+  .setComponent(new Health());
 const health = entity.getComponent(Health);
 if (health) health.value = 80;
 const transform = entity.getComponent("core:transform");
 if (transform) transform.position[0] += 1;
 ```
 
-`editComponent` remains a compatibility helper for a synchronous detached draft;
-only changed fields are patched. `core:entity`, `core:world_transform` and derived
+`editComponent` gives the callback a synchronous detached draft. It patches only the changed fields. `core:entity`, `core:world_transform` and derived
 physics state remain read-only. `Scene.snapshot()` explicitly copies an immutable
 retained view with `revision`, `has(id)`, `get(id)` and `entities()`. Ordinary live
 handles change with the world; explicit snapshots retain old values/generations.
@@ -498,50 +545,34 @@ can update that slot without sending the rest of the component. Keep frequently
 updated numbers at the top level to use this path. Nested data and references
 retain their existing API. Mods still ship ordinary script sources.
 
-`Scene.find(id)` checks the entity index and generation. It returns an `Entity` for a live handle, including a disabled entity, and `null` for a stale one.
-
-## `Pending<T>` compatibility requests
-
-Creation/spawn/clone helpers still return `PendingEntity` for compatibility, but
-creation is already complete and its ID is native before returning. `.get()`
-lazily creates a resolved Promise; ordinary creation allocates no result Promise
-and never waits for a tick. Prefer
-ordinary synchronous Entity access for new code.
-
-`requestComponent`, `requestParent`, `requestChildren`, `Scene.requestQuery` and
-`Engine.requestMainCamera` preserve their `Pending<T>` API. They execute immediately;
-`.get()` returns the same result Promise. Explicit native component requests return
-detached data captured at request time. Custom class requests return the owning
-lifecycle instance. `Prefab.spawn`, `Scene.loadScene`, physics raycasts and body
-state queries return results directly. Actual network events and cross-mod replies
-remain asynchronous.
+`Scene.find(idOrReference)` checks the entity index and generation. It returns an `Entity` for a live handle, including a disabled entity, and `null` for a stale one.
 
 ## `Profiler`
 
 - `Profiler.now(): number` — monotonic milliseconds from the native engine clock.
 - `Profiler.latest(): DeepReadonly<TickTimings> | null` — previous completed native tick.
 - `Profiler.runtime()` — this VM's previous tick number and synchronous script work in milliseconds; scene-replication metrics remain zero.
-- `Profiler.memory()` — this host's native `heap_used` and `rss` in bytes.
+- `Profiler.memory()` — backend-tagged memory measurements. `wasm` reports `linearMemoryBytes`. `jsc` reports `heapUsedBytes` and `heapCapacityBytes`. Other measurements are null. Legacy `heapUsed` and `rss` are deprecated estimates. Process RSS is unavailable.
 
-`TickTimings` contains `tick_number`, `tick_rate`, `total_ms`, `scripts_ms`
+`TickTimings` contains `tickNumber`, `tickRate`, `totalMs`, `scriptsMs`
 (time spent executing embedded mods and their synchronous engine calls),
-`commands_ms`, `physics_ms`, `snapshot_ms`, `presentation_ms`, `snapshot_bytes`, command,
+`commandsMs`, `physicsMs`, `presentationMs`, command,
 entity and host counts, `build`, `platform`, and optional `frame`.
-`total_ms` includes scene publication/result overhead and excludes scheduled idle time
+`totalMs` includes scene publication/result overhead and excludes scheduled idle time
 and the telemetry message's own encoding;
 individual phases may not sum exactly to it. Initialization is excluded by benchmark warmup.
-`FrameTimings` carries `frame_number`, `frame_ms` (wall interval between successful presentations), `cpu_ms`,
-`acquire_ms`, `encode_ms`, `submit_ms`, `present_ms`, `draw_calls` (scene submissions after batching),
-`unbatched_draw_calls` (scene items before batching),
+`FrameTimings` carries `frameNumber`, `frameMs` (wall interval between successful presentations), `cpuMs`,
+`acquireMs`, `encodeMs`, `submitMs`, `presentMs`, `drawCalls` (scene submissions after batching),
+`unbatchedDrawCalls` (scene items before batching),
 resolution, adapter/backend, vsync and FPS cap. The most recent frame may repeat
 across several simulation ticks; consumers must deduplicate by frame number.
-In the player, `cpu_ms` measures the frame work after acquiring a surface buffer.
-Time spent acquiring the buffer, including any wait for VSync, is in `acquire_ms`.
-The synchronous `gpu_ms` field remains null. The optional desktop frame trace
+In the player, `cpuMs` measures the frame work after acquiring a surface buffer.
+Time spent acquiring the buffer, including any wait for VSync, is in `acquireMs`.
+The synchronous `gpuMs` field remains null. The optional desktop frame trace
 joins asynchronous scene-pass GPU timestamps by frame number when supported.
 CPU submit time measures the host call. Server `frame` is null.
 Trusted clock/memory captures expose no process, file descriptor, or built-in module.
-Subtract `draw_calls` from `unbatched_draw_calls` to count the draws saved by
+Subtract `drawCalls` from `unbatchedDrawCalls` to count the draws saved by
 [mesh instancing](SHADER.md#mesh-instancing). A mesh with multiple primitives
 contributes a draw item per primitive. The counts also include sprites and text.
 See [Markbench](../games/test/mods/markbench/README.md) for workload and score definitions.
@@ -625,7 +656,7 @@ and stop that instance's ticking. Declared field changes, including nested array
 are validated and applied synchronously. Private
 state stays local. Component hooks run before global `Engine.on("tick")` handlers.
 `Input` and `Time` already describe the current tick when these hooks run; a
-parameterless `tick()` can use `Input.isPressed("KeyW")` and `Time.deltaSeconds`
+parameterless `tick()` can use `Input.isKeyDown("KeyW")` and `Time.deltaSeconds`
 directly. Its optional use of the existing `deltaSeconds` argument remains useful
 when elapsed time should include skipped async ticks.
 Native component handles also support direct field edits and their class helpers.
@@ -640,23 +671,22 @@ to load source/schema changes; code hot reload is not provided.
 ## `Entity`
 
 Entities use opaque generational IDs, `"index:generation"`. Built-in component
-lookups use their known `core:` IDs; custom component lookups use their class.
+lookups accept registered classes or `core:` IDs. Use the class for custom components.
 
 ### Typed references in component data
 
-`Entity`, `PendingEntity`, `Scene.ref(entityOrId)`, and `new EntityRef(entityOrId)`
-implement `EntityReference`. Native storage resolves pending references within the
-synchronous call and remaps references during scene instantiation and cloning.
+`Entity`, `Scene.ref(entityOrId)`, and `new EntityRef(entityOrId)`
+implement `EntityReference`. Scene instantiation and cloning remap references.
 Reads hydrate references to entities. Ordinary strings remain data; `$entity` is
 reserved for the private wire representation.
 
 ### `entity.id`
 
-The opaque generation-aware ID, provisional until native creation is confirmed.
+The opaque generation-aware ID is available immediately.
 
 ### `entity.destroy()`
 
-Destroy this entity and its descendants. Fire-and-forget.
+Destroy this entity and its descendants immediately.
 
 ### `entity.setComponent(component)` → `this`
 
@@ -665,6 +695,9 @@ custom `Component` subclasses are accepted. The raw `(name, data)` overload and
 `Scene.setComponent` have been removed; plain objects cannot spoof registration.
 
 ```ts
+import { BuiltInComponents, Scene } from "@whatever-engine/api";
+import { Health } from "./Health.ts";
+
 const entity = Scene.createEntity()
   .setComponent(new BuiltInComponents.Transform({ position: [1, 2, 3] }))
   .setComponent(new Health());
@@ -681,8 +714,11 @@ Remove a known native component by ID or a custom component by class.
 
 Read live typed fields and mutate them directly. Native handles provide their
 class helpers; custom classes provide their owning lifecycle instance and methods.
-`editComponent` and `requestComponent` remain compatibility helpers. Class behavior
-cannot be shared across separate mod VMs.
+Pass a built-in constructor, its ID, or a registered custom class. Live arrays support ordinary JavaScript iteration and validated mutations. A stale component handle throws after removal.
+
+- `entity.copyComponent(kind)` returns detached fields or null. Built-in copies retain helpers. Custom copies contain persisted data without lifecycle methods. Entity and component links continue to reference their original targets. Serializing a live component yields a reference, so use the copy when saving its fields.
+- `entity.editComponent(kind, draft => { ... })` commits the changed fields together. The callback must finish synchronously. Access the owning entity outside the draft.
+- Use `target: Entity | null = null` for simple persisted references. Check `target?.exists` or call `Scene.find(ref)` to resolve a reference or ID. A class named `Player` in `core` defaults to `core:Player`. Keep an explicit static type for stable IDs across class renames.
 
 ### Entity tags
 
@@ -699,7 +735,7 @@ without changing membership. Filters accept at most 32 unique strings per group.
 All `all` tags must match, at least one `any` tag must match when supplied, and no
 `none` tags may match. An empty filter returns all active entities. Disabled
 entities/descendants are excluded unless `includeDisabled: true`. Results use
-stable entity allocation order. Tag methods also work on pending entities.
+stable entity allocation order.
 
 Tags persist in `.wscene` entity `tags` arrays and follow deep cloning, editor
 undo/redo and live editing. Destruction clears membership before an ID is reused.
@@ -717,7 +753,8 @@ preserving existing rotation and scale. Initialises rotation/scale to identity/`
 if the component is not yet set.
 
 ```ts
-entity.move([x, y, z]);
+const entity = Scene.createEntity();
+entity.move([1, 2, 3]);
 ```
 
 ### `Scene.positionBatch(entities)` → `PositionBatch`
@@ -751,7 +788,7 @@ returns. Each row counts against the mod's host call budget.
 ### `entity.setParent(parent)` → `this`
 
 Attach this entity to a parent. `parent` can be an `Entity`, a raw entity ID
-string, or `null` to detach. Fire-and-forget.
+string, or `null` to detach.
 
 Once parented, `core:transform` values are **local** — relative to the parent's
 world-space transform. Without a parent the local transform equals the world
@@ -791,6 +828,8 @@ Most callers should work with `Entity` objects returned by `Scene.createEntity`,
 component helpers with raw IDs.
 
 ### `Scene.loadScene(path)` → `LoadedScene`
+
+Use `loaded.get(scriptId)` for required named entities. Use `loaded.find(scriptId)` for optional names, which return null when absent. Prefab instances support the same lookups.
 
 The calling mod may load its own scenes or scenes from directly declared dependencies.
 Authored assets and custom component types are validated against the scene-owning
@@ -848,7 +887,7 @@ attaches to its own entity; explicit body references support compound colliders.
 Scene loading never creates a hidden default world outside the scene instance.
 
 ```ts
-const scene = await Scene.loadScene("my_mod://level");
+const scene = Scene.loadScene("my_mod://level");
 const root: Entity = scene.get("root");
 const all: Entity[] = scene.entities();
 Engine.log("info", `${scene.entityCount} entities loaded in ${scene.loadTime} ms`);
@@ -881,52 +920,37 @@ contained folders can be declared with `[mounts]` in `mod.toml`, for example
 the physical scene folder while retaining the virtual `scenes/` prefix.
 Mounts share VFS override resolution and cannot escape the mod root.
 
-### `Scene.createEntity()` → `PendingEntity`
+### `Scene.createEntity()` → `Entity`
 
 Create a new entity and return it.
 
 ```ts
-const entity = await Scene.createEntity().get();
+const entity = Scene.createEntity();
 ```
-
-### `Scene.destroyEntity(entity_id)`
-
-Destroy an entity by raw ID and all its components. Fire-and-forget.
-Prefer `entity.destroy()` when you already have an `Entity` object.
 
 ### `Scene.listEntities()` → `readonly Entity[]`
 
-Return all living entities synchronously, including pending local creations.
+Returns all living entities. Use the methods on each entity to read components, change a parent, move or destroy it. The raw ID helpers remain for compatibility.
 
-### `Scene.removeComponent(entity_id, component_type)`
+### `Scene.query(selectors)`
 
-Remove a component from an entity. Fire-and-forget.
-
-### `Scene.getComponent(entity_id, component_type)` → `ComponentSnapshot<T> | null`
-
-Get a component's data by raw ID. Return type is automatically inferred for
-built-in component types. Returns `null` if the component is not set.
+Name selectors for typed rows. The name `entity` is reserved for the owning handle. A query captures active membership at the time of the call. Its ordinary component handles stay live. Read-only derived values such as `core:world_transform` describe the original read. Query again after adding or removing entities.
 
 ```ts
-const t = await Scene.requestComponent(id, "core:transform").get();
-// t is BuiltInComponents.Transform | null
-```
-
-### `Scene.query(component_types)` → `readonly { entity: Entity; components: Readonly<Record<string, any>> }[]`
-
-Return active entities that have every listed native component ID or custom component class, along with the requested component data.
-
-```ts
-const results = Scene.query(["core:transform", "core:sprite_renderer"]);
-for (const { entity, components } of results) {
-  const t = components["core:transform"] as BuiltInComponents.Transform;
-  entity.move([t.position[0] + 1, t.position[1], t.position[2]]);
+import { BuiltInComponents, Scene } from "@whatever-engine/api"
+for (const { pose, sprite } of Scene.query({
+  pose: BuiltInComponents.Transform,
+  sprite: "core:sprite_renderer"
+})) {
+  if (sprite.texture) pose.position[0] += 1
 }
 ```
 
-Synchronous rows contain live component handles. `Scene.requestQuery` keeps the ordered pending result form.
+The list form `Scene.query(["core:transform"])` returns rows with `entity` and `components["core:transform"]`. Named selectors also infer custom classes without requiring a serialized ID. To retain data across edits, use `row.entity.copyComponent(kind)`.
 
 ### `Scene.createQuery(fields)` → `ColumnQuery`
+
+Custom selectors check scalar field names against the class. Transform selectors use `x`, `y` and `z`.
 
 Use an ordinary `Scene.query` for live reads or immediate edits. For a loop that
 only needs a few numbers, create a reusable query and call `read()` once per
@@ -947,10 +971,10 @@ function makeMotion() {
   });
 }
 Engine.on("init", () => { motion = makeMotion(); });
-Engine.on("tick", ({ delta_seconds }) => {
+Engine.on("tick", ({ deltaSeconds }) => {
   const batch = motion.read();
   const { x, speed } = batch.columns;
-  for (let i = 0; i < batch.count; i++) x[i] = x[i]! + speed[i]! * delta_seconds;
+  for (let i = 0; i < batch.count; i++) x[i] = x[i]! + speed[i]! * deltaSeconds;
   batch.commit();
 });
 ```
@@ -969,44 +993,44 @@ Engine.on("tick", ({ delta_seconds }) => {
   checks are conservative. Changes elsewhere to custom data or transforms
   can invalidate batches selecting the corresponding category.
 
-### `Scene.spawnText(text, position, options)` → `PendingEntity`
+### `Scene.spawnText(text, position, options)` → `Entity`
 
 Convenience: create an entity with `core:transform` and `core:text_renderer` pre-attached. Returns the entity.
 
 ```ts
-const label = await Scene.spawnText("Hello, world!", [0, 0, 0], {
+const label = Scene.spawnText("Hello, world!", [0, 0, 0], {
   font: "core://fonts/default.ttf", shader: "core://shaders/sprite.wgsl",
-}).get();
+});
 
 // With options:
-const label = await Scene.spawnText("Score: 0", [0, 0, 2], {
+const label = Scene.spawnText("Score: 0", [0, 0, 2], {
   font: "my_mod://fonts/custom.ttf",
   shader: "core://shaders/sprite.wgsl",
-  font_size: 32,                        // optional, defaults to 24
+  fontSize: 32,                        // optional, defaults to 24
   color: [1, 0.8, 0, 1],               // optional RGBA, defaults to [1, 1, 1, 1]
-}).get();
+});
 ```
 
-### `Scene.spawnSprite(texture, shader, position, scale?)` → `PendingEntity`
+### `Scene.spawnSprite(texture, shader, position, scale?)` → `Entity`
 
 Convenience: create an entity with `core:transform` and `core:sprite_renderer`
 pre-attached. Pass the shader's VFS path explicitly.
 
 ```ts
-const entity = await Scene.spawnSprite(
+const entity = Scene.spawnSprite(
   "my_mod://textures/player.png",
   "core://shaders/sprite.wgsl",
   [0, 0, 0],
   [1, 1, 1],   // optional, defaults to [1, 1, 1]
-).get();
+);
 ```
 
-### `Scene.spawnMesh(mesh, shader, position, options?)` → `PendingEntity`
+### `Scene.spawnMesh(mesh, shader, position, options?)` → `Entity`
 
 Convenience: create an entity with `core:transform` and `core:mesh_renderer` pre-attached.
 
 ```ts
-const entity = await Scene.spawnMesh(
+const entity = Scene.spawnMesh(
   "my_mod://meshes/triangle.glb",       // mesh path
   "my_mod://shaders/tint.wgsl",     // shader path
   [0, 0, -5],                       // world position
@@ -1015,67 +1039,44 @@ const entity = await Scene.spawnMesh(
     scene:   "Crate",                       // optional named glTF scene
     scale:   [2, 2, 2],                      // optional, defaults to [1, 1, 1]
   },
-).get();
+);
 ```
 
-### `Scene.moveEntity(entity_id, position)` → `void`
-
-Convenience: update the `position` field of an entity's `core:transform` while
-preserving its rotation and scale.
-
-```ts
-Scene.moveEntity(id, [x, y, z]);
-```
-
-### `Scene.addAmbientLight(color?, intensity?)` → `PendingEntity`
+### `Scene.addAmbientLight(color?, intensity?)` → `Entity`
 
 Convenience: create an entity and attach `core:ambient_light`. Multiple ambient lights are additive.
 
 ```ts
-await Scene.addAmbientLight([1, 0.9, 0.7], 0.15).get();
+Scene.addAmbientLight([1, 0.9, 0.7], 0.15);
 ```
 
-### `Scene.addDirectionalLight(direction, color?, intensity?)` → `PendingEntity`
+### `Scene.addDirectionalLight(direction, color?, intensity?)` → `Entity`
 
 Convenience: create an entity and attach `core:directional_light`.
 
 ```ts
-await Scene.addDirectionalLight([0, -1, -0.3], [1, 1, 1], 1.0).get();
+Scene.addDirectionalLight([0, -1, -0.3], [1, 1, 1], 1.0);
 ```
 
-### `Scene.addPointLight(position, color?, intensity?, range?)` → `PendingEntity`
+### `Scene.addPointLight(position, color?, intensity?, range?)` → `Entity`
 
 Convenience: create an entity with `core:transform` + `core:point_light`. The light is emitted from `position` in all directions.
 
 ```ts
-await Scene.addPointLight([0, 3, 0], [1, 0.5, 0.1], 2.0, 15).get();
+Scene.addPointLight([0, 3, 0], [1, 0.5, 0.1], 2.0, 15);
 ```
 
-### `Scene.setParent(entity_id, parent_id)`
+### Legacy scene helpers
 
-Attach an entity to a parent by raw IDs. Pass `null` as `parent_id` to detach.
-Fire-and-forget. Prefer `entity.setParent()` when you have an `Entity` object.
-
-```ts
-Scene.setParent(childId, parentId);
-Scene.setParent(childId, null); // detach
-```
-
-### `Scene.getParent(entity_id)` → `string | null`
-
-Return the parent entity ID as a string, or `null` if the entity has no parent.
-
-### `Scene.getChildren(entity_id)` → `readonly string[]`
-
-Return the IDs of all direct children of the given entity.
+The ID-based `Scene.moveEntity`, `destroyEntity`, `removeComponent`, `getComponent`, `setParent`, `getParent` and `getChildren` methods remain available for existing scripts. In new code, resolve an ID with `Scene.find(id)` and call the entity method. The legacy hierarchy methods return IDs, while the entity methods return handles.
 
 ### Built-in component shapes and classes
 
-Live `getComponent` handles, `editComponent` drafts and explicit `requestComponent` results provide the native helpers below.
+Live `getComponent` handles, detached `copyComponent` results and `editComponent` drafts provide the native helpers below. Prefer direct fields for simple reads and writes. The individual channel, path, text, camera and intensity getters and setters are compatibility methods.
 
 #### `BuiltInComponents.Transform`
 
-Live components and mutable drafts for `editComponent("core:transform")`. Raw fields are still present for backwards compatibility; all setters are chainable and return `this`.
+Edit `position`, `rotation` and `scale` directly, or update multiple fields together with `editComponent("core:transform", edit)`. Setters return `this` for chaining.
 
 | Field | Type | Description |
 |---|---|---|
@@ -1138,13 +1139,12 @@ Left-multiplies an axis rotation onto the current quaternion (world-space compos
 | `rotateZ(degrees)` | `this` | Rotate by degrees around the world Z axis |
 
 ```ts
-// Spin a sprite 45° per tick around Y, translate it, and push the change back.
-Engine.on("tick", async () => {
-  const t = await entity.requestComponent("core:transform").get();
-  if (!t) return;
-  t.rotateY(45).setX(t.getX() + 0.1);
-  entity.setComponent(t);
-});
+Engine.on("tick", () => {
+  entity.editComponent("core:transform", pose => {
+    pose.rotateY(45)
+    pose.position[0] += 0.1
+  })
+})
 ```
 
 The constructor `new BuiltInComponents.Transform({ position?, rotation?, scale? })` creates a fresh instance with identity defaults.
@@ -1199,7 +1199,7 @@ Live components and mutable drafts for `editComponent("core:text_renderer")`. Re
 |---|---|---|---|
 | `text` | `string` | `""` | The string to render |
 | `font` | `string` | `"core://fonts/default.ttf"` | VFS path to a TTF or OTF font |
-| `font_size` | `number` | `24` | Font size in logical pixels |
+| `fontSize` | `number` | `24` | Font size in logical pixels |
 | `color` | `[r, g, b, a]` | `[1, 1, 1, 1]` | RGBA colour, each channel in `[0.0, 1.0]` |
 
 | Method | Returns | Description |
@@ -1218,16 +1218,17 @@ after import its path is `<mod>://libraries/whatever_starter/fonts/default.ttf`.
 Mods may supply other TTF/OTF fonts and pass their VFS path in the `font` field.
 
 ```ts
-// Spawn a white label
-const label = await Scene.spawnText("Hello!", [0, 0, 0], { font_size: 36 }).get();
-
-// Update it each tick
-Engine.on("tick", async ({ tick_number }) => {
-  const t = await label.requestComponent("core:text_renderer").get();
-  if (!t) return;
-  t.setText(`Tick: ${tick_number}`);
-  label.setComponent(t);
-});
+import { Engine, Scene } from "@whatever-engine/api"
+const assets = "core://libraries/whatever_starter/"
+const label = Scene.spawnText("Hello!", [0, 0, 0], {
+  font: assets + "fonts/default.ttf",
+  shader: assets + "shaders/sprite.wgsl",
+  fontSize: 36,
+})
+Engine.on("tick", ({ tickNumber }) => {
+  const renderer = label.getComponent("core:text_renderer")
+  if (renderer) renderer.text = "Tick " + tickNumber
+})
 ```
 
 #### `BuiltInComponents.Camera`
@@ -1241,7 +1242,7 @@ entity via `core:transform` orbits/tilts the camera accordingly.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `fovy_degrees` | `number` | `45` | Vertical field-of-view in degrees |
+| `fovyDegrees` | `number` | `45` | Vertical field-of-view in degrees |
 | `znear` | `number` | `0.1` | Near clip plane distance |
 | `zfar` | `number` | `1000` | Far clip plane distance |
 
@@ -1255,21 +1256,17 @@ entity via `core:transform` orbits/tilts the camera accordingly.
 | `setZFar(v)` | `this` | Change the far clip distance |
 
 ```ts
-// Minimal camera setup
-Engine.on("init", async () => {
-  const cam = await Scene.createEntity().get();
-  cam.setComponent(new BuiltInComponents.Transform({ position: [0, 5, 10] }));
-  cam.setComponent(new BuiltInComponents.Camera({ fovy_degrees: 60 }));
-  Engine.setMainCamera(cam.id);
-});
-
-// Move camera each tick
-Engine.on("tick", async ({ delta_seconds }) => {
-  const t = await cam.requestComponent("core:transform").get();
-  if (!t) return;
-  t.addZ(-5 * delta_seconds); // fly forward along -Z
-  cam.setComponent(t);
-});
+import { BuiltInComponents, Engine, Scene } from "@whatever-engine/api"
+Engine.on("init", () => {
+  if (Engine.mode !== "client") return
+  const camera = Scene.createEntity()
+    .setComponent(new BuiltInComponents.Transform({ position: [0, 5, 10] }))
+    .setComponent(new BuiltInComponents.Camera({ fovyDegrees: 60 }))
+  Engine.setMainCamera(camera)
+  Engine.on("tick", ({ deltaSeconds }) => {
+    camera.getComponent(BuiltInComponents.Transform)?.addZ(-5 * deltaSeconds)
+  })
+})
 ```
 
 #### `BuiltInComponents.AmbientLight`
@@ -1290,7 +1287,7 @@ Live components and mutable drafts for `editComponent("core:ambient_light")`. Co
 
 ```ts
 // Soft warm ambient fill
-await Scene.addAmbientLight([1, 0.9, 0.7], 0.15).get();
+Scene.addAmbientLight([1, 0.9, 0.7], 0.15);
 ```
 
 #### `BuiltInComponents.DirectionalLight`
@@ -1314,7 +1311,7 @@ Live components and mutable drafts for `editComponent("core:directional_light")`
 
 ```ts
 // Sun shining down and slightly forward
-await Scene.addDirectionalLight([0, -1, -0.3], [1, 0.95, 0.8], 1.2).get();
+Scene.addDirectionalLight([0, -1, -0.3], [1, 0.95, 0.8], 1.2);
 ```
 
 #### `BuiltInComponents.PointLight`
@@ -1340,7 +1337,7 @@ Requires a `core:transform` on the same entity to provide the position.
 
 ```ts
 // Orange glow above the origin
-await Scene.addPointLight([0, 3, 0], [1, 0.5, 0.1], 2.0, 15).get();
+Scene.addPointLight([0, 3, 0], [1, 0.5, 0.1], 2.0, 15);
 ```
 
 ---
@@ -1357,13 +1354,13 @@ const ball = Scene.createEntity().move([0, 5, 0])
   .setComponent(Physics.RigidBody.dynamic({ ccd: true }))
   .setComponent(new Physics.Collider({ shape: Physics.Shape.sphere(0.5), mass: 2 }));
 Physics.body(ball).applyImpulse([0, 3, 0]);
-const state = await Physics.body(ball).state();
+const state = Physics.body(ball).state();
 ```
 
 Component constructors/factories:
 
 - `new Physics.World(WorldOptions?)`: `core:physics_world`. `defaultWorld` is a lazy
-  symbolic entity reference; `await Physics.defaultWorld.get()` returns its real entity.
+  symbolic entity reference; `Physics.defaultWorld.resolve()` returns its real entity.
 - `new Physics.RigidBody({ type?, ...BodyOptions })`, or factories `dynamic`, `fixed`,
   `kinematicPosition`, `kinematicVelocity`: `core:rigid_body`.
 - `new Physics.Collider(ColliderOptions)`: `core:collider`. Omitted `body` means same
@@ -1377,14 +1374,16 @@ Component constructors/factories:
 `Physics.BodyHandle` operations return `this`: `applyImpulse`, `applyTorqueImpulse`,
 `addForce`, `addTorque`, `resetForces`, `resetTorques`, `setLinearVelocity`,
 `setAngularVelocity`, `teleport`, `setKinematicTarget`, `sleep`, `wake`.
-`body.get(): Promise<void>` is a compatibility no-op; mutations already executed;
+Mutations execute immediately.
 `body.state(): BodyState` selects state. Force/impulse options include world-space
 `point` and `wake`. `setLinearVelocity` accepts selected axes to preserve the others.
 
 `Physics.world(reference?)` returns a `WorldHandle` with
 `castRay(origin, direction, RayOptions): RayHit | null`. Directions normalize;
 options include distance, solidity, groups, native filter flags and body/collider exclusions.
-`Physics.onEvent(handler)` observes collision/force events after physics. The same events
+Torque, reset and angular velocity commands accept `{ wake: false }` as well as a legacy boolean. Joints require `connectedBody`. Old `bodyB` inputs remain accepted.
+
+`Physics.onEvent(handler)` returns an unsubscribe function and observes collision/force events after physics. The same events
 are available through `Engine.on("physics", ({ event }) => ...)`. Enable events on colliders.
 
 Public types under `Physics`: `Vec3`, `Quat`, `EntityInput`, `WorldOptions`, `BodyOptions`,
@@ -1403,8 +1402,7 @@ components or synchronous JavaScript physics hooks. Collision/solver groups are 
 Play audio files loaded from the VFS. Supported formats: WAV, OGG/Vorbis, MP3.
 
 ```ts
-import { Audio, CloseStrategy } from "@whatever-engine/api";
-import type { AudioHandle, AudioMetadata } from "@whatever-engine/api";
+import { Audio, type CloseStrategy, type AudioHandle, type AudioMetadata } from "@whatever-engine/api";
 ```
 
 ### `Audio.play(opts)`
@@ -1421,6 +1419,8 @@ Audio.play({ path: "mymod://music/theme.ogg", volume: 0.5, speed: 1.2 });
 | `path` | `string` | — | VFS path to the audio file |
 | `volume` | `number` | `1.0` | Playback volume (`0.0`–`1.0+`) |
 | `speed` | `number` | `1.0` | Playback speed multiplier |
+
+The optional `Audio.play` field `seekMs` sets the initial offset in whole nonnegative milliseconds. The old `seek` spelling uses the same unit. One-shot failures are logged. Use `Audio.load` when the caller must handle errors.
 
 ### `Audio.load(opts)` → `Promise<AudioHandle>`
 
@@ -1472,7 +1472,9 @@ Pause playback. Returns the position in ms at the time of pausing.
 
 #### `handle.stop()` → `void` (sync)
 
-Stop playback and free the handle. Fires all `close` handlers immediately. Calling any async method after `stop()` throws.
+Stop playback and free the handle. Fires all `close` handlers immediately. Playback controls and state queries reject after stop. Cached metadata remains available.
+
+Use `handle.info` for cached metadata and `await handle.state()` for one read of `positionMs`, `isPlaying`, `isLooping`, `volume` and `speed`. `handle.on("close", fn)` returns an unsubscribe function. The following individual getters remain available for compatibility.
 
 #### `handle.position()` → `Promise<number>`
 
@@ -1488,7 +1490,7 @@ Current playback position in ms.
 
 #### `handle.metadata()` → `Promise<AudioMetadata>`
 
-Returns `{ duration_ms: number | null, sample_rate: number, channels: number }`. The result is cached locally after the first call; subsequent calls return immediately.
+Returns `{ durationMs: number | null, sampleRate: number, channels: number }`. The result is cached locally after the first call; subsequent calls return immediately.
 
 #### `handle.seekTo(ms)` → `Promise<number>`
 
@@ -1524,87 +1526,65 @@ sfx.stop();
 A mod publishes one executable TypeScript file by setting `sdk = "scripts/sdk.ts"`
 under `[script]` in `mod.toml`. The provider can omit its startup entry. Consumers
 declare the provider in `[dependencies]` and import from `@mods/<id>`. See
-[the complete example](MODDING.md#publish-a-mod-sdk). `Mods.list()` and
-`Mods.get()` expose the mod-relative path as `manifest.script?.sdk` (nullable).
-An SDK executes in its importer's VM. Its own dependencies follow its provider's
-manifest. Use `Message` when you need the provider's live state.
+[the complete example](MODDING.md#publish-a-mod-sdk). `Mods.all()` and `Mods.find(id)` expose the mod-relative path as `manifest.script?.sdk`. The SDK executes in its importing VM. Use messages to read state owned by its provider.
 
-### `Mods.list()` → `Promise<ModManifest[]>`
+### Manifest access
 
-Returns the manifests of all currently loaded mods in load order.
-
-```ts
-const mods = await Mods.list();
-Engine.log("info", mods.map(m => m.id).join(", "));
-```
-
-### `Mods.get(id)` → `Promise<ModManifest>`
-
-Returns the manifest for a specific mod by ID. Rejects if the mod is not loaded.
-
-```ts
-const core = await Mods.get("core");
-Engine.log("info", `core version: ${core.version}`);
-```
-
-**`ModManifest` shape:**
+`Mods.all()` returns `ModManifest[]` in load order. `Mods.find(id)` returns a manifest or null synchronously. Legacy `Mods.list()` and `Mods.get(id)` return promises. The latter rejects for an absent ID.
 
 ```ts
 type ModManifest = {
-  id: string;
-  name: string;
-  version: string;
-  description: string;
-  authors: string[];
-  license: string;
-  dependencies: Record<string, string>;
-  load_order: { after: string[]; before: string[] };
-  script?: { entry: string; runtime: string };
-};
+  id: string
+  sides: ("client" | "server")[]
+  name: string
+  version: string
+  description: string
+  authors: string[]
+  license: string
+  dependencies: Record<string, string>
+  loadOrder: { after: string[], before: string[] }
+  script?: {
+    entry: string | null
+    client: string | null
+    server: string | null
+    sdk: string | null
+    runtime: string
+  }
+}
 ```
-
----
 
 ## `Message`
 
-Inter-mod communication. All payloads must be `JsonValue`
-(`string | number | boolean | null | JsonValue[] | Record<string, JsonValue>`).
-
-### `Message.sendAndForget(id, message)`
-
-Send a fire-and-forget message to another mod.
+Messages carry JSON. Use `Message.notify(id, message)` for one-way delivery and `Message.onNotification(handler)` for notifications. Use one request handler for each supported message. Return `undefined` to ignore a request or any JSON value, including null, to reply. Async handlers are supported. Both registration methods return unsubscribe functions.
 
 ```ts
-Message.sendAndForget("other_mod", { type: "ping" });
+import { Message } from "@whatever-engine/api"
+const unsubscribe = Message.onRequest(({ message }) =>
+  message === "score" ? 42 : undefined
+)
 ```
-
-### `Message.send(id, message, timeout)` → `Promise<JsonValue>`
-
-Send a message and wait for a reply. Rejects with a timeout error if the
-receiving mod does not reply within `timeout` ms.
 
 ```ts
-const reply = await Message.send("other_mod", { type: "query" }, 5000);
+import { Engine, Message } from "@whatever-engine/api"
+Engine.on("init", async () => {
+  const score = await Message.request("scores", "score", {
+    timeoutMs: 3000,
+    parse(value) {
+      if (typeof value !== "number") throw Error("Expected a numeric score")
+      return value
+    },
+  })
+  Engine.log("info", String(score))
+})
 ```
 
-### `Message.registerMessageHandler(handler)`
-
-Register a handler for incoming messages from other mods. Return a `JsonValue`
-to send a reply (only meaningful when the sender used `Message.send`); return
-`null` to not reply.
-
-```ts
-Message.registerMessageHandler((payload) => {
-  Engine.log("info", `message from ${payload.source_mod_id}`);
-  return "pong"; // reply if sender used Message.send
-});
-```
-
-The `request_id` in the payload is an opaque engine token — do not inspect or store it.
+Start requests in `init` or later so the receiving mod can process them. Without a parser the result is `Promise<JsonValue>`. Requests to unavailable peers reject immediately. The timeout defaults to 5000 simulation milliseconds and pauses when simulation ticks stop. Expiration cancels the native reply route. Treat the raw event token as opaque. Legacy `sendAndForget`, `send` and `registerMessageHandler` remain available. Legacy handlers ignore null.
 
 ---
 
 ## `Console`
+
+`Console.register` infers inline argument names and types. Optional arguments may be undefined. Wrap nested declarations in `Console.command({...})` to infer their argument names before inserting them into `subcommands`.
 
 Register developer console commands that users can invoke at runtime.
 
@@ -1650,23 +1630,23 @@ Console.register({
 | Field | Type | Description |
 |---|---|---|
 | `name` | `string` | Argument name — used as the key in the handler's `args` object |
-| `type` | `"string" \| "int" \| "float" \| "bool" \| "mod_id" \| "entity_id"` | Parsed and validated argument type |
+| `type` | `"string" \| "int" \| "float" \| "bool" \| "modId" \| "entityId"` | Parsed and validated argument type |
 | `required` | `boolean?` | Defaults to `false` |
 | `description` | `string?` | Shown in `help <command>` |
-| `suggest` | `(current: string) => string[] \| Promise<string[]>` | Optional. Called by the engine to provide autocomplete suggestions as the user types this argument. Receives the current raw text (empty string if nothing typed yet). Return a list of candidate strings; the engine sends the request via IPC and updates the completion dropdown when the promise resolves. Ignored for `mod_id` and `entity_id`, which are completed by the engine. |
+| `suggest` | `(current: string) => string[] \| Promise<string[]>` | Optional. Called by the engine to provide autocomplete suggestions as the user types this argument. Receives the current raw text (empty string if nothing typed yet). Return a list of candidate strings; the engine sends the request via IPC and updates the completion dropdown when the promise resolves. Ignored for `modId` and `entityId`, which are completed by the engine. |
 
 Engine-provided argument types work for both built-in and mod commands:
 
 | Type | Completion and validation | Handler value |
 |---|---|---|
-| `mod_id` | Prefix matches from the mods loaded on the current runtime side; rejects IDs that are not loaded | `string` |
-| `entity_id` | Prefix matches from living entities in the current world snapshot; rejects malformed, dead or stale-generation IDs | `string` in `index:generation` format |
+| `modId` | Prefix matches from the mods loaded on the current runtime side; rejects IDs that are not loaded | `string` |
+| `entityId` | Prefix matches from living entities in the current world snapshot; rejects malformed, dead or stale-generation IDs | `string` in `index:generation` format |
 | `bool` | Suggests `false` and `true` when no custom suggester is provided; also accepts `1/0` and `yes/no` | `boolean` |
 
 ```ts
 Console.register({
   name: "target_mod",
-  args: [{ name: "target", type: "mod_id", required: true }],
+  args: [{ name: "target", type: "modId", required: true }],
   handler: ({ target }) => `Selected loaded mod: ${target}`,
 });
 ```
@@ -1705,18 +1685,31 @@ registers its own scene loader.
 
 ## `Network`
 
+Prefer the shared `Type`, `Struct` and `Infer` exports. The `Network` aliases remain supported. Unsupported nested types are checked for packets and client data. After a client-data write fails, `flushData()` continues to report that failure for that client.
+
 The engine owns QUIC transport, TLS, schema validation and binary codecs. Registration validates a specification without opening sockets; explicit `listen` or `connect` starts transport. Mod code uses the bundled API broker and receives no raw sockets or direct network globals.
 
 ```ts
-const Hello = Network.Packet({name: Network.Type.String.with({maxLength: 64})});
-const Game = Network.Specification("my_mod:game", {
+// protocol.ts
+import { Network, Type, type Infer } from "@whatever-engine/api";
+
+const Hello = Network.Packet({name: Type.String.with({maxLength: 64})});
+export const Game = Network.Specification("my_mod:game", {
   login: {
     serverbound: {hello: Hello},
-    clientbound: {welcome: Network.Packet({playerId: Network.Type.I32})},
+    clientbound: {welcome: Network.Packet({playerId: Type.I32})},
   },
 });
-type HelloData = Network.Infer<typeof Hello>;
-const client = await Network.registerClient(Game); // client entry
+type HelloData = Infer<typeof Hello>;
+```
+
+The client entry registers that specification.
+
+```ts
+import { Game } from "./protocol.ts";
+import { Network } from "@whatever-engine/api";
+
+const client = await Network.registerClient(Game);
 const bytes = await client.encodePacket("login.hello", {name: "Alex"});
 const decoded = await client.decodePacket(bytes); // discriminated union: packet, direction, state, data
 ```
@@ -1732,7 +1725,7 @@ Definitions are immutable snapshots. Structs and packets use ordered, named fiel
 | `Type.String` | string | Unsigned ULEB128 UTF-8 byte length, then UTF-8 |
 | `Type.Array(type, {maxLength?})` | array | Unsigned ULEB128 element count, then elements |
 | `Type.Optional(type)` | value or undefined | Presence byte, then value when present |
-| `Network.Struct(fields)` | object | Field values in declared order |
+| `Struct(fields)` | object | Field values in declared order |
 
 Optional object fields can be omitted. Undefined is represented as null only inside private JSON IPC; it is restored to undefined by the SDK. Public values do not accept null as a substitute. Nested optionals, sparse arrays, unknown object fields, out-of-range numbers and malformed UTF-8 are rejected. Numeric `.with({min?, max?})` bounds affect validation and specification metadata, with no extra wire bytes. String `.with({maxLength})` bounds count UTF-8 bytes.
 
@@ -1742,12 +1735,15 @@ Registration checks the runtime side, ownership, names, schema constraints and s
 
 Both registration handles expose `id`, `specificationId`, `fingerprint`, readonly `packets` (ID/path/state/direction), `decodePacket(bytes)` and `close()`. Client `encodePacket/send/on` and server equivalents infer names/payloads from direction. A client sends serverbound and receives clientbound packets; a server does the reverse. `decodePacket` is an offline inspection method for either direction and does not dispatch receive handlers. Its bytes contain `[u16 packet ID][payload]`, independent of stream framing. The fingerprint is SHA-256 of the ordered canonical specification; client-data definitions are excluded.
 
-Server registration also declares per-client data:
+The server entry imports the same `Game` specification and declares per-client data.
 
 ```ts
-const ClientData = Network.Struct({
-  playerId: Network.Type.Optional(Network.Type.I32),
-  tags: Network.Type.Array(Network.Type.String),
+import { Game } from "./protocol.ts";
+import { Network, Struct, Type } from "@whatever-engine/api";
+
+const ClientData = Struct({
+  playerId: Type.Optional(Type.I32),
+  tags: Type.Array(Type.String),
 });
 const server = await Network.registerServer(Game, {
   clientData: ClientData,
@@ -1817,24 +1813,23 @@ returns immediate replies; asynchronous network/mod events use later deliveries.
 | `NetworkResponse` | `request_id`, `result`, `error` |
 | `PhysicsResponse` | `request_id`, `result`, `error` |
 | `PhysicsEvent` | `event` (generational references, collision/force data, tick and substep) |
-| `MainCameraResponse` | `request_id`, `entity_id` (string or null) |
 | `NetworkEvent` | `event`, `registration_id`, `client_id`, `event_id` when acknowledged, event-specific data |
-| `Init` | `mod_id`, `engine_version`, `mode` |
-| `Tick` | `tick_number`, `delta_seconds`, `keys_pressed` (key-code array on the wire), `mouse_delta`, `mouse_captured`, `mouse_buttons`, `mouse_buttons_pressed` |
+| `Init` | `mod_id`, `engine_version`, `mode`, `initial_scene` |
+| `Suspending` / `Resumed` | No fields |
+| `Frame` / `Input` | Legacy `delta_seconds` and `frame_number` / `keys_pressed` and `mouse_delta` |
+| `Tick` | `tick_number`, `delta_seconds`, `keys_pressed` (key-code array on the wire), `mouse_delta`, `mouse_captured`, `mouse_buttons`, `mouse_buttons_pressed`, `mouse_buttons_released`, `controllers` |
+| `AssetResponse` | `request_id`, `path`, `data_base64`, `error` |
 | `FileResponse` | `request_id`, `data_base64`, `error` |
 | `ModListResponse` | `request_id`, `mods` |
 | `ModGetResponse` | `request_id`, `manifest`, `error` |
 | `ModMessageReceived` | `source_mod_id`, `request_id`, `payload` |
-| `ModMessageReplyDelivered` | `request_id`, `payload` |
+| `ModMessageReplyDelivered` | `request_id`, `payload`, `error` |
+| `AudioLoaded` | `request_id`, `audio_id`, `duration_ms`, `sample_rate`, `channels`, `error` |
+| `AudioState` | `request_id`, `audio_id`, `position_ms`, `volume`, `speed`, `is_playing`, `is_looping`, `error` |
+| `AudioClose` | `audio_id` |
 | `EntityCreated` | `request_id`, `entity_id` |
 | `SceneLoaded` | `request_id`, `scene` (`entity_ids`, `script_ids`, `load_time`) or null, `error` |
-| `EntityListResponse` | `request_id`, `entity_ids` |
-| `EntityParentResponse` | `request_id`, `entity_id`, `parent_id` (string or null) |
-| `EntityChildrenResponse` | `request_id`, `entity_id`, `child_ids` |
 | `Performance` | `sample`: native `TickTimings` after commit |
-| `EntityTagsResponse` | `request_id`, `tags`, `error` |
-| `ComponentGetResponse` | `request_id`, `entity_id`, `component_type`, `data`, `error` |
-| `ComponentQueryResponse` | `request_id`, `results` |
 | `CommandInvoke` | `request_id`, `command_path`, `args` |
 | `ArgSuggestRequest` | `request_id`, `command_path`, `arg_index`, `current` |
 | `Shutdown` | `exit_code` |
@@ -1845,7 +1840,6 @@ returns immediate replies; asynchronous network/mod events use later deliveries.
 |---|---|
 | `NetworkRequest` | `request_id`, `request` (operation DTO) |
 | `PhysicsRequest` | `request_id`, `request` (`worldEntity`, `state`, `body`, `castRay` operation DTO) |
-| `GetMainCamera` | `request_id` |
 | `Subscribe` | `events` |
 | `Log` | `level`, `message` |
 | `SetWindowTitle` | `title` |
@@ -1855,43 +1849,48 @@ returns immediate replies; asynchronous network/mod events use later deliveries.
 | `SetFpsCap` | `fps` (`number \| null`) |
 | `SetVsync` | `enabled` |
 | `SetMainCamera` | `entity_id` (empty string = clear) |
-| `FileWrite` | `request_id`, `path`, `data_base64` |
+| `AssetRequest` | `request_id`, `path` |
+| `Rumble` | `id`, `low`, `high`, `duration_ms` |
+| `FileWrite` | `request_id`, `path`, `data_base64`, `atomic` |
 | `FileRead` | `request_id`, `path` |
 | `FileDelete` | `request_id`, `path` |
 | `ModListRequest` | `request_id` |
 | `ModGetRequest` | `request_id`, `mod_id` |
 | `ModMessageSend` | `target_mod_id`, `request_id`, `payload` |
+| `ModMessageCancel` | `request_id` |
 | `ModMessageReply` | `request_id`, `payload` |
+| `AudioLoad` | `request_id`, `audio_id`, `path`, `seek_ms`, `play`, `volume`, `speed`, `loop_`, `close_strategy` |
+| `AudioPlay` | `request_id`, `audio_id`, `volume`, `speed` |
+| `AudioPause` / `AudioQuery` | `request_id`, `audio_id` |
+| `AudioSeekTo` / `AudioSeek` | `request_id`, `audio_id` and absolute `position_ms` / relative `offset_ms` |
+| `AudioStop` | `audio_id` |
+| `AudioSetLoop` | `audio_id`, `loop_` |
+| `EntityClone` | `request_id`, `entity_id`, `recursive`, `enabled` |
+| `EntitySetEnabled` | `entity_id`, `enabled` |
+| `PrefabSpawn` | `request_id`, `path` |
 | `EntityCreate` | `request_id` |
 | `SceneLoad` | `request_id`, `path` (VFS scene path) |
 | `EntityDestroy` | `entity_id` |
 | `EntityMove` | `entity_id`, `position` (preserves rotation/scale in native code) |
-| `EntityListRequest` | `request_id` |
 | `EntitySetParent` | `entity_id`, `parent_id` (string or null) |
-| `EntityGetParent` | `request_id`, `entity_id` |
-| `EntityGetChildren` | `request_id`, `entity_id` |
 | `ComponentSet` | `entity_id`, `component_type`, `data` (native or registered custom schema only) |
 | `ComponentPatch` | `entity_id`, `component_type`, `data` (changed top-level custom fields) |
 | `EntityTagAdd` / `EntityTagRemove` | `entity_id`, `tag` |
-| `EntityTagsGet` | `request_id`, `entity_id` |
-| `EntityTagQuery` | `request_id`, `query` (`all`, `any`, `none`, `includeDisabled`) |
 | `ComponentRemove` | `entity_id`, `component_type` |
-| `ComponentGet` | `request_id`, `entity_id`, `component_type` |
-| `ComponentQuery` | `request_id`, `component_types` |
 | `RegisterCommand` | `name`, `description`, `subcommands`, `args`, `has_handler` |
 | `CommandResponse` | `request_id`, `output`, `error` |
 | `ArgSuggestResponse` | `request_id`, `suggestions` |
 
 ## Mod sides and script entries
 
-The `[mod].sides` list defaults to both `client` and `server`. Inactive mods are removed before dependency validation. The `[script]` section may contain optional `entry`, `client` and `server` paths: a side entry overrides `entry`; without either, that mod has no script on that side. `Mods.list()` and `Mods.get()` expose only active mods, with `sides: RuntimeMode[]` and nullable script entry paths. `RuntimeMode` is exported as a public type.
+The `[mod].sides` list defaults to both `client` and `server`. Inactive mods are removed before dependency validation. The `[script]` section may contain optional `entry`, `client` and `server` paths: a side entry overrides `entry`; without either, that mod has no script on that side. `Mods.all()` and `Mods.find(id)` expose only active mods, with `sides: RuntimeMode[]` and nullable script entry paths. `RuntimeMode` is exported as a public type.
 
 
 A synchronous throw, unhandled rejection or budget trap logs a diagnostic and faults the affected VM. Other mods keep running and shutdown releases the remaining instances.
 
 ## Entity lifecycle and startup scenes
 
-`Entity.clone(options?: { enabled?: boolean; recursive?: boolean }): PendingEntity`
+`Entity.clone(options?: { enabled?: boolean; recursive?: boolean }): Entity`
 copies authored components and descendants with fresh IDs, remapping internal entity
 references. Native physics state is rebuilt. The original enabled state is preserved
 unless overridden. `Entity.setEnabled(enabled: boolean): this` changes local enabled

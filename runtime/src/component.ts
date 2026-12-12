@@ -1,5 +1,6 @@
+import { scriptOptions } from "./host-fields.ts";
 import { writeScalar, isScalar } from "./typed.ts";
-import { committedComponents, canonical, type ComponentMembership } from "./scene-store.ts";
+import { committedComponents, type ComponentMembership } from "./scene-store.ts";
 import { Entity, hydrateReferences } from "./components/ecs.ts";
 import { DataType, toWire, fromWire, type Schema } from "./schema.ts";
 import { _send } from "./shared.ts";
@@ -32,12 +33,18 @@ export interface ComponentDefinition {
 }
 
 export type ComponentClass<T extends Component = Component> = new () => T;
+type WritableField<T, K extends keyof T> =
+  (<U>() => U extends Pick<T, K> ? 1 : 2) extends <U>() => U extends { -readonly [P in K]: T[P] }
+    ? 1
+    : 2
+    ? K
+    : never;
 export type ComponentData<T> = {
   [K in keyof T as K extends keyof Component
     ? never
     : T[K] extends (...args: any[]) => any
       ? never
-      : K]: T[K];
+      : WritableField<T, K>]: T[K];
 };
 
 /** Extend this class to create a custom, persisted component with lifecycle hooks. */
@@ -104,9 +111,8 @@ const key = (entity: string, type: string) => entity + "|" + type;
 const equal = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
 
 /** @internal Resolve lazily so cyclic and forward component links do not hydrate recursively. */
-export function _componentReference(entityId: string, type: string): Component {
+export function _componentReference(id: string, type: string): Component {
   const resolve = (): Component => {
-    const id = canonical(entityId);
     const row = _readComponentRow(id, type);
     if (row === null) throw new Error(`Component reference '${type}' on '${id}' is unavailable`);
     const instance = _hydrateComponent(id, type, row);
@@ -121,7 +127,7 @@ export function _componentReference(entityId: string, type: string): Component {
       return property === "toJSON" || property in resolve();
     },
     get(_target, property) {
-      if (property === "toJSON") return () => ({ $entity: canonical(entityId), $component: type });
+      if (property === "toJSON") return () => ({ $entity: id, $component: type });
       const instance = resolve();
       const value = Reflect.get(instance, property, instance);
       return typeof value === "function" && property !== "constructor"
@@ -147,6 +153,13 @@ export function _registerComponent(ctor: ComponentClass, definition: ComponentDe
   if (typeof ctor !== "function" || !(ctor.prototype instanceof Component))
     throw new Error(`Invalid component class '${definition.id}'`);
   if (classes.has(definition.id)) throw new Error(`Duplicate component '${definition.id}'`);
+  definition = {
+    ...definition,
+    fields: definition.fields.map((field) => ({
+      ...field,
+      schema: scriptOptions(field.schema) as Schema,
+    })),
+  };
   definitions.set(ctor, definition);
   classes.set(definition.id, ctor);
   layouts.set(definition.id, definition);
@@ -175,7 +188,6 @@ export function _hydrateComponent(
 ): Component | null {
   const ctor = classes.get(type);
   if (!ctor) return null;
-  entityId = canonical(entityId);
   const current = row ?? _readComponentRow(entityId, type);
   if (!current) return null;
   const id = key(entityId, type);

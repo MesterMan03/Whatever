@@ -1,4 +1,4 @@
-use super::{EntityId, HashMap, HostRequest, RenderCommand, ScriptMessage, Simulation};
+use super::{EntityId, HostRequest, RenderCommand, ScriptMessage, Simulation};
 use crate::ecs::COMPONENT_TRANSFORM;
 use crate::schema::Schema;
 use anyhow::{Context, Result, ensure};
@@ -33,12 +33,7 @@ impl Simulation {
 
         Ok(())
     }
-    pub(super) fn typed_call(
-        &mut self,
-        owner: &str,
-        request: HostRequest,
-        aliases: &mut HashMap<String, EntityId>,
-    ) -> Result<Vec<u8>> {
+    pub(super) fn typed_call(&mut self, owner: &str, request: HostRequest) -> Result<Vec<u8>> {
         match request {
             HostRequest::Json(_) => anyhow::bail!("unexpected generic operation"),
             HostRequest::Columns(request) => return self.columns(owner, request),
@@ -83,7 +78,6 @@ impl Simulation {
                             entity_id: entity,
                             position: [x, y, z],
                         },
-                        aliases,
                     );
                 } else {
                     let id = EntityId::parse(&entity).context("invalid entity handle")?;
@@ -100,7 +94,6 @@ impl Simulation {
                             entity_id: id.to_string(),
                             position,
                         },
-                        aliases,
                     );
                 }
             }

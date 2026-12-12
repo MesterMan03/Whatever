@@ -353,11 +353,11 @@ impl Changes {
                 a.start.saturating_sub(3).max(end)
             };
             if end > 0 && start > end {
-                for i in end..end + 3 {
+                for (i, line) in old.iter().enumerate().skip(end).take(3) {
                     diff.rows.push((
                         Some(i + 1),
                         Some(i + 1 + diff.added - diff.removed),
-                        old[i].trim_end_matches(['\r', '\n']).into(),
+                        line.trim_end_matches(['\r', '\n']).into(),
                     ));
                 }
                 end += 3;
@@ -366,11 +366,11 @@ impl Changes {
                 diff.rows
                     .push((None, None, format!("{} unchanged lines", start - end)));
             }
-            for i in start..a.start {
+            for (i, line) in old.iter().enumerate().take(a.start).skip(start) {
                 diff.rows.push((
                     Some(i + 1),
                     Some(b.start + 1 - (a.start - i)),
-                    old[i].trim_end_matches(['\r', '\n']).into(),
+                    line.trim_end_matches(['\r', '\n']).into(),
                 ));
             }
             diff.removed += a.len();
@@ -393,11 +393,11 @@ impl Changes {
         }
         if end < old.len() && !diff.rows.is_empty() {
             let last = (end + 3).min(old.len());
-            for i in end..last {
+            for (i, line) in old.iter().enumerate().take(last).skip(end) {
                 diff.rows.push((
                     Some(i + 1),
                     Some(i + 1 + diff.added - diff.removed),
-                    old[i].trim_end_matches(['\r', '\n']).into(),
+                    line.trim_end_matches(['\r', '\n']).into(),
                 ));
             }
             if last < old.len() {

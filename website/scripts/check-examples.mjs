@@ -26,6 +26,20 @@ for (const doc of docs) {
     entries.push(file);
   }
 }
+// Reference blocks with imports are complete modules. Keep their local dependencies
+// together so packet fields and component classes are checked across examples.
+const reference = await readFile(path.join(root, "docs/SCRIPTING.md"), "utf8");
+for (const match of reference.matchAll(/```ts\r?\n([\s\S]*?)```/g)) {
+  const code = match[1];
+  if (!code.includes('"@whatever-engine/api"')) continue;
+  const line = reference.slice(0, match.index).split("\n").length;
+  const name = code.includes("export class Health ") ? "Health.ts"
+    : code.includes("export const Game =") ? "protocol.ts"
+    : `scripting-${line}.ts`;
+  const file = path.join(output, name);
+  await writeFile(file, code);
+  entries.push(file);
+}
 const overview = await readFile(path.join(root, "website/src/components/Overview.astro"), "utf8");
 const homepageExample = overview.match(/const code = `([\s\S]*?)`;/)?.[1];
 if (!homepageExample) throw new Error("Homepage example missing; update example extraction.");

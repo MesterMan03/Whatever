@@ -14,7 +14,7 @@ import { Health } from "./Health.ts";
 import { ContactDamage } from "./ContactDamage.ts";
 import { spawnNodes } from "./NavNode.ts";
 import { distance } from "./navigation.ts";
-import { playing, position, resolve, run, type Ref } from "./session.ts";
+import { playing, position, resolve, run } from "./session.ts";
 export type SpawnContext = {
   session: RunSession;
   world: Entity;
@@ -23,9 +23,9 @@ export type SpawnContext = {
   prefab: string;
 };
 /** Composition at the spawn boundary; behavior/tuning remains in the prefab's components. */
-export async function spawnEnemy(context: SpawnContext, at: Physics.Vec3): Promise<Entity | null> {
+export function spawnEnemy(context: SpawnContext, at: Physics.Vec3): Entity | null {
   const generation = run(context.session)?.generation;
-  const instance = await Prefab.spawn(context.prefab),
+  const instance = Prefab.spawn(context.prefab),
     root = instance.root;
   if (!playing(context.session) || generation !== run(context.session)?.generation) {
     root.destroy();
@@ -69,9 +69,9 @@ export async function spawnEnemy(context: SpawnContext, at: Physics.Vec3): Promi
 export class EnemySpawner extends Component {
   static readonly type = "core:EnemySpawner";
   session: RunSession | null = null;
-  world = field(Type.Nullable(Type.Entity), null);
-  target = field(Type.Nullable(Type.Entity), null);
-  graph = field(Type.Nullable(Type.Entity), null);
+  world: Entity | null = null;
+  target: Entity | null = null;
+  graph: Entity | null = null;
   prefab = field(Type.Asset, "core://prefabs/sentinel.wprefab");
   enabled = true;
   interval = field(Type.F64.with({ min: 0.25, max: 60 }), 3);
@@ -81,7 +81,6 @@ export class EnemySpawner extends Component {
   separation = field(Type.F64.with({ min: 0, max: 20 }), 2);
   private timer = 0;
   private generation = -1;
-  private spawning = false;
   override tick(dt: number): void {
     const state = run(this.session);
     if (!state) return;
@@ -91,7 +90,7 @@ export class EnemySpawner extends Component {
     }
     if (!playing(this.session)) return;
     this.timer -= dt;
-    if (!this.enabled || this.timer > 0 || this.spawning) return;
+    if (!this.enabled || this.timer > 0) return;
     const world = resolve(this.world),
       target = resolve(this.target),
       graph = resolve(this.graph);
@@ -105,14 +104,13 @@ export class EnemySpawner extends Component {
     );
     if (!available.length) return;
     this.timer = this.interval;
-    this.spawning = true;
-    void spawnEnemy(
-      { session: this.session, world, target, graph, prefab: this.prefab },
-      position(available[Math.floor(Math.random() * available.length)]),
-    )
-      .catch((error) => Engine.log("error", `Enemy spawn failed: ${String(error)}`))
-      .finally(() => {
-        this.spawning = false;
-      });
+    try {
+      spawnEnemy(
+        { session: this.session, world, target, graph, prefab: this.prefab },
+        position(available[Math.floor(Math.random() * available.length)]),
+      );
+    } catch (error) {
+      Engine.log("error", "Enemy spawn failed: " + String(error));
+    }
   }
 }

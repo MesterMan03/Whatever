@@ -115,9 +115,9 @@ mod tests {
     use serde_json::json;
     #[test]
     fn nested_references_are_resolved_without_rewriting_strings() {
-        let mut data = json!({"target":{"$entity":"pending:1"},"nested":[{"$entity":"3:7"}],"text":"pending:1"});
+        let mut data = json!({"target":{"$entity":"scene_root"},"nested":[{"$entity":"3:7"}],"text":"scene_root"});
         resolve_references(&mut data, &mut |text| {
-            if text == "pending:1" {
+            if text == "scene_root" {
                 Some(EntityId {
                     index: 2,
                     generation: 4,
@@ -129,11 +129,9 @@ mod tests {
         .expect("resolve");
         assert_eq!(
             data,
-            json!({"target":{"$entity":"2:4"},"nested":[{"$entity":"3:7"}],"text":"pending:1"})
+            json!({"target":{"$entity":"2:4"},"nested":[{"$entity":"3:7"}],"text":"scene_root"})
         );
-        assert!(
-            resolve_references(&mut json!({"$entity":"pending:unknown"}), &mut |_| None).is_err()
-        );
+        assert!(resolve_references(&mut json!({"$entity":"missing_root"}), &mut |_| None).is_err());
         assert!(
             resolve_references(&mut json!({"$entity":"3:7","extra":true}), &mut |_| None).is_err()
         );

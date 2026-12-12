@@ -1,9 +1,16 @@
 import type { RunSession } from "./RunSession.ts";
 import { RunState as RunStateComponent } from "./RunState.ts";
-import { Entity, Scene, Time, type Physics, type ComponentData } from "@whatever-engine/api";
-export type Ref = { readonly id: string; toJSON(): { $entity: string } };
-export const id = (ref: Ref | null): string => ref?.toJSON().$entity ?? "";
-export const resolve = (ref: Ref | null): Entity | null => (ref ? Scene.find(id(ref)) : null);
+import {
+  type Entity,
+  type EntityReference,
+  Scene,
+  Time,
+  type Physics,
+  type ComponentData,
+} from "@whatever-engine/api";
+export const id = (ref: EntityReference | null): string => ref?.id ?? "";
+export const resolve = (ref: EntityReference | null): Entity | null =>
+  ref ? Scene.find(ref) : null;
 export const position = (entity: Entity): Physics.Vec3 => [
   ...(entity.getComponent("core:world_transform")?.position ?? [0, 0, 0]),
 ];

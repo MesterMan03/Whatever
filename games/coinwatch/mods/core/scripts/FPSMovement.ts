@@ -1,11 +1,11 @@
 import type { RunSession } from "./RunSession.ts";
-import { Component, Physics, Type, field } from "@whatever-engine/api";
+import { type Entity, Component, Physics, Type, field } from "@whatever-engine/api";
 import { playing, resolve } from "./session.ts";
 import { controls } from "./controls.ts";
 export class FPSMovement extends Component {
   static readonly type = "core:FPSMovement";
   session: RunSession | null = null;
-  look = field(Type.Nullable(Type.Entity), null);
+  look: Entity | null = null;
   walkSpeed = field(Type.F64.with({ min: 0.1, max: 30 }), 5);
   sprintSpeed = field(Type.F64.with({ min: 0.1, max: 40 }), 8);
   override tick(): void {

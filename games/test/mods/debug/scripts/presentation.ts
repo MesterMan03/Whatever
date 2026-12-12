@@ -69,27 +69,27 @@ export const presentationCommands: CommandSpec[] = [
         name: "text",
         type: "string",
         required: true,
-        suggest: async () => {
-          const text = textEntity ? await textEntity.getComponent("core:text_renderer") : null;
+        suggest: () => {
+          const text = textEntity ? textEntity.getComponent("core:text_renderer") : null;
           return text ? [`"${text.text}"`] : [];
         },
       },
     ],
-    handler: async ({ text }) => {
-      const component = textEntity ? await textEntity.getComponent("core:text_renderer") : null;
+    handler: ({ text }) => {
+      const component = textEntity ? textEntity.getComponent("core:text_renderer") : null;
       if (component && textEntity) {
         textEntity.editComponent("core:text_renderer", (draft) => {
           draft.text = text as string;
         });
         return "Text updated";
       }
-      textEntity = await Scene.spawnText(text as string, [5, 2, 0], {
+      textEntity = Scene.spawnText(text as string, [5, 2, 0], {
         shader: "core://shaders/sprite.wgsl",
         font: "core://fonts/default.ttf",
-        font_size: 50,
+        fontSize: 50,
         color: [0.5, 0.2, 0.2, 0.8],
-      }).get();
-      const transform = await textEntity.getComponent("core:transform");
+      });
+      const transform = textEntity.getComponent("core:transform");
       if (transform) {
         textEntity.editComponent("core:transform", (draft) => {
           draft.rotateZ(-15);

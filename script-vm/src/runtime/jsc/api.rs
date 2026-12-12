@@ -235,7 +235,9 @@ impl ContextRef {
             };
             let heap = field("heapSize")? as u64;
             let reserved = field("heapCapacity")? as u64;
-            Ok(json!({"heap_used":heap,"rss":reserved.max(heap)}))
+            Ok(
+                json!({"backend":"jsc","linearMemoryBytes":null,"heapUsedBytes":heap,"heapCapacityBytes":reserved,"heap_used":heap,"rss":reserved.max(heap)}),
+            )
         }
     }
     fn checked(self, value: Ref, error: Ref) -> Result<Ref> {

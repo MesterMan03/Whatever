@@ -1,4 +1,4 @@
-import { Component, Type, field, BuiltInComponents, Engine, Entity, EntityRef, PendingEntity, Physics, Scene, type Pending, type ComponentSnapshot } from "@whatever-engine/api";
+import { Component, Type, field, BuiltInComponents, Engine, Entity, EntityRef, Physics, Scene, type ComponentSnapshot } from "@whatever-engine/api";
 import { Input, Time, PressedKeys, type KeyCode } from "@whatever-engine/api";
 
 class ReferencedSession extends Component {
@@ -70,32 +70,32 @@ export class InputReader extends Component {
   override tick(): void { readCurrentTick(); }
 }
 
-Engine.on("tick", ({ keys_pressed }) => {
-  const snapshot: PressedKeys = keys_pressed;
+Engine.on("tick", ({ keysPressed }) => {
+  const snapshot: PressedKeys = keysPressed;
   const binding: KeyCode = "KeyW";
-  const held: boolean = keys_pressed.isPressed(binding);
-  const alternative: boolean = keys_pressed.isAnyPressed("KeyW", "ArrowUp");
-  const chord: boolean = keys_pressed.areAllPressed("ControlLeft", "KeyS");
-  const shift: boolean = keys_pressed.isShiftPressed();
-  const control: boolean = keys_pressed.isControlPressed();
-  const alt: boolean = keys_pressed.isAltPressed();
-  const superKey: boolean = keys_pressed.isSuperPressed();
-  const legacy: boolean = keys_pressed.includes("Space");
-  const codes: readonly KeyCode[] = keys_pressed.toArray();
-  const iterated: KeyCode[] = [...keys_pressed];
+  const held: boolean = keysPressed.isPressed(binding);
+  const alternative: boolean = keysPressed.isAnyPressed("KeyW", "ArrowUp");
+  const chord: boolean = keysPressed.areAllPressed("ControlLeft", "KeyS");
+  const shift: boolean = keysPressed.isShiftPressed();
+  const control: boolean = keysPressed.isControlPressed();
+  const alt: boolean = keysPressed.isAltPressed();
+  const superKey: boolean = keysPressed.isSuperPressed();
+  const legacy: boolean = keysPressed.includes("Space");
+  const codes: readonly KeyCode[] = keysPressed.toArray();
+  const iterated: KeyCode[] = [...keysPressed];
   const supported: KeyCode[] = ["Digit9", "NumpadEnter", "F12", "IntlBackslash", "AudioVolumeUp"];
   // @ts-expect-error Key names use physical codes, not character strings.
-  keys_pressed.isPressed("W");
+  keysPressed.isPressed("W");
   // @ts-expect-error Typos are rejected in every query helper.
-  keys_pressed.isAnyPressed("KeyW", "ArrowUP");
+  keysPressed.isAnyPressed("KeyW", "ArrowUP");
   // @ts-expect-error Chords also require valid physical codes.
-  keys_pressed.areAllPressed("Ctrl", "KeyS");
+  keysPressed.areAllPressed("Ctrl", "KeyS");
   // @ts-expect-error Existing includes checks also get typed key names.
-  keys_pressed.includes("shift");
+  keysPressed.includes("shift");
   // @ts-expect-error Snapshots cannot be mutated as arrays.
-  keys_pressed.push("KeyW");
+  keysPressed.push("KeyW");
   // @ts-expect-error Exposed arrays are read-only too.
-  keys_pressed.toArray().push("KeyW");
+  keysPressed.toArray().push("KeyW");
   void [snapshot, held, alternative, chord, shift, control, alt, superKey, legacy, codes, iterated, supported];
 });
 
@@ -121,36 +121,64 @@ const child = Scene.createEntity()
   .setParent(parent)
   .move([1, 2, 3]);
 
-const pendingEntity: Pending<Entity> = child;
-const entity: Promise<Entity> = child.get();
+const entity: Entity = child;
+// @ts-expect-error Creation returns a plain Entity.
+child.get();
+// @ts-expect-error There is no deferred creation state.
+child.isPending;
+// @ts-expect-error Use synchronous component access.
+child.requestComponent("core:transform");
+// @ts-expect-error Hierarchy lookups are direct.
+child.requestParent();
+// @ts-expect-error Hierarchy lookups are direct.
+child.requestChildren();
+// @ts-expect-error Static component requests were removed too.
+Scene.requestComponent(child.id, "core:transform");
+// @ts-expect-error Use the synchronous query.
+Scene.requestQuery(["core:transform"]);
+// @ts-expect-error The current camera is read synchronously.
+Engine.requestMainCamera();
+// @ts-expect-error Use resolve() for the actual world.
+Physics.defaultWorld.get();
+// @ts-expect-error Body commands have no wait method.
+Physics.body(child).wake().get();
 const transform: ComponentSnapshot<BuiltInComponents.Transform> | null = child.getComponent("core:transform");
 const selected: ComponentSnapshot<BuiltInComponents.Transform> | null = Scene.createEntity()
   .setComponent(new BuiltInComponents.Transform())
   .getComponent("core:transform");
 const children: readonly Entity[] = child.getChildren();
 const list: readonly Entity[] = Scene.listEntities();
-const sprite: PendingEntity = Scene.spawnSprite("core://sprite.png", "core://sprite.wgsl", [0, 0, 0]);
+const sprite: Entity = Scene.spawnSprite("core://sprite.png", "core://sprite.wgsl", [0, 0, 0]);
 
-// @ts-expect-error Explicit get() is required to obtain a promise.
+// @ts-expect-error Entity creation is synchronous.
 const wrongPromise: Promise<Entity> = child;
 // @ts-expect-error A component query selects the component, not the original entity.
-const wrongResult: Promise<Entity> = transform.get();
+const wrongResult: Entity = transform!;
 // @ts-expect-error Built-in component setters retain their argument types.
 child.setComponent("core:transform", { position: "invalid" });
 // @ts-expect-error Result handles do not expose Entity methods.
-transform.setParent(null);
+transform!.setParent(null);
 
-void [pendingEntity, entity, selected, children, list, sprite, wrongPromise, wrongResult];
+void [entity, selected, children, list, sprite, wrongPromise, wrongResult];
 
-const physicsWorld=Scene.createEntity().setComponent(new Physics.World({substeps:2,rapier:{integration:{num_solver_iterations:8,contact_softness:{natural_frequency:30}}}}));
-const rigidBody=Scene.createEntity().setComponent(Physics.RigidBody.dynamic({world:physicsWorld,lockedAxes:["rotationX"],rapier:{additional_solver_iterations:4}}));
+Engine.on("tick", ({ tickNumber, deltaSeconds, keysPressed }) => {
+  const elapsed: number = tickNumber * deltaSeconds;
+  void [elapsed, keysPressed];
+});
+// @ts-expect-error Only the camelCase event name is public.
+Engine.on("mod_message", () => {});
+// @ts-expect-error The native field name belongs to the serialized scene.
+new BuiltInComponents.Camera({ fovy_degrees: 60 });
+
+const physicsWorld=Scene.createEntity().setComponent(new Physics.World({substeps:2,rapier:{integration:{numSolverIterations:8,contactSoftness:{naturalFrequency:30}}}}));
+const rigidBody=Scene.createEntity().setComponent(Physics.RigidBody.dynamic({world:physicsWorld,lockedAxes:["rotationX"],rapier:{additionalSolverIterations:4}}));
 const collider=Scene.createEntity().setComponent(new Physics.Collider({body:rigidBody,shape:Physics.Shape.box({size:[1,2,3]}),mass:2}));
 const hinge=Scene.createEntity().setComponent(Physics.Joint.revolute({bodyA:rigidBody,bodyB:parent,limits:{min:-1,max:1},rapier:{motors:{angularX:{targetVelocity:1}}}}));
 const bodyState:Physics.BodyState=Physics.body(rigidBody).state();
 const componentState:ComponentSnapshot<Physics.BodyState>|null=rigidBody.getComponent("core:rigid_body_state");
 const settings:ComponentSnapshot<Physics.World>|null=physicsWorld.getComponent("core:physics_world");
 const ray:Physics.RayHit|null=Physics.world(physicsWorld).castRay([0,10,0],[0,-1,0],{maxDistance:20,excludeCollider:collider});
-const mutations:Promise<void>=Physics.body(rigidBody).applyImpulse([1,0,0]).setLinearVelocity([1,0,1],{axes:["x","z"]}).get();
+const mutations=Physics.body(rigidBody).applyImpulse([1,0,0]).setLinearVelocity([1,0,1],{axes:["x","z"]});
 const previousCamera:Entity|null=Engine.getMainCamera();Engine.setMainCamera(parent);
 export class Target extends Component {
   static readonly type = "fixture:target";
@@ -174,7 +202,7 @@ child.setComponent("core:rigid_body_state",{mass:3});
 // @ts-expect-error Known physics components retain their configuration types.
 child.setComponent("core:collider",{shape:Physics.Shape.sphere("bad")});
 // @ts-expect-error Native tuning options are typed, including spelling.
-new Physics.World({rapier:{integration:{num_solver_interations:4}}});
+new Physics.World({rapier:{integration:{numSolverInterations:4}}});
 // @ts-expect-error References are entities or opaque IDs, not arbitrary objects.
 new Physics.Collider({body:{index:2},shape:Physics.Shape.sphere(1)});
 Physics.onEvent(event=>{const entity:Entity=event.colliderA;void entity;});
@@ -193,5 +221,57 @@ if (transform) transform.position[0] = 2;
 // Native component methods remain available on live handles.
 transform?.setX(2);
 child.editComponent("core:transform", draft => { draft.position[0] = 2; });
-const ordered: Pending<BuiltInComponents.Transform | null> = child.requestComponent("core:transform");
+const ordered: BuiltInComponents.Transform | null = child.copyComponent("core:transform");
 void ordered;
+
+import { AudioHandle, At, Inject, type WrapContext, Console, Message } from "@whatever-engine/api";
+function currentSDK(e:Entity, wrapper:WrapContext) {
+  const view=Scene.query({ pose:BuiltInComponents.Transform,session:ReferencedSession })[0];
+  const x:number=view.pose.position[0];
+  view.session.award(x);
+  view.entity.destroy();
+  // @ts-expect-error invalid query key
+  Scene.query(["core:transform"])[0].components["core:typo"];
+  const [row] = Scene.query([BuiltInComponents.Transform]);
+  row.components["core:transform"].position[0] += 1;
+  // @ts-expect-error unknown selector
+  row.components["core:typo"];
+  // @ts-expect-error entity is reserved for the row handle
+  Scene.query({entity:ReferencedSession});
+  // @ts-expect-error unknown scalar
+  Scene.createQuery({miss:[ReferencedSession,"socre"]});
+  // @ts-expect-error non-numeric field
+  Scene.createQuery({link:[ReferencingPickup,"session"]});
+  const data=e.copyComponent(ReferencedSession);
+  if(data)data.score++;
+  // @ts-expect-error Detached data has no behavior
+  data?.award(1);
+  // @ts-expect-error Draft is detached
+  e.editComponent(ReferencedSession,d=>d.entity.destroy());
+  // @ts-expect-error asynchronous edits cannot be committed
+  e.editComponent(BuiltInComponents.Transform,async t=>{ t.position[0]++; });
+  // @ts-expect-error no peer supplied
+  Physics.Joint.fixed({});
+  Physics.Joint.fixed({connectedBody:e});
+  // @ts-expect-error AudioHandle is only a type
+  const ctor=AudioHandle;
+  // @ts-expect-error call hooks require invoke
+  Inject("tick",At.BEFORE_INVOKE);
+  // @ts-expect-error wrappers cannot cancel
+  wrapper.cancel();
+  // @ts-expect-error call hooks cannot cancel
+  Inject("tick",At.BEFORE_INVOKE,{invoke:"play", cancellable:true});
+  Console.register({name:"config",args:[{name:"speed",type:"float"},{name:"save",type:"bool",required:true}],handler(args){
+    const save:boolean=args.save;
+    // @ts-expect-error optional
+    args.speed.toFixed();
+    // @ts-expect-error spelling
+    args.speeed;
+    return String(save);
+  }});
+  const response:Promise<number>=Message.request("game","count",{parse(value){
+    if(typeof value!=="number")throw Error("bad count");
+    return value;
+  }});
+  void [response,ctor];
+}

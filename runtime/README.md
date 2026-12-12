@@ -21,8 +21,8 @@ Native queries and scene mutations execute synchronously inside the engine.
 ```ts
 import { Engine, Input, Time, Window, File, Scene, Entity, Physics, Mods, Message, Console, Audio } from "@whatever-engine/api";
 
-Engine.on("init", ({ mod_id }) => {
-  Engine.log("info", `loaded as ${mod_id}`);
+Engine.on("init", ({ modId }) => {
+  Engine.log("info", `loaded as ${modId}`);
 });
 
 Engine.on("tick", () => {
@@ -55,17 +55,16 @@ Prefab JSON and library imports: [`docs/ASSETS.md`](../docs/ASSETS.md).
 ### `Engine`
 
 - `Engine.mode` — read-only `"client" | "server"`, available before top-level evaluation
-- `Engine.on(event, handler)` — subscribe to an engine event (`init`, `exit`, `suspending`, `resumed`, `tick`, `mod_message`, `physics`)
+- `Engine.on(event, handler)` → `() => void` — subscribe to an engine event (`init`, `exit`, `suspending`, `resumed`, `tick`, `modMessage`, `physics`)
 - `Engine.log(level, message)` — log through the engine logger (`"info"`, `"warn"`, `"error"`)
-- `Engine.setTickRate(ticks_per_second)` — override the game tick rate at runtime
+- `Engine.setTickRate(ticksPerSecond)` — override the game tick rate at runtime
 - `Engine.setFpsCap(fps | null)` — set FPS cap; `null` = uncapped
 - `Engine.setVsync(enabled)` — enable or disable vertical sync
-- `Engine.setMainCamera(entityOrId)` — designate a live or pending entity as the active camera
+- `Engine.setMainCamera(entityOrId)` — designate a live entity as the active camera
 - `Engine.getMainCamera()` → `Entity | null`
-- `Engine.requestMainCamera()` → `Pending<Entity | null>`
 - `Engine.clearCamera()` — remove the active camera (screen goes black with a warning)
 
-Tick payloads include `mouse_captured`; `mouse_delta` is `[0, 0]` while uncaptured.
+Tick payloads include `mouseCaptured`; `mouseDelta` is `[0, 0]` while uncaptured.
 Pending mouse motion is discarded on release, including for busy async handlers.
 
 ### `Input`
@@ -74,12 +73,15 @@ Read-only input for the current tick, available in component hooks and any other
 function without a tick listener.
 
 - `Input.keysPressed` → `PressedKeys`
-- `Input.isPressed(key: KeyCode)` → `boolean`
+- `Input.isKeyDown(key: KeyCode)` → `boolean`
 - `Input.isAnyPressed(...keys: KeyCode[])` → `boolean`
 - `Input.areAllPressed(...keys: KeyCode[])` → `boolean`
 - `Input.isShiftPressed()` / `Input.isControlPressed()` → `boolean`
 - `Input.isAltPressed()` / `Input.isSuperPressed()` → `boolean`
 - `Input.mouseDelta` → `readonly [number, number]`
+- `Input.mouseButton(button)` / `Input.triggerButton(side, threshold?)` — digital bindings
+- `Input.mouseButtonsReleased` / `Input.wasMouseButtonReleased(button)`
+- `action.becameDown` / `action.becameUp` — aggregate held-state transitions
 - `Input.mouseCaptured` → `boolean`
 
 - `Input.gamepads`, `Input.connectedGamepads`, `Input.disconnectedGamepads`
@@ -101,7 +103,7 @@ Read-only timing for the current tick, available throughout the mod.
 
 ### `PressedKeys` / `KeyCode`
 
-`Input.keysPressed` and tick `keys_pressed` expose immutable held-key snapshots. `KeyCode`
+`Input.keysPressed` and tick `keysPressed` expose immutable held-key snapshots. `KeyCode`
 provides autocomplete for supported key names. Existing `.includes()` checks work.
 
 - `keys.isPressed(key: KeyCode)` → `boolean`
@@ -118,9 +120,9 @@ provides autocomplete for supported key names. Existing `.includes()` checks wor
 ### `Profiler`
 
 - `Profiler.now()` → monotonic milliseconds
-- `Profiler.latest()` → `DeepReadonly<TickTimings> | null` (frame counters include `draw_calls` and `unbatched_draw_calls`)
+- `Profiler.latest()` → `DeepReadonly<TickTimings> | null` (frame counters include `drawCalls` and `unbatchedDrawCalls`)
 - `Profiler.runtime()` → previous VM tick/script timings (scene-replication fields remain zero)
-- `Profiler.memory()` → read-only Wasm memory bytes
+- `Profiler.memory()` → `Readonly<MemoryUsage>` — backend, linear memory or heap size and capacity
 - `SceneSnapshot.revision`, `.has(id)`, `.get(id)`, `.entities()`
 
 ### `Window`
@@ -138,12 +140,9 @@ Sandboxed per-mod file I/O. Paths must not contain `..`.
 - `File.read(path)` → `Promise<string>`
 - `File.delete(path)` → `Promise<void>`
 
-### `Pending<T>` / `PendingEntity`
+### Synchronous access
 
-- `pending.get()` → `Promise<T>` — wait for the recorded result; never flushes or repeats work
-- `PendingEntity` — an entity reference with chainable mutations before its native ID exists; reads are synchronous; explicit `request*` methods return `Pending<T>`
-
-Scene/physics calls execute immediately. Entity creation only allocates a compatibility result Promise if `.get()` is used. See [tick timing](../docs/SCRIPTING.md#tick-order-and-direct-calls).
+Use the `Entity` returned by creation or cloning directly. Call `entity.getComponent(type)` for live access, `entity.copyComponent(type)` for detached data, `Scene.query(selectors)` for matching entities and `Physics.defaultWorld.resolve()` for the default world. The pending API was removed in 0.12.0. SDK fields and event names now use camelCase. See [tick timing](../docs/SCRIPTING.md#tick-order-and-direct-calls).
 
 ### `Component`
 
@@ -167,19 +166,16 @@ Scene/physics calls execute immediately. Entity creation only allocates a compat
 
 A live entity in the scene. Returned by `Scene.createEntity`, `Scene.listEntities`, `Scene.query`, and `Scene.spawnSprite`. Native component IDs and custom component classes infer their return types.
 
-- `entity.id` — generation-aware ID; provisional until creation is confirmed
-- `entity.exists`, `entity.isPending`, `entity.name`
+- `entity.id` — generation-aware ID available immediately
+- `entity.exists`, `entity.name`
 - `entity.hasComponent(kind)` → `boolean`
 - `entity.getActive()` → `boolean`
 - `entity.editComponent(kind, callback)` → `this`
 - `entity.setEulerDegrees(x, y, z)` → `this`
-- `entity.requestComponent(kind)` → `Pending<T | null>`
-- `entity.requestParent()` → `Pending<Entity | null>`
-- `entity.requestChildren()` → `Pending<Entity[]>`
-- `entity.destroy()` — fire-and-forget
+- `entity.destroy()` — destroy the hierarchy immediately
 - `entity.setComponent(component)` → `this` — registered native/custom class instances only
 - `entity.removeComponent(componentIdOrClass)` → `this`
-- `entity.getComponent(componentIdOrClass)` → `ComponentSnapshot<T> | null` — typed for built-in components
+- `entity.getComponent(componentIdOrClass)` → `T | null` — live handle for editable components
 - `entity.move(position)` → `this` — update `core:transform` position, preserve rotation/scale
 - `entity.setParent(parent | null)` → `this` — accepts entities, references or IDs
 - `entity.getParent()` → `Entity | null` — return the parent entity
@@ -188,7 +184,7 @@ A live entity in the scene. Returned by `Scene.createEntity`, `Scene.listEntitie
 ### `EntityRef` / `EntityReference`
 
 - `new EntityRef(entityOrId)` / `Scene.ref(entityOrId)` — typed references in nested component data
-- `reference.id` — opaque ID, provisional until its target is confirmed
+- `reference.id` — opaque ID, available immediately
 - `ComponentValue` — component JSON with typed entity references
 - `entity.addTag(tag)` / `entity.removeTag(tag)` → `this`
 - `entity.getTags()` → `readonly string[]`
@@ -196,56 +192,49 @@ A live entity in the scene. Returned by `Scene.createEntity`, `Scene.listEntitie
 
 ### `Scene`
 
-Entity and component management. Methods that accept a raw `entity_id` string are provided for cases where only an ID is available; prefer `Entity` methods when possible.
+Entity and component management. Methods that accept a raw `entityId` string are provided for cases where only an ID is available; prefer `Entity` methods when possible.
 
 - `Scene.revision` → `number`
 - `Scene.positionBatch(entities)` → `PositionBatch` — reusable local positions for up to 65,536 resolved entities
 - `batch.length` → `number` — fixed row count
 - `batch.set(index, x, y, z)` → `this` — stage one position, filling every row before the first commit
 - `batch.commit()` → `void` — validate and submit all rows in order, retaining the positions for reuse
-- `Scene.find(id)` → `Entity | null` (checks whether the entity handle is still live)
+- `Scene.find(idOrReference)` → `Entity | null` (checks whether the entity handle is still live)
+- `entity.copyComponent(selector)` → detached native component or custom fields, or null
 - `Scene.snapshot()` → `SceneSnapshot`
-- `Scene.requestComponent(id, kind)` → `Pending<T | null>`
-- `Scene.requestQuery(kinds)` → `Pending<QueryResult<Entity>[]>`
-- `Scene.createEntity()` → `PendingEntity`
+- `Scene.createEntity()` → `Entity`
 - `Scene.loadScene(path)` → `LoadedScene`
 - `Scene.ref(entityOrId)` → `EntityRef`
-- `Scene.destroyEntity(entity_id)` — fire-and-forget
 - `Scene.listEntities()` → `readonly Entity[]`
-- `Scene.removeComponent(entity_id, component_type)` — fire-and-forget
-- `Scene.getComponent(entity_id, component_type)` → `ComponentSnapshot<T> | null` — typed for built-in components
 - `Scene.findByTag(tag, { includeDisabled? })` → `readonly Entity[]`
 - `Scene.findByTags({ all?, any?, none?, includeDisabled? })` → `readonly Entity[]`
 - `Scene.createQuery(fields)` → `ColumnQuery<S>`
 - `query.read()` → `ColumnBatch<S>` — detached Float64Array columns with ordered IDs and count
 - `batch.commit()` → `void` — validate and submit numeric changes once
-- `Scene.query(componentIdsOrClasses)` → `readonly { entity: Entity; components: Readonly<Record<string, any>> }[]` — each row has `entity: Entity` and `components`
-- `Scene.spawnSprite(texture, shader, position, scale?)` → `PendingEntity` — convenience
-- `Scene.spawnMesh(mesh, shader, position, options?)` → `PendingEntity` — convenience
-- `Scene.spawnText(text, position, options)` → `PendingEntity` — convenience
-- `Scene.moveEntity(entity_id, position)` → `void` — convenience
-- `Scene.addAmbientLight(color?, intensity?)` → `PendingEntity` — convenience
-- `Scene.addDirectionalLight(direction, color?, intensity?)` → `PendingEntity` — convenience
-- `Scene.addPointLight(position, color?, intensity?, range?)` → `PendingEntity` — convenience
-- `Scene.setParent(entity_id, parent_id | null)` — fire-and-forget
-- `Scene.getParent(entity_id)` → `string | null`
-- `Scene.getChildren(entity_id)` → `readonly string[]`
+- `Scene.query({ pose: BuiltInComponents.Transform })` → rows with `entity` and inferred aliases
+- `Scene.query(selectors)` → rows with `entity` and typed `components`
+- `Scene.spawnSprite(texture, shader, position, scale?)` → `Entity` — convenience
+- `Scene.spawnMesh(mesh, shader, position, options?)` → `Entity` — convenience
+- `Scene.spawnText(text, position, options)` → `Entity` — convenience
+- `Scene.addAmbientLight(color?, intensity?)` → `Entity` — convenience
+- `Scene.addDirectionalLight(direction, color?, intensity?)` → `Entity` — convenience
+- `Scene.addPointLight(position, color?, intensity?, range?)` → `Entity` — convenience
 
-Built-in component types: `core:transform`, `core:sprite_renderer`, `core:mesh_renderer`, `core:text_renderer`, `core:camera`, `core:ambient_light`, `core:directional_light`, `core:point_light`. `getComponent` returns live fields and class helpers; retained handles stay live across turns. Field assignments, nested edits and component removal cleanup take effect immediately. `editComponent` remains a compatibility helper.
+Built-in component types: `core:transform`, `core:sprite_renderer`, `core:mesh_renderer`, `core:text_renderer`, `core:camera`, `core:ambient_light`, `core:directional_light`, `core:point_light`. `getComponent` returns live fields and class helpers; retained handles stay live across turns. Field assignments, nested edits and component removal cleanup take effect immediately. `editComponent` batches edits to a synchronous draft.
 
 Entity and component reads fetch only the requested data. Repeated reads within
 a turn reuse cached data until an engine write affects it.
 
 ### `LoadedScene`
 
-- `scene.get(scriptId)` → `Entity`
+- `scene.get(scriptId)` → `Entity`, `scene.find(scriptId)` → `Entity | null`
 - `scene.entities()` → `Entity[]`
 - `scene.entityCount` → `number`
 - `scene.loadTime` → `number` (milliseconds)
 
 ### `BuiltInComponents.Transform`
 
-Methods (all setters chainable, return `this`):
+Prefer direct field access on built-in components. Individual scalar, text and asset getters and setters below remain for compatibility. Setters return `this`.
 
 - `getX/Y/Z()`, `setX/Y/Z(v)`, `addX/Y/Z(v)` — individual position components
 - `getPosition()` → `[x, y, z]`, `setPosition(x, y, z)` — full position
@@ -312,7 +301,7 @@ Omnidirectional point light. Position comes from `core:transform`. Max 8 active 
 Native Rapier 3D; see the [full physics reference](../docs/PHYSICS.md).
 
 - `new Physics.World(options?)` — `core:physics_world`
-- `Physics.defaultWorld.get()` → `Promise<Entity>`; `Physics.capabilities`
+- `Physics.defaultWorld.resolve()` → `Entity`, `Physics.capabilities`
 - `Physics.RigidBody.dynamic(options?)`, `.fixed(options?)`, `.kinematicPosition(options?)`, `.kinematicVelocity(options?)` — `core:rigid_body`
 - `new Physics.Collider(options)` — `core:collider`
 - `Physics.Joint.fixed(options)`, `.revolute(options)`, `.prismatic(options)`, `.spherical(options)`, `.generic(options)` — `core:joint`
@@ -321,7 +310,7 @@ Native Rapier 3D; see the [full physics reference](../docs/PHYSICS.md).
 - `body.applyImpulse(vector, options?)`, `.applyTorqueImpulse(vector, wake?)`, `.addForce(vector, options?)`, `.addTorque(vector, wake?)`
 - `body.resetForces(wake?)`, `.resetTorques(wake?)`, `.setLinearVelocity(vector, options?)`, `.setAngularVelocity(vector, wake?)`
 - `body.teleport(position, options?)`, `.setKinematicTarget(position, rotation?)`, `.sleep()`, `.wake()`
-- `body.get()` → `Promise<void>`; `body.state()` → `Physics.BodyState`
+- `body.state()` → `Physics.BodyState`
 - `Physics.world(entityOrId?)` → `WorldHandle`; `world.castRay(origin, direction, options)` → `Physics.RayHit | null`
 - `Physics.onEvent(handler)`; `Physics.QueryFilterFlag`, `Physics.CollisionType`, `Physics.TriMeshFlag`
 - Read-only ECS views: `core:rigid_body_state` / `Physics.BodyState`, `core:physics_status` / `Physics.Status`
@@ -329,9 +318,13 @@ Native Rapier 3D; see the [full physics reference](../docs/PHYSICS.md).
 
 ### `Audio`
 
+- `handle.state()` → `Promise<AudioState>`
+- `handle.info` → `Readonly<AudioMetadata>`
+- `handle.on("close", fn)` and `Physics.onEvent(fn)` return unsubscribe functions.
+
 Play audio files loaded from the VFS. Supported formats: WAV, OGG/Vorbis, MP3.
 
-- `Audio.play({ path, seek?, speed?, volume? })` — fire-and-forget; engine frees the handle automatically when playback ends
+- `Audio.play({ path, seekMs?, speed?, volume? })` — fire-and-forget; engine frees the handle automatically when playback ends
 - `Audio.load({ path, play?, closeStrategy?, volume?, speed?, loop? })` → `Promise<AudioHandle>` — load and optionally start playback; returns a controllable handle
 
 `AudioHandle` methods:
@@ -344,7 +337,7 @@ Play audio files loaded from the VFS. Supported formats: WAV, OGG/Vorbis, MP3.
 - `handle.volume()` → `Promise<number>`
 - `handle.speed()` → `Promise<number>`
 - `handle.isLooping()` → `Promise<boolean>`
-- `handle.metadata()` → `Promise<AudioMetadata>` — `{ duration_ms, sample_rate, channels }`; cached after first call
+- `handle.metadata()` → `Promise<AudioMetadata>` — `{ durationMs, sampleRate, channels }`; cached after first call
 - `handle.seekTo(ms)` → `Promise<number>` — seek to absolute position; returns previous position
 - `handle.seek(offsetMs)` → `Promise<number>` — seek forward/backward; returns new position; clamped to `[0, duration-1]`, pauses if past end
 - `handle.loop(enabled)` — void (sync): enable or disable looping; resets position to 0 when changed
@@ -355,33 +348,33 @@ Play audio files loaded from the VFS. Supported formats: WAV, OGG/Vorbis, MP3.
 ### `Mods`
 
 Public mod SDKs use `import { helper } from "@mods/<id>"` for a direct dependency.
-`(await Mods.get(id)).script?.sdk` gives its published TypeScript path or null.
+`Mods.find(id)?.script?.sdk` gives its published TypeScript path or null.
 See [Mod SDKs](../docs/MODDING.md#publish-a-mod-sdk).
 
-- `Mods.list()` → `Promise<ModManifest[]>` — all loaded mods in load order
-- `Mods.get(id)` → `Promise<ModManifest>` — manifest for a specific mod
+- `Mods.all()` → `ModManifest[]`
+- `Mods.find(id)` → `ModManifest | null`
 
 ### `Message`
 
-Inter-mod communication. Payloads must be JSON-serializable.
-
-- `Message.sendAndForget(id, message)` — fire-and-forget
-- `Message.send(id, message, timeout)` → `Promise<JsonValue>` — send and await a reply
-- `Message.registerMessageHandler(handler)` — handle incoming messages; return a value to reply
+- `Message.notify(id, message)`
+- `Message.request(id, message, { timeoutMs?, parse? }?)` → promise of JSON or the parsed type
+- `Message.onRequest(handler)` / `Message.onNotification(handler)` → unsubscribe function
+- Return `undefined` to ignore a request. Null is a valid reply.
 
 ### `Console`
 
 Unique commands use plain names. Collisions qualify all participants as `mod_id:name` (built-ins use `core:name`). Duplicate commands within one namespace, including a core mod clashing with a built-in, stop loading.
 
-- `Console.register(spec)` — register developer console commands with typed args and subcommands. Argument types: `string`, `int`, `float`, `bool`, `mod_id`, `entity_id`. The engine completes and validates loaded mod IDs and living entity IDs; handlers receive ID strings. `bool` suggests `false`/`true` by default. Open the console with F2; Up/Down previews suggestions and Tab accepts.
+- `Console.command(spec)` — build a nested command with inferred arguments
+- `Console.register(spec)` — register developer console commands with typed args and subcommands. Argument types: `string`, `int`, `float`, `bool`, `modId`, `entityId`. The engine completes and validates loaded mod IDs and living entity IDs; handlers receive ID strings. `bool` suggests `false`/`true` by default. Open the console with F2; Up/Down previews suggestions and Tab accepts.
 
 ### `Network`
 
-- `Network.Type` — `I32`, `F64`, signed 32-bit ZigZag `VarInt`, `Bool`, `String`, `Array(type, options?)`, `Optional(type)`
-- `Network.Type.I32/F64/VarInt.with({ min?, max? })` — immutable numeric constraints
-- `Network.Type.String.with({ maxLength })` — UTF-8 byte limit; array `maxLength` counts elements
-- `Network.Struct(fields)` / `Network.Packet(fields)` / `Network.Specification(id, states)` — immutable definitions
-- `Network.Infer<typeof descriptor>` — inferred payload/client-data type
+- `Type` (also `Network.Type`) — `I32`, `F64`, signed 32-bit ZigZag `VarInt`, `Bool`, `String`, `Array(type, options?)`, `Optional(type)`
+- `Type.I32/F64/VarInt.with({ min?, max? })` — immutable numeric constraints
+- `Type.String.with({ maxLength })` — UTF-8 byte limit; array `maxLength` counts elements
+- `Struct(fields)` / `Network.Packet(fields)` / `Network.Specification(id, states)` — immutable definitions
+- `Infer<typeof descriptor>` — inferred payload/client-data type
 - `Network.registerClient(spec)` / `Network.registerServer(spec, { clientData, initialClientData })` — await native validation/registration
 - `registration.packets` / `id` / `specificationId` / `fingerprint` — engine-assigned metadata
 - `registration.encodePacket(name, payload)` / `decodePacket(bytes)` — native offline codecs; packet ID and payload, no stream length prefix
@@ -410,14 +403,14 @@ Full API documentation is in [`docs/SCRIPTING.md`](../docs/SCRIPTING.md) at the 
 The private Wasm boundary exposes checked engine operations. Mods receive no OS handles or process objects.
 
 
-Init payloads include `mode`. Simulation ticks run independently of rendering. Window/audio operations and presentation settings reject server use. Mod manifests expose supported `sides` and optional shared/client/server script entries; only mods active on the current side appear in `Mods.list()` and `Mods.get()`.
+Init payloads include `mode`. Simulation ticks run independently of rendering. Window/audio operations and presentation settings reject server use. Mod manifests expose supported `sides` and optional shared/client/server script entries; only mods active on the current side appear in `Mods.all()` and `Mods.find(id)`.
 
 
 Tick failures and budget traps stop the affected VM. Healthy mods and engine shutdown continue.
 
 ## Entity lifecycle and startup scenes
 
-- `Entity.clone(options?: CloneOptions): PendingEntity`
+- `Entity.clone(options?: CloneOptions): Entity`
 - `Entity.setEnabled(enabled: boolean): this`
 - `Entity.getEnabled(): boolean`
 - `Scene.initialScene(): LoadedScene | null`

@@ -47,6 +47,7 @@ export interface GamepadSnapshot {
 }
 const pair = (v: Vec2): Vec2 => Object.freeze([v[0], v[1]] as const);
 export let pads: readonly GamepadSnapshot[] = Object.freeze([]);
+export let previousPads: readonly GamepadSnapshot[] = [];
 export let connected: readonly string[] = Object.freeze([]);
 export let disconnected: readonly string[] = Object.freeze([]);
 export let keyDown: ReadonlySet<string> = new Set(),
@@ -55,6 +56,7 @@ export let lastPadId: string | undefined;
 export let lastDevice: "keyboard" | "gamepad" = "keyboard";
 export function refresh(frame: ControllerFrame | undefined, desktopActivity: boolean): void {
   const prior = pads;
+  previousPads = prior;
   keyDown = new Set(frame?.keysDown);
   keyUp = new Set(frame?.keysUp);
   connected = Object.freeze([...(frame?.connected ?? [])]);

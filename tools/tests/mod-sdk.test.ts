@@ -95,7 +95,7 @@ export function times(n:number){return n*2;}
     put(
       join(core, "scripts/index.ts"),
       `import { Message } from "@whatever-engine/api";
-class Provider { start() {Message.registerMessageHandler(({source_mod_id})=>({points:21,caller:source_mod_id}));} }
+class Provider { start() {Message.registerMessageHandler(({sourceModId})=>({points:21,caller:sourceModId}));} }
 new Provider().start();`,
     );
     // An SDK-only provider has no startup entry. Its helper imports a second

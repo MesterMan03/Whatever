@@ -12,10 +12,10 @@ function sprite(texture: string, x: number, y: number, z: number, w: number, h: 
     .setComponent(new B.SpriteRenderer({ texture: `core://${texture}.png`, shader }));
 }
 
-function label(z: number, font_size: number, text: string) {
+function label(z: number, fontSize: number, text: string) {
   return Scene.createEntity()
     .setComponent(new B.Transform({ position: [0, 0.12, z] }))
-    .setComponent(new B.TextRenderer({ text, shader, font: "core://default.ttf", font_size }));
+    .setComponent(new B.TextRenderer({ text, shader, font: "core://default.ttf", fontSize }));
 }
 
 export function createArena() {

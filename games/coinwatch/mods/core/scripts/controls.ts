@@ -12,6 +12,7 @@ export const controls = Input.defineActions({
     Input.key("ShiftRight"),
     Input.padButton("leftThumb"),
   ),
-  fire: Input.axis(Input.trigger("right")),
+  fire: Input.button(Input.mouseButton("Left"), Input.triggerButton("right", 0.25)),
+  confirm: Input.button(Input.mouseButton("Left")),
   restart: Input.button(Input.key("KeyR"), Input.padButton("north")),
 });

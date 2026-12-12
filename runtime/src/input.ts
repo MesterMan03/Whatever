@@ -226,7 +226,7 @@ export class PressedKeys implements Iterable<KeyCode> {
     return this.#held.has(key);
   }
 
-  /** Compatibility alias for existing `keys_pressed.includes(key)` checks. */
+  /** @deprecated Use isPressed for `keysPressed.includes(key)` checks. */
   includes(key: KeyCode): boolean {
     return this.isPressed(key);
   }
@@ -280,6 +280,9 @@ export class PressedKeys implements Iterable<KeyCode> {
 export type MouseButtonCode = "Left" | "Right" | "Middle" | "Back" | "Forward" | `Other${number}`;
 let currentKeys = new PressedKeys();
 let currentMouseButtons: readonly MouseButtonCode[] = Object.freeze([]);
+export let previousKeys = currentKeys;
+export let previousMouseButtons = currentMouseButtons;
+let currentMouseButtonsReleased: readonly MouseButtonCode[] = Object.freeze([]);
 let currentMouseButtonsPressed: readonly MouseButtonCode[] = Object.freeze([]);
 let currentMouseDelta: readonly [number, number] = Object.freeze([0, 0]);
 let currentMouseCaptured = false;
@@ -292,10 +295,16 @@ export function _updateInput(
   mouseButtons: readonly MouseButtonCode[] = [],
   mouseButtonsPressed: readonly MouseButtonCode[] = [],
   frame?: controllers.ControllerFrame,
+  mouseButtonsReleased: readonly MouseButtonCode[] = [],
 ): void {
   controllers.refresh(
     frame,
     mouseCaptured && (mouseButtonsPressed.length > 0 || Math.hypot(...mouseDelta) > 1),
+  );
+  previousKeys = currentKeys;
+  previousMouseButtons = mouseCaptured ? currentMouseButtons : [];
+  currentMouseButtonsReleased = Object.freeze(
+    mouseCaptured ? [...new Set(mouseButtonsReleased)] : [],
   );
   currentKeys = new PressedKeys(keys);
   currentMouseDelta = Object.freeze(mouseCaptured ? [mouseDelta[0], mouseDelta[1]] : [0, 0]);
@@ -317,6 +326,15 @@ export const Input = Object.freeze({
   },
   get disconnectedGamepads() {
     return controllers.disconnected;
+  },
+  get mouseButtonsReleased() {
+    return currentMouseButtonsReleased;
+  },
+  wasMouseButtonReleased(button: MouseButtonCode): boolean {
+    return currentMouseButtonsReleased.includes(button);
+  },
+  isKeyDown(key: KeyCode): boolean {
+    return currentKeys.isPressed(key);
   },
   wasKeyPressed(key: KeyCode): boolean {
     return controllers.keyDown.has(key);
@@ -368,6 +386,7 @@ export const Input = Object.freeze({
     return currentMouseCaptured;
   },
   /** Whether this physical key is held in the latest tick. */
+  /** @deprecated Use isKeyDown for held keys or wasKeyPressed for edges. */
   isPressed(key: KeyCode): boolean {
     return currentKeys.isPressed(key);
   },

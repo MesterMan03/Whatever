@@ -33,9 +33,9 @@ function sections(markdown) {
 
 const scripting = sections(await read("docs/SCRIPTING.md"));
 const groups = [
-  ["overview", "Scripting overview", ["Introduction"]],
+  ["overview", "Scripting overview", ["Introduction", "Upgrading to 0.12.0", "Components and runtime", "Script mixins"]],
   ["engine", "Engine, input, and window", ["`Engine`", "`Input`", "Controllers and actions", "`Window`", "Application lifecycle and saves"]],
-  ["timing", "Ticks, snapshots, and pending results", ["`Time`", "Tick order and direct calls", "Live scene access and retained snapshots", "`Pending<T>` compatibility requests", "`Profiler`"]],
+  ["timing", "Ticks and snapshots", ["`Time`", "Tick order and direct calls", "Live scene access and retained snapshots", "`Profiler`"]],
   ["components", "Schemas and custom components", ["`Type`, `Struct`, and custom `Component` classes"]],
   ["entities", "Entities and references", ["`Entity`", "Entity lifecycle and startup scenes"]],
   ["scenes", "Scenes and built-in components", ["`Scene`"]],
@@ -177,7 +177,7 @@ for (const [name, title, direction] of [
 }
 catalogue += "\n## Shared objects\n\nThese objects appear inside messages; they do not have a `type` discriminator of their own. `TagQuery.includeDisabled` uses camelCase. Engine-emitted optional fields normally serialize as null; `EntityDelta.metadata` and `ModManifestDto.script` can be absent.\n";
 for (const [source, names, direction] of [
-  ["engine/src/script/ipc.rs", ["QueryResultDto", "ModManifestDto", "LoadOrderDto", "ScriptConfigDto"], "output"],
+  ["engine/src/script/ipc.rs", ["ModManifestDto", "LoadOrderDto", "ScriptConfigDto"], "output"],
   ["engine/src/script/ipc.rs", ["CommandNodeSpec", "ArgSpecDto"], "input"],
   ["engine/src/ecs/snapshot.rs", ["SceneDelta", "EntitySnapshot", "EntityMetadata", "EntityDelta"], "output"],
   ["engine/src/scene/document.rs", ["LoadedScene"], "output"],

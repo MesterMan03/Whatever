@@ -1,5 +1,14 @@
 import type { RunSession } from "./RunSession.ts";
-import { Component, Console, Physics, Scene, Time, Type, field } from "@whatever-engine/api";
+import {
+  type Entity,
+  Component,
+  Console,
+  Physics,
+  Scene,
+  Time,
+  Type,
+  field,
+} from "@whatever-engine/api";
 import { EnemyNavigation } from "./EnemyNavigation.ts";
 import { EnemySpawner, spawnEnemy } from "./EnemySpawner.ts";
 import { ProjectileWeapon, fireProjectile } from "./ProjectileWeapon.ts";
@@ -8,9 +17,9 @@ import { emit, listen, position, resolve, run } from "./session.ts";
 export class PlaytestTools extends Component {
   static readonly type = "core:PlaytestTools";
   session: RunSession | null = null;
-  player = field(Type.Nullable(Type.Entity), null);
-  spawner = field(Type.Nullable(Type.Entity), null);
-  weapon = field(Type.Nullable(Type.Entity), null);
+  player: Entity | null = null;
+  spawner: Entity | null = null;
+  weapon: Entity | null = null;
   private lastShot = { distance: 0, reason: "none" };
   private unsubscribe: (() => void) | null = null;
   override start(): void {
@@ -92,14 +101,14 @@ export class PlaytestTools extends Component {
             { name: "x", type: "float", required: true },
             { name: "z", type: "float", required: true },
           ],
-          handler: async ({ x, z }) => {
+          handler: ({ x, z }) => {
             const settings = resolve(this.spawner)?.getComponent(EnemySpawner);
             const world = resolve(settings?.world ?? null),
               target = resolve(settings?.target ?? null),
               graph = resolve(settings?.graph ?? null);
             const e =
               settings && session && world && target && graph
-                ? await spawnEnemy({ session, world, target, graph, prefab: settings.prefab }, [
+                ? spawnEnemy({ session, world, target, graph, prefab: settings.prefab }, [
                     Number(x),
                     1,
                     Number(z),

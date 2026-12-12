@@ -11,14 +11,14 @@ import { sandboxCommand } from "./sandbox.ts";
 
 let traceTicks = false;
 let tickDelay = 0;
-Engine.on("tick", ({ tick_number, delta_seconds }) => {
+Engine.on("tick", ({ tickNumber, deltaSeconds }) => {
   if (traceTicks)
-    Engine.log("info", `Got tick event for #${tick_number}, delta ${delta_seconds} seconds`);
+    Engine.log("info", `Got tick event for #${tickNumber}, delta ${deltaSeconds} seconds`);
   // This diagnostic deliberately blocks submission. Async waits no longer stall ticks.
   const deadline = Date.now() + tickDelay;
   while (Date.now() < deadline) {}
 });
-Message.registerMessageHandler(({ message }) => ({ suite: "debug", received: message }));
+Message.onRequest(({ message }) => ({ suite: "debug", received: message }));
 
 export const commonCommands: CommandSpec[] = [
   {
@@ -72,9 +72,11 @@ export const commonCommands: CommandSpec[] = [
   {
     name: "message",
     description: "Request a reply from one loaded mod",
-    args: [{ name: "target", type: "mod_id", required: true }],
+    args: [{ name: "target", type: "modId", required: true }],
     handler: async ({ target }) =>
-      JSON.stringify(await Message.send(target as string, { type: "debug_ping" }, 1000)),
+      JSON.stringify(
+        await Message.request(target as string, { type: "debug_ping" }, { timeoutMs: 1000 }),
+      ),
   },
   sandboxCommand,
 ];
@@ -90,15 +92,15 @@ export const spriteCommand: CommandSpec = {
       suggest: () => ["debug://textures/sample.png"],
     },
   ],
-  handler: async ({ texture }) => {
-    const entity = await Scene.spawnSprite(
+  handler: ({ texture }) => {
+    const entity = Scene.spawnSprite(
       (texture as string | undefined) ?? "debug://textures/sample.png",
       "core://shaders/sprite.wgsl",
       [0, 0, 0],
       [1, 1, 3],
-    ).get();
+    );
     for (const previous of previousSprites) {
-      const transform = await previous.getComponent("core:transform");
+      const transform = previous.getComponent("core:transform");
       if (transform) {
         previous.editComponent("core:transform", (draft) => {
           draft.addX(1.5).rotateY(15).rotateZ(2);

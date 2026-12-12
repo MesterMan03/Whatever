@@ -1,4 +1,4 @@
-import { Console, Engine, Network } from "@whatever-engine/api";
+import { type Infer, Console, Engine, Network } from "@whatever-engine/api";
 import { ClientData, Game } from "./network.ts";
 
 Engine.on("init", async () => {
@@ -7,7 +7,7 @@ Engine.on("init", async () => {
       clientData: ClientData,
       initialClientData: {},
     });
-    const players = new Map<number, Network.Client<Network.Infer<typeof ClientData>>>();
+    const players = new Map<number, Network.Client<Infer<typeof ClientData>>>();
     let nextPlayerId = 1;
     const roster = () => [...players.keys()].sort((a, b) => a - b);
     const refreshRoster = async () => {

@@ -148,3 +148,27 @@ test("controllers, hotplug and actions share immutable per-tick snapshots",()=>{
   expect(old.wasPressed("south")).toBe(true);
   _updateInput([], [0,0],false);
 });
+
+test("mouse and threshold binding edges remain distinct from aggregate transitions",()=>{
+ const {jump}=Input.defineActions({jump:Input.button(Input.key("KeyA"),Input.mouseButton("Left"),Input.triggerButton("right"))});
+ _updateInput([], [0,0],true);
+ _updateInput(["KeyA"], [0,0],true);
+ expect(Input.isKeyDown("KeyA")).toBe(true);
+ expect(jump.becameDown).toBe(true);
+ _updateInput(["KeyA"],[0,0],true,["Left"],["Left"]);
+ expect(jump.wasPressed).toBe(true);
+ expect(jump.becameDown).toBe(false);
+ _updateInput(["KeyA"],[0,0],true,[],[],undefined,["Left"]);
+ expect(jump.wasReleased).toBe(true);
+ expect(jump.becameUp).toBe(false);
+ _updateInput([],[0,0],true);
+ expect(jump.becameUp).toBe(true);
+ _updateInput([],[0,0],true,[],["Left"],undefined,["Left"]);
+ expect([jump.wasPressed,jump.wasReleased,jump.value]).toEqual([true,true,false]);
+ const pad={id:"p",down:[],pressed:[],released:[],leftStick:[0,0] as const,rightStick:[0,0] as const,leftTrigger:0,rightTrigger:0.6};
+ _updateInput([],[0,0],false,[],[],{pads:{p:pad},keysDown:[],keysUp:[],connected:[],disconnected:[]});
+ expect(jump.wasPressed).toBe(true);
+ _updateInput([],[0,0],false);
+ expect(jump.wasReleased).toBe(true);
+ expect(()=>Input.triggerButton("left",0)).toThrow();
+});

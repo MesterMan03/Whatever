@@ -20,7 +20,6 @@ use crate::{
 };
 use anyhow::Context;
 use std::{
-    collections::HashMap,
     sync::{Arc, atomic::Ordering, mpsc},
     time::{Duration, Instant},
 };
@@ -419,28 +418,9 @@ impl Simulation {
             _ => {}
         }
     }
-    fn message(
-        &mut self,
-        id: String,
-        message: ScriptMessage,
-        batch_entities: &mut HashMap<String, EntityId>,
-    ) {
+    fn message(&mut self, id: String, message: ScriptMessage) {
         #[cfg(test)]
         self.script_messages.push((id.clone(), message.clone()));
-        if let ScriptMessage::GetMainCamera { request_id } = &message {
-            self.script_host.send(
-                &id,
-                &EngineMessage::MainCameraResponse {
-                    request_id: request_id.clone(),
-                    entity_id: self
-                        .main_camera
-                        .filter(|id| self.world.is_alive(id))
-                        .map(|id| id.to_string()),
-                },
-                &mut self.debug,
-            );
-            return;
-        }
         match &message {
             ScriptMessage::RegisterCommand { .. }
             | ScriptMessage::CommandResponse { .. }
@@ -472,7 +452,6 @@ impl Simulation {
                 physics: &mut self.physics,
                 vfs: self.vfs.as_ref(),
                 audio: &mut self.audio,
-                batch_entities,
             },
         );
         if let Some(rate) = result.new_tick_rate
@@ -593,6 +572,7 @@ impl Simulation {
             mouse_buttons,
             mouse_buttons_pressed,
             controllers,
+            mouse_buttons_released,
         ) = if let Ok(mut input) = self.shared.input.lock() {
             input.take_tick()
         } else {
@@ -604,9 +584,10 @@ impl Simulation {
             keys_pressed,
             mouse_delta: [mouse_delta.0, mouse_delta.1],
             mouse_captured,
-            mouse_buttons,
-            mouse_buttons_pressed,
+            mouse_buttons: mouse_buttons.into_boxed_slice(),
+            mouse_buttons_pressed: mouse_buttons_pressed.into_boxed_slice(),
             controllers,
+            mouse_buttons_released: mouse_buttons_released.into_boxed_slice(),
         };
         // The registry supplies dependency/load order.
         let order: Vec<String> = self
@@ -679,12 +660,9 @@ impl Simulation {
             .take()
             .context("runtime already executing")?;
         let messages = self.script_host.take_messages(id);
-        let mut aliases = HashMap::new();
         let mut handler = |operation| -> anyhow::Result<HostReply> {
             let HostRequest::Json(mut request) = operation else {
-                return self
-                    .typed_call(id, operation, &mut aliases)
-                    .map(HostReply::Bytes);
+                return self.typed_call(id, operation).map(HostReply::Bytes);
             };
             if request["op"] == "command" {
                 let message: ScriptMessage = serde_json::from_value(request["message"].take())?;
@@ -709,7 +687,7 @@ impl Simulation {
                     _ => None,
                 };
                 self.command_count += 1;
-                self.message(id.into(), message, &mut aliases);
+                self.message(id.into(), message);
                 let messages = self.script_host.take_messages(id);
                 let value = if let Some(removed) = removed {
                     serde_json::json!({"removed":removed,"messages":messages})
@@ -1267,13 +1245,13 @@ let entity, ticks=0, pausedAt;
 Engine.on("suspending",()=>{pausedAt=ticks;});
 Engine.on("resumed",()=>{if(pausedAt===ticks)Engine.setFpsCap(17);});
 Engine.setFpsCap(1);
-Engine.on("init",async()=>{
-    entity=await Scene.createEntity().get();
+Engine.on("init",()=>{
+    entity=Scene.createEntity();
     entity.setComponent(new BuiltInComponents.SpriteRenderer({texture:"core://unused.png",shader:"core://unused.wgsl"}));
 });
-Engine.on("tick",({tick_number})=>{
+Engine.on("tick",({tickNumber})=>{
     ticks++;
-    if(entity)entity.setComponent(new BuiltInComponents.Transform({position:[tick_number,0,0],rotation:[0,0,0,1],scale:[1,1,1]}));
+    if(entity)entity.setComponent(new BuiltInComponents.Transform({position:[tickNumber,0,0],rotation:[0,0,0,1],scale:[1,1,1]}));
 });
 "#).expect("script");
         std::fs::create_dir_all(directory.join("core/scenes")).expect("scenes");

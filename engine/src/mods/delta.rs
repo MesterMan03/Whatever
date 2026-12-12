@@ -244,7 +244,7 @@ pub fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>> {
             && height > 0
             && rgba.len() <= LIMIT
             && u64::from(width) * u64::from(height) == (rgba.len() as u64) / 4
-            && rgba.len() % 4 == 0,
+            && rgba.len().is_multiple_of(4),
         "Invalid texture size"
     );
     let mut png = Vec::new();
@@ -297,8 +297,8 @@ fn recoloring_preserves_alpha_and_unselected_pixels() -> Result<()> {
 fn binary(a: &[u8], b: &[u8]) -> Delta {
     const BLOCK: usize = 64;
     let mut index = std::collections::HashMap::new();
-    for (i, chunk) in a.chunks_exact(BLOCK).enumerate() {
-        index.entry(chunk).or_insert(i * BLOCK);
+    for (i, chunk) in a.as_chunks::<BLOCK>().0.iter().enumerate() {
+        index.entry(chunk.as_slice()).or_insert(i * BLOCK);
     }
     let (mut i, mut start) = (0, 0);
     let mut ops = Vec::new();

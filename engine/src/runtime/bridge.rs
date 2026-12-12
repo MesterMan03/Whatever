@@ -20,6 +20,7 @@ pub struct RuntimeInput {
     pub mouse_captured: bool,
     pub mouse_buttons: Vec<String>,
     pub mouse_buttons_pressed: Vec<String>,
+    pub mouse_buttons_released: Vec<String>,
 }
 type TickInput = (
     Vec<String>,
@@ -28,6 +29,7 @@ type TickInput = (
     Vec<String>,
     Vec<String>,
     crate::gamepad::ControllerInput,
+    Vec<String>,
 );
 impl RuntimeInput {
     pub fn update_keys(&mut self, mut keys: Vec<String>) {
@@ -46,6 +48,7 @@ impl RuntimeInput {
     }
     pub fn take_tick(&mut self) -> TickInput {
         let mouse = std::mem::take(&mut self.mouse);
+        let released = std::mem::take(&mut self.mouse_buttons_released);
         let pressed = std::mem::take(&mut self.mouse_buttons_pressed);
         (
             self.keys.clone(),
@@ -62,6 +65,11 @@ impl RuntimeInput {
             },
             if self.mouse_captured { pressed } else { vec![] },
             self.controllers.take_tick(),
+            if self.mouse_captured {
+                released
+            } else {
+                vec![]
+            },
         )
     }
 }
@@ -222,11 +230,14 @@ mod tests {
             mouse_captured: true,
             mouse_buttons: vec!["Left".into()],
             mouse_buttons_pressed: vec!["Left".into()],
+            mouse_buttons_released: vec!["Right".into()],
             ..Default::default()
         };
         let tick = input.take_tick();
         assert_eq!(tick.3, vec!["Left"]);
         assert_eq!(tick.4, vec!["Left"]);
+        assert_eq!(tick.6, vec!["Right"]);
+        assert!(input.take_tick().6.is_empty());
         assert!(input.take_tick().4.is_empty());
         input.mouse_buttons_pressed.push("Right".into());
         input.mouse_captured = false;

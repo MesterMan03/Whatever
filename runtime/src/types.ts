@@ -25,7 +25,7 @@ export type ModManifest = {
   authors: string[];
   license: string;
   dependencies: Record<string, string>;
-  load_order: { after: string[]; before: string[] };
+  loadOrder: { after: string[]; before: string[] };
   script?: {
     entry: string | null;
     client: string | null;
@@ -43,34 +43,37 @@ export type EventPayloads = {
   /** Collision and force events, delivered after the native physics phase. */
   physics: { event: import("./physics-options.ts").PhysicsEventData };
   /** Fired once after the runtime is ready; client mode also waits for its window. */
-  init: { mod_id: string; engine_version: string; mode: RuntimeMode };
+  init: { modId: string; engineVersion: string; mode: RuntimeMode };
   /** Fired when the game is shutting down. The process exits after all handlers return. */
-  exit: { exit_code: number };
+  exit: { exitCode: number };
   /**
    * Fired on game ticks. A still-running async handler is not called again.
-   * Commands flush once per tick, independently of async handler completion.
+   * Native calls apply immediately. Elapsed time accumulates across skipped ticks.
    * Subscribe by calling `Engine.on("tick", handler)`.
    */
   tick: {
-    tick_number: number;
+    tickNumber: number;
     /** Elapsed time since this handler last ran; Time.deltaSeconds is one current tick. */
-    delta_seconds: number;
+    deltaSeconds: number;
     /** Immutable held-key snapshot, also available globally as Input.keysPressed. */
-    keys_pressed: import("./input.ts").PressedKeys;
+    keysPressed: import("./input.ts").PressedKeys;
     /** Relative mouse motion since the last delivered tick; zero while uncaptured. */
-    mouse_delta: [number, number];
+    mouseDelta: [number, number];
     /** False while the console or editor owns the pointer. */
-    mouse_captured: boolean;
+    mouseCaptured: boolean;
+    mouseButtons: readonly import("./input.ts").MouseButtonCode[];
+    mouseButtonsPressed: readonly import("./input.ts").MouseButtonCode[];
+    mouseButtonsReleased: readonly import("./input.ts").MouseButtonCode[];
   };
   /**
-   * Fired when another mod sends this mod a message via `Message.send`.
-   * If `request_id` is present the sender is awaiting a reply — call `Message.reply(request_id, data)`.
-   * Not fired for replies that arrive via the `Message.send(id, msg, timeout)` overload.
+   * Fired for incoming notifications and requests from other mods.
+   * Use Message.onRequest to reply. This raw event only observes deliveries.
+   * Replies go directly to the requesting promise.
    */
-  mod_message: { source_mod_id: string; message: JsonValue; request_id?: string };
+  modMessage: { sourceModId: string; message: JsonValue; requestId?: string };
 };
 
 export type EventName = keyof EventPayloads;
 
 /** One row returned by `Scene.query`. */
-export type QueryResult<E> = { entity: E; components: Record<string, JsonValue> };
+export type QueryResult<E, Fields = Record<string, unknown>> = { entity: E; components: Fields };

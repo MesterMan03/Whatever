@@ -60,8 +60,8 @@ impl Canvas {
             if !clip.is_positive() {
                 continue;
             }
-            for tri in mesh.indices.chunks_exact(3) {
-                let [a, b, c] = [tri[0], tri[1], tri[2]].map(|i| mesh.vertices[i as usize]);
+            for tri in mesh.indices.as_chunks::<3>().0 {
+                let [a, b, c] = tri.map(|i| mesh.vertices[i as usize]);
                 triangle(&mut pixels, width, clip, tex, a, b, c);
             }
         }

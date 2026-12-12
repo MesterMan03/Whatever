@@ -47,7 +47,7 @@ export class Prism {
     if (!world || !playing(shot.session)) return;
     const generation = run(shot.session)?.generation;
     emit(shot.session, { type: "fired" });
-    const hit = await Physics.world(world).castRay(shot.origin, shot.direction, {
+    const hit = Physics.world(world).castRay(shot.origin, shot.direction, {
       maxDistance: shot.range,
       excludeBody: resolve(shot.owner) ?? undefined,
       flags: Physics.QueryFilterFlag.EXCLUDE_SENSORS,

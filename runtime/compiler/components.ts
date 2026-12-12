@@ -287,10 +287,10 @@ export function inspectComponents(
           m.name.getText() === "type" &&
           ts.getCombinedModifierFlags(m) & ts.ModifierFlags.Static,
       ) as ts.PropertyDeclaration | undefined;
-      const component_type = member?.initializer
+      const componentType = member?.initializer
         ? literal(member.initializer)
         : `${owner}:${declaration.name.text}`;
-      return { kind: "component", component_type };
+      return { kind: "component", componentType };
     }
     if (seen.size > 32 || seen.has(type))
       return fail(node, "recursive field types are unsupported");
@@ -312,7 +312,7 @@ export function inspectComponents(
     if (type.flags & ts.TypeFlags.BooleanLike) return { kind: "bool" };
     const symbol = type.getSymbol();
     if (
-      ["Entity", "EntityReference", "EntityRef", "PendingEntity"].includes(symbol?.name ?? "") &&
+      ["Entity", "EntityReference", "EntityRef"].includes(symbol?.name ?? "") &&
       symbol?.declarations?.some((d) => resolve(d.getSourceFile().fileName) === apiPath)
     )
       return { kind: "entity" };

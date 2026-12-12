@@ -1,9 +1,9 @@
-import { Network } from "@whatever-engine/api";
+import { Type, Struct, type Infer, Network } from "@whatever-engine/api";
 
-const T = Network.Type;
+const T = Type;
 const lane = T.VarInt.with({ min: 0, max: 4 });
 const seat = T.VarInt.with({ min: 0, max: 1 });
-const pilot = Network.Struct({ online: T.Bool, lane, score: T.VarInt.with({ min: 0 }) });
+const pilot = Struct({ online: T.Bool, lane, score: T.VarInt.with({ min: 0 }) });
 export const protocol = Network.Specification("core:lane_duel", {
   duel: {
     serverbound: {
@@ -17,4 +17,4 @@ export const protocol = Network.Specification("core:lane_duel", {
     },
   },
 });
-export type Pilot = Network.Infer<typeof pilot>;
+export type Pilot = Infer<typeof pilot>;

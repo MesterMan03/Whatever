@@ -4,15 +4,15 @@ import { _componentId, type Component, type ComponentClass } from "./component.t
 export type Schema =
   | { kind: "i32" | "f64" | "varint"; min?: number; max?: number }
   | { kind: "bool" }
-  | { kind: "string"; max_length?: number }
-  | { kind: "array"; element: Schema; max_length?: number }
+  | { kind: "string"; maxLength?: number }
+  | { kind: "array"; element: Schema; maxLength?: number }
   | { kind: "optional"; inner: Schema }
   | { kind: "struct"; fields: readonly Field[] }
   | { kind: "nullable"; inner: Schema }
   | { kind: "tuple"; elements: readonly Schema[] }
   | { kind: "enum"; values: readonly string[] }
   | { kind: "entity" }
-  | { kind: "component"; component_type: string }
+  | { kind: "component"; componentType: string }
   | { kind: "asset" };
 export type Field = { readonly name: string; readonly schema: Schema };
 export type Bounds = { min?: number; max?: number };
@@ -100,7 +100,7 @@ function length(value: number | undefined, max: number): void {
 class StringType extends DataType<string> {
   with({ maxLength }: LengthLimit): StringType {
     length(maxLength, MAX_BYTES);
-    return Object.freeze(new StringType({ kind: "string", max_length: maxLength }));
+    return Object.freeze(new StringType({ kind: "string", maxLength: maxLength }));
   }
 }
 export class StructDefinition<F extends Fields> extends DataType<ObjectData<F>> {
@@ -121,30 +121,40 @@ export class StructDefinition<F extends Fields> extends DataType<ObjectData<F>> 
     this.fields = Object.freeze(copy) as F;
   }
 }
+// Carry component-only schema kinds through nested arrays, optionals and structs.
+// Runtime validation is still required for JS callers and widened descriptors.
+declare const localOnly: unique symbol;
+type Local = { readonly [localOnly]?: true };
+type IsLocal<D> = D extends unknown ? (typeof localOnly extends keyof D ? true : false) : never;
+type Restrictions<D> = true extends IsLocal<D> ? Local : {};
+export type NetworkField = { readonly [localOnly]?: never };
 export interface TypeNamespace {
   readonly I32: NumericType;
   readonly F64: NumericType;
   readonly VarInt: NumericType;
   readonly Bool: DataType<boolean>;
   readonly String: StringType;
-  readonly Entity: DataType<EntityReference>;
-  readonly Asset: DataType<string>;
-  Component<T extends Component>(kind: ComponentClass<T>): DataType<T>;
-  Nullable<T>(inner: DataType<T>): DataType<T | null>;
-  Enum<const V extends readonly [string, ...string[]]>(values: V): DataType<V[number]>;
+  readonly Entity: DataType<EntityReference> & Local;
+  readonly Asset: DataType<string> & Local;
+  Component<T extends Component>(kind: ComponentClass<T>): DataType<T> & Local;
+  Nullable<T>(inner: DataType<T>): DataType<T | null> & Local;
+  Enum<const V extends readonly [string, ...string[]]>(values: V): DataType<V[number]> & Local;
   Tuple<const T extends readonly DataType<unknown>[]>(
     ...elements: T
-  ): DataType<{ -readonly [K in keyof T]: SchemaValue<T[K]> }>;
-  Array<T>(element: DataType<T>, options?: LengthLimit): DataType<T[]>;
-  Optional<T>(inner: DataType<T>): DataType<T | undefined>;
+  ): DataType<{ -readonly [K in keyof T]: SchemaValue<T[K]> }> & Local;
+  Array<D extends DataType<unknown>>(
+    element: D,
+    options?: LengthLimit,
+  ): DataType<SchemaValue<D>[]> & Restrictions<D>;
+  Optional<D extends DataType<unknown>>(
+    inner: D,
+  ): DataType<SchemaValue<D> | undefined> & Restrictions<D>;
 }
 export const Type: TypeNamespace = Object.freeze({
   Entity: Object.freeze(new DataType<EntityReference>({ kind: "entity" })),
   Asset: Object.freeze(new DataType<string>({ kind: "asset" })),
   Component<T extends Component>(kind: ComponentClass<T>): DataType<T> {
-    return Object.freeze(
-      new DataType<T>({ kind: "component", component_type: _componentId(kind) }),
-    );
+    return Object.freeze(new DataType<T>({ kind: "component", componentType: _componentId(kind) }));
   },
   Nullable<T>(inner: DataType<T>): DataType<T | null> {
     if (!(inner instanceof DataType) || ["nullable", "optional"].includes(inner.schema.kind))
@@ -178,17 +188,23 @@ export const Type: TypeNamespace = Object.freeze({
   VarInt: Object.freeze(new NumericType({ kind: "varint" })),
   Bool: Object.freeze(new DataType<boolean>({ kind: "bool" })),
   String: Object.freeze(new StringType({ kind: "string" })),
-  Array<T>(element: DataType<T>, options: LengthLimit = {}): DataType<T[]> {
+  Array<D extends DataType<unknown>>(element: D, options: LengthLimit = {}) {
     if (!(element instanceof DataType)) throw new Error("Array needs an element descriptor");
     length(options.maxLength, MAX_ITEMS);
     return Object.freeze(
-      new DataType<T[]>({ kind: "array", element: element.schema, max_length: options.maxLength }),
-    );
+      new DataType<SchemaValue<D>[]>({
+        kind: "array",
+        element: element.schema,
+        maxLength: options.maxLength,
+      }),
+    ) as DataType<SchemaValue<D>[]> & Restrictions<D>;
   },
-  Optional<T>(inner: DataType<T>): DataType<T | undefined> {
+  Optional<D extends DataType<unknown>>(inner: D) {
     if (!(inner instanceof DataType) || ["optional", "nullable"].includes(inner.schema.kind))
       throw new Error("Optional needs a non-optional descriptor");
-    return Object.freeze(new DataType<T | undefined>({ kind: "optional", inner: inner.schema }));
+    return Object.freeze(
+      new DataType<SchemaValue<D> | undefined>({ kind: "optional", inner: inner.schema }),
+    ) as DataType<SchemaValue<D> | undefined> & Restrictions<D>;
   },
 });
 /** Validate and snapshot values for the JSON bridge. Optional absence is represented by null only inside IPC. */
@@ -246,23 +262,23 @@ export function toWire(
         reference &&
         typeof reference === "object" &&
         Object.keys(reference).length === 2 &&
-        (reference as any).$component === schema.component_type &&
+        (reference as any).$component === schema.componentType &&
         typeof (reference as any).$entity === "string" &&
         (reference as any).$entity.length > 0 &&
         (reference as any).$entity.length <= 256
       )
-        return { $entity: (reference as any).$entity, $component: schema.component_type };
+        return { $entity: (reference as any).$entity, $component: schema.componentType };
       if (
         value &&
         typeof value === "object" &&
         "entity" in value &&
         "id" in value &&
-        value.id === schema.component_type
+        value.id === schema.componentType
       ) {
         const entity = (value as Component).entity;
-        return { $entity: entity.id, $component: schema.component_type };
+        return { $entity: entity.id, $component: schema.componentType };
       }
-      return fail(`Expected reference to component '${schema.component_type}'`);
+      return fail(`Expected reference to component '${schema.componentType}'`);
     }
     case "asset":
       return typeof value === "string" && (value === "" || /^[a-z0-9_-]+:\/\/[^\\]+$/.test(value))
@@ -290,11 +306,11 @@ export function toWire(
     case "string":
       if (typeof value !== "string") return fail("Expected string");
       if (!value.isWellFormed()) return fail("String contains an unpaired UTF-16 surrogate");
-      if (encoder.encode(value).length > (schema.max_length ?? MAX_BYTES))
+      if (encoder.encode(value).length > (schema.maxLength ?? MAX_BYTES))
         return fail("UTF-8 string exceeds length limit");
       return value;
     case "array": {
-      if (!Array.isArray(value) || value.length > (schema.max_length ?? MAX_ITEMS))
+      if (!Array.isArray(value) || value.length > (schema.maxLength ?? MAX_ITEMS))
         return fail("Expected array within length limit");
       return Array.from({ length: value.length }, (_, i) => {
         if (!Object.hasOwn(value, i)) return fail("Sparse arrays are not supported");
@@ -340,6 +356,9 @@ export function assertNetworkSchema(schema: Schema): void {
     throw new Error(`Type '${schema.kind}' is not supported in network schemas`);
 }
 
-export function defineStruct<const F extends Fields>(fields: F): StructDefinition<F> {
-  return Object.freeze(new StructDefinition(fields));
+export function defineStruct<const F extends Fields>(
+  fields: F,
+): StructDefinition<F> & Restrictions<F[keyof F]> {
+  return Object.freeze(new StructDefinition(fields)) as StructDefinition<F> &
+    Restrictions<F[keyof F]>;
 }

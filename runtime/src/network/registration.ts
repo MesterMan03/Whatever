@@ -1,3 +1,4 @@
+import { scriptFields, hostOptions } from "../host-fields.ts";
 import { _send, nextReqId } from "../shared.ts";
 import { _getMode } from "../environment.ts";
 import {
@@ -19,11 +20,13 @@ import { dataProxy } from "./data.ts";
 export type ClientTrustPolicy = "strict" | "tofu";
 export type DeliveryKind = "stream" | "datagram";
 export interface ClientConnectOptions {
-  address: string /** Default: strict. TOFU first tries certificate validation, then remembers an untrusted server's key. */;
+  address: string;
+  /** Default: strict. TOFU first tries certificate validation, then remembers an untrusted server's key. */
   trust?: ClientTrustPolicy;
 }
 export interface ServerListenOptions {
-  address: string /** Concurrent connections, including pending handshakes. Default: 128. */;
+  address: string;
+  /** Concurrent connections, including pending handshakes. Default: 128. */
   maxClients?: number;
 }
 export interface PeerConnectionInfo {
@@ -54,8 +57,8 @@ export interface ClientHandle<D> {
 
 type Handler = (...args: any[]) => void | Promise<void>;
 type RegistrationInfo = {
-  registration_id: string;
-  specification_id: string;
+  registrationId: string;
+  specificationId: string;
   fingerprint: string;
   packets: RegisteredPacketInfo[];
 };
@@ -154,8 +157,8 @@ class Endpoint<S extends States> {
     info: RegistrationInfo,
     protected outgoing: Direction,
   ) {
-    this.id = info.registration_id;
-    this.specificationId = info.specification_id;
+    this.id = info.registrationId;
+    this.specificationId = info.specificationId;
     this.fingerprint = info.fingerprint;
     this.packets = Object.freeze(info.packets.map((packet) => Object.freeze(packet)));
     endpoints.set(this.id, (message) => this.receive(message));
@@ -207,9 +210,9 @@ class Endpoint<S extends States> {
   protected enqueue(
     message: NetworkEvent,
     operation: () => Promise<void>,
-    queueKey = message.client_id,
+    queueKey = message.clientId,
   ): void {
-    const key = message.client_id;
+    const key = message.clientId;
     const task = (this.tails.get(queueKey) ?? Promise.resolve()).then(async () => {
       let failure: string | null = null;
       try {
@@ -218,13 +221,13 @@ class Endpoint<S extends States> {
         failure = String(error);
         logError(error);
       }
-      if (message.event !== "disconnected" && message.event_id) {
+      if (message.event !== "disconnected" && message.eventId) {
         try {
           await request({
             op: "EventDone",
             registration_id: this.id,
             client_id: key,
-            event_id: message.event_id,
+            event_id: message.eventId,
             error: failure,
           });
         } catch (error) {
@@ -333,18 +336,18 @@ export class ClientEndpoint<S extends States> extends Endpoint<S> {
   }
   protected override receive(message: NetworkEvent): void {
     if (message.event === "connected") {
-      this.peerId = message.client_id;
+      this.peerId = message.clientId;
       const info = (this.connectionState = Object.freeze(message.connection!));
       const handlers = [...this.connects];
       this.enqueue(message, () => invoke(handlers, info), this.id);
     } else if (message.event === "disconnected") {
-      if (this.peerId !== message.client_id) return;
+      if (this.peerId !== message.clientId) return;
       this.peerId = undefined;
       this.connectionState = undefined;
       const handlers = [...this.disconnects];
       this.enqueue(message, () => invoke(handlers, message.reason ?? "disconnected"), this.id);
     } else {
-      if (this.peerId !== message.client_id) return;
+      if (this.peerId !== message.clientId) return;
       const schema = packetSchema(this.specification, "clientbound", message.packet);
       const handlers = [...(this.handlers.get(message.packet) ?? [])];
       this.enqueue(
@@ -499,14 +502,14 @@ export class ServerEndpoint<S extends States, D> extends Endpoint<S> {
   }
   protected override receive(message: NetworkEvent): void {
     if (message.event === "connected") {
-      if (this.peers.has(message.client_id)) throw new Error("Duplicate client connection event");
-      const peer = new Peer<D>(message.client_id, this.id, message.data, this.dataDefinition);
+      if (this.peers.has(message.clientId)) throw new Error("Duplicate client connection event");
+      const peer = new Peer<D>(message.clientId, this.id, message.data, this.dataDefinition);
       this.peers.set(peer.id, peer);
       const handlers = [...this.connects];
       this.enqueue(message, () => invoke(handlers, peer));
       return;
     }
-    const peer = this.peers.get(message.client_id);
+    const peer = this.peers.get(message.clientId);
     if (!peer) return;
     if (message.event === "disconnected") {
       peer.markDisconnected();
@@ -530,24 +533,25 @@ export class ServerEndpoint<S extends States, D> extends Endpoint<S> {
 export type NetworkEvent =
   | {
       event: "connected";
-      registration_id: string;
-      client_id: string;
+      registrationId: string;
+      clientId: string;
       data: unknown;
-      event_id?: string;
+      eventId?: string;
       connection?: PeerConnectionInfo;
     }
-  | { event: "disconnected"; registration_id: string; client_id: string; reason?: string }
+  | { event: "disconnected"; registrationId: string; clientId: string; reason?: string }
   | {
       event: "packet";
-      registration_id: string;
-      client_id: string;
+      registrationId: string;
+      clientId: string;
       packet: string;
       data: unknown;
-      event_id?: string;
+      eventId?: string;
       transport?: DeliveryKind;
     };
-export function handleEvent(message: NetworkEvent): void {
-  endpoints.get(message.registration_id)?.(message);
+export type HostNetworkEvent = import("../host-fields.ts").HostFields<NetworkEvent>;
+export function handleEvent(message: HostNetworkEvent): void {
+  endpoints.get(message.registration_id)?.(scriptFields(message));
 }
 export async function registerClientEndpoint<S extends States>(
   specification: SpecificationDefinition<S>,
@@ -558,14 +562,17 @@ export async function registerClientEndpoint<S extends States>(
   const result = await request({
     op: "Register",
     side: "client",
-    specification: specification.manifest,
+    specification: hostOptions(specification.manifest),
     client_data: null,
   });
-  return new ClientEndpoint(specification, result);
+  return new ClientEndpoint(specification, scriptFields(result) as RegistrationInfo);
 }
 export async function registerServerEndpoint<S extends States, C extends StructDefinition<Fields>>(
   specification: SpecificationDefinition<S>,
-  options: { clientData: C; initialClientData: NoInfer<SchemaValue<C>> },
+  options: {
+    clientData: C & import("../schema.ts").NetworkField;
+    initialClientData: NoInfer<SchemaValue<C>>;
+  },
 ): Promise<ServerEndpoint<S, SchemaValue<C>>> {
   if (_getMode() !== "server") throw new Error("registerServer requires server mode");
   if (
@@ -576,11 +583,15 @@ export async function registerServerEndpoint<S extends States, C extends StructD
   const result = await request({
     op: "Register",
     side: "server",
-    specification: specification.manifest,
+    specification: hostOptions(specification.manifest),
     client_data: {
-      schema: options.clientData.schema,
+      schema: hostOptions(options.clientData.schema),
       initial: toWire(options.clientData.schema, options.initialClientData),
     },
   });
-  return new ServerEndpoint(specification, result, options.clientData);
+  return new ServerEndpoint(
+    specification,
+    scriptFields(result) as RegistrationInfo,
+    options.clientData,
+  );
 }

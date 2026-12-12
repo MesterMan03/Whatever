@@ -73,8 +73,8 @@ score and the file wraps its message protocol.
 import { Message } from "@whatever-engine/api";
 
 let high = 100;
-Message.registerMessageHandler(({ message }) =>
-  message === "high" ? { points: high } : null,
+Message.onRequest(({ message }) =>
+  message === "high" ? { points: high } : undefined,
 );
 ```
 
@@ -84,7 +84,14 @@ import { Message } from "@whatever-engine/api";
 
 export type Score = { points: number };
 export function readHighScore(): Promise<Score> {
-  return Message.send("scores", "high", 3000);
+  return Message.request("scores", "high", {
+    timeoutMs: 3000,
+    parse(value) {
+      if (value && typeof value === "object" && "points" in value && typeof value.points === "number")
+        return { points: value.points }
+      throw Error("Invalid score")
+    }
+  })
 }
 export const formatScore = ({ points }: Score) => points.toString();
 ```
@@ -140,9 +147,9 @@ comment. Save it, then use **Build mod** and **Build package**. Put
 ```ts
 import { Message } from "@whatever-engine/api";
 
-Message.registerMessageHandler(({ message }) =>
+Message.onRequest(({ message }) =>
   message && typeof message === "object" && "type" in message && message.type === "status"
-    ? { ready: true } : null,
+    ? { ready: true } : undefined,
 );
 ```
 
@@ -322,7 +329,7 @@ export class PulseLab {
     if (!world || !playing(session)) return;
     const generation = run(session)?.generation;
     emit(session, { type: "fired" });
-    const hit = await Physics.world(world).castRay(shot.origin, shot.direction, {
+    const hit = Physics.world(world).castRay(shot.origin, shot.direction, {
       maxDistance: shot.range,
       excludeBody: resolve(shot.owner) ?? undefined,
       flags: Physics.QueryFilterFlag.EXCLUDE_SENSORS,
@@ -347,7 +354,7 @@ export class PulseLab {
 The tick hook switches modes at most once per simulation tick. The return
 hook changes the HUD label. In projectile mode the wrapper calls `ctx.next()`
 so Coinwatch handles the shot. In instant mode it reuses the game's events
-and checks that the run did not restart while the query was pending.
+and checks that the same run is still active before applying the ray hit.
 
 ## Command line
 

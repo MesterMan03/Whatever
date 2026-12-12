@@ -44,6 +44,18 @@ function fixture(body: string, hooks: string[], callbacks: Record<string, Functi
   );
   return create(...callbacks.map((Hooks) => ({ Hooks })));
 }
+test("the compiler diagnoses missing selectors and options for a different hook", () => {
+  for (const [marker, reason] of [
+    ['@Inject("run", At.BEFORE_INVOKE)', "requires invoke"],
+    ['@Inject("run", At.FIELD_WRITE, {invoke:"this.add"})', "requires field"],
+    ['@Inject("run", At.CONSTANT, {constant:true})', "requires constant"],
+    ['@Inject("run", At.HEAD, {ordinal:0})', "invalid ordinal"],
+    ['@Inject("run", At.RETURN, {field:"this.value"})', "unexpected option"],
+    ['@Redirect("run", {invoke:""})', "requires invoke"],
+  ] as const) {
+    expect(() => fixture("return this.add(n);", [marker + " static h(ctx){}"], [{}])).toThrow(reason);
+  }
+});
 test("HEAD mutates named arguments, can cancel and preserves early returns", () => {
   const unit = fixture(
     "if(n<0)return -1;return n*2;",

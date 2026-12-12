@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use whatever_script_vm::SimulationRuntime;
 
 pub struct PendingReply {
+    pub recipient: String,
     pub sender_mod_id: String,
     pub original_request_id: String,
 }
@@ -87,6 +88,8 @@ impl ScriptHost {
         self.contains_mod(id) && self.scripts.get(id).is_some_and(|script| script.booted)
     }
     pub fn terminate(&mut self, id: &str) {
+        self.pending_replies
+            .retain(|_, reply| reply.sender_mod_id != id && reply.recipient != id);
         self.dead.insert(id.into());
         self.messages.remove(id);
     }
@@ -104,11 +107,57 @@ impl ScriptHost {
         self.pending_replies
             .insert(format!("{sender}-{request}"), reply);
     }
-    pub fn take_pending_reply(&mut self, key: &str) -> Option<PendingReply> {
+    pub fn cancel_pending_reply(&mut self, sender: &str, request: &str) {
+        self.pending_replies.remove(&format!("{sender}-{request}"));
+    }
+    pub fn take_pending_reply(&mut self, key: &str, recipient: &str) -> Option<PendingReply> {
+        if self.pending_replies.get(key)?.recipient != recipient {
+            return None;
+        }
         self.pending_replies.remove(key)
     }
     pub fn shutdown_all(&mut self, _code: i32, _debug: &mut DebugLogger) {
+        self.pending_replies.clear();
         self.scripts.clear();
         self.messages.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replies_are_consumed_once_and_expire_with_either_endpoint() {
+        let mut host = ScriptHost {
+            runtime: None,
+            scripts: HashMap::new(),
+            messages: HashMap::new(),
+            pending_replies: HashMap::new(),
+            dead: HashSet::new(),
+        };
+        for (sender, recipient, id) in [
+            ("a", "b", "1"),
+            ("a", "b", "2"),
+            ("b", "a", "1"),
+            ("b", "c", "2"),
+        ] {
+            host.add_pending_reply(
+                sender,
+                id,
+                PendingReply {
+                    recipient: recipient.into(),
+                    sender_mod_id: sender.into(),
+                    original_request_id: id.into(),
+                },
+            );
+        }
+        host.cancel_pending_reply("a", "1");
+        assert!(host.take_pending_reply("a-1", "b").is_none());
+        host.terminate("a");
+        assert_eq!(host.pending_replies.len(), 1);
+        assert!(host.take_pending_reply("b-2", "a").is_none());
+        assert!(host.take_pending_reply("b-2", "c").is_some());
+        assert!(host.take_pending_reply("b-2", "c").is_none());
     }
 }

@@ -67,8 +67,8 @@ test("CLI scaffolding, editor validation, branded deployment and relocated scene
     expect(existsSync(join(mod, "types/whatever-engine.d.ts"))).toBe(false);
     const source = `import { Component, Engine, Scene } from "@whatever-engine/api";
 export class GameCounter extends Component { static readonly type = "core:GameCounter"; value = 0; }
-Engine.on("init", async () => {
-  const scene = await Scene.loadScene("core://main");
+Engine.on("init", () => {
+  const scene = Scene.loadScene("core://main");
   if (Engine.mode !== "server" || scene.entityCount !== 2 || !scene.get("camera").id) throw Error("packaged scene mismatch");
   Engine.log("info", "PACKAGED_SCENE_READY");
 });`;

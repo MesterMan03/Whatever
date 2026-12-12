@@ -220,7 +220,8 @@ runtime/                @whatever-engine/api TypeScript package
     mixins.ts           Script hook selection and source transformation
     environment.ts      Contained virtual source filesystem
   embedded/             SDK entry for engine deliveries and class registration
-  src/                  Public namespaces, direct calls, compatibility requests and references
+  src/                  Public namespaces, direct calls and entity references
+    host-fields.ts      Conversion between SDK and native field names
     dispatch.ts         Engine delivery and component/tick scheduling
     mixins.ts           Public hook markers and context types
     live.ts             Checked nested component field handles
@@ -297,7 +298,7 @@ with **GitHub Actions** as its source.
 
 ## Editor and game builds
 
-Run `bun run build:native`, then `cargo run -p whatever-editor -- games/test` to open the current mod collection. A project is a `whatever.wproject` manifest selecting ordinary mod directories. Scenes are versioned JSON `.wscene` files in each mod's `scenes/` folder; scripts instantiate them with `await Scene.loadScene("my_mod://main")`.
+Run `bun run build:native`, then `cargo run -p whatever-editor -- games/test` to open the current mod collection. A project is a `whatever.wproject` manifest selecting ordinary mod directories. Scenes are versioned JSON `.wscene` files in each mod's `scenes/` folder; scripts instantiate them with `Scene.loadScene("my_mod://main")`.
 
 `wmod` creates projects and mods, validates collections and packages games through the same shared code as the editor. Deployed games contain a branded launcher, a `bin/` directory with the player and shared libraries, and ordinary mod sources. See [the editor and deployment guide](docs/EDITOR.md) for commands and the folder contract.
 

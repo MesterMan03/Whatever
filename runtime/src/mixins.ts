@@ -16,29 +16,39 @@ export interface MixinContext<Self = any, Args = Record<string, any>, Result = a
   returnValue: Result;
   cancel(value?: Result): void;
 }
-export interface WrapContext<S = any, A = Record<string, any>, R = any>
-  extends MixinContext<S, A, R> {
+/** HEAD runs before the method has returned a value. */
+export type HeadContext<S = unknown, A = Record<string, unknown>, R = unknown> = Omit<
+  MixinContext<S, A, R>,
+  "returnValue"
+> & { returnValue: undefined };
+export interface WrapContext<S = any, A = Record<string, any>, R = any> {
+  self: S;
+  args: A;
   next(): R;
   original(): R;
 }
-export type RedirectContext = WrapContext;
-export type InjectionOptions = {
-  cancellable?: boolean;
-  invoke?: string;
-  field?: string;
-  constant?: string | number;
-  ordinal?: number;
-};
+export type RedirectContext<S = any, A = Record<string, any>, R = any> = WrapContext<S, A, R>;
+type CallOptions = { invoke: string; ordinal?: number };
+type FieldOptions = { field: string; ordinal?: number };
+type ConstantOptions = { constant: string | number; ordinal?: number };
+type BoundaryOptions = { cancellable?: boolean; ordinal?: number };
+export type InjectionOptions = BoundaryOptions | CallOptions | FieldOptions | ConstantOptions;
+type Injection =
+  | [at: "HEAD", options?: { cancellable?: boolean }]
+  | [at: "TAIL" | "RETURN", options?: BoundaryOptions]
+  | [at: "BEFORE_INVOKE" | "AFTER_INVOKE", options: CallOptions]
+  | [at: "FIELD_READ" | "FIELD_WRITE", options: FieldOptions]
+  | [at: "CONSTANT", options: ConstantOptions];
 const marker = (_value: unknown, _context: unknown): void => {};
 export function Mixin(_target: string) {
   return marker;
 }
-export function Inject(_method: string, _at: MixinPoint, _options?: InjectionOptions) {
+export function Inject(_method: string, ..._injection: Injection) {
   return marker;
 }
 export function Wrap(_method: string) {
   return marker;
 }
-export function Redirect(_method: string, _options: InjectionOptions) {
+export function Redirect(_method: string, _options: CallOptions) {
   return marker;
 }

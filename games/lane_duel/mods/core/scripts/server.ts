@@ -1,10 +1,10 @@
-import { Engine, Network } from "@whatever-engine/api";
+import { Struct, Engine, Network } from "@whatever-engine/api";
 import { protocol, type Pilot } from "./protocol.ts";
 import { port } from "./settings.ts";
 
 Engine.on("init", async () => {
   const server = await Network.registerServer(protocol, {
-    clientData: Network.Struct({}),
+    clientData: Struct({}),
     initialClientData: {},
   });
   const empty = (): Pilot => ({ online: false, lane: 2, score: 0 });
@@ -14,8 +14,8 @@ Engine.on("init", async () => {
   const nextShot = [0, 0];
   let tick = 0;
   let shots = 0;
-  Engine.on("tick", ({ tick_number }) => {
-    tick = tick_number;
+  Engine.on("tick", ({ tickNumber }) => {
+    tick = tickNumber;
   });
   const publish = () => server.broadcast("duel.state", { cyan: pilots[0], amber: pilots[1] });
 

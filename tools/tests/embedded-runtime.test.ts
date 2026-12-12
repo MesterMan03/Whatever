@@ -399,3 +399,100 @@ test("live queries and numeric batches preserve instance, hierarchy and validati
     });`;
   await run(script, {}, "COLUMNS_OK");
 });
+
+test("live arrays, typed query aliases and detached copies keep their contracts",async()=>{
+  await run(`import {Component,Scene,BuiltInComponents as C,Engine,Mods,Physics,Profiler} from "@whatever-engine/api";
+export class Example extends Component {values:number[]=[1,2,3]; count=1}
+let calls=0;
+const off=Engine.on("tick",()=>{calls++});
+off();off();
+let created;
+const eq=(x,y)=>{if(JSON.stringify(x)!==JSON.stringify(y))throw Error(JSON.stringify([x,y]))};
+const finish=Engine.on("tick",()=>{
+  if(created){
+    finish();
+    const data=created.getComponent(Example).values;
+    eq(Object.keys(data),["0","1","2"]);
+    eq(Object.getOwnPropertyDescriptor(data,"length").value,3);
+    data.splice(1,1,7,8);
+    eq(data,[2,7,8,4]);
+    created.removeComponent(Example);
+    let stale=false;try{data.reverse()}catch{stale=true}
+    if(!stale)throw Error("retained stale array accepted mutation");
+    Engine.log("info","PORTABLE_OK");
+    return;
+  }
+  const e=Scene.createEntity().setComponent(new C.Transform({position:[1,2,3]})).setComponent(new Example());
+  created=e;
+  const p=e.getComponent(C.Transform).position;
+  eq([0 in p,3 in p,Object.hasOwn(p,5),Object.keys(p)],[true,false,false,["0","1","2"]]);
+  eq(p.slice(),[1,2,3]);
+  eq(p.map(x=>2*x),[2,4,6]);
+  let sum=0;p.forEach(x=>sum+=x);eq(sum,6);
+  const old=e.copyComponent(C.Transform);
+  const snapshot=e.copyComponent(Example);
+  const [a]=Scene.query({pose:C.Transform,data:Example});
+  const [b]=Scene.query({where:"core:transform",other:Example});
+  const [row]=Scene.query(["core:transform",Example]);
+  a.pose.position[0]=4;
+  eq(b.where.position,[4,2,3]);eq(row.components["core:transform"].position,[4,2,3]);eq(old.position,[1,2,3]);
+  const data=a.data.values;
+  data.reverse();eq(data,[3,2,1]);eq(data.pop(),1);data.push(4);data.sort();eq(b.other.values,[2,3,4]);eq(snapshot.values,[1,2,3]);
+  let rejected=false;try{p.pop()}catch{rejected=true}
+  if(!rejected)throw Error("accepted bad tuple");
+  eq(p,[4,2,3]);
+  e.editComponent(C.Transform,t=>{t.position[1]=7});eq(p,[4,7,3]);
+  if(calls||!Scene.find(Scene.ref(e))||!Mods.find("core")||Mods.find("missing"))throw Error("lookup or event cleanup failed");
+  if(!Physics.defaultWorld.resolve().exists)throw Error("world");
+  if(!["wasm","jsc"].includes(Profiler.memory().backend))throw Error("memory");
+});`);
+});
+
+test("messaging supports validated null replies, ignored requests, cancellation and unavailable peers",async()=>{
+  await run(`import {Engine,Message} from "@whatever-engine/api";
+let done=false;
+Engine.on("tick",async()=>{
+ if(done)return;
+ done=true;
+ const check=await Message.request("observer",{ping_data:42},{parse:v=>{if(v!==null)throw Error("expected null");return true}});
+ if(!check)throw Error("bad response");
+ for(const [id,expected] of [["observer","timed out"],["missing","unavailable"]]){
+  let reason="";
+  try{await Message.request(id,"ignore",{timeoutMs:100})}catch(error){reason=String(error)}
+  if(!reason.includes(expected))throw Error("unexpected failure: "+reason);
+ }
+ Engine.log("info","PORTABLE_OK");
+});`,{},"PORTABLE_OK",`import {Message} from "@whatever-engine/api";
+const off=Message.onRequest(()=>42);off();
+Message.onRequest(async({message,sourceModId,requestId})=>{
+ if(sourceModId!=="core" || !requestId) throw Error("missing SDK request metadata");
+ return message.ping_data===42?null:undefined;
+});`);
+});
+
+test("camelCase engine fields round trip without renaming mod data or exposing pending handles", async () => {
+  await run(`import {Scene, Entity, Component, BuiltInComponents as C, Engine, Mods, Profiler} from "@whatever-engine/api";
+export class Score extends Component {player_score = 3}
+let initialized = false;
+Engine.on("init", ({modId, engineVersion}) => {
+  initialized = modId === "core" && !!engineVersion;
+});
+const off = Engine.on("tick", event => {
+  off();
+  if (!initialized || !(event.deltaSeconds > 0) || !Number.isInteger(event.tickNumber) ||
+      !event.keysPressed || !event.mouseDelta || "tick_number" in event) throw Error("events");
+  const e = Scene.createEntity().setComponent(new C.Camera({fovyDegrees:61})).setComponent(new Score());
+  if (e.constructor !== Entity || "get" in e || "isPending" in e || "requestQuery" in Scene) throw Error("pending");
+  const camera = e.getComponent(C.Camera);
+  if (camera.fovyDegrees !== 61 || "fovy_degrees" in camera) throw Error("camera read");
+  camera.fovyDegrees = 62;
+  e.editComponent(C.Camera, c => { c.fovyDegrees += 1 });
+  e.setComponent(new C.TextRenderer({font:"core://default.ttf",shader:"core://sprite.wgsl",fontSize:18,text:"x"}));
+  const row = Scene.snapshot().get(e.id).components;
+  if (e.copyComponent(C.Camera).fovyDegrees !== 63 || row["core:camera"].fovyDegrees !== 63 ||
+      row["core:text_renderer"].fontSize !== 18 || "font_size" in row["core:text_renderer"]) throw Error("snapshot");
+  if (e.getComponent(Score).player_score !== 3 || !Mods.find("core").loadOrder ||
+      typeof Profiler.memory().heapUsed !== "number" || !Number.isInteger(Profiler.runtime().tickNumber)) throw Error("metadata");
+  Engine.log("info","PORTABLE_OK");
+});`);
+});

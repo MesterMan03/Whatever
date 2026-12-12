@@ -1,3 +1,4 @@
+import { hostOptions } from "../src/host-fields.ts";
 import ts from "typescript";
 import { weave, mixinTargets } from "./mixins.ts";
 import { setSources } from "./environment.ts";
@@ -142,6 +143,12 @@ export function compileSources(
       }).outputText;
     }
   }
-  return { definitions, modules, sdk_imports: bindings.imports };
+  // Compiled component metadata retains the native scene schema. Only descriptor
+  // keys change spelling. Authored field names and default values are opaque.
+  const nativeDefinitions = definitions.map((definition) => ({
+    ...definition,
+    fields: definition.fields.map((field) => ({ ...field, schema: hostOptions(field.schema) })),
+  }));
+  return { definitions: nativeDefinitions, modules, sdk_imports: bindings.imports };
 }
 (globalThis as any).__compileSources = compileSources;

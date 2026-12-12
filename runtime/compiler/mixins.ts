@@ -79,6 +79,30 @@ function describe(path: string, source: string, alias: string): Hook[] {
             point === "Wrap")
         )
           throw Error(path + ": invalid ordinal for " + point);
+        const selection =
+          point === "Redirect" || point.endsWith("_INVOKE")
+            ? "invoke"
+            : point.startsWith("FIELD_")
+              ? "field"
+              : point === "CONSTANT"
+                ? "constant"
+                : undefined;
+        if (
+          selection &&
+          (selection === "constant"
+            ? !["number", "string"].includes(typeof options.constant)
+            : typeof options[selection] !== "string" || !options[selection])
+        )
+          throw Error(path + ": " + point + " requires " + selection);
+        if (options.cancellable !== undefined && typeof options.cancellable !== "boolean")
+          throw Error(path + ": expected boolean cancellable");
+        for (const key of Object.keys(options))
+          if (
+            key !== selection &&
+            key !== "ordinal" &&
+            !(key === "cancellable" && !selection && point !== "Wrap")
+          )
+            throw Error(path + ": unexpected option " + key + " for " + point);
         hooks.push({
           target,
           method: String(literal(name)),

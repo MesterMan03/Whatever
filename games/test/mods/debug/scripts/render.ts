@@ -98,7 +98,7 @@ renderCommands.push({
       description: "World Z position (default -3)",
     },
   ],
-  handler: async (args) => {
+  handler: (args) => {
     const meshName = args["mesh"] as string;
     const shaderName = args["shader"] as string;
     const x = (args["x"] as number | undefined) ?? 0;
@@ -109,7 +109,7 @@ renderCommands.push({
 
     const shaderPath = getShaderPath(shaderName);
 
-    const entity = await Scene.spawnMesh(meshPath, shaderPath, [x, y, z]).get();
+    const entity = Scene.spawnMesh(meshPath, shaderPath, [x, y, z]);
 
     spawned.push(entity);
     return (
@@ -140,12 +140,12 @@ renderCommands.push({
       description: 'Shader name inside debug://shaders/ without .wgsl, or "sprite"',
     },
   ],
-  handler: async (args) => {
+  handler: (args) => {
     const texturePath = args["texture"] as string;
     const shaderName = args["shader"] as string;
     const shaderPath = getShaderPath(shaderName);
 
-    const entity = await Scene.createEntity().get();
+    const entity = Scene.createEntity();
     entity.setComponent(
       new BuiltInComponents.Transform({
         position: [0, 0, -3],
@@ -187,14 +187,14 @@ renderCommands.push({
           description: "Intensity multiplier (default 0.1)",
         },
       ],
-      handler: async (args) => {
+      handler: (args) => {
         const color: [number, number, number] = [
           args["r"] as number,
           args["g"] as number,
           args["b"] as number,
         ];
         const intensity = (args["intensity"] as number | undefined) ?? 0.1;
-        const entity = await Scene.addAmbientLight(color, intensity).get();
+        const entity = Scene.addAmbientLight(color, intensity);
         spawned.push(entity);
         return `Spawned ambient light color=(${color}) intensity=${intensity} [entity ${entity.id}]`;
       },
@@ -221,7 +221,7 @@ renderCommands.push({
           description: "Intensity multiplier (default 1)",
         },
       ],
-      handler: async (args) => {
+      handler: (args) => {
         const direction: [number, number, number] = [
           args["dx"] as number,
           args["dy"] as number,
@@ -233,7 +233,7 @@ renderCommands.push({
           (args["b"] as number | undefined) ?? 1,
         ];
         const intensity = (args["intensity"] as number | undefined) ?? 1.0;
-        const entity = await Scene.addDirectionalLight(direction, color, intensity).get();
+        const entity = Scene.addDirectionalLight(direction, color, intensity);
         spawned.push(entity);
         return `Spawned directional light dir=(${direction}) color=(${color}) intensity=${intensity} [entity ${entity.id}]`;
       },
@@ -266,7 +266,7 @@ renderCommands.push({
           description: "Attenuation radius in world units (default 10)",
         },
       ],
-      handler: async (args) => {
+      handler: (args) => {
         const position: [number, number, number] = [
           args["x"] as number,
           args["y"] as number,
@@ -279,7 +279,7 @@ renderCommands.push({
         ];
         const intensity = (args["intensity"] as number | undefined) ?? 1.0;
         const range = (args["range"] as number | undefined) ?? 10;
-        const entity = await Scene.addPointLight(position, color, intensity, range).get();
+        const entity = Scene.addPointLight(position, color, intensity, range);
         spawned.push(entity);
         return `Spawned point light at (${position}) color=(${color}) intensity=${intensity} range=${range} [entity ${entity.id}]`;
       },
@@ -295,7 +295,7 @@ renderCommands.push({
   name: "clear",
   description: "Destroy all entities spawned by debug.",
   args: [],
-  handler: async () => {
+  handler: () => {
     const count = spawned.length;
     for (const e of spawned) {
       e.destroy();
@@ -308,12 +308,12 @@ renderCommands.push({
 renderCommands.push({
   name: "component",
   description: "Spawn a cube with the schema-driven Spinner component and a debug tag.",
-  handler: async () => {
-    const entity = await Scene.spawnMesh(
+  handler: () => {
+    const entity = Scene.spawnMesh(
       "core://meshes/cube.obj",
       "core://shaders/mesh_lit.wgsl",
       [0, 0, -3],
-    ).get();
+    );
     entity.setComponent(new Spinner()).addTag("debug:spinner");
     spawned.push(entity);
     return "Spinner attached; inspect its Rotation speed field during Play.";
