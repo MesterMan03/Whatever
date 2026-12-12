@@ -486,8 +486,10 @@ pub fn dispatch(mod_id: &str, msg: ScriptMessage, ctx: EngineContext) -> Dispatc
                     ..Default::default()
                 };
             }
-            let mut transform = crate::ecs::Transform::default();
-            transform.position = position;
+            let transform = crate::ecs::Transform {
+                position,
+                ..Default::default()
+            };
             if let Ok(data) = serde_json::to_value(transform) {
                 return dispatch(
                     mod_id,

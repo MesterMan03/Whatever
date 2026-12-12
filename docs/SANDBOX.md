@@ -2,13 +2,18 @@
 
 This policy describes the default QuickJS Wasm backend hosted by Wasmtime.
 
-**The optional Windows x64 development setting `WHATEVER_SCRIPT_VM=jsc-trusted`
-runs all loaded mods in native JavaScriptCore. Use it only with trusted code,
+**The optional JavaScriptCore runtime runs all loaded mods in native code.
+Use it only with trusted projects,
 including dependencies and user mods.** Separate context groups, the module
 allowlist, native call budgets and validation still apply. The execution watchdog
 does not enforce Wasm fuel or a hard per-mod memory ceiling. Memory exhaustion
-or a native VM failure can bring down the process. Leave the setting unset for
-untrusted mods. See [trusted Windows development](EMBEDDED_SCRIPTING.md#trusted-windows-development).
+or a native VM failure can bring down the process. Choose QuickJS for
+untrusted mods. This applies to editor Play, exported games and development
+players started with `WHATEVER_SCRIPT_VM=jsc-trusted`.
+See [trusted Windows development](EMBEDDED_SCRIPTING.md#trusted-windows-development).
+The same trust requirement applies to the dedicated [Xbox JSC build](XBOX_UWP.md#trusted-javascriptcore-development).
+Only that player requests code generation and loads the packaged JavaScriptCore library.
+Mods cannot select the backend. The standard Xbox export keeps the Wasm limits.
 The engine owns the VM, SDK and TypeScript compiler. Source compilation and
 metadata inspection happen on the destination machine without evaluating mod code
 or loading project plugins. See [embedded scripting](EMBEDDED_SCRIPTING.md).

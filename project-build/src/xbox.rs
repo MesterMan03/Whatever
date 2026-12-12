@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
 };
-use whatever_engine::project::{self, Project, game_icon, portable_path, publish};
+use whatever_engine::project::{self, Project, ScriptVm, game_icon, portable_path, publish};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const FRAMEWORK: &str = "Microsoft.VCLibs.x64.14.00.appx";
@@ -34,7 +34,21 @@ fn xml(s: &str) -> String {
         .replace('"', "&quot;")
         .replace('\'', "&apos;")
 }
-fn manifest(p: &Project, framework: &str) -> Result<String> {
+const TRUSTED_JSC: &str = "xbox-jsc-trusted";
+
+fn trusted_runtime(meta: &serde_json::Value, requested: bool) -> Result<bool> {
+    // Older exporters reject format 2 instead of silently omitting JSC.
+    if !requested && meta["format"] == 1 && meta["script_vm"].is_null() {
+        return Ok(false);
+    }
+    ensure!(
+        requested && meta["format"] == 2 && meta["script_vm"] == TRUSTED_JSC,
+        "Xbox kit does not match the selected script runtime. Choose the matching kit or omit --runtime."
+    );
+    Ok(true)
+}
+
+fn manifest(p: &Project, framework: &str, trusted: bool) -> Result<String> {
     ensure!(
         !p.name.trim().is_empty(),
         "Xbox display name cannot be empty"
@@ -50,7 +64,12 @@ fn manifest(p: &Project, framework: &str) -> Result<String> {
         version = version(&p.build.version)?,
         title = xml(&p.name),
         company = xml(company),
-        framework = xml(framework)
+        framework = xml(framework),
+        code_generation = if trusted {
+            "\n    <Capability Name=\"codeGeneration\"/>"
+        } else {
+            ""
+        }
     ))
 }
 fn run(cmd: &mut Command, what: &str) -> Result<()> {
@@ -97,27 +116,46 @@ fn sdk_tool() -> Result<PathBuf> {
         .find(|p| p.is_file())
         .context("Xbox exports need MakeAppx.exe from the Windows SDK")
 }
-fn runtime(explicit: Option<&Path>, progress: &mut impl FnMut(String)) -> Result<PathBuf> {
+fn runtime(
+    explicit: Option<&Path>,
+    trusted: bool,
+    progress: &mut impl FnMut(String),
+) -> Result<PathBuf> {
     if let Some(p) = explicit {
         return Ok(p.to_owned());
     }
     if let Some(root) = project::distribution_root()? {
-        return Ok(root.join("resources/xbox-x64"));
+        return Ok(root.join(if trusted {
+            "resources/xbox-x64-jsc"
+        } else {
+            "resources/xbox-x64"
+        }));
     }
-    let script=project::development_resource("tools/xbox-player/build-kit.ts").context("Xbox runtime kit missing. Use the complete Windows editor distribution or --runtime <xbox-kit>")?;
+    let tool = if trusted {
+        "tools/xbox-player/package-jsc.ts"
+    } else {
+        "tools/xbox-player/build-kit.ts"
+    };
+    let script = project::development_resource(tool).context("Xbox runtime kit missing. Use the complete Windows editor distribution or --runtime <xbox-kit>")?;
     let root = script
         .parent()
         .and_then(Path::parent)
         .and_then(Path::parent)
         .context("checkout root")?;
     progress("Checking the Xbox player kit…".into());
-    run(
-        Command::new("bun")
-            .current_dir(portable_path(root))
-            .arg(portable_path(&script)),
-        "prepare Xbox runtime kit",
-    )?;
-    Ok(root.join("target/xbox-player/kit"))
+    let mut command = Command::new("bun");
+    command
+        .current_dir(portable_path(root))
+        .arg(portable_path(&script));
+    if trusted {
+        command.arg("--kit-only");
+    }
+    run(&mut command, "prepare Xbox runtime kit")?;
+    Ok(root.join(if trusted {
+        "target/xbox-jsc/kit"
+    } else {
+        "target/xbox-player/kit"
+    }))
 }
 struct Stage(PathBuf);
 impl Drop for Stage {
@@ -138,20 +176,23 @@ pub(crate) fn export_xbox(
         "Xbox exports currently require Windows and the Windows SDK"
     );
     let tool = sdk_tool()?;
-    let kit = runtime(kit, &mut progress)?
+    let requested = p.build.script_vm == ScriptVm::JscTrusted;
+    let kit = runtime(kit, requested, &mut progress)?
         .canonicalize()
         .context("open Xbox runtime kit")?;
     let meta: serde_json::Value =
         serde_json::from_slice(&fs::read(kit.join("kit.json")).context("missing Xbox kit.json")?)?;
     ensure!(
-        meta["format"] == 1 && meta["engine_version"] == VERSION,
+        meta["engine_version"] == VERSION,
         "Xbox runtime kit does not match this engine ({VERSION})"
     );
+    let trusted = trusted_runtime(&meta, requested)?;
     let manifest = manifest(
         p,
         meta["vclibs_min_version"]
             .as_str()
             .context("Xbox kit framework version")?,
+        trusted,
     )?;
     let dest = std::path::absolute(destination)?;
     let parent = dest
@@ -201,6 +242,16 @@ pub(crate) fn export_xbox(
     fs::create_dir_all(source.join("Assets"))?;
     progress("Packing selected mods and game branding…".into());
     whatever_engine::packing::pack_game_content(p, &source.join("Game"))?;
+    if trusted {
+        for file in project::JSC_LIBRARIES
+            .iter()
+            .copied()
+            .chain(["ICU-LICENSE.txt", "JSC-COPYING.LIB.txt"])
+        {
+            fs::copy(kit.join(file), source.join(file))
+                .with_context(|| format!("copy trusted Xbox runtime file {file}"))?;
+        }
+    }
     for file in [
         "XboxPlayer.exe",
         "whatever_engine.dll",
@@ -241,12 +292,9 @@ pub(crate) fn export_xbox(
         stage.join("Dependencies").join(FRAMEWORK),
     )
     .context("copy Xbox C++ framework dependency")?;
-    fs::write(
-        stage.join("build.json"),
-        serde_json::to_vec_pretty(
-            &serde_json::json!({"target":"xbox","arch":"x64","game_id":p.game_id(),"engine_version":VERSION,"identity":identity(&p.game_id())}),
-        )?,
-    )?;
+    let mut build = serde_json::json!({"target":"xbox","arch":"x64","game_id":p.game_id(),"engine_version":VERSION,"identity":identity(&p.game_id())});
+    build["script_vm"] = if trusted { TRUSTED_JSC } else { "wasm" }.into();
+    fs::write(stage.join("build.json"), serde_json::to_vec_pretty(&build)?)?;
     publish(&stage, &dest)?;
     progress(format!(
         "Xbox build complete: {}",
@@ -258,6 +306,24 @@ pub(crate) fn export_xbox(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn kit_must_match_the_selected_vm() -> Result<()> {
+        let standard = serde_json::json!({"format":1});
+        let trusted = serde_json::json!({"format":2, "script_vm":TRUSTED_JSC});
+        assert!(!trusted_runtime(&standard, false)?);
+        assert!(trusted_runtime(&standard, true).is_err());
+        assert!(trusted_runtime(&trusted, false).is_err());
+        assert!(trusted_runtime(&trusted, true)?);
+        assert!(
+            trusted_runtime(
+                &serde_json::json!({"format":1,"script_vm":TRUSTED_JSC}),
+                true
+            )
+            .is_err()
+        );
+        assert!(trusted_runtime(&serde_json::json!({"format":2}), true).is_err());
+        Ok(())
+    }
     #[test]
     fn distinct_stable_package_names() {
         assert_eq!(identity("test_game"), identity("test_game"));

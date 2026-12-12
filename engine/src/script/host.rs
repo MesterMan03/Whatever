@@ -23,7 +23,8 @@ pub struct ScriptHost {
 }
 impl ScriptHost {
     pub fn new() -> anyhow::Result<Self> {
-        let runtime = SimulationRuntime::from_environment()?;
+        let selected = crate::project::installed_script_vm()?;
+        let runtime = SimulationRuntime::for_player(selected.map(crate::project::ScriptVm::id))?;
         if runtime.uses_jsc() {
             tracing::warn!(
                 "JavaScriptCore enabled for trusted mods. Native execution has no hard Wasm memory or fuel limits."

@@ -1,5 +1,5 @@
-mod typed;
 mod columns;
+mod typed;
 use super::{
     LoadedGame, RuntimeMode,
     bridge::{Presentation, RuntimeCommand, Shared},
@@ -99,6 +99,18 @@ impl Simulation {
         let clock = TickClock::new(meta.game.tick_rate)?;
         shared.startup.set("Starting the script runtime");
         let mut script_host = ScriptHost::new()?;
+        let system = script_host.runtime.as_ref().is_some_and(|vm| vm.uses_jsc());
+        let active = if system {
+            crate::project::ScriptVm::JscTrusted
+        } else {
+            crate::project::ScriptVm::Wasm
+        };
+        tracing::info!(
+            script_vm = active.id(),
+            "Script runtime: {}",
+            active.label()
+        );
+        let _ = shared.script_vm.set(active);
         for loaded_mod in registry.iter() {
             let Some(ref script_cfg) = loaded_mod.manifest.script else {
                 continue;
@@ -112,7 +124,7 @@ impl Simulation {
                 &loaded_mod.root,
                 mod_id,
                 registry.packs.owners.get(mod_id).map(AsRef::as_ref),
-                script_host.runtime.as_ref().is_some_and(|vm| vm.uses_jsc()),
+                system,
             )?;
             script_host.register(mod_id, package, script_entry, mode)?;
         }
@@ -531,6 +543,25 @@ impl Simulation {
     fn tick_commands(&mut self) -> f64 {
         self.initialize_scripts();
         self.tick_number += 1;
+        #[cfg(target_vendor = "uwp")]
+        if (self.tick_number == 1 || self.tick_number.is_multiple_of(600))
+            && let Some(([baseline, dfg, ftl], [baseline_peak_us, dfg_peak_us, ftl_peak_us])) = self
+                .script_host
+                .runtime
+                .as_ref()
+                .and_then(|vm| vm.jit_stats())
+        {
+            tracing::info!(
+                tick = self.tick_number,
+                baseline,
+                dfg,
+                ftl,
+                baseline_peak_us,
+                dfg_peak_us,
+                ftl_peak_us,
+                "JSC installed code blocks"
+            );
+        }
         self.physics.begin_tick(self.tick_number);
         let tick_delta = self.clock.interval.as_secs_f64();
         for id in self.script_host.reap_exited() {
@@ -1056,14 +1087,7 @@ mod tests {
             &root,
             writer,
         )?;
-        let shared = Arc::new(Shared {
-            startup: Default::default(),
-            input: Default::default(),
-            presentation: Default::default(),
-            stop: false.into(),
-            editor_snapshot: Default::default(),
-            frame_timings: Default::default(),
-        });
+        let shared = Arc::new(Shared::default());
         let (_tx, rx) = mpsc::channel();
         let mut sim = Simulation::with_audio(game, shared.clone(), rx, AudioManager::headless())?;
         let initial = sim
@@ -1139,14 +1163,7 @@ mod tests {
             Arc::new(std::sync::Mutex::new(std::io::BufWriter::new(log))),
         )
         .expect("game");
-        let shared = Arc::new(Shared {
-            startup: Default::default(),
-            input: Default::default(),
-            presentation: Default::default(),
-            stop: std::sync::atomic::AtomicBool::new(false),
-            editor_snapshot: Default::default(),
-            frame_timings: Default::default(),
-        });
+        let shared = Arc::new(Shared::default());
         let (tx, rx) = mpsc::channel();
         let mut simulation =
             Simulation::with_audio(game, Arc::clone(&shared), rx, AudioManager::headless())
@@ -1284,14 +1301,7 @@ Engine.on("tick",({tick_number})=>{
             Arc::new(std::sync::Mutex::new(std::io::BufWriter::new(log))),
         )
         .expect("game");
-        let shared = Arc::new(Shared {
-            startup: Default::default(),
-            input: Default::default(),
-            presentation: Default::default(),
-            stop: std::sync::atomic::AtomicBool::new(false),
-            editor_snapshot: Default::default(),
-            frame_timings: Default::default(),
-        });
+        let shared = Arc::new(Shared::default());
         struct Stop(Arc<Shared>);
         impl Drop for Stop {
             fn drop(&mut self) {

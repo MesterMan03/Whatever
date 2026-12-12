@@ -1,4 +1,4 @@
-//! Trusted Windows desktop backend. Each mod owns a separate JSC context
+//! Trusted Windows and Xbox backend. Each mod owns a separate JSC context
 //! group. Only the simulation thread can enter a group or dispatch a host call.
 mod api;
 use super::{HOST, HostReply, HostRequest, HostResponse, MAX_BUFFER};
@@ -35,6 +35,13 @@ impl Runtime {
     }
     pub fn reset(&mut self, id: &str) {
         self.guests.remove(id);
+    }
+    #[cfg(target_vendor = "uwp")]
+    pub fn jit_stats(&self) -> ([u64; 3], [u64; 3]) {
+        (
+            std::array::from_fn(|i| unsafe { (self.api.installed_count)(i as u32) }),
+            std::array::from_fn(|i| unsafe { (self.api.peak_micros)(i as u32) }),
+        )
     }
     pub fn execute(
         &mut self,

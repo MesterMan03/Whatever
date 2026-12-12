@@ -260,6 +260,7 @@ impl Engine {
                         overlay_entities,
                         overlay_fps_cap,
                         overlay_vsync,
+                        self.simulation.script_vm_label(),
                     );
                 }
                 if no_camera {

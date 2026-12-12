@@ -5,10 +5,28 @@ by Wasmtime. Games distribute ordinary JavaScript, TypeScript and JSON sources.
 
 ## Trusted Windows development
 
-An experimental Windows x64 backend embeds JavaScriptCore directly in the
-simulation worker. It applies to **all mods loaded by that process**. Use
-only trusted projects and dependencies. Read the [limits](SANDBOX.md) first.
-The default player, portable exports and Xbox use QuickJS Wasm.
+On Windows x64, open **Project & Build Settings → Script runtime** and choose
+**JavaScriptCore (trusted mods only)**. This selects native JavaScriptCore for
+**Play**, desktop exports and [Xbox exports](XBOX_UWP.md#trusted-javascriptcore-development).
+The choice applies to **every mod loaded by the process**, including user mods.
+Read the [limits](SANDBOX.md) before enabling it. An existing project that
+requests JSC prompts for trust before the first Play of the session.
+
+The editor saves `script_vm = "jsc-trusted"` under `[build]` in `whatever.wproject`.
+Omitting the setting selects `wasm` (QuickJS), the default on every platform.
+Linux and macOS support QuickJS only. Override the setting for one export with
+`wmod package games/coinwatch --script-vm jsc-trusted --output builds/coinwatch`.
+Use `--script-vm wasm` to export the isolated runtime again.
+
+Press **F1** and check **Script VM**, or look for `Script runtime: JavaScriptCore (native)`
+in the startup log. These report the initialized VM. The root `build.json` records
+the export choice. A desktop export pins it in `bin/native-libraries.json`
+and includes `bin/jsc/JavaScriptCore.dll` and its dependencies only for JSC.
+Both backends use `whatever_script_vm.dll` for the host and compiler.
+Rebuilding with QuickJS removes the private JSC folder. A missing JSC library
+stops startup. The player never silently switches to another VM.
+
+### Source development
 
 From the repository root in PowerShell, after installing the normal build prerequisites,
 build and test the release player with the following commands.
@@ -25,13 +43,15 @@ bun run test:jsc
 The setup script verifies the SHA-256 digest of Microsoft Playwright's pinned
 Windows WebKit archive, then extracts JavaScriptCore, ICU and the required
 Visual C++ runtime DLLs to `target/release/jsc`. Use `-Profile debug` for
-a debug player. These optional libraries stay in the local build tree.
+a debug player. Source editor builds stage the libraries on demand. The
+portable Windows editor includes them for offline Play and exports.
 The loader resolves the private directory beside the executable and fails
 if the requested runtime is unavailable. No Bun installation, browser process
 or package resolver participates in gameplay.
 
-Select the backend in a session scoped to trusted tests. Reset the setting
-afterwards. The startup log identifies native JavaScriptCore explicitly.
+The development player accepts `WHATEVER_SCRIPT_VM`. Opening a project directly
+with `Whatever --project` does not grant native execution. An exported game
+uses the packaged selection even if this variable is set. Reset it after tests.
 
 ```powershell
 $env:WHATEVER_TEST_PROFILE = "release"
@@ -83,16 +103,15 @@ and the bundled VM/compiler/SDK bytes. Changed sources or engine builds invalida
 the cache. A missing or unwritable cache only requires recompilation. The engine
 never deserializes mod-supplied native Wasmtime code caches.
 
-The [Xbox UWP probe](../tools/xbox-probe/XboxProbe.vcxproj) uses the same source fingerprint. Its development
-package includes the PC compiler's JS and metadata for its unencrypted test mod.
-A matching bundle skips console transpilation even on first launch. Changed source
-falls back to the embedded compiler and caches the result in app-local storage.
-Encrypted game packs continue to skip the desktop plaintext disk cache.
+Unencrypted Xbox exports include matching PC-compiled modules and metadata.
+The cache key distinguishes QuickJS modules from JSC System.register records.
+Changed sources fall back to the embedded compiler. Encrypted packs skip the
+plaintext source cache.
 
 The Xbox player precompiles the engine-owned QuickJS Wasm guest with the pinned
 Wasmtime on the build PC. The resulting baseline x64 image is linked into the
 read-only executable section of the player DLL. Wasmtime loads only that
-embedded image. Each mod still runs its own Wasm instance with fuel, bounded
+embedded image. With QuickJS, each mod runs its own Wasm instance with fuel, bounded
 memory and the same host imports. Mods cannot supply native images. Changing
 the guest requires a new player build. This is separate from baking the mod
 source cache, which saves TypeScript compilation time at startup.

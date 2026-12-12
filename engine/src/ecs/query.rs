@@ -168,8 +168,10 @@ mod tests {
         let b = w.create_entity();
         w.set_parent(b, Some(a));
         assert_eq!(w.script_world_pose(b).expect("pose").position, [0.; 3]);
-        let mut pose = Transform::default();
-        pose.position = [3., 4., 5.];
+        let pose = Transform {
+            position: [3., 4., 5.],
+            ..Default::default()
+        };
         assert!(w.set_component(&a, COMPONENT_TRANSFORM, json!(pose)));
         assert_eq!(
             w.script_world_pose(b).expect("pose").position,

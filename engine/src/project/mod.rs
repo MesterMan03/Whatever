@@ -23,8 +23,9 @@ mod workflow_tests;
 
 pub use branding::{default_icon_rgba, game_icon};
 pub use deployment::{RuntimeFiles, export, export_files, launcher_name, publish};
-pub use installation::{development_resource, distribution_root};
+pub(crate) use installation::installed_script_vm;
+pub use installation::{JSC_LIBRARIES, development_resource, distribution_root};
 pub use kit::create_runtime_kit;
-pub use manifest::{BuildSettings, BuildTarget, Project};
+pub use manifest::{BuildSettings, BuildTarget, Project, ScriptVm};
 pub use scaffold::{ModOptions, create_mod, create_project, default_core};
 pub use whatever_platform::paths::{display_path, portable_path};

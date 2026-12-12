@@ -1,12 +1,17 @@
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, readdirSync, renameSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 const root = resolve(import.meta.dirname, "..");
 const release = process.argv.includes("--release");
-const runtimeOnly = process.argv.includes("--runtime-only");
 const profile = release ? "release" : "debug";
 const target = resolve(process.env.CARGO_TARGET_DIR ?? join(root, "target"));
+// A player-only Cargo build resolves a different feature set and relinks
+// shared DLLs. Keep the workspace feature set when building into an existing
+// editor/CLI directory: Windows locks those DLLs while exporting or playing.
+const sharedTools = process.platform === "win32" &&
+  ["whatever-editor.exe", "wmod.exe"].some(name => existsSync(join(target, profile, name)));
+const runtimeOnly = process.argv.includes("--runtime-only") && !sharedTools;
 function run(command: string, args: string[], capture = false, env = process.env): string {
   const result = spawnSync(command, args, {
     cwd: root,
@@ -68,6 +73,8 @@ for (const file of readdirSync(runtime)) {
     for (const directory of outputs) {
       // Restored Cargo outputs can contain links to a previous runner's toolchain.
       const destination = join(directory, file);
+      if (process.platform === "win32" && existsSync(destination) &&
+          readFileSync(destination).equals(readFileSync(join(runtime, file)))) continue;
       const temporary = `${destination}.${process.pid}.tmp`;
       copyFileSync(join(runtime, file), temporary);
       renameSync(temporary, destination);

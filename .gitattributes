@@ -42,3 +42,6 @@ runtime/**/*.mts text eol=lf
 runtime/**/*.cts text eol=lf
 runtime/**/*.json text eol=lf
 runtime/**/*.jsonc text eol=lf
+
+# Preserve upstream context lines in the patch consumed by git apply.
+tools/xbox-player/jsc-uwp.patch text eol=lf -whitespace

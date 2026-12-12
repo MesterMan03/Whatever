@@ -1,4 +1,4 @@
-use super::Project;
+use super::{Project, ScriptVm};
 use anyhow::{Context, ensure};
 use std::path::{Path, PathBuf};
 
@@ -97,6 +97,7 @@ pub fn export_files(
     destination: &Path,
 ) -> anyhow::Result<PathBuf> {
     let project = project.for_build()?;
+    project.build.script_vm.check_host()?;
     files.validate()?;
     let game_executable = launcher_name(&project.name)?;
     let destination = std::path::absolute(destination)?;
@@ -157,8 +158,9 @@ pub fn export_files(
         &files.player,
         &stage.join("bin").join(format!("Whatever{suffix}")),
     )?;
+    let mut dependencies = Vec::new();
     if let Some(libraries) = &files.libraries {
-        let dependencies = super::installation::player_libraries(libraries)?;
+        dependencies = super::installation::player_libraries(libraries)?;
         for library in &dependencies {
             copy_tree(
                 library,
@@ -167,8 +169,18 @@ pub fn export_files(
                     .join(library.file_name().context("library filename")?),
             )?;
         }
-        super::installation::write_library_manifest(&stage.join("bin"), &dependencies)?;
     }
+    if project.build.script_vm == ScriptVm::JscTrusted {
+        super::installation::stage_jsc(
+            files.player.parent().context("missing player directory")?,
+            &stage.join("bin"),
+        )?;
+    }
+    super::installation::write_library_manifest(
+        &stage.join("bin"),
+        &dependencies,
+        Some(project.build.script_vm),
+    )?;
     copy_tree(&files.license, &stage.join("LICENSE"))?;
     std::fs::write(
         stage.join("RUNTIME-LICENSES.md"),
@@ -201,7 +213,8 @@ pub fn export_files(
         stage.join("build.json"),
         serde_json::to_vec_pretty(&serde_json::json!({
             "game": {"id":project.game_id(),"name":project.name}, "version": 1, "engine_version": env!("CARGO_PKG_VERSION"),
-            "os": std::env::consts::OS, "arch": std::env::consts::ARCH, "mods": versions
+            "os": std::env::consts::OS, "arch": std::env::consts::ARCH, "mods": versions,
+            "script_vm": project.build.script_vm
         }))?,
     )?;
     publish(&stage, &destination)?;

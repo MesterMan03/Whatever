@@ -2,12 +2,17 @@
 use anyhow::{Context, ensure};
 use serde_json::{Value, json};
 use std::collections::HashMap;
+#[cfg(not(all(target_vendor = "uwp", feature = "xbox-player")))]
+use wasmtime::Config;
 use wasmtime::{
-    Caller, Config, Engine, Instance, Linker, Memory, Module, Store, StoreLimits,
-    StoreLimitsBuilder,
+    Caller, Engine, Instance, Linker, Memory, Module, Store, StoreLimits, StoreLimitsBuilder,
 };
 
-#[cfg(all(windows, target_arch = "x86_64", not(target_vendor = "uwp")))]
+#[cfg(all(
+    windows,
+    target_arch = "x86_64",
+    any(not(target_vendor = "uwp"), feature = "xbox-jsc-trusted")
+))]
 mod jsc;
 mod typed;
 pub use typed::{HostReply, HostRequest};
@@ -60,26 +65,54 @@ struct Guest {
 pub struct SimulationRuntime(Backend);
 enum Backend {
     Wasm(EmbeddedRuntime),
-    #[cfg(all(windows, target_arch = "x86_64", not(target_vendor = "uwp")))]
+    #[cfg(all(
+        windows,
+        target_arch = "x86_64",
+        any(not(target_vendor = "uwp"), feature = "xbox-jsc-trusted")
+    ))]
     Jsc(jsc::Runtime),
 }
 
 impl SimulationRuntime {
-    pub fn from_environment() -> anyhow::Result<Self> {
+    pub fn for_player(_packaged: Option<&str>) -> anyhow::Result<Self> {
+        // Only a dedicated trusted player can select native execution on
+        // Xbox. Neither mod content nor a runtime setting can enable it.
+        #[cfg(target_vendor = "uwp")]
+        let selection = if cfg!(feature = "xbox-jsc-trusted") {
+            Some("jsc-trusted")
+        } else {
+            Some("wasm")
+        };
         #[cfg(not(target_vendor = "uwp"))]
-        if let Some(value) = std::env::var_os("WHATEVER_SCRIPT_VM") {
-            match value.to_str() {
-                Some("wasm" | "") => (),
-                #[cfg(all(windows, target_arch = "x86_64", not(target_vendor = "uwp")))]
-                Some("jsc-trusted") => return Ok(Self(Backend::Jsc(jsc::Runtime::new()?))),
-                _ => anyhow::bail!("unsupported WHATEVER_SCRIPT_VM selection on this platform"),
-            }
+        let value = std::env::var_os("WHATEVER_SCRIPT_VM");
+        #[cfg(not(target_vendor = "uwp"))]
+        let selection = _packaged.or_else(|| value.as_ref().map_or(Some("wasm"), |s| s.to_str()));
+
+        match selection {
+            Some("wasm" | "") => Ok(Self(Backend::Wasm(EmbeddedRuntime::bundled()?))),
+            #[cfg(all(
+                windows,
+                target_arch = "x86_64",
+                any(not(target_vendor = "uwp"), feature = "xbox-jsc-trusted")
+            ))]
+            Some("jsc-trusted") => Ok(Self(Backend::Jsc(jsc::Runtime::new()?))),
+            _ => anyhow::bail!("unsupported WHATEVER_SCRIPT_VM selection on this platform"),
         }
-        Ok(Self(Backend::Wasm(EmbeddedRuntime::bundled()?)))
     }
 
     pub fn uses_jsc(&self) -> bool {
         !matches!(self.0, Backend::Wasm(_))
+    }
+
+    #[cfg(target_vendor = "uwp")]
+    /// Process-wide installation counts and longest successful compilations
+    /// in microseconds. Both arrays follow baseline, DFG, FTL order.
+    pub fn jit_stats(&self) -> Option<([u64; 3], [u64; 3])> {
+        #[cfg(all(target_arch = "x86_64", feature = "xbox-jsc-trusted"))]
+        if let Backend::Jsc(vm) = &self.0 {
+            return Some(vm.jit_stats());
+        }
+        None
     }
 
     pub fn scoped_calls(
@@ -97,7 +130,11 @@ impl SimulationRuntime {
                 handler,
             ),
             Backend::Wasm(vm) => vm.scoped_calls(mod_id, export, input, handler),
-            #[cfg(all(windows, target_arch = "x86_64", not(target_vendor = "uwp")))]
+            #[cfg(all(
+                windows,
+                target_arch = "x86_64",
+                any(not(target_vendor = "uwp"), feature = "xbox-jsc-trusted")
+            ))]
             Backend::Jsc(vm) => {
                 ensure!(valid_mod_id(mod_id), "invalid mod identity");
                 ensure!(input.len() <= MAX_BUFFER, "script source exceeds limit");
@@ -116,7 +153,11 @@ impl SimulationRuntime {
     pub fn reset(&mut self, mod_id: &str) {
         match &mut self.0 {
             Backend::Wasm(vm) => vm.reset(mod_id),
-            #[cfg(all(windows, target_arch = "x86_64", not(target_vendor = "uwp")))]
+            #[cfg(all(
+                windows,
+                target_arch = "x86_64",
+                any(not(target_vendor = "uwp"), feature = "xbox-jsc-trusted")
+            ))]
             Backend::Jsc(vm) => vm.reset(mod_id),
         }
     }

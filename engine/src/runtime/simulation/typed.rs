@@ -228,12 +228,13 @@ fn read_pose(world: &mut crate::ecs::World, id: EntityId, absolute: bool) -> Res
 }
 
 fn decode_moves(world: &crate::ecs::World, bytes: &[u8]) -> Result<Vec<(EntityId, [f32; 3])>> {
+    let (moves, remainder) = bytes.as_chunks::<20>();
     ensure!(
-        bytes.len() % 20 == 0 && bytes.len() <= 65536 * 20,
+        remainder.is_empty() && moves.len() <= 65536,
         "invalid packed movement length"
     );
-    bytes
-        .chunks_exact(20)
+    moves
+        .iter()
         .map(|b| {
             let id = EntityId {
                 index: u32::from_le_bytes(b[..4].try_into()?),

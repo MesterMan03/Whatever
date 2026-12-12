@@ -49,11 +49,56 @@ impl std::str::FromStr for BuildTarget {
     }
 }
 
+/// A build preference. Loose project and mod data cannot switch a running player.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ScriptVm {
+    #[default]
+    Wasm,
+    JscTrusted,
+}
+impl ScriptVm {
+    fn is_default(&self) -> bool {
+        *self == Self::Wasm
+    }
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Wasm => "wasm",
+            Self::JscTrusted => "jsc-trusted",
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Wasm => "QuickJS (Wasm)",
+            Self::JscTrusted => "JavaScriptCore (native)",
+        }
+    }
+    pub fn check_host(self) -> anyhow::Result<()> {
+        ensure!(
+            self == Self::Wasm || cfg!(all(windows, target_arch = "x86_64")),
+            "JavaScriptCore requires a Windows x64 build host. Choose QuickJS (Wasm) for this platform."
+        );
+        Ok(())
+    }
+}
+impl std::str::FromStr for ScriptVm {
+    type Err = anyhow::Error;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "wasm" => Ok(Self::Wasm),
+            "jsc-trusted" => Ok(Self::JscTrusted),
+            _ => anyhow::bail!("unknown script VM '{s}' (expected wasm or jsc-trusted)"),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct BuildSettings {
     #[serde(skip_serializing_if = "BuildTarget::is_desktop")]
     pub target: BuildTarget,
+    #[serde(skip_serializing_if = "ScriptVm::is_default")]
+    pub script_vm: ScriptVm,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub packed: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -70,6 +115,7 @@ impl Default for BuildSettings {
     fn default() -> Self {
         Self {
             target: Default::default(),
+            script_vm: Default::default(),
             packed: false,
             encrypt_packs: false,
             password: None,

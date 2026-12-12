@@ -17,6 +17,7 @@ const MAX: u64 = 64 * 1024 * 1024;
 const MAGIC: &[u8; 4] = b"WSC1";
 
 /// Shared by the desktop mod compiler, the console and the PC that builds its package.
+#[derive(Clone, Copy)]
 pub struct SourceCacheKey([u8; 32]);
 impl SourceCacheKey {
     pub fn new(owner: &str, files: &BTreeMap<String, String>) -> Self {
@@ -37,6 +38,15 @@ impl SourceCacheKey {
             digest.update((text.len() as u64).to_le_bytes());
             digest.update(text.as_bytes());
         }
+        Self(digest.finalize().into())
+    }
+
+    /// System.register and the QuickJS module loader consume different JS.
+    /// Keep a distinct domain even if someone renames a bundled cache file.
+    pub fn system_modules(&self) -> Self {
+        let mut digest = Sha256::new();
+        digest.update(b"Whatever/System.register/v1\0");
+        digest.update(self.0);
         Self(digest.finalize().into())
     }
 
@@ -112,6 +122,7 @@ mod tests {
         key.write(&path, &payload)?;
         assert_eq!(key.read(&path), Some(payload.clone()));
         for stale in [
+            key.system_modules(),
             SourceCacheKey::from_sources(&[6; 32], "demo", &files),
             SourceCacheKey::from_sources(&[7; 32], "other", &files),
             SourceCacheKey::from_sources(
@@ -133,6 +144,10 @@ mod tests {
         assert!(key.read(&path).is_none());
         key.write(&path, &payload)?;
         assert_eq!(key.read(&path), Some(payload));
+        key.system_modules()
+            .write(&path, &serde_json::json!({"modules":{},"definitions":[]}))?;
+        assert!(key.read(&path).is_none());
+        assert!(key.system_modules().read(&path).is_some());
         fs::remove_file(path)?;
         fs::remove_dir(dir)?;
         Ok(())

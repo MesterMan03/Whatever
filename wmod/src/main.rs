@@ -17,7 +17,7 @@ Usage:\n\
   wmod project check <project-or-directory>\n\
   wmod project bind-sdk <project-or-directory>\n\
   wmod project add <project-or-directory> <mod-directory>\n\
-  wmod package <project-or-directory> --output <build-directory> [--target desktop|xbox] [--runtime <kit>] [--encrypt] [--password-stdin]\n\
+  wmod package <project-or-directory> --output <build-directory> [--target desktop|xbox] [--script-vm wasm|jsc-trusted] [--runtime <kit>] [--encrypt] [--password-stdin]\n\
   wmod pak --help                                 Plan, build, inspect, verify and unpack WPAK files\n\
   wmod library pack <folder> --output <file.wasset>\n\
   wmod library inspect <file.wasset>\n\
@@ -259,12 +259,22 @@ fn main() -> anyhow::Result<()> {
         ("package", "") => {
             let args = Arguments::parse(
                 tail,
-                &["runtime", "output", "target", "encrypt", "password-stdin"],
+                &[
+                    "runtime",
+                    "output",
+                    "target",
+                    "script-vm",
+                    "encrypt",
+                    "password-stdin",
+                ],
             )?;
             args.count(1)?;
             let mut collection = Project::open(Path::new(args.at(0, "project")?))?;
             if let Some(target) = args.options.get("target") {
                 collection.build.target = target.parse()?;
+            }
+            if let Some(vm) = args.options.get("script-vm") {
+                collection.build.script_vm = vm.parse()?;
             }
             build_password(&mut collection, &args)?;
             let destination = Path::new(args.required("output")?);

@@ -9,7 +9,7 @@ use std::{
 use whatever_engine::{
     self as engine,
     ecs::World,
-    project::{Project, display_path},
+    project::{Project, ScriptVm, display_path},
     renderer::{EguiOutput, Renderer, WgpuContext},
     scene::{SceneDocument, SceneEntity},
     vfs::{LayeredVfs, Vfs},
@@ -138,7 +138,7 @@ struct Resource {
 enum JobEvent {
     Line(String),
     Built(Result<PathBuf, String>),
-    Player(Result<PathBuf, String>),
+    Player(ScriptVm, Result<PathBuf, String>),
     ModValidated(Result<(), String>),
     AssetChanged(asset_actions::AssetAction, Result<PathBuf, String>),
     LibraryImported(
@@ -186,6 +186,7 @@ struct Editor {
     player: Option<Child>,
     player_host: Option<player::EmbeddedWindow>,
     player_detached: bool,
+    jsc_play_trusted: bool,
     build_destination: Option<PathBuf>,
     show_settings: bool,
     show_new_project: bool,
@@ -255,6 +256,7 @@ impl Editor {
             player: None,
             player_host: None,
             player_detached: false,
+            jsc_play_trusted: false,
             build_destination: None,
             show_settings: false,
             show_new_project: false,
@@ -335,11 +337,11 @@ impl Editor {
                         }
                     }
                 }
-                JobEvent::Player(result) => {
+                JobEvent::Player(vm, result) => {
                     self.job = None;
                     let result = result
                         .map_err(anyhow::Error::msg)
-                        .and_then(|path| self.launch_player(&path));
+                        .and_then(|path| self.launch_player(&path, vm));
                     self.report(result);
                 }
                 JobEvent::ModValidated(result) => {

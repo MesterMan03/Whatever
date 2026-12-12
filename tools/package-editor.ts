@@ -63,7 +63,7 @@ if (run([wmod, "--version"]).trim() !== `wmod ${releaseVersion}`)
   throw Error("wmod binary does not match the release version; rebuild the workspace.");
 // The runtime kit contains the player and its shared native libraries.
 if (platform === "windows") {
-  const kitBuild = spawnSync(process.execPath, [join(repository, "tools/xbox-player/build-kit.ts")], {
+  const kitBuild = spawnSync(process.execPath, [join(repository, "tools/xbox-player/package-jsc.ts"), "--kit-only"], {
     cwd: repository, stdio: "inherit", windowsHide: true,
   });
   if (kitBuild.status !== 0) throw Error("Could not prepare the Xbox runtime kit", {cause: kitBuild.error});
@@ -80,8 +80,14 @@ run([
   "--output",
   payload,
 ]);
-if (platform === "windows")
+if (platform === "windows") {
   cpSync(join(repository, "target/xbox-player/kit"), join(payload, "resources/xbox-x64"), {recursive: true});
+  cpSync(join(repository, "target/xbox-jsc/kit"), join(payload, "resources/xbox-x64-jsc"), {recursive: true});
+  if (profile !== "release") {
+    run(["powershell.exe", "-NoProfile", "-NonInteractive", "-File", "tools/setup-jsc.ps1",
+      "-Destination", join(packageBinaries, "jsc")]);
+  }
+}
 collectNativeLibraries(
   binaries,
   packageBinaries,
@@ -137,6 +143,7 @@ try {
   const installedEnvironment = {
     ...process.env,
     PATH: "",
+    WHATEVER_SCRIPT_VM: "",
     LD_LIBRARY_PATH: "",
     DYLD_LIBRARY_PATH: "",
   };
@@ -186,6 +193,22 @@ try {
     if (editorBuild.status !== 0 || existsSync(join(exported, "script-cache")) ||
         !existsSync(join(exported, "packs/scripts.wpak")))
       throw Error("Protected editor export failed: " + editorBuild.stdout + editorBuild.stderr);
+    if (existsSync(join(xbox, "Layout/JavaScriptCore.dll")) ||
+        readFileSync(join(xbox, "Layout/AppxManifest.xml"), "utf8").includes("codeGeneration"))
+      throw Error("QuickJS export unexpectedly requested code generation.");
+    writeFileSync(projectFile, original.replace("[build]", '[build]\nscript_vm = "jsc-trusted"'));
+    run([join(installed, "wmod.exe"), "package", project, "--target", "xbox", "--output", xbox],
+      temporary, installedEnvironment);
+    if (!existsSync(join(xbox, "Layout/JavaScriptCore.dll")) ||
+        !readFileSync(join(xbox, "Layout/AppxManifest.xml"), "utf8").includes("codeGeneration") ||
+        !readFileSync(join(exported, "script-cache/core.wsc")).includes("System.register("))
+      throw Error("Xbox JSC export is missing its runtime, capability or System.register cache.");
+    run([join(installed, "whatever-editor.exe"), project, "--export", game],
+      temporary, installedEnvironment);
+    if (!existsSync(join(game, "bin/jsc/JavaScriptCore.dll")) ||
+        JSON.parse(readFileSync(join(game,"build.json"),"utf8")).script_vm !== "jsc-trusted")
+      throw Error("Editor did not package the selected JavaScriptCore runtime.");
+    await smokeGame("JavaScriptCore (native)");
     writeFileSync(projectFile, original);
   }
   run(
@@ -195,47 +218,49 @@ try {
   );
   if (process.platform === "win32" && !existsSync(join(game, "bin/vcruntime140.dll")))
     throw Error("Player is missing its bundled MSVC runtime");
-  const child = spawnCaptured([join(game, "Portable Smoke" + extension), "--mode", "server"], {
-    cwd: temporary,
-    env: {
-      ...process.env,
-      PATH: "",
-      LD_LIBRARY_PATH: "",
-      DYLD_LIBRARY_PATH: "",
-      DISPLAY: "",
-      WAYLAND_DISPLAY: "",
-      RUST_LOG: "whatever_engine=info",
-    },
-  });
-  const watchdog = setTimeout(() => {
-    if (process.platform === "win32")
-      spawnSync("taskkill.exe", ["/PID", String(child.pid), "/T", "/F"], {
-        stdio: "ignore",
-        windowsHide: true,
-      });
-    else {
-      spawnSync("pkill", ["-TERM", "-P", String(child.pid)], {
-        stdio: "ignore",
-      });
-      child.kill();
-    }
-  }, 20000);
-  let stdout = "";
-  let ready = false;
-  const read = (async () => {
-    for await (const chunk of child.stdout) {
-      stdout += new TextDecoder().decode(chunk);
-      if (!ready && stdout.includes("PORTABLE_EDITOR_SMOKE_READY")) {
-        ready = true;
-        child.stdin.write("quit\n");
+  if (existsSync(join(game, "bin/jsc")))
+    throw Error("QuickJS rebuild retained the JavaScriptCore payload.");
+  await smokeGame("QuickJS (Wasm)");
+  async function smokeGame(runtime: string) {
+    const child = spawnCaptured([join(game, "Portable Smoke" + extension), "--mode", "server"], {
+      cwd: temporary,
+      env: {
+        ...installedEnvironment,
+        DISPLAY: "",
+        WAYLAND_DISPLAY: "",
+        RUST_LOG: "whatever_engine=info",
+      },
+    });
+    const watchdog = setTimeout(() => {
+      if (process.platform === "win32")
+        spawnSync("taskkill.exe", ["/PID", String(child.pid), "/T", "/F"], {
+          stdio: "ignore",
+          windowsHide: true,
+        });
+      else {
+        spawnSync("pkill", ["-TERM", "-P", String(child.pid)], {
+          stdio: "ignore",
+        });
+        child.kill();
       }
-    }
-  })();
-  const [code, stderr] = await Promise.all([child.exited, text(child.stderr), read]).finally(() =>
-    clearTimeout(watchdog),
-  );
-  if (code !== 0 || !ready)
-    throw Error(`Portable runtime smoke failed (${code}): ${stdout}\n${stderr}`);
+    }, 20000);
+    let stdout = "";
+    let ready = false;
+    const read = (async () => {
+      for await (const chunk of child.stdout) {
+        stdout += new TextDecoder().decode(chunk);
+        if (!ready && stdout.includes("PORTABLE_EDITOR_SMOKE_READY")) {
+          ready = true;
+          child.stdin.write("quit\n");
+        }
+      }
+    })();
+    const [code, stderr] = await Promise.all([child.exited, text(child.stderr), read]).finally(() =>
+      clearTimeout(watchdog),
+    );
+    if (code !== 0 || !ready || !stdout.includes("Script runtime: " + runtime))
+      throw Error(`Portable ${runtime} smoke failed (${code}): ${stdout}\n${stderr}`);
+  }
   console.log(
     "Relocated editor, project creation, validation, game build and branded launcher passed.",
   );

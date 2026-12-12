@@ -199,11 +199,11 @@ impl Simulation {
         );
         let mut edits = Vec::new();
         let mut positions = vec![None; ids.len()];
-        let mut input = bytes.chunks_exact(8);
+        let mut input = bytes.as_chunks::<8>().0.iter();
         // No mutations until the entire buffer, including the last field, is valid.
         for (field_index, field) in fields.into_iter().enumerate() {
             for (row, &id) in ids.iter().enumerate() {
-                let n = f64::from_le_bytes(input.next().context("missing field")?.try_into()?);
+                let n = f64::from_le_bytes(*input.next().context("missing field")?);
                 match field {
                     Field::Position(axis) => {
                         ensure!((n as f32).is_finite(), "non-finite position");

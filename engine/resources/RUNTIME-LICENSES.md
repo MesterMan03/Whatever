@@ -3,6 +3,15 @@
 The engine embeds QuickJS through rquickjs, Wasmtime, and the TypeScript compiler.
 The Windows MSVC launcher embeds a DOS stub linked with Open Watcom's C and graphics libraries.
 
+## Optional JavaScriptCore runtime
+
+Windows x64 builds with JavaScriptCore include WebKit and ICU libraries from
+[Playwright WebKit build 2410](https://cdn.playwright.dev/dbazure/download/playwright/builds/webkit/2410/webkit-win64.zip).
+See `bin/jsc/JSC-LICENSES.txt`. Xbox JSC builds use a standalone
+[WebKit build](https://github.com/WebKit/WebKit/tree/eed7c5b513ae9430fe2243659682318bb0df1928)
+with the engine's `tools/xbox-player/jsc-uwp.patch`. The Xbox package includes
+`JSC-COPYING.LIB.txt` and `ICU-LICENSE.txt` beside the DLLs.
+
 ## Open Watcom DOS runtime (Windows MSVC launcher)
 
 The Open Watcom runtime source is available under the Sybase Open Watcom Public

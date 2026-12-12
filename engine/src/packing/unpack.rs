@@ -141,6 +141,7 @@ fn pack_content(project: &Project, out: &Path, script_cache: bool, brand: bool) 
                     &out.join(&rel),
                     &m.meta.id,
                     &out.join("script-cache").join(format!("{}.wsc", m.meta.id)),
+                    selected.build.script_vm == crate::project::ScriptVm::JscTrusted,
                 )?;
             }
             p.mods.push(rel);

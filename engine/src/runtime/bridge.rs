@@ -103,7 +103,9 @@ impl Presentation {
         self.client_commands.extend(newer.client_commands);
     }
 }
+#[derive(Default)]
 pub struct Shared {
+    pub(super) script_vm: std::sync::OnceLock<crate::project::ScriptVm>,
     pub startup: super::StartupProgress,
     pub input: Mutex<RuntimeInput>,
     pub presentation: Mutex<Option<Presentation>>,
@@ -117,6 +119,13 @@ pub struct SimulationHandle {
     worker: Option<JoinHandle<anyhow::Result<()>>>,
 }
 impl SimulationHandle {
+    pub fn script_vm_label(&self) -> &'static str {
+        self.shared
+            .script_vm
+            .get()
+            .map_or("Starting…", |vm| vm.label())
+    }
+
     pub fn spawn(game: LoadedGame) -> anyhow::Result<Self> {
         Self::spawn_with_progress(game, Default::default())
     }
@@ -126,11 +135,7 @@ impl SimulationHandle {
     ) -> anyhow::Result<Self> {
         let shared = Arc::new(Shared {
             startup,
-            input: Mutex::new(RuntimeInput::default()),
-            presentation: Mutex::new(None),
-            stop: AtomicBool::new(false),
-            frame_timings: Mutex::new(None),
-            editor_snapshot: Mutex::new(None),
+            ..Default::default()
         });
         let (commands, rx) = mpsc::channel();
         let worker_shared = Arc::clone(&shared);

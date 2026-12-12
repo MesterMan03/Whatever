@@ -1,9 +1,7 @@
 //! Narrow JavaScriptCore C API for the pinned Windows build. The library stays
 //! loaded for process lifetime (JIT/GC worker threads may outlive their VM).
 use super::*;
-use libloading::os::windows::{
-    LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32, Library,
-};
+use libloading::os::windows::Library;
 use std::ffi::c_void;
 use std::sync::OnceLock;
 
@@ -11,11 +9,55 @@ pub(super) type Ref = *mut c_void;
 type Callback = unsafe extern "C" fn(Ref, Ref, Ref, usize, *const Ref, *mut Ref) -> Ref;
 type Terminate = unsafe extern "C" fn(Ref, Ref) -> bool;
 
+#[cfg(not(target_vendor = "uwp"))]
+fn load_library() -> Result<Library> {
+    use libloading::os::windows::{LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32};
+    let exe = std::env::current_exe()?;
+    let path = exe
+        .parent()
+        .context("missing player directory")?
+        .join("jsc")
+        .join("JavaScriptCore.dll");
+    // Restrict dependencies to the engine directory and System32.
+    unsafe {
+        Library::load_with_flags(
+            &path,
+            LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32,
+        )
+    }
+    .with_context(|| {
+        format!(
+            "Could not load {}. Restore the complete bin/jsc folder or rebuild the game.",
+            path.display()
+        )
+    })
+}
+
+#[cfg(target_vendor = "uwp")]
+fn load_library() -> Result<Library> {
+    #[link(name = "windowsapp")]
+    unsafe extern "system" {
+        fn LoadPackagedLibrary(name: *const u16, reserved: u32) -> isize;
+    }
+    let name: Vec<_> = "JavaScriptCore.dll\0".encode_utf16().collect();
+    // The package loader resolves only the fixed engine library and its
+    // packaged dependencies. The returned reference belongs to Library.
+    let module = unsafe { LoadPackagedLibrary(name.as_ptr(), 0) };
+    if module == 0 {
+        return Err(std::io::Error::last_os_error()).context("load packaged JavaScriptCore");
+    }
+    Ok(unsafe { Library::from_raw(module) })
+}
+
 macro_rules! functions {
     ($($name:ident($($arg:ty),*) $(-> $out:ty)?;)+) => {
         #[allow(non_snake_case)]
         pub(super) struct Api {
             _library: Library,
+            #[cfg(target_vendor = "uwp")]
+            pub(super) installed_count: unsafe extern "C" fn(u32) -> u64,
+            #[cfg(target_vendor = "uwp")]
+            pub(super) peak_micros: unsafe extern "C" fn(u32) -> u64,
             $(pub(super) $name: unsafe extern "C" fn($($arg),*) $(-> $out)?,)+
         }
         impl Api {
@@ -25,14 +67,13 @@ macro_rules! functions {
                     .as_ref().map_err(|e|anyhow::anyhow!("{e}"))
             }
             fn open() -> Result<Api> {
-                let exe=std::env::current_exe()?;
-                let path=exe.parent().context("missing player directory")?.join("jsc").join("JavaScriptCore.dll");
-                // Only load the engine's private dependencies, never the mod's
-                // working directory or a location from PATH.
+                let library=load_library()?;
                 unsafe {
-                    let library=Library::load_with_flags(&path, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32)
-                        .with_context(||format!("load {} (run tools/setup-jsc.ps1 first)",path.display()))?;
                     Ok(Api {
+                        #[cfg(target_vendor = "uwp")]
+                        installed_count: *library.get(b"WhateverJSCInstalledTierCount\0").context("Xbox JSC build required")?,
+                        #[cfg(target_vendor = "uwp")]
+                        peak_micros: *library.get(b"WhateverJSCTierPeakMicros\0").context("Xbox JSC timings required")?,
                         $($name: *library.get(concat!(stringify!($name),"\0").as_bytes()).context(stringify!($name))?,)+
                         _library:library,
                     })
