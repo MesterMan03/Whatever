@@ -51,7 +51,11 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
         with:
-          key: portable-editor
+          # The Windows target tree also holds a sparse WebKit checkout and
+          # native Xbox tools. Rust cache cleanup leaves those trees incomplete.
+          # Keep the Cargo registry and the dedicated target/release cache below.
+          key: ${{ runner.os == 'Windows' && 'registry-only-editor' || 'portable-editor' }}
+          cache-targets: ${{ runner.os != 'Windows' }}
           cache-on-failure: true
       - name: Restore optimized build outputs
         uses: actions/cache/restore@v4
