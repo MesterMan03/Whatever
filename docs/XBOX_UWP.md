@@ -37,6 +37,72 @@ bun tools/xbox-player/build-kit.ts
 
 The kit is written to `target/xbox-player/kit/`. Pass `--runtime <kit-folder>` to `wmod package` to select a matching kit explicitly.
 
+## Trusted JavaScriptCore development
+
+QuickJS Wasm is the default. For trusted projects, choose
+**Project & Build Settings → Script runtime → JavaScriptCore (trusted mods only)**
+with **Xbox (UWP x64)** as the target, then select **Build Game**.
+For a single export, use the installed CLI from the repository root.
+
+```powershell
+wmod package games/coinwatch --target xbox --script-vm jsc-trusted --output builds/coinwatch-xbox
+```
+
+The Windows editor ships both `resources/xbox-x64` and `resources/xbox-x64-jsc`.
+An explicit `--runtime` kit must match the selected VM. The JSC export uses
+a dedicated x64 player and adds the
+[`codeGeneration` capability](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/app-capability-declarations).
+The choice is compiled into the player and applies to every loaded mod.
+Read [the sandbox limits](SANDBOX.md) before running it. Use a separate project
+ID and deployment directory when keeping both builds on a console.
+
+For source builds, use the prerequisites above plus PowerShell 7, Git, curl and a Windows
+x64 Python 3.12 installation with pip. Run from the repository root. The first
+build fetches the pinned WebKit sources and local compiler tools into
+`target/xbox-jsc`. The source exporter prepares the kit automatically.
+To prepare it in advance, set the Python path if needed and run the helper.
+
+```powershell
+bun run build:runtime
+bun run build:guest
+bun run build:native --release
+$env:WHATEVER_JSC_PYTHON = (Get-Command python.exe).Source
+bun tools/xbox-player/package-jsc.ts --kit-only
+```
+
+Deploy the resulting `Layout` as above. The package uses the locally built
+standalone JavaScriptCore DLL. The desktop setup supplies ICU and Visual C++
+dependencies. The helper keeps a separate trusted kit in `target/xbox-jsc/kit`.
+QuickJS builds keep their player, Cargo output and kit under `target/xbox-player`.
+Check for `"script_vm": "xbox-jsc-trusted"` in `build.json` and
+`Layout/JavaScriptCore.dll`. Press F1 on a keyboard to see the running VM.
+
+The PC uses the existing engine compiler to prepare System.register modules
+for JSC. The cache key distinguishes the module format from QuickJS, even if a
+cache file is renamed. The player still checks the compiler, sources, payload
+and component definitions. A cache miss or encrypted pack uses the console's
+precompiled compiler guest. JSC generates native code locally during gameplay.
+
+The port uses WebKit's generic event loop. Compilation and script execution
+share the simulation thread. The Xbox build limits the size of DFG and FTL
+compilation candidates and their inlining budgets to reduce long ticks.
+Generated pages switch from writable to executable
+through [VirtualProtectFromApp](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-virtualprotectfromapp)
+when the last writer finishes. WebKit's compiler uses Wasm types internally,
+but the native backend disables the WebAssembly API for scripts.
+
+Check `LocalState/logs/latest.log` for `JSC installed code blocks`. The process
+reports cumulative baseline, DFG and FTL code installations at tick 1 and every
+600 ticks. Counts can include SDK and game functions, recompilations and
+multiple mods. A zero count for a tier means the run has not demonstrated it.
+The `baseline_peak_us`, `dfg_peak_us` and `ftl_peak_us` fields measure the
+longest successful compile phase in each tier since launch, in microseconds.
+These peaks can occur on different ticks and exclude final code installation.
+Compare the same scene and input with QuickJS and report active tick time,
+script time and the slowest ticks alongside TPS.
+
+## Source reference
+
 | Source | Responsibility |
 |---|---|
 | [player/uwp/Host.cpp](../player/uwp/Host.cpp) | XAML window, swap chain panel, input, frame scheduling and suspend/resume |

@@ -154,6 +154,7 @@ impl Player {
                     self.world.allocator.alive_entity_ids().count(),
                     self.console.fps_cap,
                     self.console.vsync,
+                    self.sim.script_vm_label(),
                 );
             }
         });
@@ -263,6 +264,9 @@ impl Player {
         if let Ok(mut sample) = self.sim.shared.frame_timings.lock() {
             let mut timings = self.renderer.timings.clone();
             timings.cpu_ms = start.elapsed().as_secs_f64() * 1000.;
+            timings.fps_cap = self.console.fps_cap;
+            timings.vsync =
+                self.renderer.ctx.config.present_mode == egui_wgpu::wgpu::PresentMode::Fifo;
             *sample = Some(timings);
         }
         self.clock.complete(started);
@@ -361,7 +365,17 @@ unsafe extern "C" fn whatever_frame(
                 return 2;
             }
             if p.frames == before {
-                return 3;
+                // Host.cpp uses 3 for a generic retry. A larger value encodes
+                // the remaining cap delay in microseconds, plus that base.
+                // Recheck long waits so input and cap changes stay responsive.
+                const RETRY: i32 = 3;
+                let now = Instant::now();
+                return match p.clock.deadline() {
+                    Some(deadline) if deadline > now => {
+                        RETRY + (deadline - now).as_micros().clamp(1, 50_000) as i32
+                    }
+                    _ => RETRY,
+                };
             }
             if p.frames == 1 || p.frames.is_multiple_of(90) {
                 unsafe {

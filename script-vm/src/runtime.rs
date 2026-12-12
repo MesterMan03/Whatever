@@ -2,10 +2,20 @@
 use anyhow::{Context, ensure};
 use serde_json::{Value, json};
 use std::collections::HashMap;
+#[cfg(not(all(target_vendor = "uwp", feature = "xbox-player")))]
+use wasmtime::Config;
 use wasmtime::{
-    Caller, Config, Engine, Instance, Linker, Memory, Module, Store, StoreLimits,
-    StoreLimitsBuilder,
+    Caller, Engine, Instance, Linker, Memory, Module, Store, StoreLimits, StoreLimitsBuilder,
 };
+
+#[cfg(all(
+    windows,
+    target_arch = "x86_64",
+    any(not(target_vendor = "uwp"), feature = "xbox-jsc-trusted")
+))]
+mod jsc;
+mod typed;
+pub use typed::{HostReply, HostRequest};
 
 const MAX_BUFFER: usize = 64 * 1024 * 1024;
 pub fn valid_mod_id(value: &str) -> bool {
@@ -14,7 +24,7 @@ pub fn valid_mod_id(value: &str) -> bool {
             byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'_' | b'-')
         })
 }
-scoped_tls_hkt::scoped_thread_local!(static mut HOST: for<'a> &'a mut (dyn FnMut(Value) -> anyhow::Result<Value> + 'a));
+scoped_tls_hkt::scoped_thread_local!(static mut HOST: for<'a> &'a mut (dyn FnMut(HostRequest) -> anyhow::Result<HostReply> + 'a));
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -50,6 +60,109 @@ struct Guest {
     instance: Instance,
     faulted: bool,
 }
+/// Execution and compilation are separate. A warm JSC player can load its
+/// source cache without compiling the Wasm compiler or starting another VM.
+pub struct SimulationRuntime(Backend);
+enum Backend {
+    Wasm(EmbeddedRuntime),
+    #[cfg(all(
+        windows,
+        target_arch = "x86_64",
+        any(not(target_vendor = "uwp"), feature = "xbox-jsc-trusted")
+    ))]
+    Jsc(jsc::Runtime),
+}
+
+impl SimulationRuntime {
+    pub fn for_player(_packaged: Option<&str>) -> anyhow::Result<Self> {
+        // Only a dedicated trusted player can select native execution on
+        // Xbox. Neither mod content nor a runtime setting can enable it.
+        #[cfg(target_vendor = "uwp")]
+        let selection = if cfg!(feature = "xbox-jsc-trusted") {
+            Some("jsc-trusted")
+        } else {
+            Some("wasm")
+        };
+        #[cfg(not(target_vendor = "uwp"))]
+        let value = std::env::var_os("WHATEVER_SCRIPT_VM");
+        #[cfg(not(target_vendor = "uwp"))]
+        let selection = _packaged.or_else(|| value.as_ref().map_or(Some("wasm"), |s| s.to_str()));
+
+        match selection {
+            Some("wasm" | "") => Ok(Self(Backend::Wasm(EmbeddedRuntime::bundled()?))),
+            #[cfg(all(
+                windows,
+                target_arch = "x86_64",
+                any(not(target_vendor = "uwp"), feature = "xbox-jsc-trusted")
+            ))]
+            Some("jsc-trusted") => Ok(Self(Backend::Jsc(jsc::Runtime::new()?))),
+            _ => anyhow::bail!("unsupported WHATEVER_SCRIPT_VM selection on this platform"),
+        }
+    }
+
+    pub fn uses_jsc(&self) -> bool {
+        !matches!(self.0, Backend::Wasm(_))
+    }
+
+    #[cfg(target_vendor = "uwp")]
+    /// Process-wide installation counts and longest successful compilations
+    /// in microseconds. Both arrays follow baseline, DFG, FTL order.
+    pub fn jit_stats(&self) -> Option<([u64; 3], [u64; 3])> {
+        #[cfg(all(target_arch = "x86_64", feature = "xbox-jsc-trusted"))]
+        if let Backend::Jsc(vm) = &self.0 {
+            return Some(vm.jit_stats());
+        }
+        None
+    }
+
+    pub fn scoped_calls(
+        &mut self,
+        mod_id: &str,
+        export: &str,
+        input: &str,
+        handler: &mut dyn FnMut(HostRequest) -> anyhow::Result<HostReply>,
+    ) -> anyhow::Result<Value> {
+        match &mut self.0 {
+            Backend::Wasm(vm) if export == "deliver" => vm.scoped_calls(
+                mod_id,
+                "evaluate",
+                &format!("__deliver({input});null"),
+                handler,
+            ),
+            Backend::Wasm(vm) => vm.scoped_calls(mod_id, export, input, handler),
+            #[cfg(all(
+                windows,
+                target_arch = "x86_64",
+                any(not(target_vendor = "uwp"), feature = "xbox-jsc-trusted")
+            ))]
+            Backend::Jsc(vm) => {
+                ensure!(valid_mod_id(mod_id), "invalid mod identity");
+                ensure!(input.len() <= MAX_BUFFER, "script source exceeds limit");
+                HOST.set(handler, || {
+                    vm.execute(
+                        mod_id,
+                        export,
+                        input,
+                        EmbeddedLimits::default().calls_per_turn,
+                    )
+                })
+            }
+        }
+    }
+
+    pub fn reset(&mut self, mod_id: &str) {
+        match &mut self.0 {
+            Backend::Wasm(vm) => vm.reset(mod_id),
+            #[cfg(all(
+                windows,
+                target_arch = "x86_64",
+                any(not(target_vendor = "uwp"), feature = "xbox-jsc-trusted")
+            ))]
+            Backend::Jsc(vm) => vm.reset(mod_id),
+        }
+    }
+}
+
 pub struct EmbeddedRuntime {
     engine: Engine,
     module: Module,
@@ -101,6 +214,21 @@ impl EmbeddedRuntime {
         input: &str,
         handler: &mut dyn FnMut(Value) -> anyhow::Result<Value>,
     ) -> anyhow::Result<Value> {
+        self.scoped_calls(mod_id, export, input, &mut |op| {
+            let HostRequest::Json(value) = op else {
+                anyhow::bail!("typed calls unavailable")
+            };
+            handler(value).map(HostReply::Json)
+        })
+    }
+
+    pub fn scoped_calls(
+        &mut self,
+        mod_id: &str,
+        export: &str,
+        input: &str,
+        handler: &mut dyn FnMut(HostRequest) -> anyhow::Result<HostReply>,
+    ) -> anyhow::Result<Value> {
         let previous = self.limits.fuel_per_turn;
         if export == "load_package" {
             self.limits.fuel_per_turn = 10_000_000_000;
@@ -115,12 +243,21 @@ impl EmbeddedRuntime {
         owner: &str,
         files: &std::collections::BTreeMap<String, String>,
     ) -> anyhow::Result<Value> {
+        self.compile_modules(owner, files, false)
+    }
+
+    pub fn compile_modules(
+        &mut self,
+        owner: &str,
+        files: &std::collections::BTreeMap<String, String>,
+        system: bool,
+    ) -> anyhow::Result<Value> {
         let previous = self.limits.fuel_per_turn;
         self.limits.fuel_per_turn = 100_000_000_000;
         let result = self.execute(
             "compiler",
             "compile_sources",
-            &serde_json::to_string(&json!({"owner":owner,"files":files}))?,
+            &serde_json::to_string(&json!({"owner":owner,"files":files,"system":system}))?,
         );
         self.limits.fuel_per_turn = previous;
         if result.is_err() {
@@ -159,7 +296,18 @@ impl EmbeddedRuntime {
             ensure!(
                 matches!(
                     (import.module(), import.name()),
-                    ("whatever", "request" | "response") | ("env", "__rquickjs_host_now_us")
+                    (
+                        "whatever",
+                        "request"
+                            | "response"
+                            | "scalar"
+                            | "pose"
+                            | "read_pose"
+                            | "component_sync"
+                            | "move_many"
+                            | "read_columns"
+                            | "commit_columns"
+                    ) | ("env", "__rquickjs_host_now_us")
                 ),
                 "unsupported guest import '{}::{}'",
                 import.module(),
@@ -227,7 +375,12 @@ impl EmbeddedRuntime {
                             let size = memory(&mut caller)?.data_size(&caller);
                             Ok(json!({"heap_used":size,"rss":size}))
                         }
-                        _ if HOST.is_set() => HOST.with(|callback| callback(operation)),
+                        _ if HOST.is_set() => {
+                            HOST.with(|callback| match callback(HostRequest::Json(operation))? {
+                                HostReply::Json(value) => Ok(value),
+                                _ => anyhow::bail!("invalid reply to JSON request"),
+                            })
+                        }
                         _ => {
                             anyhow::bail!("engine capability requires an active simulation context")
                         }
@@ -265,6 +418,7 @@ impl EmbeddedRuntime {
                 result.map_err(|error| wasmtime::Error::msg(format!("{error:#}")))
             },
         )?;
+        typed::link(&mut linker)?;
         let instance = linker.instantiate(&mut store, &self.module)?;
         let initialize = instance.get_typed_func::<(), i32>(&mut store, "initialize")?;
         ensure!(

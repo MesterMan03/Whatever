@@ -51,7 +51,12 @@ pub fn create_runtime_kit(
             &binaries.join(library.file_name().context("library filename")?),
         )?;
     }
-    super::installation::write_library_manifest(&binaries, &libraries)?;
+    let origin = player.parent().context("player directory")?;
+    if cfg!(all(windows, target_arch = "x86_64")) && origin.join("jsc/JavaScriptCore.dll").is_file()
+    {
+        super::installation::stage_jsc(origin, &binaries)?;
+    }
+    super::installation::write_library_manifest(&binaries, &libraries, None)?;
     std::fs::write(
         output.join("distribution.json"),
         serde_json::to_vec_pretty(

@@ -9,8 +9,9 @@ the required component type. Missing targets throw on access; forward/cyclic sce
 validated atomically after instantiation. References cannot call behavior in another mod's runtime
 and are not supported in network schemas. See [embedded scripting](EMBEDDED_SCRIPTING.md).
 
-Mods with a `[script]` section run inside an isolated engine-owned QuickJS Wasm
-instance. The embedded TypeScript compiler transforms distributed JS/TS/JSON source
+By default, each scripted mod runs in an isolated QuickJS Wasm instance.
+Trusted Windows x64 and Xbox builds can use JavaScriptCore instead.
+Both backends use the same SDK. The embedded TypeScript compiler transforms distributed JS/TS/JSON source
 on the destination machine without a development toolchain. Native SDK calls execute
 synchronously against authoritative engine state.
 
@@ -436,6 +437,12 @@ retained view with `revision`, `has(id)`, `get(id)` and `entities()`. Ordinary l
 handles change with the world; explicit snapshots retain old values/generations.
 `Scene.revision` reports the current simulation tick. Private fields stay in the VM.
 
+Custom components get typed access automatically for top-level `i32`, `varint`,
+`f64` and `bool` fields. A direct field assignment or single-field draft edit
+can update that slot without sending the rest of the component. Keep frequently
+updated numbers at the top level to use this path. Nested data and references
+retain their existing API. Mods still ship ordinary script sources.
+
 `Scene.find(id)` checks the entity index and generation. It returns an `Entity` for a live handle, including a disabled entity, and `null` for a stale one.
 
 ## `Pending<T>` compatibility requests
@@ -469,14 +476,19 @@ entity and host counts, `build`, `platform`, and optional `frame`.
 and the telemetry message's own encoding;
 individual phases may not sum exactly to it. Initialization is excluded by benchmark warmup.
 `FrameTimings` carries `frame_number`, `frame_ms` (wall interval between successful presentations), `cpu_ms`,
-`acquire_ms`, `encode_ms`, `submit_ms`, `present_ms`, `draw_calls` (scene only),
+`acquire_ms`, `encode_ms`, `submit_ms`, `present_ms`, `draw_calls` (scene submissions after batching),
+`unbatched_draw_calls` (scene items before batching),
 resolution, adapter/backend, vsync and FPS cap. The most recent frame may repeat
 across several simulation ticks; consumers must deduplicate by frame number.
 In the player, `cpu_ms` measures the frame work after acquiring a surface buffer.
 Time spent acquiring the buffer, including any wait for VSync, is in `acquire_ms`.
-`gpu_ms` is null: GPU timestamp queries are not implemented, and CPU submission
-measurements must not be described as GPU execution time. Server `frame` is null.
+The synchronous `gpu_ms` field remains null. The optional desktop frame trace
+joins asynchronous scene-pass GPU timestamps by frame number when supported.
+CPU submit time measures the host call. Server `frame` is null.
 Trusted clock/memory captures expose no process, file descriptor, or built-in module.
+Subtract `draw_calls` from `unbatched_draw_calls` to count the draws saved by
+[mesh instancing](SHADER.md#mesh-instancing). A mesh with multiple primitives
+contributes a draw item per primitive. The counts also include sprites and text.
 See [Markbench](../games/test/mods/markbench/README.md) for workload and score definitions.
 
 ## `Type`, `Struct`, and custom `Component` classes
@@ -652,6 +664,34 @@ if the component is not yet set.
 ```ts
 entity.move([x, y, z]);
 ```
+
+### `Scene.positionBatch(entities)` → `PositionBatch`
+
+Use a batch when many entities move together. Create it once for a fixed list of
+up to 65,536 resolved entities. Each row stores a local position as three 32-bit
+floats. Rotation and scale behave like `entity.move()`.
+
+```ts
+const positions = Scene.positionBatch(entities);
+
+function animate(time: number) {
+  for (let i = 0; i < positions.length; i++) {
+    positions.set(i, i * 2, Math.sin(time + i), 0);
+  }
+  positions.commit();
+}
+```
+
+`set(index, x, y, z)` updates the buffer and returns the batch. Fill every row
+before the first commit. A later `commit()` resubmits **all** rows, including
+unchanged values. Rebuild the batch if membership changes. Use `entity.move()`
+when other code needs to observe each move as it happens.
+
+`commit()` checks every handle and coordinate before applying moves. An unset
+row, a destroyed or recycled entity, or a coordinate that is non-finite after
+conversion rejects the batch before anything moves. Valid rows apply in order,
+so the last row wins for repeated entities. Writes are visible when the call
+returns. Each row counts against the mod's host call budget.
 
 ### `entity.setParent(parent)` → `this`
 
@@ -830,6 +870,49 @@ for (const { entity, components } of results) {
 ```
 
 Synchronous rows contain live component handles. `Scene.requestQuery` keeps the ordered pending result form.
+
+### `Scene.createQuery(fields)` → `ColumnQuery`
+
+Use an ordinary `Scene.query` for live reads or immediate edits. For a loop that
+only needs a few numbers, create a reusable query and call `read()` once per
+update. This example moves active entities that have both components.
+
+```ts
+import { Component, Engine, Scene } from "@whatever-engine/api";
+
+export class Drift extends Component {
+  speed = 2;
+}
+
+let motion: ReturnType<typeof makeMotion>;
+function makeMotion() {
+  return Scene.createQuery({
+    x: ["core:transform", "x"],
+    speed: [Drift, "speed"],
+  });
+}
+Engine.on("init", () => { motion = makeMotion(); });
+Engine.on("tick", ({ delta_seconds }) => {
+  const batch = motion.read();
+  const { x, speed } = batch.columns;
+  for (let i = 0; i < batch.count; i++) x[i] = x[i]! + speed[i]! * delta_seconds;
+  batch.commit();
+});
+```
+
+- A key names a column. Each selector pairs a local custom component class and
+  top-level numeric or boolean field, or `"core:transform"` and local position
+  axis `"x"`, `"y"` or `"z"`. Select 1–64 distinct fields and up to 100,000
+  total cells. Booleans use 0 and 1.
+- `read()` returns detached `Float64Array` columns, a row `count` and frozen
+  entity `ids` in entity index order. Skip `commit()` for read-only work.
+- `commit()` validates the whole batch and synchronously applies changed cells.
+  Positions round to finite f32 values. Each cell consumes one host call from
+  the turn budget. Leave room for other calls.
+- A successful commit consumes that batch. Read again after structural changes,
+  including activation or parenting, or a conflicting write. The revision
+  checks are conservative. Changes elsewhere to custom data or transforms
+  can invalidate batches selecting the corresponding category.
 
 ### `Scene.spawnText(text, position, options)` → `PendingEntity`
 

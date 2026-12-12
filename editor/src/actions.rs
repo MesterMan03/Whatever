@@ -326,6 +326,7 @@ impl Editor {
             .collect();
         self.active_mod = usize::from(self.mod_roots.len() > 1);
         self.project = Some(project);
+        self.jsc_play_trusted = false;
         self.vfs = vfs;
         self.document = None;
         self.inspector_dirty = false;
@@ -683,6 +684,23 @@ impl Editor {
                 .unwrap_or(input.modifiers.shift)
         }) || !cfg!(windows);
         let project = self.project.clone().context("open a project")?;
+        let vm = project.build.script_vm;
+        vm.check_host()?;
+        // A project received from someone else can request a native build.
+        // Opening it must not implicitly authorize native execution in Play.
+        if vm == ScriptVm::JscTrusted && !self.jsc_play_trusted {
+            let mut dialog = rfd::MessageDialog::new()
+                .set_title("Play with JavaScriptCore?")
+                .set_description("All mods in this project will run without the Wasm memory and instruction limits. Only continue if you trust every mod. You can select QuickJS in Project & Build Settings.")
+                .set_buttons(rfd::MessageButtons::OkCancel);
+            if let Some(window) = &self.window {
+                dialog = dialog.set_parent(window.as_ref());
+            }
+            if dialog.show() != rfd::MessageDialogResult::Ok {
+                return Ok(());
+            }
+            self.jsc_play_trusted = true;
+        }
         project.save()?;
         let (sender, receiver) = mpsc::channel();
         self.job = Some(receiver);
@@ -693,18 +711,23 @@ impl Editor {
                     "Validating project and component types…".into(),
                 ));
                 project.validate()?;
-                whatever_project_build::prepare_player(|line| {
+                whatever_project_build::prepare_player(vm, |line| {
                     let _ = sender.send(JobEvent::Line(line));
                 })
             })()
             .map_err(|e| format!("{e:#}"));
-            let _ = sender.send(JobEvent::Player(result));
+            let _ = sender.send(JobEvent::Player(vm, result));
         });
         Ok(())
     }
-    pub(super) fn launch_player(&mut self, path: &Path) -> anyhow::Result<()> {
+    pub(super) fn launch_player(&mut self, path: &Path, vm: ScriptVm) -> anyhow::Result<()> {
         let project = self.project.as_ref().context("open a project")?;
+        ensure!(
+            project.build.script_vm == vm && (vm == ScriptVm::Wasm || self.jsc_play_trusted),
+            "The scripting settings changed while the player was being prepared. Start Play again."
+        );
         let mut command = Command::new(path);
+        command.env("WHATEVER_SCRIPT_VM", vm.id());
         command.arg("--project").arg(&project.path);
         if !self.player_detached {
             command.env("WHATEVER_EDITOR_EMBEDDED", "1");

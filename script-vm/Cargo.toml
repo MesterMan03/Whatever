@@ -9,12 +9,8 @@ crate-type = ["dylib"]
 
 [features]
 xbox-player = []
+xbox-jsc-trusted = ["xbox-player"]
 uwp-interpreter = ["wasmtime/pulley"]
-xbox-probe = ["uwp-interpreter"]
-
-[[example]]
-name = "bake-xbox-probe-cache"
-path = "../tools/xbox-probe/bake.rs"
 
 [[example]]
 name = "compile-xbox-vm"
@@ -27,3 +23,6 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 scoped-tls-hkt = "0.1"
 wasmtime = { version = "50", default-features = false, features = ["anyhow", "cranelift", "runtime", "std"] }
+
+[target.'cfg(all(windows, target_arch = "x86_64"))'.dependencies]
+libloading = "0.8"

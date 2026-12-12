@@ -12,23 +12,39 @@ pub fn apply_render_command(
     world: &World,
     vfs: &dyn Vfs,
 ) {
-    match cmd {
-        RenderCommand::UpsertSprite { entity_idx } => {
-            let entity_id = world.allocator.live_id(*entity_idx);
-            let Some(entity_id) = entity_id else { return };
-            if !world.is_active(&entity_id) {
-                renderer.scene.remove_sprite(*entity_idx);
-                return;
-            }
-            let Some(world_transform) = world.world_transform(&entity_id) else {
-                return;
-            };
+    let index = cmd.key().1;
+    let pose = if matches!(
+        cmd,
+        RenderCommand::RemoveMesh { .. }
+            | RenderCommand::RemoveText { .. }
+            | RenderCommand::RemoveSprite { .. }
+    ) {
+        None
+    } else {
+        world
+            .allocator
+            .live_id(index)
+            .filter(|id| world.is_active(id))
+            .and_then(|id| world.world_transform(&id))
+    };
+    apply_at_pose(cmd, renderer, world, vfs, pose.as_ref());
+}
+
+fn apply_at_pose(
+    cmd: &RenderCommand,
+    renderer: &mut Renderer,
+    world: &World,
+    vfs: &dyn Vfs,
+    pose: Option<&crate::ecs::Transform>,
+) {
+    match (cmd, pose) {
+        (RenderCommand::UpsertSprite { entity_idx }, Some(world_transform)) => {
             let Some(sprite) = world.sprite_renderers.get(entity_idx) else {
                 return;
             };
             let target = SpriteUpdateTarget {
                 entity_idx: *entity_idx,
-                transform: &world_transform,
+                transform: world_transform,
                 sprite,
             };
             let ctx = RenderContext {
@@ -42,19 +58,13 @@ pub fn apply_render_command(
             // Pre-warm pipeline so the first render frame has no stall.
             renderer.get_or_build_pipeline(vfs, &sprite.shader, false);
         }
-        RenderCommand::RemoveSprite { entity_idx } => {
+        (
+            RenderCommand::RemoveSprite { entity_idx } | RenderCommand::UpsertSprite { entity_idx },
+            _,
+        ) => {
             renderer.scene.remove_sprite(*entity_idx);
         }
-        RenderCommand::UpsertText { entity_idx } => {
-            let entity_id = world.allocator.live_id(*entity_idx);
-            let Some(entity_id) = entity_id else { return };
-            if !world.is_active(&entity_id) {
-                renderer.text.remove_text(*entity_idx);
-                return;
-            }
-            let Some(world_transform) = world.world_transform(&entity_id) else {
-                return;
-            };
+        (RenderCommand::UpsertText { entity_idx }, Some(world_transform)) => {
             let Some(text_comp) = world.text_renderers.get(entity_idx) else {
                 return;
             };
@@ -66,30 +76,24 @@ pub fn apply_render_command(
             if let Err(e) =
                 renderer
                     .text
-                    .upsert_text(ctx, vfs, *entity_idx, &world_transform, text_comp)
+                    .upsert_text(ctx, vfs, *entity_idx, world_transform, text_comp)
             {
                 tracing::warn!("upsert_text error (entity {}): {e}", entity_idx);
             }
         }
-        RenderCommand::RemoveText { entity_idx } => {
+        (
+            RenderCommand::RemoveText { entity_idx } | RenderCommand::UpsertText { entity_idx },
+            _,
+        ) => {
             renderer.text.remove_text(*entity_idx);
         }
-        RenderCommand::UpsertMesh { entity_idx } => {
-            let entity_id = world.allocator.live_id(*entity_idx);
-            let Some(entity_id) = entity_id else { return };
-            if !world.is_active(&entity_id) {
-                renderer.scene.remove_mesh(*entity_idx);
-                return;
-            }
-            let Some(world_transform) = world.world_transform(&entity_id) else {
-                return;
-            };
+        (RenderCommand::UpsertMesh { entity_idx }, Some(world_transform)) => {
             let Some(mesh_comp) = world.mesh_renderers.get(entity_idx) else {
                 return;
             };
             let target = MeshUpdateTarget {
                 entity_idx: *entity_idx,
-                transform: &world_transform,
+                transform: world_transform,
                 mesh_renderer: mesh_comp,
             };
             let ctx = RenderContext {
@@ -97,15 +101,14 @@ pub fn apply_render_command(
                 queue: &renderer.ctx.queue,
                 bgl: &renderer.texture_bind_group_layout,
             };
-            // Clone shader path before the mutable borrow of renderer.scene.
-            let shader_path = mesh_comp.shader.clone();
             if let Err(e) = renderer.scene.update_mesh(vfs, target, ctx) {
                 tracing::warn!("update_mesh error (entity {}): {e}", entity_idx);
             }
-            // Pre-warm pipeline cache so the first render frame has no stall.
-            renderer.get_or_build_pipeline(vfs, &shader_path, true);
         }
-        RenderCommand::RemoveMesh { entity_idx } => {
+        (
+            RenderCommand::RemoveMesh { entity_idx } | RenderCommand::UpsertMesh { entity_idx },
+            _,
+        ) => {
             renderer.scene.remove_mesh(*entity_idx);
         }
     }
@@ -233,7 +236,7 @@ pub fn sync_render_transforms(
         .into_iter()
         .flatten()
         {
-            apply_render_command(&command, renderer, world, vfs);
+            apply_at_pose(&command, renderer, world, vfs, Some(&pose));
         }
         cache.insert(index, (id, pose));
     }

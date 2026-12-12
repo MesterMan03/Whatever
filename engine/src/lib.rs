@@ -1,3 +1,6 @@
+// The UWP build checks Send through deeply nested wgpu command buffers.
+#![cfg_attr(target_vendor = "uwp", recursion_limit = "256")]
+
 // Keep graphics dependencies in their own shared library to fit Windows' export limit.
 #[cfg(feature = "shared-render-deps")]
 use whatever_render_deps as _;

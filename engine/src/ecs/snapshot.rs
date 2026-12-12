@@ -260,6 +260,9 @@ impl World {
         }
     }
     pub fn mark_component(&mut self, id: EntityId, kind: &str) {
+        if self.component_types.contains_key(kind) {
+            self.script_state.field(kind, id.index);
+        }
         if self.skip_scene_journal {
             return;
         }
@@ -270,10 +273,16 @@ impl World {
             .insert(kind.to_owned());
     }
     pub fn mark_hierarchy(&mut self, id: EntityId) {
-        if self.skip_scene_journal {
+        self.script_state.moved();
+        if self.skip_scene_journal && self.script_state.absolute.is_empty() {
+            return;
+        }
+        if self.skip_scene_journal && !self.children.contains_key(&id.index) {
+            self.script_state.absolute.remove(&id);
             return;
         }
         for child in self.hierarchy([id]) {
+            self.script_state.absolute.remove(&child);
             self.mark_metadata(child);
             self.mark_component(child, "core:world_transform");
         }

@@ -40,6 +40,7 @@ struct App : ApplicationT<App> {
     TextBlock message{nullptr};
     DispatcherTimer timer{nullptr};
     bool ticking{}, failed{}, pending{};
+    uint64_t frameGeneration{};
     void* player{};
     bool started{}, presented{};
     using Open = void* (*)(void*, const char*, const char*, uint32_t, uint32_t, const char*, int*, char*, size_t);
@@ -86,7 +87,7 @@ struct App : ApplicationT<App> {
         SetBusy(true);
         StartFrames();
     }
-    bool Tick() {
+    bool Tick(int& delayUs) {
         char text[1024]{};
         if (!started) {
             started=true;
@@ -117,6 +118,9 @@ struct App : ApplicationT<App> {
         auto result=frame(player,&input,text,sizeof(text));
         if (result==2) { StopFrames(); Exit(); return false; }
         if (result<0) throw hresult_error(E_FAIL,to_hstring(text));
+        // whatever_frame returns 3 for a generic retry, or 3 + the time
+        // remaining until the Rust frame clock's next deadline.
+        if (result>3) { delayUs=result-3; return false; }
         if (result==1) {
             if (text[0]) LogStatus(to_hstring(text));
             if (!presented) {
@@ -241,7 +245,33 @@ struct App : ApplicationT<App> {
     void StopFrames() {
         if (!ticking) return;
         timer.Stop();
+        ++frameGeneration;
         ticking=false;
+    }
+    // Keep the handle alive until signalled, without keeping the app alive.
+    // An outstanding wake from before suspension must not start a second loop.
+    static fire_and_forget WaitForFrame(weak_ref<App> weak, uint64_t generation,
+            Windows::UI::Core::CoreDispatcher dispatcher, winrt::handle wake) {
+        co_await resume_on_signal(wake.get());
+        try {
+            co_await resume_foreground(dispatcher,Windows::UI::Core::CoreDispatcherPriority::Low);
+        } catch (hresult_error const&) {
+            co_return; // Dispatcher closed during shutdown.
+        }
+        if (auto self=weak.get(); self && self->frameGeneration==generation) self->DrawNext();
+    }
+    void ScheduleRetry(int delayUs) {
+        if (delayUs>0) {
+            winrt::handle wake{CreateWaitableTimerExW(nullptr,nullptr,
+                CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,TIMER_MODIFY_STATE | SYNCHRONIZE)};
+            LARGE_INTEGER due{};
+            due.QuadPart=-10LL*delayUs; // Relative time in 100 ns units.
+            if (wake && SetWaitableTimer(wake.get(),&due,0,nullptr,nullptr,FALSE)) {
+                WaitForFrame(get_weak(),frameGeneration,Window::Current().Dispatcher(),std::move(wake));
+                return;
+            }
+        }
+        timer.Start(); // Loading, missing surface or high-resolution timer unavailable.
     }
     void QueueFrame() {
         if (!ticking || pending) return;
@@ -257,8 +287,9 @@ struct App : ApplicationT<App> {
         pending=false;
         if (!ticking) return;
         try {
-            if (Tick()) QueueFrame();
-            else if (ticking) timer.Start(); // waiting for simulation or an explicit FPS cap
+            int delayUs{};
+            if (Tick(delayUs)) QueueFrame();
+            else if (ticking) ScheduleRetry(delayUs);
         } catch(hresult_error const& e) {
             failed=true; StopFrames();
             SetBusy(false);

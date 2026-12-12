@@ -1,7 +1,7 @@
 use anyhow::{Context, ensure};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use whatever_engine::project::{self, BuildTarget, Project, RuntimeFiles, export_files};
+use whatever_engine::project::{self, BuildTarget, Project, RuntimeFiles, ScriptVm, export_files};
 
 fn run(
     command: &mut Command,
@@ -32,9 +32,24 @@ fn installed() -> anyhow::Result<Option<RuntimeFiles>> {
     Ok(project::distribution_root()?.map(|root| RuntimeFiles::from_bundle(&root)))
 }
 
-fn prepare(release: bool, progress: &mut impl FnMut(String)) -> anyhow::Result<RuntimeFiles> {
+fn prepare(
+    release: bool,
+    vm: ScriptVm,
+    progress: &mut impl FnMut(String),
+) -> anyhow::Result<RuntimeFiles> {
+    vm.check_host()?;
     if let Some(files) = installed()? {
         files.validate()?;
+        if vm == ScriptVm::JscTrusted {
+            ensure!(
+                files
+                    .player
+                    .with_file_name("jsc")
+                    .join("JavaScriptCore.dll")
+                    .is_file(),
+                "This editor has no JavaScriptCore runtime. Install the complete Windows x64 editor."
+            );
+        }
         progress("Using the engine and mod runtime included with the editor".into());
         return Ok(files);
     }
@@ -85,6 +100,22 @@ fn prepare(release: bool, progress: &mut impl FnMut(String)) -> anyhow::Result<R
         "Collecting the player's native libraries…",
         progress,
     )?;
+    if vm == ScriptVm::JscTrusted {
+        run(
+            Command::new("powershell.exe")
+                .current_dir(&source)
+                .args([
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-File",
+                    "tools/setup-jsc.ps1",
+                    "-Destination",
+                ])
+                .arg(project::portable_path(&runtime.join("jsc"))),
+            "Verifying and staging JavaScriptCore for Windows x64…",
+            progress,
+        )?;
+    }
     let files = RuntimeFiles {
         player: runtime.join(format!("Whatever{suffix}")),
         launcher: runtime.join(format!("whatever-launcher{suffix}")),
@@ -102,6 +133,15 @@ pub fn build_game(
     destination: &Path,
     mut progress: impl FnMut(String),
 ) -> anyhow::Result<PathBuf> {
+    let vm = project.build.script_vm;
+    vm.check_host()?;
+    progress(format!("Script runtime: {}", vm.label()));
+    if vm == ScriptVm::JscTrusted {
+        progress(
+            "Only load trusted mods. JavaScriptCore has no hard Wasm memory or instruction limits."
+                .into(),
+        );
+    }
     if project.build.target == BuildTarget::Xbox {
         return crate::xbox::export_xbox(project, runtime_kit, destination, progress);
     }
@@ -110,7 +150,7 @@ pub fn build_game(
     }
     progress("Validating project and scenes…".into());
     let project = project.for_build()?;
-    let files = prepare(true, &mut progress)?;
+    let files = prepare(true, vm, &mut progress)?;
     progress("Packaging mods and branding the launcher…".into());
     let output = export_files(&project, &files, destination)?;
     progress(format!(
@@ -120,6 +160,7 @@ pub fn build_game(
     Ok(output)
 }
 
-pub fn prepare_player(mut progress: impl FnMut(String)) -> anyhow::Result<PathBuf> {
-    Ok(prepare(false, &mut progress)?.player)
+pub fn prepare_player(vm: ScriptVm, mut progress: impl FnMut(String)) -> anyhow::Result<PathBuf> {
+    progress(format!("Script runtime: {}", vm.label()));
+    Ok(prepare(false, vm, &mut progress)?.player)
 }

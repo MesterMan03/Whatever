@@ -80,6 +80,7 @@ pub enum RuntimeCommand {
     },
 }
 pub struct Presentation {
+    pub tick_number: u64,
     pub world: World,
     pub motion: crate::presentation::MotionHistory,
     pub main_camera: Option<EntityId>,
@@ -91,6 +92,7 @@ pub struct Presentation {
 }
 impl Presentation {
     pub fn merge(&mut self, newer: Self) {
+        self.tick_number = newer.tick_number;
         self.world = newer.world;
         self.motion = newer.motion;
         self.main_camera = newer.main_camera;
@@ -101,7 +103,9 @@ impl Presentation {
         self.client_commands.extend(newer.client_commands);
     }
 }
+#[derive(Default)]
 pub struct Shared {
+    pub(super) script_vm: std::sync::OnceLock<crate::project::ScriptVm>,
     pub startup: super::StartupProgress,
     pub input: Mutex<RuntimeInput>,
     pub presentation: Mutex<Option<Presentation>>,
@@ -115,6 +119,13 @@ pub struct SimulationHandle {
     worker: Option<JoinHandle<anyhow::Result<()>>>,
 }
 impl SimulationHandle {
+    pub fn script_vm_label(&self) -> &'static str {
+        self.shared
+            .script_vm
+            .get()
+            .map_or("Starting…", |vm| vm.label())
+    }
+
     pub fn spawn(game: LoadedGame) -> anyhow::Result<Self> {
         Self::spawn_with_progress(game, Default::default())
     }
@@ -124,11 +135,7 @@ impl SimulationHandle {
     ) -> anyhow::Result<Self> {
         let shared = Arc::new(Shared {
             startup,
-            input: Mutex::new(RuntimeInput::default()),
-            presentation: Mutex::new(None),
-            stop: AtomicBool::new(false),
-            frame_timings: Mutex::new(None),
-            editor_snapshot: Mutex::new(None),
+            ..Default::default()
         });
         let (commands, rx) = mpsc::channel();
         let worker_shared = Arc::clone(&shared);
@@ -198,6 +205,7 @@ mod tests {
     use super::*;
     fn snapshot(command: RenderCommand) -> Presentation {
         Presentation {
+            tick_number: 0,
             world: World::new(),
             motion: Default::default(),
             main_camera: None,

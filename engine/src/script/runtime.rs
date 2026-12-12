@@ -103,17 +103,24 @@ pub fn source_files(root: &Path) -> anyhow::Result<BTreeMap<String, String>> {
 }
 
 pub fn compile_sources(root: &Path, owner: &str) -> anyhow::Result<ScriptPackage> {
-    compile_with_packs(root, owner, None)
+    compile_with_packs(root, owner, None, false)
 }
-pub(crate) fn bake_sources(root: &Path, owner: &str, path: &Path) -> anyhow::Result<()> {
+pub(crate) fn bake_sources(
+    root: &Path,
+    owner: &str,
+    path: &Path,
+    system: bool,
+) -> anyhow::Result<()> {
     let files = source_files(root)?;
-    let package = super::EmbeddedRuntime::bundled()?.compile(owner, &files)?;
-    whatever_script_vm::SourceCacheKey::new(owner, &files).write(path, &package)
+    let package = super::EmbeddedRuntime::bundled()?.compile_modules(owner, &files, system)?;
+    let key = whatever_script_vm::SourceCacheKey::new(owner, &files);
+    if system { key.system_modules() } else { key }.write(path, &package)
 }
 pub(crate) fn compile_with_packs(
     root: &Path,
     owner: &str,
     packed: Option<&crate::packing::Files>,
+    system: bool,
 ) -> anyhow::Result<ScriptPackage> {
     let mut files = source_files(root)?;
     if let Some(packed) = packed {
@@ -142,20 +149,30 @@ pub(crate) fn compile_with_packs(
         }
     }
     let identity = whatever_script_vm::SourceCacheKey::new(owner, &files);
+    let bundle_key = if system {
+        identity.system_modules()
+    } else {
+        identity
+    };
     if NativePlatform::USE_BUNDLED_SCRIPT_CACHE
         && packed.is_some_and(|p| !p.encrypted())
         && let Some(base) = root.parent().and_then(Path::parent)
-        && let Some(value) = identity.read(&base.join("script-cache").join(format!("{owner}.wsc")))
+        && let Some(value) =
+            bundle_key.read(&base.join("script-cache").join(format!("{owner}.wsc")))
         && let Ok(package) = serde_json::from_value::<ScriptPackage>(value)
         && package
             .definitions
             .iter()
             .all(|d| d.validate(owner).is_ok())
     {
-        tracing::info!(%owner, "using bundled script cache");
+        tracing::info!(%owner, system, "using bundled script cache");
         return Ok(package);
     }
-    let key = identity.hex();
+    let key = if system {
+        format!("system-{}", identity.hex())
+    } else {
+        identity.hex()
+    };
     let cache = NativePlatform::cache_dir()
         .filter(|_| !packed.is_some_and(|p| p.encrypted()))
         .map(|directory| {
@@ -182,7 +199,7 @@ pub(crate) fn compile_with_packs(
             }
             slot.as_mut()
                 .context("source compiler")?
-                .compile(owner, &files)
+                .compile_modules(owner, &files, system)
         })
         .with_context(|| format!("compile scripts for mod '{owner}'"))?;
     let package: ScriptPackage = serde_json::from_value(result)?;
@@ -217,6 +234,7 @@ pub fn load_component_types(
             &item.root,
             owner,
             registry.packs.owners.get(owner).map(AsRef::as_ref),
+            false,
         )?
         .definitions
         {

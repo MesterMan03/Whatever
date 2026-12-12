@@ -1,7 +1,89 @@
 # Embedded scripting
 
-Every scripted mod runs inside the engine, in its own QuickJS Wasm instance hosted
+By default each scripted mod runs inside its own QuickJS Wasm instance hosted
 by Wasmtime. Games distribute ordinary JavaScript, TypeScript and JSON sources.
+
+## Trusted Windows development
+
+On Windows x64, open **Project & Build Settings → Script runtime** and choose
+**JavaScriptCore (trusted mods only)**. This selects native JavaScriptCore for
+**Play**, desktop exports and [Xbox exports](XBOX_UWP.md#trusted-javascriptcore-development).
+The choice applies to **every mod loaded by the process**, including user mods.
+Read the [limits](SANDBOX.md) before enabling it. An existing project that
+requests JSC prompts for trust before the first Play of the session.
+
+The editor saves `script_vm = "jsc-trusted"` under `[build]` in `whatever.wproject`.
+Omitting the setting selects `wasm` (QuickJS), the default on every platform.
+Linux and macOS support QuickJS only. Override the setting for one export with
+`wmod package games/coinwatch --script-vm jsc-trusted --output builds/coinwatch`.
+Use `--script-vm wasm` to export the isolated runtime again.
+
+Press **F1** and check **Script VM**, or look for `Script runtime: JavaScriptCore (native)`
+in the startup log. These report the initialized VM. The root `build.json` records
+the export choice. A desktop export pins it in `bin/native-libraries.json`
+and includes `bin/jsc/JavaScriptCore.dll` and its dependencies only for JSC.
+Both backends use `whatever_script_vm.dll` for the host and compiler.
+Rebuilding with QuickJS removes the private JSC folder. A missing JSC library
+stops startup. The player never silently switches to another VM.
+
+### Source development
+
+From the repository root in PowerShell, after installing the normal build prerequisites,
+build and test the release player with the following commands.
+
+```powershell
+bun run build:runtime
+bun run build:guest
+bun run build:native --release --runtime-only
+./tools/setup-jsc.ps1
+$env:WHATEVER_TEST_PROFILE = "release"
+bun run test:jsc
+```
+
+The setup script verifies the SHA-256 digest of Microsoft Playwright's pinned
+Windows WebKit archive, then extracts JavaScriptCore, ICU and the required
+Visual C++ runtime DLLs to `target/release/jsc`. Use `-Profile debug` for
+a debug player. Source editor builds stage the libraries on demand. The
+portable Windows editor includes them for offline Play and exports.
+The loader resolves the private directory beside the executable and fails
+if the requested runtime is unavailable. No Bun installation, browser process
+or package resolver participates in gameplay.
+
+The development player accepts `WHATEVER_SCRIPT_VM`. Opening a project directly
+with `Whatever --project` does not grant native execution. An exported game
+uses the packaged selection even if this variable is set. Reset it after tests.
+
+```powershell
+$env:WHATEVER_TEST_PROFILE = "release"
+$env:WHATEVER_SCRIPT_VM = "jsc-trusted"
+try {
+  bun run test:markbench:columns
+  bun run test:markbench:scripting
+  bun run test:coinwatch
+} finally {
+  Remove-Item Env:WHATEVER_SCRIPT_VM
+}
+```
+
+For a paired comparison, run `bun run markbench:vms` or select presets with
+`bun run markbench:vms standard columns`. It runs each VM sequentially,
+checks workload sizes and checksums, and writes the comparison and raw logs
+to `target/markbench-qa`. Use the default release profile for performance tests.
+
+The existing Wasm TypeScript compiler inspects components and converts
+normalized modules into System.register records. The engine stores these
+under a distinct cache key. Each mod gets a separate JSC context group,
+an embedded SDK, a contained in-memory loader and the same synchronous
+host operations including typed columns. Deliveries call a retained JavaScript
+function directly. A warm source cache lets this backend skip initializing
+the Wasm compiler.
+
+The [JavaScriptCore watchdog](https://github.com/WebKit/WebKit/blob/main/Source/JavaScriptCore/API/JSContextRefPrivate.h)
+allows 5 seconds for module initialization and 0.5 seconds per ordinary
+delivery. Heap metrics use JavaScriptCore heap size and capacity, so the RSS
+field is an estimate. This backend depends on private WebKit exports. When
+changing WebKit revisions, verify the exports, rerun both VM suites and
+repeat the comparison before changing the pinned digest.
 
 ## Loading on an end-user machine
 
@@ -21,16 +103,15 @@ and the bundled VM/compiler/SDK bytes. Changed sources or engine builds invalida
 the cache. A missing or unwritable cache only requires recompilation. The engine
 never deserializes mod-supplied native Wasmtime code caches.
 
-The [Xbox UWP probe](../tools/xbox-probe/XboxProbe.vcxproj) uses the same source fingerprint. Its development
-package includes the PC compiler's JS and metadata for its unencrypted test mod.
-A matching bundle skips console transpilation even on first launch. Changed source
-falls back to the embedded compiler and caches the result in app-local storage.
-Encrypted game packs continue to skip the desktop plaintext disk cache.
+Unencrypted Xbox exports include matching PC-compiled modules and metadata.
+The cache key distinguishes QuickJS modules from JSC System.register records.
+Changed sources fall back to the embedded compiler. Encrypted packs skip the
+plaintext source cache.
 
 The Xbox player precompiles the engine-owned QuickJS Wasm guest with the pinned
 Wasmtime on the build PC. The resulting baseline x64 image is linked into the
 read-only executable section of the player DLL. Wasmtime loads only that
-embedded image. Each mod still runs its own Wasm instance with fuel, bounded
+embedded image. With QuickJS, each mod runs its own Wasm instance with fuel, bounded
 memory and the same host imports. Mods cannot supply native images. Changing
 the guest requires a new player build. This is separate from baking the mod
 source cache, which saves TypeScript compilation time at startup.
@@ -57,10 +138,33 @@ ordinary reads/writes. `Scene.snapshot()` explicitly requests an immutable retai
 copy. Turn-local reads reuse component data from lifecycle reconciliation.
 Component patches invalidate affected entries, including world transforms for
 local transform patches. Structural writes and message delivery clear the
-component cache. There is no replicated script scene or write
-prediction. The initial private ABI still uses bounded JSON buffers within the
-process; bulk binary access is a possible optimization. Removing IPC does not
-establish a performance win over a JIT JavaScript engine.
+component cache. The engine remains authoritative.
+
+The SDK uses the registered field order to bind ordinary component properties.
+Top-level i32, varint, f64 and bool writes pass a field index and numeric value
+through a shared Wasm import. Rust checks the owner, entity generation,
+component instance, type and bounds before patching that slot. No mod-specific
+native code is compiled. The world still uses its existing component documents
+for snapshots, editor operations and scene persistence.
+
+At reconciliation, each owner receives packed f64 values plus bounded JSON
+metadata and remaining fields. Membership changes and missed revisions refresh
+a whole group. With stable membership the SDK receives only changed numeric
+slots and changed non-scalar data. Local writes update the live view immediately
+and leave the last synchronized copy intact for reconciliation.
+
+Live component queries intersect native storage indexes. Queries consisting of
+local script classes and local transforms can reuse membership and checked
+handles across turns. Structural changes refresh the rows. Transform changes
+refresh pose data. Derived world poses are invalidated for affected subtrees.
+The owner cache stores numeric columns in entity order and uses dirty row
+indices to compare updated data. Bulk numeric reads reuse matching columns
+and fall back to current world data for partial joins and pending updates.
+
+Transform reads use packed poses. A position batch sends one little-endian
+buffer of 20-byte rows (u32 index, u32 generation and three f32 coordinates).
+The guest and host copy across the sandbox boundary. Other operations continue
+to use bounded JSON.
 
 Each mod has an isolated VM and heap. Native calls derive authority from the
 engine's current mod identity, never a caller-supplied identity. Wasm has no WASI,

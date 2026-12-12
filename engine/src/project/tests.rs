@@ -5,6 +5,43 @@ use crate::{
 };
 
 struct Fixture(std::path::PathBuf);
+#[test]
+fn script_vm_defaults_and_roundtrips_without_changing_old_projects() -> anyhow::Result<()> {
+    let mut settings: BuildSettings = toml::from_str("")?;
+    assert_eq!(settings.script_vm, ScriptVm::Wasm);
+    assert!(!toml::to_string(&settings)?.contains("script_vm"));
+    settings.script_vm = "jsc-trusted".parse()?;
+    let saved = toml::to_string(&settings)?;
+    assert!(saved.contains("script_vm = \"jsc-trusted\""));
+    assert_eq!(
+        toml::from_str::<BuildSettings>(&saved)?.script_vm,
+        ScriptVm::JscTrusted
+    );
+    assert!(toml::from_str::<BuildSettings>("script_vm = 'unknown'").is_err());
+    assert!("unknown".parse::<ScriptVm>().is_err());
+    Ok(())
+}
+
+#[test]
+fn jsc_payload_is_complete_and_allowlisted() -> anyhow::Result<()> {
+    let root = Fixture::new();
+    let source = root.0.join("kit");
+    let output = root.0.join("output");
+    std::fs::create_dir_all(source.join("jsc"))?;
+    std::fs::write(source.join("jsc/extra.dll"), "other")?;
+    assert!(installation::stage_jsc(&source, &output).is_err());
+    for name in installation::JSC_LIBRARIES {
+        std::fs::write(source.join("jsc").join(name), name)?;
+    }
+    installation::stage_jsc(&source, &output)?;
+    assert_eq!(
+        std::fs::read_dir(output.join("jsc"))?.count(),
+        installation::JSC_LIBRARIES.len() + 1
+    );
+    assert!(output.join("jsc/JSC-LICENSES.txt").is_file());
+    assert!(!output.join("jsc/extra.dll").exists());
+    Ok(())
+}
 impl Fixture {
     fn new() -> Self {
         let path = std::env::temp_dir().join(format!(

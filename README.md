@@ -75,7 +75,9 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
     lib.rs              Shared engine services and tooling
     uwp.rs              Rust host boundary for Xbox rendering, input and simulation
     runtime/            Simulation worker, tick clock, modes and headless runner
-      component_rows.rs Active script component membership and data revisions
+      component_rows.rs Active script membership, packed fields and revision deltas
+      simulation/columns.rs  Bulk field selection and validated commits
+      simulation/typed.rs  Validated scalar and transform operations on the live world
       editor.rs         Atomic runtime edits and hierarchy projection
       editor_transport.rs  Private authenticated editor/player connection
       performance.rs    Native CPU phase and frame timings
@@ -93,13 +95,14 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
       library_archive.rs Portable ZIP pack/read validation and bounded extraction
       library_tests.rs  Archive, import, prefab and official-content integration checks
       workflow_tests.rs Project, asset, SDK and dependency regression tests
-    renderer/           wgpu, cameras, meshes, sprites, text and shared world rendering
+    renderer/           wgpu, scene rendering, mesh instancing and GPU timestamp queries
       model.rs          Static glTF scene, geometry and base-color material import
       model_tests.rs    Binary glTF fixtures and importer regression checks
       render.rs         Renderer, pipelines and render passes
       world.rs          Shared ECS-to-render updates for player and editor
     schema/             Shared value schemas and native validation
     ecs/                Generational entities, typed components, hierarchy, references and tags
+      query.rs          Indexed joins, script revisions and cached world poses
       registry.rs       Registered custom component schemas and defaults
       snapshot.rs       Mutation journals and revisioned scene deltas
       tags.rs           Bounded entity tags and queries
@@ -121,10 +124,14 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
     logging.rs          Log files, rotation and tracing setup
     watchdog.rs         Slow-tick diagnostics
   resources/RUNTIME-LICENSES.md  Embedded scripting third-party notices
+  resources/JSC-LICENSES.txt    JavaScriptCore and ICU notices for Windows exports
   resources/core/       Stock core template packaged with the editor
   resources/starter/    Official .wasset source: prefabs, meshes, surfaces, UI, audio and scripts
-script-vm/              Shared Wasmtime/QuickJS library; one embedded VM payload
+script-vm/              Shared script runtime and compiler with an embedded QuickJS Wasm guest
   src/runtime.rs        Wasmtime instances, execution budgets and synchronous turns
+  src/runtime/typed.rs  Typed Wasm imports and bounded transfer buffers
+  src/runtime/jsc.rs    Trusted JavaScriptCore runtime for Windows x64 and Xbox
+  src/runtime/jsc/      JavaScriptCore C bindings and in-memory module loader
   src/source_cache.rs   Compiler fingerprint and portable transpiled-source cache
   src/xbox_config.rs    Wasmtime configuration shared by the Xbox player and PC VM baker
   src/tests.rs          JavaScript/Wasm isolation and live-call regression tests
@@ -171,7 +178,7 @@ games/                  Ordinary game mod collections
   test/                 Development/test game; default player project in source builds
     whatever.wproject   Test project identity, mod selection and build settings
     mods/               Its own core, debug, markbench and network_example mods
-    mods/markbench/     Deterministic workloads, scoring and reports
+    mods/markbench/     Animated desktop scenes, headless workloads and scores
     mods_user/          User-local development mods (gitignored)
   lane_duel/            Two-player lane shooter with a headless QUIC server and desktop/Xbox clients
   physics_demo/         Standalone Rapier playground with an authored startup scene
@@ -180,6 +187,7 @@ games/                  Ordinary game mod collections
     mods/core/          Arena, game components and imported Whatever Starter assets
 runtime/                @whatever-engine/api TypeScript package
   guest/                Engine-owned minimal QuickJS Wasm guest (independent Cargo build)
+    src/typed.rs        QuickJS bindings for scalar fields, transforms and packed data
     polyfills.js        Explicit text, buffer, timer and microtask services
     src/lib.rs          Guest ABI, JavaScript evaluation and bounded promise-job pump
   compiler/             Embedded TypeScript transformation and static component metadata
@@ -195,15 +203,20 @@ runtime/                @whatever-engine/api TypeScript package
     time.ts             Read-only simulation tick number and interval
     schema.ts           Shared Type descriptors and value validation
     component.ts        Custom Component classes and lifecycle scheduling
-    scene-store.ts      Native scene reads and explicit retained snapshots
+    columns.ts          Live query reuse and detached numeric batches
+    scene-store.ts      Native scene reads, packed component data and retained snapshots
+    typed.ts            Private SDK bindings to typed guest operations
     profiler.ts         Native tick/frame measurements and monotonic clock
   dist/                 Built API, declarations and embedded Wasm guest (gitignored)
 tools/                  VM builds, generated assets and integration tests
+  markbench.ts          Isolated desktop benchmark runner
+  markbench-trace.ts    Frame and GPU timing analysis
+  markbench-vms.ts      Headless release comparisons of both Windows script runtimes
   build-script-assets.ts Embedded SDK/compiler bundle generation
   build-script-guest.ts Reproducible QuickJS Wasm guest build and Windows LLVM support
+  setup-jsc.ps1         Verify and stage Windows JavaScriptCore libraries
   build-native.ts       Shared native build, loader setup and standalone game launcher
-  xbox-player/          Development tools for building the Xbox engine, VM image and runtime kit
-  xbox-probe/           Visual Studio x64 UWP graphics, controller and script VM test
+  xbox-player/          Xbox player kit, VM image and optional trusted JavaScriptCore builds
   native-libraries.ts   Native dependency closure, deduplication and relative loader paths
   check-versions.ts     Shared release version and lockfile audit
   package-editor.ts     Portable editor assembly, dependency bundling and relocation smoke
@@ -351,7 +364,7 @@ my_game://textures/player.png
 
 ## Scripting
 
-Scripted mods run in isolated QuickJS Wasm instances inside Wasmtime. The engine discovers raw JS/TS/JSON sources, extracts metadata and compiles them on the destination machine using its embedded TypeScript compiler. Installed games are self-contained and mods distribute source. Entity/component operations and physics queries execute immediately against native state. See [embedded scripting](docs/EMBEDDED_SCRIPTING.md).
+By default scripted mods run in isolated QuickJS Wasm instances inside Wasmtime. On Windows x64, choose **Project & Build Settings → Script runtime → JavaScriptCore (trusted mods only)** for [native scripting](docs/EMBEDDED_SCRIPTING.md#trusted-windows-development) in Play, desktop games and Xbox exports. The CLI accepts `--script-vm jsc-trusted` or `--script-vm wasm` for a single build. Press F1 in the game to see the active VM. The engine discovers raw JS/TS/JSON sources, extracts metadata and compiles them on the destination machine using its embedded TypeScript compiler. Installed games are self-contained and mods distribute source. Entity/component operations and physics queries execute immediately against native state. See [embedded scripting](docs/EMBEDDED_SCRIPTING.md).
 
 The VM embeds `@whatever-engine/api`. Leave it external in mod bundles. Installing the package is optional for editor types. The VM resolves only this package and contained local sources. See [runtime policy](docs/SANDBOX.md).
 
@@ -367,7 +380,7 @@ bun run build:runtime
 
 ## Debug suite and network API example
 
-New games own their main scripts, scenes and assets in `core`. The editor imports editable starter assets from its separate library when needed. The source checkout's test game keeps its own shaders and font. Diagnostic scripts and sample assets live in [`games/test/mods/debug`](games/test/mods/debug/README.md). Open F2 and enter `help dev`; nested help works too, such as `help dev render light`. Tests that delay ticks, log every tick or exercise the sandbox run only when requested. The client debug suite provides the demonstration camera; the server entry imports only headless tools. [Markbench](games/test/mods/markbench/README.md) replaces the Mandelbrot test with deterministic engine workloads, native timings and automatic scores. Run `markbench run quick` or `markbench run standard`.
+New games own their main scripts, scenes and assets in `core`. The editor imports editable starter assets from its separate library when needed. The source checkout's test game keeps its own shaders and font. Diagnostic scripts and sample assets live in [`games/test/mods/debug`](games/test/mods/debug/README.md). Open F2 and enter `help dev`; nested help works too, such as `help dev render light`. Tests that delay ticks, log every tick or exercise the sandbox run only when requested. The client debug suite provides the demonstration camera; the server entry imports only headless tools. [Markbench](games/test/mods/markbench/README.md) runs two animated scenes on desktop and eight microbenchmarks on the server. Build the release player with `bun run build:native --release --runtime-only`, then use `bun run markbench standard` for a frame trace or `bun run markbench quick` for a smoke test. Use `--no-instancing` to measure the [GPU mesh batching](docs/SHADER.md#mesh-instancing) savings.
 
 [`games/test/mods/network_example`](games/test/mods/network_example/README.md) is a QUIC messenger with separate client/server entries and a shared typed specification. Start a headless server and run `netdemo host 4444`; in each client (F2), run `netdemo connect localhost:4444`. Clients receive increasing player IDs and can use `netdemo tell 2 "hello"`, `netdemo say "hello everyone"`, `netdemo players` and `netdemo ping` (QUIC datagram). The demo defaults to TOFU; add `strict` after the address to require a trusted certificate. See [Network API](docs/SCRIPTING.md#network) for transport, trust and client-data details.
 

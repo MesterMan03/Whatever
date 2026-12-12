@@ -25,6 +25,7 @@ impl World {
         if !self.is_alive(id) {
             return false;
         }
+        self.script_state.structure();
         self.mark_hierarchy(*id);
         if enabled {
             self.disabled.remove(&id.index);

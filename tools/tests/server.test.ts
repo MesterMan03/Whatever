@@ -328,9 +328,16 @@ Physics.onEvent(event=>{
 Engine.on("init",async()=>{try{
  floor=Scene.createEntity().move([0,-0.5,0]).setComponent(Physics.RigidBody.fixed()).setComponent(new Physics.Collider({shape:Physics.Shape.box({size:[30,1,30]}),events:["collision","contactForce"],rapier:{contact_force_event_threshold:0}}));
  body=Scene.createEntity().move([0,3,0]).setComponent(Physics.RigidBody.dynamic()).setComponent(new Physics.Collider({shape:Physics.Shape.box({size:[1,1,1]}),mass:2}));
+ const implicit=Scene.createEntity().setComponent(Physics.RigidBody.fixed());
  const first=await Physics.world().castRay([0,10,0],[0,-1,0],{maxDistance:20});
  if(first.collider.id!==body.id || Math.abs(first.distance-6.5)>0.001)throw new Error("same-batch creation query");
+ const rows=Scene.query(["core:transform"]);
+ const held=rows.find(row=>row.entity.id===implicit.id).components["core:transform"].position;
+ const position=rows.find(row=>row.entity.id===body.id).components["core:transform"].position;
+ if(body.getComponent("core:world_transform").position[0]!==0)throw new Error("initial pose");
  Physics.body(body).teleport([3,3,0]);
+ if(held[0]!==0 || position[0]!==3 || body.getComponent("core:world_transform").position[0]!==3)
+   throw new Error("packed and individual poses disagree after teleport");
  const second=await Physics.world().castRay([0,10,0],[0,-1,0],{maxDistance:20,flags:Physics.QueryFilterFlag.EXCLUDE_SENSORS});
  if(second.collider.id!==floor.id)throw new Error("ordered teleport query");
  ready=true;

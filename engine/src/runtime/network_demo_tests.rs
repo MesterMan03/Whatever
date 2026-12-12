@@ -36,14 +36,7 @@ impl Node {
             Arc::new(Mutex::new(std::io::BufWriter::new(log))),
         )
         .expect("load shipped mods");
-        let shared = Arc::new(Shared {
-            startup: Default::default(),
-            input: Default::default(),
-            presentation: Default::default(),
-            stop: std::sync::atomic::AtomicBool::new(false),
-            editor_snapshot: Default::default(),
-            frame_timings: Default::default(),
-        });
+        let shared = Arc::new(Shared::default());
         let (commands, receiver) = mpsc::channel();
         let mut simulation =
             Simulation::with_audio(game, shared, receiver, AudioManager::headless())

@@ -1,0 +1,278 @@
+diff --git a/Source/JavaScriptCore/PlatformJSCOnly.cmake b/Source/JavaScriptCore/PlatformJSCOnly.cmake
+index 3c38bbda..a552431b 100644
+--- a/Source/JavaScriptCore/PlatformJSCOnly.cmake
++++ b/Source/JavaScriptCore/PlatformJSCOnly.cmake
+@@ -42,5 +42,6 @@ if (WIN32)
+     # WasmDebugServer uses winsock functions
+     list(APPEND JavaScriptCore_LIBRARIES
+         ws2_32
++        windowsapp
+     )
+ endif ()
+diff --git a/Source/JavaScriptCore/bytecode/CodeBlock.cpp b/Source/JavaScriptCore/bytecode/CodeBlock.cpp
+index 92f2756a..b40994bf 100644
+--- a/Source/JavaScriptCore/bytecode/CodeBlock.cpp
++++ b/Source/JavaScriptCore/bytecode/CodeBlock.cpp
+@@ -3838,6 +3838,25 @@ static unsigned approximateBytecodeCostForFTLNodes(unsigned numberOfCompiledDFGN
+ }
+ #endif
+ 
++static std::atomic<uint64_t> installedTierCounts[3] { };
++
++void CodeBlock::recordInstalledTier(JITType tier)
++{
++    unsigned index;
++    switch (tier) {
++    case JITType::BaselineJIT: index = 0; break;
++    case JITType::DFGJIT: index = 1; break;
++    case JITType::FTLJIT: index = 2; break;
++    default: return;
++    }
++    installedTierCounts[index].fetch_add(1, std::memory_order_relaxed);
++}
++
++extern "C" __declspec(dllexport) uint64_t WhateverJSCInstalledTierCount(unsigned tier)
++{
++    return tier < 3 ? installedTierCounts[tier].load(std::memory_order_relaxed) : 0;
++}
++
+ unsigned CodeBlock::bytecodeCost() const
+ {
+ #if ENABLE(FTL_JIT)
+diff --git a/Source/JavaScriptCore/bytecode/CodeBlock.h b/Source/JavaScriptCore/bytecode/CodeBlock.h
+index db73ba7d..4fa33373 100644
+--- a/Source/JavaScriptCore/bytecode/CodeBlock.h
++++ b/Source/JavaScriptCore/bytecode/CodeBlock.h
+@@ -350,6 +350,7 @@ public:
+     CodeBlock* newReplacement();
+     NODELETE CodeBlock* replacement();
+ 
++    static void recordInstalledTier(JITType);
+     void setJITCode(Ref<JSC::JITCode>&& code)
+     {
+         if (!code->isShared())
+@@ -358,6 +359,7 @@ public:
+         ConcurrentJSLocker locker(m_lock);
+         WTF::storeStoreFence(); // This is probably not needed because the lock will also do something similar, but it's good to be paranoid.
+         m_jitCode = WTF::move(code);
++        recordInstalledTier(jitType());
+     }
+ 
+     RefPtr<JSC::JITCode> jitCode() { return m_jitCode; }
+diff --git a/Source/JavaScriptCore/bytecode/InlineCacheCompiler.h b/Source/JavaScriptCore/bytecode/InlineCacheCompiler.h
+index 7dae7f9e..442a16dc 100644
+--- a/Source/JavaScriptCore/bytecode/InlineCacheCompiler.h
++++ b/Source/JavaScriptCore/bytecode/InlineCacheCompiler.h
+@@ -286,8 +286,8 @@ public:
+     NODELETE static void emitICStubEpilogue(CCallHelpers&);
+     static void emitICStubPrepareForCall(CCallHelpers&);
+     static void emitICStubRestoreAfterCall(CCallHelpers&);
+-    static CCallHelpers::Jump emitDataICCheckStructure(CCallHelpers&, GPRReg baseGPR, GPRReg scratchGPR);
+-    static CCallHelpers::JumpList emitDataICCheckUid(CCallHelpers&, bool isSymbol, GPRReg, GPRReg scratchGPR);
++    static MacroAssembler::Jump emitDataICCheckStructure(CCallHelpers&, GPRReg baseGPR, GPRReg scratchGPR);
++    static MacroAssembler::JumpList emitDataICCheckUid(CCallHelpers&, bool isSymbol, GPRReg, GPRReg scratchGPR);
+     static void emitDataICJumpNextHandler(CCallHelpers&);
+ 
+     NODELETE bool useHandlerIC() const;
+diff --git a/Source/JavaScriptCore/jit/ExecutableAllocator.cpp b/Source/JavaScriptCore/jit/ExecutableAllocator.cpp
+index 23b42202..e2128dc1 100644
+--- a/Source/JavaScriptCore/jit/ExecutableAllocator.cpp
++++ b/Source/JavaScriptCore/jit/ExecutableAllocator.cpp
+@@ -32,6 +32,9 @@
+ #include "JITOperationValidation.h"
+ #include "LinkBuffer.h"
+ #include <bit>
++#if OS(WINDOWS)
++#include <windows.h>
++#endif
+ #include <wtf/CryptographicallyRandomNumber.h>
+ #include <wtf/FastBitVector.h>
+ #include <wtf/FileSystem.h>
+@@ -603,6 +606,16 @@ public:
+     }
+ 
+ #if ENABLE(MPROTECT_RX_TO_RWX)
++    static void protectGeneratedCode(void* address, size_t bytes, bool writing)
++    {
++        if (!bytes)
++            return;
++        DWORD previous;
++        RELEASE_ASSERT(VirtualProtectFromApp(address, bytes, writing ? PAGE_READWRITE : PAGE_EXECUTE_READ, &previous));
++        if (!writing)
++            RELEASE_ASSERT(FlushInstructionCache(GetCurrentProcess(), address, bytes));
++    }
++
+     static std::pair<size_t, size_t> pageRangeForWrittenRegion(const void* start, size_t sizeInBytes, size_t pageSize)
+     {
+         size_t startPage = std::bit_cast<uintptr_t>(std::bit_cast<uint8_t*>(start) - std::bit_cast<uint8_t*>(g_jscConfig.startExecutableMemory)) / pageSize;
+@@ -618,18 +631,18 @@ public:
+ 
+         {
+             Locker locker(m_pageLock);
+-            ssize_t firstFirstWriterPage = -1; // We use this to track runs of pages for which we are the first writer, since this means their mprotect() calls can be batched.
++            ptrdiff_t firstFirstWriterPage = -1; // Batch pages reaching their first writer.
+             for (size_t i = startPage; i < endPage; i ++) {
+                 if (!(m_pageWriterCounts[i]++)) {
+                     if (firstFirstWriterPage == -1)
+                         firstFirstWriterPage = i;
+                 } else if (firstFirstWriterPage != -1) {
+-                    mprotect(startAddress + pageSize * firstFirstWriterPage, (i - firstFirstWriterPage) * pageSize, PROT_READ | PROT_WRITE | PROT_EXEC);
++                    protectGeneratedCode(startAddress + pageSize * firstFirstWriterPage, (i - firstFirstWriterPage) * pageSize, true);
+                     firstFirstWriterPage = -1;
+                 }
+             }
+             if (firstFirstWriterPage != -1)
+-                mprotect(startAddress + pageSize * firstFirstWriterPage, (endPage - firstFirstWriterPage) * pageSize, PROT_READ | PROT_WRITE | PROT_EXEC);
++                protectGeneratedCode(startAddress + pageSize * firstFirstWriterPage, (endPage - firstFirstWriterPage) * pageSize, true);
+         }
+     }
+ 
+@@ -641,18 +654,18 @@ public:
+ 
+         {
+             Locker locker(m_pageLock);
+-            ssize_t firstLastWriterPage = -1; // We use this to track runs of pages for which we are the last writer, since this means their mprotect() calls can be batched.
++            ptrdiff_t firstLastWriterPage = -1; // Batch pages leaving their last writer.
+             for (size_t i = startPage; i < endPage; i ++) {
+                 if (!--m_pageWriterCounts[i]) {
+                     if (firstLastWriterPage == -1)
+                         firstLastWriterPage = i;
+                 } else if (firstLastWriterPage != -1) {
+-                    mprotect(startAddress + pageSize * firstLastWriterPage, (i - firstLastWriterPage) * pageSize, PROT_READ | PROT_EXEC);
++                    protectGeneratedCode(startAddress + pageSize * firstLastWriterPage, (i - firstLastWriterPage) * pageSize, false);
+                     firstLastWriterPage = -1;
+                 }
+             }
+             if (firstLastWriterPage != -1)
+-                mprotect(startAddress + pageSize * firstLastWriterPage, (endPage - firstLastWriterPage) * pageSize, PROT_READ | PROT_EXEC);
++                protectGeneratedCode(startAddress + pageSize * firstLastWriterPage, (endPage - firstLastWriterPage) * pageSize, false);
+         }
+     }
+ #endif
+diff --git a/Source/JavaScriptCore/jit/JITPlan.cpp b/Source/JavaScriptCore/jit/JITPlan.cpp
+index 58d8a6b3..b16d91ca 100644
+--- a/Source/JavaScriptCore/jit/JITPlan.cpp
++++ b/Source/JavaScriptCore/jit/JITPlan.cpp
+@@ -258,6 +258,13 @@ void JITPlan::endSignpostImpl(JITPlan::SignpostDetail detail)
+     ProfilerSupport::markEnd(id, ProfilerSupport::Category::JSGlobalObjectSignpost, makeUTF8CString(detalString));
+ }
+ 
++static std::atomic<uint64_t> peakCompileMicros[3] { };
++
++extern "C" __declspec(dllexport) uint64_t WhateverJSCTierPeakMicros(unsigned tier)
++{
++    return tier < 3 ? peakCompileMicros[tier].load(std::memory_order_relaxed) : 0;
++}
++
+ void JITPlan::compileInThread(JITWorkerSlot* workerSlot)
+ {
+     SetForScope workerSlotScope(m_workerSlot, workerSlot);
+@@ -279,7 +286,14 @@ void JITPlan::compileInThread(JITWorkerSlot* workerSlot)
+         dataLog("DFG(Plan) compiling ", *m_codeBlock, " with ", m_mode, ", instructions size = ", m_codeBlock->instructionsSize(), "\n");
+ #endif // ENABLE(DFG_JIT)
+ 
++    auto compileStart = MonotonicTime::now();
+     CompilationPath path = compileInThreadImpl();
++    if (path == BaselinePath || path == DFGPath || path == FTLPath) {
++        auto micros = static_cast<uint64_t>((MonotonicTime::now() - compileStart).microseconds());
++        auto& peak = peakCompileMicros[path == BaselinePath ? 0 : path == DFGPath ? 1 : 2];
++        auto old = peak.load(std::memory_order_relaxed);
++        while (old < micros && !peak.compare_exchange_weak(old, micros, std::memory_order_relaxed)) { }
++    }
+     RELEASE_ASSERT((path == CancelPath) == (m_stage == JITPlanStage::Canceled));
+ 
+     if (!computeCompileTimes) [[likely]]
+diff --git a/Source/JavaScriptCore/runtime/Options.cpp b/Source/JavaScriptCore/runtime/Options.cpp
+index a4094abb..52a7a4d7 100644
+--- a/Source/JavaScriptCore/runtime/Options.cpp
++++ b/Source/JavaScriptCore/runtime/Options.cpp
+@@ -821,7 +821,19 @@ void Options::notifyOptionsChanged()
+ #if !ENABLE(JIT)
+     Options::useJIT() = false;
+ #endif
+-#if !ENABLE(CONCURRENT_JS)
++#if OS(WINDOWS)
++    // B3's shared optimization passes require the Wasm types at build time.
++    // Mods get only the JavaScript runtime.
++    Options::useWasm() = false;
++    // Compilation runs on the tick thread. Bound large inlining plans and
++    // reserve FTL for compact hot functions to limit single-tick stalls.
++    Options::maximumOptimizationCandidateBytecodeCost() = 2000;
++    Options::maximumFTLCandidateBytecodeCost() = 400;
++    Options::globalInliningPlanBudgetForDFG() = 400;
++    Options::globalInliningPlanBudgetForFTL() = 500;
++    Options::maximumInliningDepth() = 3;
++#endif
++#if !ENABLE(CONCURRENT_JS) || OS(WINDOWS)
+     Options::useConcurrentJIT() = false;
+ #endif
+ #if !ENABLE(YARR_JIT)
+diff --git a/Source/JavaScriptCore/runtime/OptionsList.h b/Source/JavaScriptCore/runtime/OptionsList.h
+index 81bbc739..74ad594c 100644
+--- a/Source/JavaScriptCore/runtime/OptionsList.h
++++ b/Source/JavaScriptCore/runtime/OptionsList.h
+@@ -290,7 +290,7 @@ bool hasCapacityToUseLargeGigacage();
+     v(Bool, logExecutableAllocation, false, Normal, nullptr) \
+     v(Unsigned, maxDFGNodesInBasicBlockForPreciseAnalysis, 20000, Normal, "Disable precise but costly analysis and give conservative results if the number of DFG nodes in a block exceeds this threshold"_s) \
+     \
+-    v(Bool, useConcurrentJIT, true, Normal, "allows the DFG / FTL compilation in threads other than the executing JS thread"_s) \
++    v(Bool, useConcurrentJIT, false, Normal, "serialize compilation and execution on the Xbox simulation thread"_s) \
+     v(Unsigned, minNumberOfWorklistThreads, computeNumberOfWorkerThreads(3, 2), Normal, nullptr) \
+     v(Unsigned, numberOfBaselineCompilerThreads, computeNumberOfWorkerThreads(maxJITCompilerThreads, 2), Normal, nullptr) \
+     v(Unsigned, numberOfDFGCompilerThreads, computeNumberOfWorkerThreads(3, 2) - 1, Normal, nullptr) \
+diff --git a/Source/WTF/wtf/PlatformEnable.h b/Source/WTF/wtf/PlatformEnable.h
+index 615d7ca5..715a4751 100644
+--- a/Source/WTF/wtf/PlatformEnable.h
++++ b/Source/WTF/wtf/PlatformEnable.h
+@@ -995,8 +995,14 @@
+ #endif
+ 
+ #if !defined(ENABLE_MPROTECT_RX_TO_RWX)
++// Use the existing per-page writer accounting and patch sites. The app
++// backend below transitions RW <-> RX, never to a simultaneous RWX mapping.
++#if OS(WINDOWS) && ENABLE(JIT)
++#define ENABLE_MPROTECT_RX_TO_RWX 1
++#else
+ #define ENABLE_MPROTECT_RX_TO_RWX 0
+ #endif
++#endif
+ 
+ /* CSS Selector JIT Compiler */
+ #if !defined(ENABLE_CSS_SELECTOR_JIT) && ((CPU(X86_64) || CPU(ARM64)) && ENABLE(JIT))
+diff --git a/Source/WTF/wtf/win/OSAllocatorWin.cpp b/Source/WTF/wtf/win/OSAllocatorWin.cpp
+index 2111e7b3..81936bc0 100644
+--- a/Source/WTF/wtf/win/OSAllocatorWin.cpp
++++ b/Source/WTF/wtf/win/OSAllocatorWin.cpp
+@@ -40,9 +40,9 @@ namespace WTF {
+ 
+ static inline DWORD protection(bool writable, bool executable)
+ {
+-    return executable ?
+-        (writable ? PAGE_EXECUTE_READWRITE : PAGE_EXECUTE_READ) :
+-        (writable ? PAGE_READWRITE : PAGE_READONLY);
++    // Code pages start as ordinary data. ExecutableAllocator publishes
++    // complete blocks with VirtualProtectFromApp when the final writer exits.
++    return (executable || writable) ? PAGE_READWRITE : PAGE_READONLY;
+ }
+ 
+ void* OSAllocator::tryReserveUncommitted(size_t bytes, Usage, void* address, bool writable, bool executable, bool, unsigned)
+diff --git a/Source/bmalloc/libpas/src/libpas/pas_page_malloc.c b/Source/bmalloc/libpas/src/libpas/pas_page_malloc.c
+index eec37aaa..96c9a3ad 100644
+--- a/Source/bmalloc/libpas/src/libpas/pas_page_malloc.c
++++ b/Source/bmalloc/libpas/src/libpas/pas_page_malloc.c
+@@ -541,12 +541,10 @@ static void commit_impl(void* ptr, size_t size, bool do_mprotect, bool is_symmet
+          * Symmetric: re-commit pages that the matching decommit released via
+          * MEM_DECOMMIT. Loop because the range may span multiple reservations.
+          *
+-         * Windows MEM_COMMIT always sets the page's protection, so if this range
+-         * holds executable code we must explicitly request PAGE_EXECUTE_READWRITE
+-         * here - otherwise previously-executable pages come back as data pages
+-         * after each commit/decommit cycle.
++         * Commit as writable data. The Xbox JSC allocator publishes generated
++         * code separately after filling the pages, including after re-commit.
+          */
+-        DWORD protection = pas_memory_flavor_is_executable(flavor) ? PAGE_EXECUTE_READWRITE : PAGE_READWRITE;
++        DWORD protection = PAGE_READWRITE;
+         size_t totalSeen = 0;
+         void *currentPtr = ptr;
+         while (totalSeen < size) {

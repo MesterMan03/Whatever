@@ -1,3 +1,5 @@
+mod columns;
+mod typed;
 use super::{
     LoadedGame, RuntimeMode,
     bridge::{Presentation, RuntimeCommand, Shared},
@@ -23,6 +25,7 @@ use std::{
     time::{Duration, Instant},
 };
 use whatever_platform::{NativePlatform, Platform};
+use whatever_script_vm::{HostReply, HostRequest};
 #[cfg(test)]
 #[path = "network_demo_tests.rs"]
 mod network_demo_tests;
@@ -96,6 +99,18 @@ impl Simulation {
         let clock = TickClock::new(meta.game.tick_rate)?;
         shared.startup.set("Starting the script runtime");
         let mut script_host = ScriptHost::new()?;
+        let system = script_host.runtime.as_ref().is_some_and(|vm| vm.uses_jsc());
+        let active = if system {
+            crate::project::ScriptVm::JscTrusted
+        } else {
+            crate::project::ScriptVm::Wasm
+        };
+        tracing::info!(
+            script_vm = active.id(),
+            "Script runtime: {}",
+            active.label()
+        );
+        let _ = shared.script_vm.set(active);
         for loaded_mod in registry.iter() {
             let Some(ref script_cfg) = loaded_mod.manifest.script else {
                 continue;
@@ -109,6 +124,7 @@ impl Simulation {
                 &loaded_mod.root,
                 mod_id,
                 registry.packs.owners.get(mod_id).map(AsRef::as_ref),
+                system,
             )?;
             script_host.register(mod_id, package, script_entry, mode)?;
         }
@@ -527,6 +543,25 @@ impl Simulation {
     fn tick_commands(&mut self) -> f64 {
         self.initialize_scripts();
         self.tick_number += 1;
+        #[cfg(target_vendor = "uwp")]
+        if (self.tick_number == 1 || self.tick_number.is_multiple_of(600))
+            && let Some(([baseline, dfg, ftl], [baseline_peak_us, dfg_peak_us, ftl_peak_us])) = self
+                .script_host
+                .runtime
+                .as_ref()
+                .and_then(|vm| vm.jit_stats())
+        {
+            tracing::info!(
+                tick = self.tick_number,
+                baseline,
+                dfg,
+                ftl,
+                baseline_peak_us,
+                dfg_peak_us,
+                ftl_peak_us,
+                "JSC installed code blocks"
+            );
+        }
         self.physics.begin_tick(self.tick_number);
         let tick_delta = self.clock.interval.as_secs_f64();
         for id in self.script_host.reap_exited() {
@@ -647,25 +682,56 @@ impl Simulation {
             .context("runtime already executing")?;
         let messages = self.script_host.take_messages(id);
         let mut aliases = HashMap::new();
-        let mut handler = |mut request: serde_json::Value| -> anyhow::Result<serde_json::Value> {
+        let mut handler = |operation| -> anyhow::Result<HostReply> {
+            let HostRequest::Json(mut request) = operation else {
+                return self
+                    .typed_call(id, operation, &mut aliases)
+                    .map(HostReply::Bytes);
+            };
             if request["op"] == "command" {
                 let message: ScriptMessage = serde_json::from_value(request["message"].take())?;
+                // Only removal calls need the exact set of affected lifecycle bindings.
+                let removed = match &message {
+                    ScriptMessage::EntityDestroy { entity_id }
+                        if request["track_removal"] == true =>
+                    {
+                        EntityId::parse(entity_id).map(|root| {
+                            self.world
+                                .hierarchy([root])
+                                .into_iter()
+                                .map(|e| e.to_string())
+                                .collect::<Vec<_>>()
+                        })
+                    }
+                    ScriptMessage::ComponentRemove { entity_id, .. }
+                        if request["track_removal"] == true =>
+                    {
+                        EntityId::parse(entity_id).map(|e| vec![e.to_string()])
+                    }
+                    _ => None,
+                };
                 self.command_count += 1;
                 self.message(id.into(), message, &mut aliases);
-                return Ok(serde_json::to_value(self.script_host.take_messages(id))?);
+                let messages = self.script_host.take_messages(id);
+                let value = if let Some(removed) = removed {
+                    serde_json::json!({"removed":removed,"messages":messages})
+                } else {
+                    serde_json::to_value(messages)?
+                };
+                return Ok(HostReply::Json(value));
             }
-            self.script_query(&request)
+            self.script_query(&request).map(HostReply::Json)
         };
         let result = (|| -> anyhow::Result<()> {
             if let Some(package) = package {
-                runtime.scoped(id, "load_package", &package, &mut handler)?;
-                runtime.scoped(id,"evaluate","if(globalThis.__bootError)throw new Error(__bootError); if(!globalThis.__ready)throw new Error('Module initialization did not complete'); null",&mut handler)?;
+                runtime.scoped_calls(id, "load_package", &package, &mut handler)?;
+                runtime.scoped_calls(id,"evaluate","if(globalThis.__bootError)throw new Error(__bootError); if(!globalThis.__ready)throw new Error('Module initialization did not complete'); null",&mut handler)?;
             }
             for message in messages {
-                runtime.scoped(
+                runtime.scoped_calls(
                     id,
-                    "evaluate",
-                    &format!("__deliver({});null", serde_json::to_string(&message)?),
+                    "deliver",
+                    &serde_json::to_string(&message)?,
                     &mut handler,
                 )?;
             }
@@ -690,7 +756,7 @@ impl Simulation {
                 };
                 let kind = request["kind"].as_str().context("invalid component type")?;
                 if kind == "core:world_transform" {
-                    let Some(pose) = self.world.world_transform(&id) else {
+                    let Some(pose) = self.world.script_world_pose(id) else {
                         return Ok(serde_json::Value::Null);
                     };
                     let mut ancestors = vec![id.to_string()];
@@ -769,9 +835,9 @@ impl Simulation {
                     .collect::<anyhow::Result<Vec<_>>>()?;
                 Ok(json!(
                     self.world
-                        .query(&kinds)
+                        .query_ids(&kinds)
                         .into_iter()
-                        .map(|(id, _)| id.to_string())
+                        .map(|id| id.to_string())
                         .collect::<Vec<_>>()
                 ))
             }
@@ -838,9 +904,6 @@ impl Simulation {
                     .map(|id| id.to_string())
                     .collect::<Vec<_>>()
             )),
-            "component_changes" => self
-                .component_rows
-                .changes(&self.world, &request["versions"]),
             "component_rows" => {
                 #[derive(serde::Serialize)]
                 struct Row<'a> {
@@ -927,10 +990,6 @@ impl Simulation {
         // Rendering never advances this clock.
         match self.physics.step(&mut self.world, tick_delta) {
             Ok(changed) => {
-                for id in &changed {
-                    self.world.mark_component(*id, "core:transform");
-                    self.world.mark_hierarchy(*id);
-                }
                 if self.mode == RuntimeMode::Client {
                     self.render_cmds
                         .extend(crate::script::RenderCommand::upsert_hierarchy(
@@ -981,6 +1040,7 @@ impl Simulation {
         let now = Instant::now();
         self.motion.capture(&self.world, self.main_camera, now);
         let update = Presentation {
+            tick_number: self.tick_number,
             motion: self.motion.clone(),
             world: self.world.clone(),
             main_camera: self.main_camera,
@@ -1027,14 +1087,7 @@ mod tests {
             &root,
             writer,
         )?;
-        let shared = Arc::new(Shared {
-            startup: Default::default(),
-            input: Default::default(),
-            presentation: Default::default(),
-            stop: false.into(),
-            editor_snapshot: Default::default(),
-            frame_timings: Default::default(),
-        });
+        let shared = Arc::new(Shared::default());
         let (_tx, rx) = mpsc::channel();
         let mut sim = Simulation::with_audio(game, shared.clone(), rx, AudioManager::headless())?;
         let initial = sim
@@ -1110,14 +1163,7 @@ mod tests {
             Arc::new(std::sync::Mutex::new(std::io::BufWriter::new(log))),
         )
         .expect("game");
-        let shared = Arc::new(Shared {
-            startup: Default::default(),
-            input: Default::default(),
-            presentation: Default::default(),
-            stop: std::sync::atomic::AtomicBool::new(false),
-            editor_snapshot: Default::default(),
-            frame_timings: Default::default(),
-        });
+        let shared = Arc::new(Shared::default());
         let (tx, rx) = mpsc::channel();
         let mut simulation =
             Simulation::with_audio(game, Arc::clone(&shared), rx, AudioManager::headless())
@@ -1255,14 +1301,7 @@ Engine.on("tick",({tick_number})=>{
             Arc::new(std::sync::Mutex::new(std::io::BufWriter::new(log))),
         )
         .expect("game");
-        let shared = Arc::new(Shared {
-            startup: Default::default(),
-            input: Default::default(),
-            presentation: Default::default(),
-            stop: std::sync::atomic::AtomicBool::new(false),
-            editor_snapshot: Default::default(),
-            frame_timings: Default::default(),
-        });
+        let shared = Arc::new(Shared::default());
         struct Stop(Arc<Shared>);
         impl Drop for Stop {
             fn drop(&mut self) {

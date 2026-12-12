@@ -5,6 +5,7 @@ pub fn render_debug_overlay(
     entity_count: usize,
     fps_cap: Option<f64>,
     vsync: bool,
+    script_vm: &str,
 ) {
     egui::Area::new(egui::Id::new("debug_overlay"))
         .fixed_pos(egui::pos2(8.0, 8.0))
@@ -26,6 +27,7 @@ pub fn render_debug_overlay(
                     "—".into()
                 };
                 ui.label(egui::RichText::new(format!("TPS        {tps}")).font(font.clone()));
+                ui.label(egui::RichText::new(format!("Script VM  {script_vm}")).font(font.clone()));
                 ui.label(
                     egui::RichText::new(format!("Entities   {entity_count}")).font(font.clone()),
                 );

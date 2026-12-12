@@ -1,6 +1,7 @@
 mod components;
 mod entity;
 mod lifecycle;
+mod query;
 mod references;
 mod registry;
 mod tags;

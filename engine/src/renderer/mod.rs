@@ -1,11 +1,13 @@
 mod camera;
 mod context;
+mod instancing;
 mod lighting;
 mod mesh;
 mod model;
 mod scene;
 mod text;
 mod texture;
+mod timestamps;
 mod world;
 
 pub use world::{apply_render_command, collect_lights, sync_render_transforms};

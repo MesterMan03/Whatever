@@ -1,3 +1,4 @@
+// whatever:instanced
 struct CameraUniform {
     view_proj: mat4x4<f32>,
     position: vec3<f32>,
@@ -49,6 +50,10 @@ struct VertexOutput {
 
 @vertex
 fn vs_main(in: VertexInput) -> VertexOutput {
+    return mesh_vertex(in);
+}
+
+fn mesh_vertex(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
     out.color = in.color;
     out.clip_position = camera.view_proj * vec4<f32>(in.position, 1.0);

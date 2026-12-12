@@ -33,7 +33,7 @@ Use SDK types from the same editor distribution, or the npm API release matching
 
 ## Build from source
 
-Install [Rust and Cargo](https://rustup.rs/) and [Bun](https://bun.sh/) 1.4.2+. Bun runs development tooling; installed mods run in the engine's embedded Wasm VM. Native windowing, audio and Wasm build prerequisites depend on your platform. See the [sandbox reference](/reference/sandbox/#build-and-verification).
+Install [Rust and Cargo](https://rustup.rs/) and [Bun](https://bun.sh/) 1.4.2+. Bun runs development tooling. Installed games include their own script runtime. Native windowing, audio and Wasm build prerequisites depend on your platform. See the [sandbox reference](/reference/sandbox/#build-and-verification).
 
 ```sh
 git clone https://github.com/MesterMan03/Whatever.git

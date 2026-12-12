@@ -15,7 +15,7 @@
       <uap:VisualElements DisplayName="{title}" Description="{title}" BackgroundColor="#101622" Square150x150Logo="Assets\Tile.png" Square44x44Logo="Assets\Icon.png"/>
     </Application>
   </Applications>
-  <Capabilities>
+  <Capabilities>{code_generation}
     <Capability Name="internetClientServer"/><Capability Name="privateNetworkClientServer"/>
     <rescap:Capability Name="expandedResources"/>
   </Capabilities>

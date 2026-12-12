@@ -68,7 +68,7 @@ function commonJs(text: string, name: string, output: string): string {
   );
 }
 
-export function compileSources(files: Record<string, string>, owner: string) {
+export function compileSources(files: Record<string, string>, owner: string, system = false) {
   setSources(files);
   const definitions = inspectComponents("/mod", owner);
   const modules: Record<string, string> = Object.create(null);
@@ -98,6 +98,21 @@ export function compileSources(files: Record<string, string>, owner: string) {
       );
     modules[name] =
       commonJs(text, name, result.outputText) + "\n//# sourceURL=" + owner + "://" + name;
+  }
+  if (system) {
+    // The JSC C API has no public module loader. Lower the normalized ESM
+    // (including JSON and CommonJS adapters) into explicit dependency records.
+    for (const [name, source] of Object.entries(modules)) {
+      modules[name] = ts.transpileModule(source, {
+        fileName: "module.ts",
+        compilerOptions: {
+          target: ts.ScriptTarget.ES2022,
+          module: ts.ModuleKind.System,
+          moduleDetection: ts.ModuleDetectionKind.Force,
+          verbatimModuleSyntax: true,
+        },
+      }).outputText;
+    }
   }
   return { definitions, modules };
 }

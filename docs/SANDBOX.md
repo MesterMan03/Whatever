@@ -1,6 +1,19 @@
 # Mod runtime policy
 
-Mods execute in independent engine-owned QuickJS Wasm instances hosted by Wasmtime.
+This policy describes the default QuickJS Wasm backend hosted by Wasmtime.
+
+**The optional JavaScriptCore runtime runs all loaded mods in native code.
+Use it only with trusted projects,
+including dependencies and user mods.** Separate context groups, the module
+allowlist, native call budgets and validation still apply. The execution watchdog
+does not enforce Wasm fuel or a hard per-mod memory ceiling. Memory exhaustion
+or a native VM failure can bring down the process. Choose QuickJS for
+untrusted mods. This applies to editor Play, exported games and development
+players started with `WHATEVER_SCRIPT_VM=jsc-trusted`.
+See [trusted Windows development](EMBEDDED_SCRIPTING.md#trusted-windows-development).
+The same trust requirement applies to the dedicated [Xbox JSC build](XBOX_UWP.md#trusted-javascriptcore-development).
+Only that player requests code generation and loads the packaged JavaScriptCore library.
+Mods cannot select the backend. The standard Xbox export keeps the Wasm limits.
 The engine owns the VM, SDK and TypeScript compiler. Source compilation and
 metadata inspection happen on the destination machine without evaluating mod code
 or loading project plugins. See [embedded scripting](EMBEDDED_SCRIPTING.md).
@@ -27,6 +40,13 @@ are added explicitly; there is no unrestricted resolver or permission grant.
 Each VM has a 256 MiB QuickJS heap limit within a 384 MiB Wasm memory limit, a
 256 KiB JavaScript stack and 1 MiB Wasm stack. Ordinary evaluations have 2 billion
 Wasm fuel units and at most 100,000 host calls, shared with promise-job draining.
+Typed imports share this budget. Each position batch consumes one call per row,
+with a maximum of 65,536 rows. The host checks guest memory ranges, row lengths,
+entity generations and finite positions before moving any entity. Scalar writes
+are restricted to the active mod's declared fields and live component instances.
+Numeric queries accept up to 64 fields and 100,000 cells. Each commit is
+charged by cell. Rust derives the row IDs from the current world, verifies
+revision tokens and validates all field permissions and values before writes.
 Package initialization has a larger finite fuel allowance; static TypeScript
 compilation has its own bounded instance and allowance. Recursively scheduled
 microtasks and infinite loops exhaust fuel. Unhandled rejections and traps fault

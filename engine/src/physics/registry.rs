@@ -387,8 +387,7 @@ impl PhysicsRegistry {
             }
             if !world.transforms.contains_key(&id.index) {
                 self.moved.insert(id);
-            }
-            if !world.transforms.contains_key(&id.index) {
+                world.script_state.structure();
                 world.mark_component(id, "core:transform");
                 world.mark_hierarchy(id);
             }
@@ -861,10 +860,17 @@ impl PhysicsRegistry {
                     .normalize()
                     .to_array();
             }
+            let missing = !world.transforms.contains_key(&id.index);
+            if missing {
+                world.script_state.structure();
+            }
             let transform = world.transforms.entry(id.index).or_default();
-            if transform.position != position || transform.rotation != rotation {
+            if missing || transform.position != position || transform.rotation != rotation {
                 transform.position = position;
                 transform.rotation = rotation;
+                // Teleports can be observed by scripts before the next physics step.
+                world.mark_component(id, "core:transform");
+                world.mark_hierarchy(id);
                 changed.push(id);
                 self.moved.insert(id);
             }

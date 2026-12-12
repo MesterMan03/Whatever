@@ -26,7 +26,11 @@ Add optional `icon = "branding/icon.png"` only after adding that file. Build set
 
 ## Build in the editor
 
-Set the name, company, version, and optional icon in Project Settings. Choose **Build Game**, select a new or empty output folder, and wait for Log to report completion. Required mods cannot be excluded while their dependents remain included. Builds run in the background and currently target the editor's host platform.
+Set the name, company, version, and optional icon in **Project & Build Settings**. Choose **Desktop** for the host platform. On Windows, you can also choose **Xbox (UWP x64)** to create a Developer Mode MSIX and a loose layout.
+
+Under **Script runtime**, keep **QuickJS (Wasm)** for untrusted mods. On Windows x64, **JavaScriptCore (trusted mods only)** enables native scripting for Play and exports. All loaded mods lose the Wasm memory and instruction limits. Review the [sandbox policy](/reference/sandbox/) before switching.
+
+Choose **Build Game**, select an output folder, and wait for the build log to report completion. Press **F1** in the game to check the active VM.
 
 Installed editor distributions contain their build support payload. Source checkouts prepare the required player, launcher, and shared libraries using the normal native development prerequisites.
 
@@ -36,12 +40,12 @@ Installed editor distributions contain their build support payload. Source check
 wmod package ./hello-game --output ./Hello-Game-build
 ```
 
-From a source checkout, use `cargo run -p wmod -- package ...`.
+Override the saved runtime for a single build with `--script-vm wasm` or `--script-vm jsc-trusted`. From a source checkout, use `cargo run -p wmod -- package ...`.
 
 ## Share the whole output
 
 The output contains a branded launcher at the root, `bin/` with the native player and shared libraries, a project manifest, and mod sources and assets. Keep the whole folder together. Each private library ships once. The game resolves its data beside the installation.
 
-The exported mod sources remain editable in the editor. Each scripted mod runs in its own isolated Wasm VM inside the player.
+Windows desktop exports using JavaScriptCore include `bin/jsc/JavaScriptCore.dll` and its dependencies. Both backends use `bin/whatever_script_vm.dll` for the host and compiler.
 
 Packaging supports rebuilding a previous Whatever output and rejects unrelated nonempty destinations. It stages output and validates selected mods and scenes before publishing. See the [editor/deployment reference](/reference/editor/#build-game) for the exact layout and rebuild contract.

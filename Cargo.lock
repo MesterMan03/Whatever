@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "Whatever"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "egui",
@@ -5445,7 +5445,7 @@ dependencies = [
 
 [[package]]
 name = "whatever-editor"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "egui",
@@ -5469,7 +5469,7 @@ dependencies = [
 
 [[package]]
 name = "whatever-engine"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -5512,11 +5512,11 @@ dependencies = [
 
 [[package]]
 name = "whatever-launcher"
-version = "0.10.0"
+version = "0.11.0"
 
 [[package]]
 name = "whatever-platform"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "dirs",
@@ -5536,7 +5536,7 @@ dependencies = [
 
 [[package]]
 name = "whatever-project-build"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "image",
@@ -5549,7 +5549,7 @@ dependencies = [
 
 [[package]]
 name = "whatever-render-deps"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "cosmic-text",
  "egui",
@@ -5563,9 +5563,10 @@ dependencies = [
 
 [[package]]
 name = "whatever-script-vm"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "anyhow",
+ "libloading",
  "scoped-tls-hkt",
  "serde",
  "serde_json",
@@ -5575,7 +5576,7 @@ dependencies = [
 
 [[package]]
 name = "whatever-xbox-player"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "egui",
@@ -5586,14 +5587,6 @@ dependencies = [
  "whatever-engine",
  "whatever-platform",
  "winit",
-]
-
-[[package]]
-name = "whatever-xbox-probe-gpu"
-version = "0.10.0"
-dependencies = [
- "pollster",
- "wgpu",
 ]
 
 [[package]]
@@ -6099,7 +6092,7 @@ checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 
 [[package]]
 name = "wmod"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "inquire",

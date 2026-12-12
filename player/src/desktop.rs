@@ -7,7 +7,7 @@ pub use bootstrap::ClientBootstrap;
 use bootstrap::ClientSurface;
 use frame_acquirer::FrameAcquirer;
 use input::InputState;
-use std::{sync::Arc, time::Instant};
+use std::{fs::File, io::Write, sync::Arc, time::Instant};
 use whatever_engine::console::{ConsoleAction, DevConsole};
 use whatever_engine::debug::DebugLogger;
 use whatever_engine::ecs::{EntityId, World};
@@ -18,7 +18,7 @@ use whatever_engine::renderer::{
     view_proj_from_entity,
 };
 use whatever_engine::runtime::{LoadedGame, SimulationHandle};
-use whatever_engine::script::ipc::ScriptMessage;
+use whatever_engine::script::{RenderCommand, ipc::ScriptMessage};
 use whatever_engine::vfs::VfsHandle;
 use winit::{
     application::ApplicationHandler,
@@ -29,6 +29,8 @@ use winit::{
     window::{CursorGrabMode, Window, WindowId},
 };
 pub struct Engine {
+    trace: Option<File>,
+    presented_tick: u64,
     debug: DebugLogger,
     debug_mirror: Arc<std::sync::Mutex<Vec<String>>>,
     log_mirror: LogMirror,
@@ -80,7 +82,12 @@ impl Engine {
             simulation.commands.clone(),
             &simulation.shared,
         )?;
+        let trace = std::env::var_os("WHATEVER_FRAME_TRACE")
+            .map(File::create_new)
+            .transpose()?;
         Ok(Self {
+            trace,
+            presented_tick: 0,
             editor_link,
             debug,
             debug_mirror,
@@ -206,7 +213,9 @@ impl Engine {
         self.console.fps_cap = self.fps_cap;
         self.console.vsync = self.vsync;
 
+        let receive = Instant::now();
         self.receive_simulation();
+        let receive_ms = receive.elapsed().as_secs_f64() * 1000.0;
 
         // Compute camera view-projection and position for this frame.
         let no_camera = self.compute_camera_info().0.is_none();
@@ -251,6 +260,7 @@ impl Engine {
                         overlay_entities,
                         overlay_fps_cap,
                         overlay_vsync,
+                        self.simulation.script_vm_label(),
                     );
                 }
                 if no_camera {
@@ -310,10 +320,13 @@ impl Engine {
 
         // Only the client render pass sees these poses. Console, simulation and editor snapshots
         // keep authoritative tick values; all visible objects and the camera share one render time.
+        let motion = Instant::now();
         let transforms = self.motion.sample(&self.world, Instant::now());
         let authoritative = std::mem::replace(&mut self.world.transforms, transforms);
         let (camera_vp, camera_pos) = self.compute_camera_info();
         if let Some(renderer) = self.renderer.as_mut() {
+            let sync = Instant::now();
+            let motion_ms = sync.duration_since(motion).as_secs_f64() * 1000.0;
             whatever_engine::renderer::sync_render_transforms(
                 renderer,
                 &self.world,
@@ -321,6 +334,7 @@ impl Engine {
                 &mut self.rendered_poses,
             );
             renderer.update_lighting(&collect_lights(&self.world));
+            let sync_ms = sync.elapsed().as_secs_f64() * 1000.0;
             if let Err(e) = renderer.render_acquired(
                 frame,
                 camera_vp,
@@ -338,6 +352,42 @@ impl Engine {
                     sample.vsync = frame_vsync;
                     sample.fps_cap = self.fps_cap;
                     *slot = Some(sample);
+                }
+                if let Some(file) = &mut self.trace {
+                    let t = &renderer.timings;
+                    // The trace joins render-thread samples to the actual published world.
+                    let result = (|| -> std::io::Result<()> {
+                        writeln!(
+                            file,
+                            "frame,{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+                            t.frame_number,
+                            self.presented_tick,
+                            t.frame_ms,
+                            t.acquire_ms,
+                            receive_ms,
+                            motion_ms,
+                            sync_ms,
+                            t.encode_ms,
+                            t.submit_ms,
+                            t.present_ms,
+                            t.draw_calls,
+                            t.width,
+                            t.height,
+                            u8::from(frame_vsync),
+                            self.fps_cap.unwrap_or_default(),
+                            frame_start.elapsed().as_secs_f64() * 1000.0,
+                            renderer.mesh_upload_ms,
+                            t.unbatched_draw_calls
+                        )?;
+                        for (number, ms) in &renderer.scene_gpu_samples {
+                            writeln!(file, "gpu,{number},{ms}")?;
+                        }
+                        Ok(())
+                    })();
+                    if let Err(error) = result {
+                        tracing::error!("frame trace failed: {error}");
+                        self.trace = None;
+                    }
                 }
             }
             // Script and console commands take effect once this texture has been presented.
@@ -422,6 +472,7 @@ impl Engine {
             return;
         };
         self.has_snapshot = true;
+        self.presented_tick = update.tick_number;
         self.world = update.world;
         self.motion = update.motion;
         self.main_camera = update.main_camera;
@@ -485,7 +536,23 @@ impl Engine {
         }
         if let Some(renderer) = self.renderer.as_mut() {
             for command in update.render_cmds.into_values() {
-                self.rendered_poses.remove(&command.key().1);
+                let index = command.key().1;
+                self.rendered_poses.remove(&index);
+                // Active upserts will run against the interpolated world in this same
+                // frame. Don't bake the authoritative pose just to overwrite it.
+                if matches!(
+                    command,
+                    RenderCommand::UpsertMesh { .. }
+                        | RenderCommand::UpsertSprite { .. }
+                        | RenderCommand::UpsertText { .. }
+                ) && self
+                    .world
+                    .allocator
+                    .live_id(index)
+                    .is_some_and(|id| self.world.is_active(&id))
+                {
+                    continue;
+                }
                 apply_render_command(&command, renderer, &self.world, self.vfs.as_ref());
             }
         }

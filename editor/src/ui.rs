@@ -314,6 +314,7 @@ impl Editor {
         if self.show_settings {
             let mut open = true;
             egui::Modal::new(egui::Id::new("project_settings")).show(ctx,|ui|{ui.set_width(460.0);ui.horizontal(|ui| {ui.heading("Project & Build Settings");if ui.button("Close").clicked(){open=false;}});
+            egui::ScrollArea::vertical().max_height((ctx.screen_rect().height()-110.0).max(160.0)).show(ui, |ui| {
             if let Some(mut project)=self.project.clone(){
                 let mut changed=false;ui.heading("Game branding");ui.label("Game ID");changed|=ui.text_edit_singleline(&mut project.id).changed();ui.label("Display name / executable name");changed|=ui.text_edit_singleline(&mut project.name).changed();
                 ui.horizontal(|ui|{ui.label("Version");changed|=ui.text_edit_singleline(&mut project.build.version).changed();});
@@ -338,6 +339,25 @@ impl Editor {
                 });
                 if previous_target!=project.build.target {changed=true; self.build_destination=None;}
                 if project.build.target==BuildTarget::Xbox {ui.weak("Builds a Developer Mode MSIX and deployable layout. Requires Windows and the Windows SDK.");}
+                let previous_vm = project.build.script_vm;
+                let native_available = ScriptVm::JscTrusted.check_host().is_ok();
+                egui::ComboBox::from_label("Script runtime")
+                    .selected_text(previous_vm.label())
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut project.build.script_vm, ScriptVm::Wasm, ScriptVm::Wasm.label());
+                        ui.add_enabled_ui(native_available, |ui| {
+                            ui.selectable_value(&mut project.build.script_vm, ScriptVm::JscTrusted, "JavaScriptCore (trusted mods only)");
+                        }).response.on_disabled_hover_text("Requires a Windows x64 build host.");
+                    });
+                changed |= previous_vm != project.build.script_vm;
+                if project.build.script_vm == ScriptVm::JscTrusted {
+                    ui.colored_label(egui::Color32::from_rgb(255, 202, 117), "Trusted mods only. Play and exported games run all scripts without Wasm memory or instruction limits.");
+                    if !native_available {
+                        ui.colored_label(egui::Color32::LIGHT_RED, "Select QuickJS to play or build on this platform.");
+                    }
+                } else {
+                    ui.weak("Play and exported games use isolated Wasm instances with memory and instruction limits.");
+                }
                 changed |= ui.checkbox(&mut project.build.encrypt_packs, "Password-protect game packs").changed();
                 if project.build.encrypt_packs { ui.weak("Build Game will ask for a password. All mod content is packed, including files marked loose. Bootstrap manifests and branding remain public."); }
                 ui.label("Exclude mods from the final build");
@@ -365,9 +385,14 @@ impl Editor {
                 ui.horizontal(|ui|{ui.add(egui::Label::new(self.build_destination.as_ref().map(|path|display_path(path)).unwrap_or("Choose a destination on first Build".into())).truncate());
                     if ui.button("Browse…").clicked(){self.build_destination=self.file_dialog("Choose game build folder").pick_folder();}});
                 ui.weak("An empty folder or a previous Whatever build can be used. Source mods are protected.");
-                if changed{match project.save(){Ok(())=>{if let Some(window)=&self.window{window.set_title(&format!("{} — Whatever Editor",project.name));}self.project=Some(project);},Err(error)=>self.status=format!("{error:#}")}}
+                if changed{match project.save(){Ok(())=>{
+                    if previous_vm != project.build.script_vm {
+                        self.jsc_play_trusted = project.build.script_vm == ScriptVm::JscTrusted;
+                    }
+                    if let Some(window)=&self.window{window.set_title(&format!("{} — Whatever Editor",project.name));}self.project=Some(project);},Err(error)=>self.status=format!("{error:#}")}}
                 ui.add_space(10.0);if ui.button("Build Game").clicked(){let result=self.action(Action::Build);self.report(result);}
             }
+            });
         });
             self.show_settings = open && !ctx.input(|i| i.key_pressed(egui::Key::Escape));
         }

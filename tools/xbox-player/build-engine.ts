@@ -2,8 +2,9 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 const root = resolve(import.meta.dir, "../..");
-const player = process.argv.includes("--player");
-const stage = join(root, player ? "target/xbox-player/cargo" : "target/xbox-probe/cargo");
+if (!process.argv.includes("--player")) throw Error("Expected --player");
+const trusted = process.argv.includes("--trusted-jsc");
+const stage = join(root, trusted ? "target/xbox-jsc/cargo" : "target/xbox-player/cargo");
 const target = "x86_64-uwp-windows-msvc";
 const cargo = ["cargo", "+nightly-2026-09-15"];
 const quote = (p: string) => JSON.stringify(p.replaceAll("\\", "/"));
@@ -22,7 +23,6 @@ function metadata(cwd: string, lock: string[]) {
 }
 const project = metadata(root, ["--locked"]);
 mkdirSync(stage, { recursive: true });
-const probe = join(root, "tools/xbox-probe/gpu");
 // MSBuild's UWP library search path also reaches Cargo host tools. Select
 // desktop CRT paths for the host linker. The UWP target links windowsapp itself.
 const hostEnv = { ...process.env };
@@ -34,16 +34,14 @@ for (const name of ["LIB", "LIBPATH"]) {
     .join(";");
 }
 
-// Both bakers run on the PC. Isolate their DLLs from the running editor or wmod.
-const bakeArgs = player
-  ? ["compile-xbox-vm", "--", join(stage, "engine-guest.bin")]
-  : ["bake-xbox-probe-cache", "--", "tools/xbox-probe/mods/xbox_probe/scripts/index.ts", "target/xbox-probe/seed.wsc"];
+// Isolate the precompiler's DLLs from the running editor or wmod.
+const bakeArgs = ["compile-xbox-vm", "--", join(stage, "engine-guest.bin")];
 const bake = Bun.spawnSync(["cargo", "run", "--release", "--locked", "--target-dir",
   join(root, "target/xbox-player/cargo/host"), "-p", "whatever-script-vm", "--example", ...bakeArgs],
   {cwd: root, env: hostEnv, stdout: "inherit", stderr: "inherit"});
 if (bake.exitCode) throw Error(`Xbox build step failed: ${bakeArgs[0]}`);
 
-if (player) {
+{
   // CPAL 0.15.3 passes a thread ID as a HANDLE to SetThreadPriority on its
   // WASAPI worker. UWP can terminate the process with STATUS_INVALID_HANDLE.
   const cpal = project.packages.find((p: {name: string; version: string}) => p.name === "cpal" && p.version === "0.15.3");
@@ -75,12 +73,9 @@ if (player) {
   write(join(stage, "engine/Cargo.toml"), local("engine","rlib")
     .replace(/^whatever-render-deps.*$/m,"")
     .replace('["dep:whatever-render-deps"]', '[]')
-    .replace('path = "../script-vm"', 'path = "../script-vm", features = ["xbox-player"]'));
-} else {
-  write(join(stage, "Cargo.toml"), read(join(probe, "Cargo.toml"))
-    .replace("version.workspace = true", `version = "${project.packages.find((p: {name: string}) => p.name === "whatever-xbox-probe-gpu").version}"`)
-    .replace("[lib]", `[lib]\npath = ${quote(join(probe, "src/lib.rs"))}`)
-    + '\n[workspace]\n');
+    .replace('path = "../script-vm"', trusted
+      ? 'path = "../script-vm", features = ["xbox-jsc-trusted"]'
+      : 'path = "../script-vm", features = ["xbox-player"]'));
 }
 const lock = read(join(root, "Cargo.lock"));
 write(join(stage, "Cargo.lock"), lock);
@@ -95,10 +90,11 @@ const build = Bun.spawnSync([...cargo, "build", "--locked", "--release", "-Zbuil
   cwd: stage, stdout: "inherit", stderr: "inherit",
   env: { ...hostEnv, RUSTFLAGS: "-C panic=abort", CARGO_TARGET_DIR: join(stage, "target"), WHATEVER_LINKED_GUEST: join(stage,"engine-guest.bin") },
 });
-if (player && build.exitCode === 0) {
+if (build.exitCode === 0) {
   // Verify the final linker output, including section permissions. An ordinary
   // read-only data section would fail when Wasmtime calls the compiled guest.
   const dll = readFileSync(join(stage, "target", target, "release", "whatever_xbox_player.dll"));
+  if (dll.includes("WhateverJSCInstalledTierCount") !== trusted) throw Error("Unexpected Xbox script runtime");
   const image = readFileSync(join(stage, "engine-guest.bin"));
   const offset = dll.indexOf(image);
   const pe = dll.readUInt32LE(0x3c);

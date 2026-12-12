@@ -3,13 +3,14 @@ import { spawnCaptured } from "../process.ts";
 import { collectNativeLibraries } from "../native-libraries.ts";
 import { nativeBinary } from "./native.ts";
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 
 const repository = resolve(import.meta.dirname, "../..");
 const suffix = process.platform === "win32" ? ".exe" : "";
 const built = nativeBinary("Whatever");
+const jsc = process.env.WHATEVER_SCRIPT_VM === "jsc-trusted";
 let directory: string;
 let player: string;
 beforeAll(() => {
@@ -18,12 +19,13 @@ beforeAll(() => {
   player = join(directory, "Whatever" + suffix);
   copyFileSync(built, player);
   collectNativeLibraries(dirname(built), directory, [basename(built)]);
+  if (jsc) cpSync(join(dirname(built), "jsc"), join(directory, "jsc"), { recursive: true });
   // A leftover old host must never be launched, even when placed beside the player.
   writeFileSync(join(directory, "runtime" + suffix), "not an executable");
 });
 afterAll(() => rmSync(directory, { recursive: true, force: true }));
 
-async function run(source: string, files: Record<string, string> = {}, expected = "PORTABLE_OK") {
+async function run(source: string, files: Record<string, string> = {}, expected = "PORTABLE_OK", observer?: string) {
   const project = mkdtempSync(join(directory, "game-"));
   const put = (name: string, value: string) => {
     const path = join(project, name);
@@ -34,11 +36,12 @@ async function run(source: string, files: Record<string, string> = {}, expected 
   put("mods/core/meta.toml", '[game]\nid="portable_vm"\nname="Portable"\ntick_rate=60\n');
   put("mods/core/scripts/index.ts", source);
   put("mods/observer/mod.toml", '[mod]\nid="observer"\nname="Observer"\nversion="1.0.0"\n[dependencies]\ncore="*"\n[script]\nentry="index.ts"\n');
-  put("mods/observer/index.ts", "import {Engine} from '@whatever-engine/api';let first=true;Engine.on('tick',()=>{if(first){first=false;Engine.log('info','HEALTHY_RUNNING');}});");
+  put("mods/observer/index.ts", observer ?? "import {Engine} from '@whatever-engine/api';let first=true;Engine.on('tick',()=>{if(first){first=false;Engine.log('info','HEALTHY_RUNNING');}});");
   for (const [name, value] of Object.entries(files)) put("mods/core/" + name, value);
   const active = spawnCaptured([player, "--mode", "server", "--mods", join(project, "mods")], {
     cwd: directory,
     env: {
+      WHATEVER_SCRIPT_VM: jsc ? "jsc-trusted" : "wasm",
       PATH: "", RUST_LOG: "whatever_engine=info", NO_COLOR: "1",
       SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR,
       TEMP: tmpdir(), TMP: tmpdir(),
@@ -59,6 +62,7 @@ async function run(source: string, files: Record<string, string> = {}, expected 
   try {
     const [stderr, code] = await Promise.all([text(active.stderr), active.exited, reading]);
     if (code !== 0 || !finished) throw Error(`Portable player exited ${code}\n${output}\n${stderr}`);
+    if (jsc) expect(output).toContain("JavaScriptCore enabled for trusted mods");
     return output;
   } finally {
     if (active.exitCode === null) { active.kill(); await active.exited; }
@@ -130,11 +134,72 @@ test.each(["node:fs", "node:child_process", "some-package", "../../outside.ts", 
   },
 );
 
-test("a runaway mod exhausts fuel while another mod keeps running", async () => {
+test("modules share live exports, support dynamic imports and reject outside sources", async () => {
+  await run(`import {Engine} from "@whatever-engine/api";
+    import {count, increment} from "./counter";
+    Engine.on("init", async () => {
+      increment();
+      const other = await import("./counter.ts");
+      if (count !== 1 || other.count !== 1 || other.echo() !== 1) throw Error("module identity");
+      let denied = false;
+      try { await import("../../outside.js"); } catch { denied = true; }
+      if (!denied) throw Error("escaped module root");
+      Engine.log("info","MODULES_OK");
+    });`, {
+      "scripts/counter.ts": "export {echo} from './echo'; export let count=0; export function increment(){count++}",
+      "scripts/echo.ts": "import {count} from './counter'; export function echo(){return count}",
+    }, "MODULES_OK");
+});
+
+test("a runaway mod hits its execution limit while another mod keeps running", async () => {
   const output = await run(`import {Engine} from '@whatever-engine/api';Engine.on('tick',()=>{while(true){}});`, {}, "mod execution failed");
   expect(output).toContain("mod execution failed");
   expect(output).toContain("HEALTHY_RUNNING");
   expect(output).toContain("simulation stopped");
+});
+
+test("an unhandled rejection faults only its owner", async () => {
+  const output = await run(`import {Engine} from "@whatever-engine/api";
+    Engine.on("tick",()=> { Promise.reject(new Error("rejection sentinel")); });`,
+    {}, "mod execution failed");
+  expect(output).toContain("rejection sentinel");
+  expect(output).toContain("HEALTHY_RUNNING");
+});
+
+test("repeated microtasks cannot monopolize the simulation", async () => {
+  const output = await run(`import {Engine} from "@whatever-engine/api";
+    function again(){queueMicrotask(again)}
+    Engine.on("tick",again);`, {}, "mod execution failed");
+  expect(output).toContain("HEALTHY_RUNNING");
+});
+
+test("typed movement respects view offsets and rejects malformed rows", async () => {
+  await run(`import {Engine, Scene} from "@whatever-engine/api";
+    Engine.on("init", () => {
+      const entity = Scene.createEntity().move([1, 2, 3]);
+      const [index, generation] = entity.id.split(":").map(Number);
+      const data = new Uint8Array(29);
+      const view = new DataView(data.buffer, 5, 20);
+      view.setUint32(0, index, true);
+      view.setUint32(4, generation, true);
+      view.setFloat32(8, 41, true);
+      __moveMany(data.subarray(5, 25));
+      let rejected = false;
+      try { __moveMany(data.subarray(5, 24)); } catch { rejected = true; }
+      if (!rejected || entity.getComponent("core:transform").position[0] !== 41)
+        throw Error("wrong subview");
+      Engine.log("info", "VIEW_OK");
+    });`, {}, "VIEW_OK");
+});
+
+test("a caught host budget error still faults the offending mod", async () => {
+  const output = await run(`import { Engine } from "@whatever-engine/api";
+    Engine.on("tick", () => {
+      try { __commitColumns("{}", new Float64Array(100000)); } catch {}
+      try { __engineCall('{"op":"clock"}'); } catch {}
+    });`, {}, "mod execution failed");
+  expect(output).toContain("budget exhausted");
+  expect(output).toContain("HEALTHY_RUNNING");
 });
 
 test("an embedded mod can atomically replace a save and read empty server input",async()=>{
@@ -145,4 +210,192 @@ test("an embedded mod can atomically replace a save and read empty server input"
       if(await File.read("checks/atomic.txt")!=="two" || Input.gamepads.length)throw Error("save or input");
       await File.delete("checks/atomic.txt");Engine.log("info","PORTABLE_OK");
     });`);
+});
+
+test("typed component pages, write visibility and ordered position batches survive multiple ticks", async () => {
+  const game = `import { Engine, Scene, Component, Type, field, BuiltInComponents as C } from "@whatever-engine/api";
+    let disposed = 0;
+    export class Stats extends Component {
+      hp = field(Type.I32.with({ min: 0, max: 100 }), 10);
+      history = field(Type.Array(Type.F64), [1, 2, 3]);
+      active = true;
+      speed = 1.5;
+      points = field(Type.VarInt, 0);
+      name = "初";
+      override destroy() { disposed++ }
+    }
+    function rejects(fn: () => unknown) {
+      try { fn() } catch { return }
+      throw Error("expected rejection");
+    }
+    let a, b, held, step = 0;
+    Engine.on("init", () => {
+      a = Scene.createEntity().setComponent(new Stats()).addTag("probe");
+      b = Scene.createEntity().setParent(a).setComponent(new C.Transform()).setComponent(new Stats());
+      const dead = Scene.createEntity();
+      const batch = Scene.positionBatch([a, b]);
+      batch.set(0, 3, 4, 5);
+      rejects(() => batch.commit());
+      if (a.hasComponent("core:transform")) throw Error("partial writes");
+      batch.set(1, 1, 2, 3).commit();
+      if (b.getComponent("core:world_transform").position[0] !== 4) throw Error("initial batch");
+      batch.set(0, 5, 4, 3).commit();
+      if (b.getComponent("core:world_transform").position[0] !== 6) throw Error("stale ancestry");
+
+      const stale = Scene.positionBatch([a, dead]).set(0, 40, 1, 1).set(1, 1, 1, 1);
+      dead.destroy();
+      Scene.createEntity();
+      rejects(() => stale.commit());
+      rejects(() => batch.set(2, 1, 2, 3));
+      rejects(() => batch.set(1, Infinity, 1, 1).commit());
+      if (a.getComponent("core:transform").position[0] !== 5) throw Error("bad batch changed first row");
+      Scene.positionBatch([]).commit();
+      Scene.positionBatch([a, a]).set(0, 2, 0, 0).set(1, 7, 0, 0).commit();
+      if (a.getComponent("core:transform").position[0] !== 7) throw Error("duplicate order");
+    });
+    Engine.on("tick", () => {
+      const s = a.getComponent(Stats);
+      if (++step === 1) {
+        held = s;
+        const before = Scene.snapshot();
+        s.hp = 71;
+        s.active = false;
+        s.speed = -0.25;
+        s.points = -5;
+        if (s.hp !== 71 || s.active || s.speed !== -0.25 || s.points !== -5) throw Error("scalar write");
+        if (before.get(a.id).components["core:Stats"].hp !== 10 ||
+            Scene.snapshot().get(a.id).components["core:Stats"].hp !== 71) throw Error("snapshot consistency");
+        rejects(() => { s.hp = 120 });
+        rejects(() => { s.hp = 1.25 });
+        a.move([8, 1, 1]);
+        if (s.hp !== 71 || s.history[1] !== 2) throw Error("lost cached row");
+      } else if (step === 2) {
+        if (s !== held || s.hp !== 71 || s.active || s.speed !== -0.25 || s.points !== -5 ||
+            b.getComponent(Stats).hp !== 10) throw Error("scalar sync");
+        s.name = "次";
+        let detached;
+        a.editComponent(Stats, d => { detached = d; d.history[1] = 7 });
+        detached.history[1] = 9;
+        rejects(() => a.editComponent(Stats, d => { d.history[1] = 10; throw Error("cancel"); }));
+        if (s.history[1] !== 7) throw Error("draft escaped");
+        a.editComponent(Stats, d => { d.hp = 50; d.speed = 2 });
+      } else if (step === 3) {
+        if (s.hp !== 50 || s.history[1] !== 7 || s.name !== "次" || s.speed !== 2) throw Error("mixed delta");
+        a.removeComponent(Stats).setComponent(new Stats());
+        rejects(() => { held.hp = 1 });
+        if (disposed !== 1) throw Error("unrelated removal");
+      } else if (step === 4) {
+        if (s.hp !== 10 || s === held) throw Error("stale incarnation");
+        a.destroy();
+        if (disposed !== 3) throw Error("descendant removal");
+        Engine.log("info", "PAGES_OK");
+      }
+    })`;
+  const observer = `import { Engine, Scene } from "@whatever-engine/api";
+    let step = 0;
+    Engine.on("tick", () => {
+      const e = Scene.findByTag("probe")[0];
+      if (++step <= 3) {
+        if (!e || e.getComponent("core:Stats").hp !== [0, 71, 50, 10][step] ||
+            e.getComponent("core:transform").position[0] !== 8) throw Error("cross-mod state at tick " + step);
+        if (step === 3) Engine.log("info", "OBSERVER_OK");
+      }
+    })`;
+  const output = await run(game, {}, "PAGES_OK", observer);
+  expect(output).toContain("OBSERVER_OK");
+  expect(output).not.toContain("mod execution failed");
+});
+
+test("live queries and numeric batches preserve instance, hierarchy and validation semantics", async () => {
+  const script = `import { Engine, Component, Scene, Type, field, BuiltInComponents as C } from "@whatever-engine/api";
+    let ticks = 0, stopped = 0;
+    export class Stats extends Component {
+      health = field(Type.I32.with({min:0,max:100}),10);
+      active = true;
+      speed = 0.25;
+      label = "persist";
+      override destroy() { stopped++ }
+    }
+    function check(ok, label) { if (!ok) throw Error(label) }
+    function rejects(fn) { try { fn() } catch { return } throw Error("expected rejection") }
+    const list = () => Scene.query([Stats, "core:transform"]);
+    let query, a, b, parent, held, old, sample;
+    Engine.on("init", () => {
+      parent = Scene.createEntity().move([1,0,0]);
+      a = Scene.createEntity().move([2,0,0]).setParent(parent).setComponent(new Stats());
+      b = Scene.createEntity().move([3,0,0]).setComponent(new Stats());
+      query = Scene.createQuery({
+        x:["core:transform","x"], y:["core:transform","y"], health:[Stats,"health"],
+        speed:[Stats,"speed"], active:[Stats,"active"],
+      });
+      rejects(() => Scene.createQuery({name:[Stats,"label"]}).read());
+      rejects(() => Scene.createQuery({a:[Stats,"speed"],b:[Stats,"speed"]}).read());
+      check(list().length===2, "first query");
+    });
+    Engine.on("tick", () => {
+      if (++ticks === 1) {
+        const rows=list();
+        held=rows[0].components["core:transform"].position;
+        old=rows[0].components["core:Stats"];
+        check(held[0]===2 && old.health===10,"first row");
+        check(a.getComponent("core:world_transform").position[0]===3,"initial world pose");
+        const batch=query.read();
+        check(batch.count===2 && batch.ids[0]===a.id && batch.ids[1]===b.id,"ordered IDs");
+        const c=batch.columns;
+        check(c.health instanceof Float64Array && c.speed[1]===0.25 && c.active[0]===1,"column types");
+        c.x[0]=6;
+        c.y[1]=7;
+        c.health[0]=34;
+        c.speed[1]=1.25;
+        c.active[1]=3;
+        rejects(()=>batch.commit());
+        check(held[0]===2 && old.health===10,"partial commit");
+        c.active[1]=0;
+        c.health[1]=101;
+        rejects(()=>batch.commit());
+        c.health[1]=20;
+        c.y[1]=Infinity;
+        rejects(()=>batch.commit());
+        c.y[1]=7;
+        batch.commit();
+        rejects(()=>batch.commit());
+        check(held[0]===6 && old.health===34 && old.label==="persist","live handles");
+        check(a.getComponent("core:world_transform").position[0]===7,"stale world pose");
+        check(list()[1].components["core:transform"].position[1]===7,"updated query");
+        check(!b.getComponent(Stats).active && b.getComponent(Stats).speed===1.25,"mixed types");
+        check(query.read().columns.health[0]===34,"same-turn read");
+        sample=query.read();
+      } else if (ticks===2) {
+        check(query.read().columns.health[0]===34 && old.health===34,"next tick");
+        old.health=13;
+        rejects(()=>sample.commit());
+        check(query.read().columns.health[0]===13,"scalar overlay");
+        sample=query.read();
+        a.move([4,0,0]);
+        rejects(()=>sample.commit());
+        check(held[0]===4 && list()[0].components["core:transform"].position[0]===4,"pose refresh");
+        parent.move([5,0,0]);
+        check(a.getComponent("core:world_transform").position[0]===9,"parent movement");
+        parent.setEnabled(false);
+        check(list().length===1 && query.read().ids[0]===b.id,"inactive parent");
+        parent.setEnabled(true);
+        sample=query.read();
+        a.removeComponent(Stats).setComponent(new Stats());
+        rejects(()=>sample.commit());
+        rejects(()=>old.health);
+        check(list()[0].components["core:Stats"].health===10 && stopped===1,"reattached");
+      } else if(ticks===3) {
+        sample=query.read();
+        a.destroy();
+        const replacement=Scene.createEntity().setComponent(new Stats()).move([9,0,0]);
+        rejects(()=>sample.commit());
+        rejects(()=>held[0]);
+        check(list().some(row=>row.entity.id===replacement.id),"reused index");
+        replacement.destroy();
+        b.destroy();
+        check(query.read().count===0 && list().length===0,"empty batch");
+        Engine.log("info","COLUMNS_OK");
+      }
+    });`;
+  await run(script, {}, "COLUMNS_OK");
 });

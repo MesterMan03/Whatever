@@ -8,7 +8,10 @@ export interface FrameTimings {
   encode_ms: number;
   submit_ms: number;
   present_ms: number;
+  /** Actual scene submissions after automatic mesh instancing. */
   draw_calls: number;
+  /** Visible draw items before combining compatible mesh primitives. */
+  unbatched_draw_calls: number;
   width: number;
   height: number;
   vsync: boolean;

@@ -22,6 +22,32 @@ async function wmod(args: string[], success = true, executable=binary("wmod"), p
   return { stdout, stderr, code };
 }
 
+// The source editor shares a DLL directory with the player. A player-only
+// Cargo feature change used to try to replace the running editor's VM DLL.
+test.skipIf(process.platform !== "win32" || process.env.WHATEVER_TEST_PROFILE !== "release")(
+  "Windows source editor can export JSC while its own VM DLL is loaded",
+  async () => {
+    const directory = mkdtempSync(join(tmpdir(), "whatever-source-jsc-"));
+    try {
+      const project = join(directory, "source");
+      const output = join(directory, "game");
+      await wmod(["project", "create", project, "--id", "jsc_export", "--name", "JSC Export"]);
+      const file = join(project, "whatever.wproject");
+      writeFileSync(file, readFileSync(file, "utf8").replace("[build]", '[build]\nscript_vm = "jsc-trusted"'));
+      const child = spawnCaptured([binary("whatever-editor"), project, "--export", output], {
+        env: { ...process.env, RUST_LOG: "info" },
+      });
+      const [stdout, stderr, status] = await Promise.all([text(child.stdout), text(child.stderr), child.exited]);
+      if (status !== 0) throw Error(stdout + stderr);
+      expect(existsSync(join(output, "bin/jsc/JavaScriptCore.dll"))).toBe(true);
+      expect(JSON.parse(readFileSync(join(output, "build.json"), "utf8")).script_vm).toBe("jsc-trusted");
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  },
+  180_000,
+);
+
 test("CLI scaffolding, editor validation, branded deployment and relocated scene runtime share one project format", async () => {
   const directory = mkdtempSync(join(tmpdir(), "whatever-deployment-"));
   let player: ReturnType<typeof spawnCaptured> | undefined;
@@ -55,7 +81,12 @@ Engine.on("init", async () => {
     const output = join(directory,"game");
     mkdirSync(output);
     // An installed editor/CLI locates its own support payload; no runtime directory is supplied.
+    const invalidVm = await wmod(["package", project, "--script-vm", "unknown", "--output", output], false, installedWmod);
+    expect(invalidVm.code).not.toBe(0);
+    expect(invalidVm.stderr + invalidVm.stdout).toContain("unknown script VM");
     await wmod(["package", project, "--output", output],true,installedWmod);
+    expect(JSON.parse(readFileSync(join(output, "build.json"), "utf8")).script_vm).toBe("wasm");
+    expect(existsSync(join(output, "bin/jsc"))).toBe(false);
     expect(existsSync(join(output,"Branded Fixture"+extension))).toBe(true);
     expect(existsSync(join(output,"bin/Whatever"+extension))).toBe(true);
     expect(existsSync(join(output,"bin/native-libraries.json"))).toBe(true);
@@ -79,7 +110,11 @@ Engine.on("init", async () => {
     expect((await wmod(["package",project,"--output",unrelated],false,installedWmod)).code).not.toBe(0);
     expect(readFileSync(join(unrelated,"keep.txt"),"utf8")).toBe("keep");
     // Rebuilding a managed output replaces the previous build safely.
-    await wmod(["package",project,"--output",output],true,installedWmod);
+    writeFileSync(join(project, "whatever.wproject"), before.replace("[build]", '[build]\nscript_vm = "jsc-trusted"'));
+    await wmod(["package", project, "--script-vm", "wasm", "--output", output], true, installedWmod);
+    expect(readFileSync(join(project, "whatever.wproject"), "utf8")).toContain('script_vm = "jsc-trusted"');
+    expect(JSON.parse(readFileSync(join(output, "bin/native-libraries.json"), "utf8")).script_vm).toBe("wasm");
+    writeFileSync(join(project, "whatever.wproject"), before);
     await wmod(["project","check",output],true,installedWmod);
     const editor = spawnCaptured([join(kit,"bin/whatever-editor"+extension), output, "--check"]);
     const [editorOutput, editorError, editorCode] = await Promise.all([
@@ -88,7 +123,7 @@ Engine.on("init", async () => {
     if (editorCode !== 0) throw Error(editorOutput + editorError);
     writeFileSync(join(mod,"scripts/index.ts"),'throw Error("source must not run after packaging")');
     const launcher = join(output,"Branded Fixture"+extension);
-    player = spawnCaptured([launcher,"--mode","server"], {cwd:directory,env:{...process.env,PATH:"",LD_LIBRARY_PATH:"",DYLD_LIBRARY_PATH:"",RUST_LOG:"whatever_engine=info"},timeout:15000});
+    player = spawnCaptured([launcher,"--mode","server"], {cwd:directory,env:{...process.env,PATH:"",LD_LIBRARY_PATH:"",DYLD_LIBRARY_PATH:"",WHATEVER_SCRIPT_VM:"jsc-trusted",RUST_LOG:"whatever_engine=info"},timeout:15000});
     const active = player;
     let stdout = ""; let stopped = false;
     const read = (async () => {
@@ -100,6 +135,7 @@ Engine.on("init", async () => {
     const [stderr,code] = await Promise.all([text(active.stderr),active.exited,read]);
     if (code !== 0) throw Error(stdout+stderr);
     expect(stdout).toContain("PACKAGED_SCENE_READY");
+    expect(stdout).toContain("Script runtime: QuickJS (Wasm)");
     expect(stdout).not.toContain("source must not run");
     const invalid = spawnCaptured([launcher,"--mode","bad"],{cwd:directory});
     await Promise.all([text(invalid.stdout),text(invalid.stderr)]);
