@@ -35,6 +35,7 @@ pub fn installation_root() -> anyhow::Result<PathBuf> {
 pub struct LaunchOptions {
     pub mode: Option<RuntimeMode>,
     pub mods: Option<PathBuf>,
+    pub user_mods: Vec<PathBuf>,
     pub project: Option<PathBuf>,
     pub network: crate::network::NetworkSettings,
 }
@@ -76,6 +77,11 @@ impl LaunchOptions {
                     "--project requires one path"
                 );
                 result.project = Some(PathBuf::from(value));
+            } else if arg == "--user-mod" {
+                result.user_mods.push(PathBuf::from(
+                    args.next()
+                        .context("--user-mod needs a workspace or WMOD file")?,
+                ));
             } else if arg == "--mods" || arg.starts_with("--mods=") {
                 let value = if let Some(value) = arg.strip_prefix("--mods=") {
                     value
@@ -147,7 +153,7 @@ impl GameSource {
         let identity = project
             .as_ref()
             .map(|project| (project.game_id(), project.name.clone()));
-        let (directories, meta_path) = if let Some(project) = &project {
+        let (mut directories, meta_path) = if let Some(project) = &project {
             let directories = project.roots()?;
             let core = project
                 .manifests()?
@@ -164,6 +170,15 @@ impl GameSource {
                 cwd.join("mods/core/meta.toml"),
             )
         };
+        for path in &options.user_mods {
+            anyhow::ensure!(
+                path.join("mod.wproject").is_file()
+                    || path.is_file() && path.extension().is_some_and(|s| s == "wmod"),
+                "invalid user mod {}",
+                path.display()
+            );
+            directories.push(path.canonicalize()?);
+        }
         let mut meta = if meta_path.exists() {
             toml::from_str::<GameMeta>(
                 &std::fs::read_to_string(&meta_path)
@@ -219,8 +234,30 @@ impl GameSource {
             debug.shared_switches(),
         );
         let mut registry = ModRegistry::new();
+        let mut directories = self.directories.clone();
+        if let Some(p) = &project {
+            registry.game = Some((p.game_id(), p.build.version.clone()));
+            let user = p
+                .path
+                .parent()
+                .context("missing game root")?
+                .join("mods_user");
+            if user.is_dir() {
+                for entry in std::fs::read_dir(user)? {
+                    let path = entry?.path();
+                    if path.extension().is_some_and(|e| e == "wmod")
+                        || path.join("mod.wproject").is_file()
+                    {
+                        let path = path.canonicalize()?;
+                        if !directories.contains(&path) {
+                            directories.push(path)
+                        }
+                    }
+                }
+            }
+        }
         registry.packs = packs;
-        let roots: Vec<&Path> = self.directories.iter().map(PathBuf::as_path).collect();
+        let roots: Vec<&Path> = directories.iter().map(PathBuf::as_path).collect();
         progress.set("Discovering and mounting mods");
         discover_and_load(&roots, mode, &mut vfs, &mut registry, &mut debug)?;
         let mut network = self.network.clone();

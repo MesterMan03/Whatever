@@ -1,0 +1,1670 @@
+use super::*;
+use anyhow::Result;
+use engine::{packing::ModProject, runtime::RuntimeMode};
+use std::{collections::BTreeMap, fs};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use engine::project::{ModOptions, create_mod, create_project, default_core};
+
+    #[test]
+    fn studio_edits_a_packed_base_mod_without_touching_the_game() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!(
+            "studio-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_nanos()
+        ));
+        fs::create_dir(&dir)?;
+        let source = dir.join("source");
+        let mut game = create_project(&source, "studio_game", "Test", &default_core()?)?;
+        let base = create_mod(
+            &source.join("mods/other"),
+            &ModOptions::new("other", "Other"),
+        )?;
+        game.mods.push("mods/other".into());
+        game.save()?;
+        let greeting = source.join("mods/core/assets/greeting.txt");
+        fs::write(&greeting, "hello\nworld\n")?;
+        let key = "core://greeting.txt";
+        let edited = engine::mods::begin_change(&base, "text", key, &fs::read(&greeting)?)?;
+        fs::write(&edited, "hello\nearth\n")?;
+        let packed = dir.join("packed");
+        engine::packing::pack_project(&game, &packed)?;
+        let target = Project::open(&packed)?;
+        let root = dir.join("add_on");
+        ModProject::create(&root, "add_on", "Add-on", Some(&target))?;
+        let mut editor = Editor::new(None, None);
+        editor.studio.root = Some(root.clone());
+        editor.studio.target = Some(target);
+        editor.refresh_workspace()?;
+        editor.reload_mod_scene()?;
+        assert!(editor.document.is_some());
+        let tree = editor.catalog()?;
+        let file = tree.folders["core"].folders["assets"]
+            .files
+            .iter()
+            .find(|f| f.name == "assets/greeting.txt")
+            .context("missing packed asset")?;
+        editor.select_asset(file.clone(), "preview")?;
+        assert_eq!(editor.studio.tabs.text(), Some("hello\nearth\n"));
+        let work = engine::mods::begin_change(
+            &root,
+            "text",
+            key,
+            editor.studio.tabs.text().context("preview")?.as_bytes(),
+        )?;
+        fs::write(work, "welcome\nearth\n")?;
+        editor.refresh_workspace()?;
+        let relative = "changes/text/core/greeting.txt";
+        editor.open_local(&root, relative)?;
+        assert_eq!(editor.studio.tabs.text(), Some("welcome\nearth\n"));
+        let (_, merged) = editor
+            .compatible_game()?
+            .registry_with_mod(RuntimeMode::Client, Some(&root))?;
+        assert_eq!(
+            merged.read(&engine::vfs::VfsPath::parse(key).context("key")?)?,
+            b"welcome\nearth\n"
+        );
+        let ctx = editor.ctx.clone();
+        // Exercise the real quick editor with a text event and Save shortcut.
+        // A tab switch through the scene must preserve the unsaved buffer.
+        let script = "quick.ts";
+        fs::write(root.join(script), "// sample")?;
+        editor.open_local(&root, script)?;
+        let frame = |editor: &mut Editor, events: Vec<egui::Event>| {
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280., 720.),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| editor.ui(ctx),
+            );
+        };
+        frame(&mut editor, vec![]);
+        let text_id = editor
+            .studio
+            .tabs
+            .active_editor_id()
+            .context("missing file editor")?;
+        ctx.memory_mut(|mem| mem.request_focus(text_id));
+        frame(&mut editor, vec![egui::Event::Text("!".into())]);
+        assert!(editor.studio.tabs.dirty());
+        editor.studio.show_scene();
+        frame(&mut editor, vec![]);
+        editor.open_local(&root, script)?;
+        frame(
+            &mut editor,
+            vec![egui::Event::Key {
+                key: egui::Key::S,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::COMMAND,
+            }],
+        );
+        assert!(!editor.studio.tabs.dirty());
+        assert!(fs::read_to_string(root.join(script))?.contains('!'));
+        editor.open_local(&root, relative)?;
+        frame(&mut editor, vec![]);
+        assert!(!editor.viewport.is_positive());
+        for tab in [0, 1, 2] {
+            editor.studio.show_scene();
+            editor.studio.tab = tab;
+            let frame = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280., 720.),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| editor.ui(ctx),
+            );
+            assert!(!frame.shapes.is_empty());
+            assert!(editor.viewport.is_positive());
+        }
+        let (sender, receiver) = mpsc::channel();
+        editor.job = Some(receiver);
+        sender.send(JobEvent::Line("test diagnostic".into()))?;
+        sender.send(JobEvent::Player(
+            ScriptVm::Wasm,
+            Err("Preparation failed".into()),
+        ))?;
+        editor.poll_jobs();
+        assert!(editor.browser_tab == browser::BrowserTab::Log);
+        assert!(editor.logs.ends_with(&[
+            "test diagnostic".to_string(),
+            "Preparation failed".to_string()
+        ]));
+        assert_eq!(fs::read_to_string(greeting)?, "hello\nworld\n");
+        assert_eq!(fs::read_to_string(edited)?, "hello\nearth\n");
+        fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+}
+
+pub(super) fn primary(label: &str) -> egui::Button<'_> {
+    egui::Button::new(
+        egui::RichText::new(label)
+            .strong()
+            .color(egui::Color32::from_rgb(16, 23, 34)),
+    )
+    .fill(egui::Color32::from_rgb(129, 174, 248))
+}
+
+#[derive(Default)]
+pub(super) struct Studio {
+    pub root: Option<PathBuf>,
+    pub target: Option<Project>,
+    pub draft_target: Option<Project>,
+    pub creating: bool,
+    pub universal: bool,
+    pub tab: u8,
+    pub settings: u8,
+    info: Option<ModProject>,
+    pub(super) name: String,
+    pub(super) hide_left: bool,
+    pub(super) hide_right: bool,
+    thumbs: BTreeMap<String, Option<egui::TextureHandle>>,
+    pub(super) info_universal: bool,
+    search: String,
+    assets: Option<Tree>,
+    pub(super) tabs: files::Tabs,
+    files: Vec<String>,
+    report: Vec<String>,
+}
+impl Studio {
+    pub(super) fn invalidate_assets(&mut self) {
+        self.assets = None;
+        self.thumbs.clear();
+    }
+}
+#[derive(Clone, PartialEq)]
+pub(super) struct Asset {
+    pub owner: String,
+    pub name: String,
+    pub target: Option<String>,
+}
+#[derive(Default)]
+struct Tree {
+    folders: BTreeMap<String, Tree>,
+    files: Vec<Asset>,
+}
+impl Tree {
+    fn insert(&mut self, asset: Asset) {
+        let mut node = self.folders.entry(asset.owner.clone()).or_default();
+        for dir in asset.name.split('/').take(asset.name.matches('/').count()) {
+            node = node.folders.entry(dir.to_owned()).or_default()
+        }
+        node.files.push(asset)
+    }
+    fn matches(&self, q: &str) -> bool {
+        q.is_empty()
+            || self.files.iter().any(|a| a.name.to_lowercase().contains(q))
+            || self.folders.values().any(|d| d.matches(q))
+    }
+    fn ui(
+        &self,
+        ui: &mut egui::Ui,
+        q: &str,
+        request: &mut Option<(Asset, &'static str)>,
+        top: bool,
+    ) {
+        for (name, folder) in &self.folders {
+            if !folder.matches(q) {
+                continue;
+            }
+            egui::CollapsingHeader::new(egui::RichText::new(name).strong())
+                .default_open(top)
+                .open((!q.is_empty()).then_some(true))
+                .show(ui, |ui| folder.ui(ui, q, request, false));
+        }
+        for file in &self.files {
+            if !file.name.to_lowercase().contains(q) {
+                continue;
+            }
+            let short = file.name.rsplit('/').next().unwrap_or(&file.name);
+            let (r, response) =
+                ui.allocate_exact_size(egui::vec2(ui.available_width(), 26.), egui::Sense::click());
+            if ui.is_rect_visible(r) {
+                if response.hovered() {
+                    ui.painter()
+                        .rect_filled(r, 4., egui::Color32::from_rgb(43, 51, 63));
+                }
+                browser::icon(ui, r.left_center() + egui::vec2(12., 0.), 7., short);
+                let mut job = egui::text::LayoutJob::simple_singleline(
+                    short.into(),
+                    egui::FontId::proportional(14.),
+                    ui.visuals().text_color(),
+                );
+                job.wrap.max_width = (r.width() - 30.).max(1.);
+                job.wrap.max_rows = 1;
+                job.wrap.break_anywhere = true;
+                let g = ui.fonts(|f| f.layout_job(job));
+                ui.painter()
+                    .galley(r.left_center() + egui::vec2(26., -g.size().y / 2.), g, DIM);
+            }
+            let response = response.on_hover_text(&file.name);
+            if response.clicked() {
+                *request = Some((file.clone(), "preview"))
+            }
+            response.context_menu(|ui| {
+                if ui.button("Preview").clicked() {
+                    *request = Some((file.clone(), "preview"));
+                    ui.close()
+                }
+                if let Some(mode) = methods(ui, file) {
+                    *request = Some((file.clone(), mode));
+                    ui.close()
+                }
+            });
+        }
+    }
+}
+pub(super) fn methods(ui: &mut egui::Ui, file: &Asset) -> Option<&'static str> {
+    file.target.as_ref()?;
+    let ext = file.name.rsplit('.').next().unwrap_or("");
+    let script = matches!(
+        ext,
+        "ts" | "js" | "jsx" | "tsx" | "mjs" | "cjs" | "cts" | "mts"
+    );
+    let structured = matches!(ext, "json" | "wprefab" | "wscene");
+    ui.separator();
+    if ui.button("Replace asset").clicked() {
+        return Some("replace");
+    }
+    if (structured
+        || script
+        || matches!(
+            ext,
+            "wgsl"
+                | "txt"
+                | "csv"
+                | "obj"
+                | "toml"
+                | "md"
+                | "xml"
+                | "glsl"
+                | "ini"
+                | "yaml"
+                | "yml"
+        ))
+        && ui.button("Text patch").clicked()
+    {
+        return Some("text");
+    }
+    if structured && ui.button("Structural patch").clicked() {
+        return Some("json");
+    }
+    if ui.button("Binary patch").clicked() {
+        return Some("binary");
+    }
+    if script && ui.button("Add script mixin").clicked() {
+        return Some("mixin");
+    }
+    None
+}
+
+fn target(path: &Path) -> Result<Project> {
+    let mut p = Project::open(path)?;
+    if p.build.encrypt_packs && p.build.packed {
+        p.build.password = Some(engine::packing::PackPassword::for_editor_build()?)
+    }
+    Ok(p)
+}
+fn inspect(game: &Project, workspace: Option<&Path>) -> Result<Vec<String>> {
+    let mut report = Vec::new();
+    for mode in [RuntimeMode::Client, RuntimeMode::Server] {
+        let (registry, _) = game.registry_with_mod(mode, workspace)?;
+        engine::script::load_component_types(&mut World::new(), &registry)?;
+        for line in registry.modifications {
+            if !report.contains(&line) {
+                report.push(line)
+            }
+        }
+    }
+    Ok(report)
+}
+impl Editor {
+    pub(super) fn open_workspace(&mut self, path: &Path) -> Result<()> {
+        ensure!(
+            self.job.is_none(),
+            "Wait for the background job before switching workspaces"
+        );
+        if path.file_name().is_none_or(|x| x != "mod.wproject") {
+            return self.change_project(Project::open(path)?);
+        }
+        if !self.confirm_leave()? {
+            return Ok(());
+        }
+        let root = path
+            .parent()
+            .context("missing workspace folder")?
+            .canonicalize()?;
+        let info = ModProject::parse(&fs::read(path)?)?;
+        let manifest: engine::mods::ModManifest =
+            toml::from_str(&fs::read_to_string(root.join("mod.toml"))?)?;
+        let game = if info.universal {
+            None
+        } else {
+            let saved = fs::read_to_string(root.join(".whatever/game.path"))
+                .ok()
+                .map(PathBuf::from);
+            let path = match saved.filter(|p| p.is_file()) {
+                Some(p) => p,
+                None => {
+                    let Some(p) = self
+                        .file_dialog("Locate the target game's whatever.wproject")
+                        .add_filter("Game project", &["wproject"])
+                        .pick_file()
+                    else {
+                        return Ok(());
+                    };
+                    p
+                }
+            };
+            let game = target(&path)?;
+            ensure!(
+                info.game.as_deref() == Some(&game.game_id()),
+                "Expected game {}",
+                info.game.as_deref().unwrap_or("")
+            );
+            ModProject::bind(&root, &game)?;
+            Some(game)
+        };
+        if root.join("tsconfig.json").exists() {
+            engine::project::bind_sdk(&root)?
+        } else {
+            engine::project::configure_types(&root)?
+        }
+        self.stop();
+        self.component_reload.reset();
+        self.jsc_play_trusted = false;
+        self.project = None;
+        self.document = None;
+        self.resources.clear();
+        self.mod_roots.clear();
+        self.preview_dirty = true;
+        self.vfs = LayeredVfs::new();
+        self.studio = Studio {
+            root: Some(root),
+            tab: 0,
+            name: manifest.meta.name,
+            info: Some(info),
+            target: game,
+            ..Default::default()
+        };
+        self.preferences.remember(path);
+        self.status = "Workspace opened".into();
+        self.logs.push(format!(
+            "Opened {} · {}",
+            self.studio.name,
+            display_path(path)
+        ));
+        self.refresh_workspace()?;
+        self.mesh_cache.clear();
+        self.studio.show_scene();
+        self.world = World::new();
+        self.inspector_dirty = false;
+        self.inspector_entity = None;
+        self.inspector_error = None;
+        self.browser_tab = browser::BrowserTab::Assets;
+        self.asset_search.clear();
+        self.tool = viewport::Tool::Select;
+        self.component_handle = None;
+        self.gizmo_drag = None;
+        self.reload_mod_scene()?;
+        self.refresh_target_types()?;
+        if let Some(window) = &self.window {
+            window.set_title(&format!("{} — Whatever Editor", self.studio.name))
+        }
+        Ok(())
+    }
+    fn refresh_target_types(&self) -> Result<()> {
+        let (Some(game), Some(root)) = (&self.studio.target, &self.studio.root) else {
+            return Ok(());
+        };
+        let mut ids: std::collections::BTreeSet<_> = self
+            .studio
+            .files
+            .iter()
+            .filter_map(|s| s.strip_prefix("changes/mixin/")?.split('/').next())
+            .collect();
+        for mode in [RuntimeMode::Client, RuntimeMode::Server] {
+            if ids.is_empty() {
+                break;
+            }
+            let (registry, _) = game.registry(mode)?;
+            for item in registry.iter() {
+                let id = item.manifest.meta.id.as_str();
+                if ids.remove(id) {
+                    engine::script::bind_target_types(root, &registry, id)?;
+                }
+            }
+        }
+        Ok(())
+    }
+    pub(super) fn refresh_workspace(&mut self) -> Result<()> {
+        let root = self.studio.root.as_deref().context("open a mod")?;
+        self.studio.thumbs.clear();
+        self.studio.files = engine::mods::workspace_files(root)?;
+        self.studio.info = Some(ModProject::parse(&fs::read(root.join("mod.wproject"))?)?);
+        self.studio.info_universal = self.studio.info.as_ref().is_some_and(|p| p.universal);
+        if self.studio.info_universal && self.studio.tab == 1 {
+            self.studio.tab = 0
+        }
+        self.studio.assets = None;
+        Ok(())
+    }
+    pub(super) fn compatible_game(&self) -> Result<&Project> {
+        let game = self.studio.target.as_ref().context("Choose a test game")?;
+        ensure!(
+            self.studio
+                .info
+                .as_ref()
+                .context("missing metadata")?
+                .matches(&game.game_id(), &game.build.version)?,
+            "Game version changed. Check changes and update compatibility first."
+        );
+        Ok(game)
+    }
+    pub(super) fn build_workspace(&mut self) -> Result<()> {
+        let root = self.studio.root.clone().context("open a mod")?;
+        self.refresh_workspace()?;
+        if self.studio.target.is_some() {
+            self.compatible_game()?;
+        }
+        let Some(output) = self
+            .file_dialog("Build mod")
+            .set_directory(root.parent().context("mod parent")?)
+            .set_file_name(format!(
+                "{}.wmod",
+                root.file_name().unwrap_or_default().to_string_lossy()
+            ))
+            .add_filter("Whatever mod", &["wmod"])
+            .save_file()
+        else {
+            return Ok(());
+        };
+        let project = self.studio.target.clone();
+        let (tx, rx) = mpsc::channel();
+        self.job = Some(rx);
+        self.job_label = "Checking changes and building mod…".into();
+        std::thread::spawn(move || {
+            let result = (|| -> Result<PathBuf> {
+                if let Some(game) = project {
+                    inspect(&game, Some(&root))?;
+                }
+                engine::packing::build_mod(&root, &output)?;
+                Ok(output)
+            })()
+            .map_err(|e| format!("{e:#}"));
+            let _ = tx.send(JobEvent::Built(result));
+        });
+        Ok(())
+    }
+    pub(super) fn test_workspace(&mut self) -> Result<()> {
+        self.refresh_workspace()?;
+        if self.studio.target.is_none() {
+            let Some(p) = self
+                .file_dialog("Choose a test game")
+                .add_filter("Game project", &["wproject"])
+                .pick_file()
+            else {
+                return Ok(());
+            };
+            self.studio.target = Some(target(&p)?);
+        }
+        let project = self.compatible_game()?.clone();
+        let root = self.studio.root.clone().context("open a mod")?;
+        let vm = project.build.script_vm;
+        vm.check_host()?;
+        if vm == ScriptVm::JscTrusted && !self.jsc_play_trusted {
+            if rfd::MessageDialog::new().set_title("Play with JavaScriptCore?").set_description("This game runs all mods without Wasm memory or instruction limits. Only continue if you trust the installed mods.").set_buttons(rfd::MessageButtons::OkCancel).show()!=rfd::MessageDialogResult::Ok{return Ok(())}
+            self.jsc_play_trusted = true;
+        }
+        let (tx, rx) = mpsc::channel();
+        self.job = Some(rx);
+        self.job_label = "Preparing preview…".into();
+        self.logs
+            .push("Play · Checking game and mod compatibility…".into());
+        std::thread::spawn(move || {
+            let result = (|| -> Result<PathBuf> {
+                inspect(&project, Some(&root))?;
+                whatever_project_build::prepare_player(vm, |line| {
+                    let _ = tx.send(JobEvent::Line(line));
+                })
+            })()
+            .map_err(|e| format!("{e:#}"));
+            let _ = tx.send(JobEvent::Player(vm, result));
+        });
+        Ok(())
+    }
+    pub(super) fn workspace_settings(&mut self) -> Result<()> {
+        self.refresh_workspace()?;
+        self.studio.tab = 0;
+        self.studio.hide_right = false;
+        self.select(vec![])?;
+        Ok(())
+    }
+    pub(super) fn workspace_dialog(&mut self, ctx: &egui::Context) {
+        if !self.studio.creating {
+            return;
+        }
+        egui::Modal::new(egui::Id::new("new_user_mod")).show(ctx, |ui| {
+            ui.set_width(440.0);
+            ui.heading("Create a mod");
+            ui.separator();
+            egui::Grid::new("mod_form")
+                .min_col_width(115.0)
+                .spacing([14.0, 12.0])
+                .show(ui, |ui| {
+                    ui.label("Display name");
+                    ui.text_edit_singleline(&mut self.draft_name);
+                    ui.end_row();
+                    ui.label("Mod ID");
+                    ui.text_edit_singleline(&mut self.draft_id);
+                    ui.end_row();
+                    ui.label("Compatibility");
+                    ui.horizontal(|ui| {
+                        ui.selectable_value(&mut self.studio.universal, false, "Game specific");
+                        ui.selectable_value(&mut self.studio.universal, true, "Universal");
+                    });
+                    ui.end_row();
+                    if !self.studio.universal {
+                        ui.label("Target game");
+                        if ui
+                            .button(
+                                self.studio
+                                    .draft_target
+                                    .as_ref()
+                                    .map(|p| format!("{}  ·  {}", p.name, p.build.version))
+                                    .unwrap_or("Choose game…".into()),
+                            )
+                            .clicked()
+                            && let Some(path) = self
+                                .file_dialog("Choose whatever.wproject")
+                                .add_filter("Game project", &["wproject"])
+                                .pick_file()
+                        {
+                            match target(&path) {
+                                Ok(p) => self.studio.draft_target = Some(p),
+                                Err(e) => self.status = format!("{e:#}"),
+                            }
+                        }
+                        ui.end_row();
+                    }
+                    ui.label("Workspace");
+                    if ui.button("Choose parent folder…").clicked() {
+                        self.draft_directory = self
+                            .file_dialog("Choose where to create the mod")
+                            .pick_folder()
+                    }
+                    ui.end_row();
+                });
+            if let Some(p) = &self.draft_directory {
+                ui.weak(display_path(&p.join(&self.draft_id)));
+            }
+            ui.separator();
+            ui.horizontal(|ui| {
+                if ui.button("Cancel").clicked() {
+                    self.studio.creating = false
+                }
+                if ui
+                    .add_enabled(
+                        self.draft_directory.is_some()
+                            && (self.studio.universal || self.studio.draft_target.is_some()),
+                        primary("Create mod"),
+                    )
+                    .clicked()
+                {
+                    let result = (|| -> Result<()> {
+                        let root = self
+                            .draft_directory
+                            .as_ref()
+                            .context("choose folder")?
+                            .join(&self.draft_id);
+                        let game = if self.studio.universal {
+                            None
+                        } else {
+                            self.studio.draft_target.as_ref()
+                        };
+                        ModProject::create(&root, &self.draft_id, &self.draft_name, game)?;
+                        self.studio.creating = false;
+                        self.open_workspace(&root.join("mod.wproject"))
+                    })();
+                    self.report(result)
+                }
+            });
+            ui.weak(&self.status);
+        });
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.studio.creating = false
+        }
+    }
+    fn catalog(&self) -> Result<Tree> {
+        let game = self
+            .project
+            .as_ref()
+            .or(self.studio.target.as_ref())
+            .context("Choose a target game")?;
+        let mut tree = Tree::default();
+        for mode in [RuntimeMode::Client, RuntimeMode::Server] {
+            let (registry, _) = game.registry(mode)?;
+            for item in registry.iter() {
+                let id = &item.manifest.meta.id;
+                if tree.folders.contains_key(id) {
+                    continue;
+                }
+                for name in registry.content(id)?.paths(false)? {
+                    if name.starts_with("changes/") {
+                        continue;
+                    }
+                    let target =
+                        engine::project::resource_uri(&item.manifest, &name).or_else(|| {
+                            (name.starts_with("scripts/")
+                                || name.ends_with(".ts")
+                                || name.ends_with(".js"))
+                            .then(|| format!("{id}://{name}"))
+                        });
+                    tree.insert(Asset {
+                        owner: id.clone(),
+                        name,
+                        target,
+                    });
+                }
+            }
+        }
+        Ok(tree)
+    }
+    pub(super) fn select_asset(&mut self, file: Asset, mode: &str) -> Result<()> {
+        let game = self
+            .project
+            .as_ref()
+            .or(self.studio.target.as_ref())
+            .context("choose game")?;
+        let game_path = game.path.clone();
+        let mut pair = game.registry(RuntimeMode::Client)?;
+        if pair.0.get(&file.owner).is_none() {
+            pair = game.registry(RuntimeMode::Server)?
+        }
+        let bytes = if let Some(uri) = file
+            .target
+            .as_deref()
+            .and_then(engine::vfs::VfsPath::parse)
+            .filter(|p| pair.1.exists(p))
+        {
+            pair.1.read(&uri)?
+        } else {
+            pair.0.content(&file.owner)?.read(&file.name)?
+        };
+        if mode == "preview" {
+            self.studio.tabs.open_game(&self.ctx, file, bytes);
+            return Ok(());
+        }
+        let root = if let Some(root) = &self.studio.root {
+            root.clone()
+        } else {
+            let (id, root) = self
+                .mod_roots
+                .get(self.active_mod)
+                .context("select a destination mod")?;
+            ensure!(
+                id != &file.owner,
+                "Select another mod as the destination in Files"
+            );
+            root.clone()
+        };
+        if mode == "mixin" {
+            let sdk_root = if self.studio.root.is_none() && !root.join("tsconfig.json").is_file() {
+                game_path.parent().context("missing game directory")?
+            } else {
+                &root
+            };
+            engine::project::bind_sdk(sdk_root)?;
+            engine::script::bind_target_types(sdk_root, &pair.0, &file.owner)?;
+        }
+        let path = engine::mods::begin_change(
+            &root,
+            mode,
+            file.target.as_deref().context("not an editable resource")?,
+            &bytes,
+        )?;
+        if self.studio.root.is_some() {
+            self.refresh_workspace()?;
+        } else {
+            self.refresh_file_inventory()?;
+        }
+        let relative = path
+            .strip_prefix(&root)?
+            .to_string_lossy()
+            .replace('\\', "/");
+        self.open_local(&root, &relative)?;
+        self.status = format!("Working copy · {}", display_path(&path));
+        if mode == "binary" {
+            self.edit_working_file(&path)?;
+        }
+        Ok(())
+    }
+    pub(super) fn edit_working_file(&mut self, path: &Path) -> Result<()> {
+        let ext = path
+            .extension()
+            .and_then(|v| v.to_str())
+            .unwrap_or_default();
+        if matches!(ext, "png" | "bmp" | "jpg" | "jpeg") {
+            #[cfg(windows)]
+            {
+                Command::new("mspaint.exe")
+                    .arg(engine::project::portable_path(path))
+                    .spawn()?;
+            }
+            #[cfg(not(windows))]
+            {
+                Command::new(if cfg!(target_os = "macos") {
+                    "open"
+                } else {
+                    "xdg-open"
+                })
+                .arg(path)
+                .spawn()?;
+            }
+            return Ok(());
+        }
+        if matches!(
+            ext,
+            "ts" | "js"
+                | "tsx"
+                | "jsx"
+                | "mts"
+                | "cts"
+                | "mjs"
+                | "cjs"
+                | "glsl"
+                | "json"
+                | "wprefab"
+                | "wscene"
+                | "toml"
+                | "txt"
+                | "wgsl"
+                | "wproject"
+                | "md"
+                | "csv"
+                | "obj"
+        ) {
+            return self.open_script(path);
+        }
+        let parent = path.parent().context("missing parent")?;
+        Command::new(if cfg!(windows) {
+            "explorer.exe"
+        } else if cfg!(target_os = "macos") {
+            "open"
+        } else {
+            "xdg-open"
+        })
+        .arg(engine::project::portable_path(parent))
+        .spawn()?;
+        Ok(())
+    }
+    fn check_changes(&mut self) -> Result<()> {
+        let game = self
+            .project
+            .as_ref()
+            .or(self.studio.target.as_ref())
+            .context("choose a game")?;
+        if self.studio.root.is_some() {
+            self.compatible_game()?;
+        }
+        self.studio.report = match inspect(game, self.studio.root.as_deref()) {
+            Ok(r) => r,
+            Err(e) => vec![format!("Conflict · {e:#}")],
+        };
+        Ok(())
+    }
+    pub(super) fn game_assets_ui(&mut self, ui: &mut egui::Ui) {
+        if self.studio.tab == 2 {
+            if ui.button("Check changes").clicked() {
+                let r = self.check_changes();
+                self.report(r)
+            }
+            ui.separator();
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                for item in &self.studio.report {
+                    ui.label(item);
+                    ui.separator();
+                }
+            });
+            return;
+        }
+        if let Some((id, _)) = self.mod_roots.get(self.active_mod) {
+            ui.weak(format!("Editing   /   {id}"));
+        }
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.studio.search)
+                    .hint_text("Find game assets")
+                    .desired_width((ui.available_width() - 85.0).max(100.0)),
+            );
+            if ui.button("Refresh").clicked() {
+                self.studio.assets = None
+            }
+        });
+        if self.studio.assets.is_none() {
+            match self.catalog() {
+                Ok(t) => self.studio.assets = Some(t),
+                Err(e) => {
+                    ui.label(format!("{e:#}"));
+                    return;
+                }
+            }
+        }
+        let mut request = None;
+        ui.separator();
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .id_salt("game_asset_tree")
+            .show(ui, |ui| {
+                if let Some(tree) = &self.studio.assets {
+                    tree.ui(ui, &self.studio.search.to_lowercase(), &mut request, true)
+                }
+            });
+        if let Some((file, mode)) = request {
+            let r = self.select_asset(file, mode);
+            self.report(r)
+        }
+    }
+    pub(super) fn initial_view(&mut self) {
+        if let Some(doc) = self.document.as_mut() {
+            if doc.selected.is_empty() && doc.scene.entities.len() > 10 {
+                doc.selected = doc
+                    .scene
+                    .entities
+                    .iter()
+                    .position(|e| e.components.contains_key("core:mesh_renderer"))
+                    .map(|i| vec![i])
+                    .unwrap_or_default();
+            }
+            self.orbit = [0.6, 0.71];
+            self.target = Vec3::ZERO;
+            let mut radii: Vec<f32> = doc
+                .scene
+                .entities
+                .iter()
+                .filter_map(|e| {
+                    let pos = e.components.get("core:transform")?.get("position")?;
+                    let r = (pos[0].as_f64()?.hypot(pos[2].as_f64()?)) as f32;
+                    (r > 0.1).then_some(r)
+                })
+                .collect();
+            radii.sort_by(f32::total_cmp);
+            self.distance = radii
+                .get(radii.len() * 3 / 4)
+                .map(|r| (r * 3.36).clamp(8., 500.))
+                .unwrap_or(12.);
+        }
+
+        self.sync_selection();
+    }
+    pub(super) fn reload_mod_scene(&mut self) -> Result<()> {
+        if self.live.is_some() {
+            return Ok(());
+        }
+        let Some(game) = &self.studio.target else {
+            return Ok(());
+        };
+        let (reg, vfs) =
+            game.registry_with_mod(RuntimeMode::Client, self.studio.root.as_deref())?;
+        let initial = reg.get("core").and_then(|m| m.initial_scene.as_deref());
+        let doc = initial
+            .map(|uri| -> Result<Document> {
+                let path = engine::scene::scene_path(uri)?;
+                let mut d = Document::live(SceneDocument::parse(&vfs.read(&path)?)?);
+                d.path = PathBuf::from(&path.path);
+                d.selected = self
+                    .document
+                    .as_ref()
+                    .map(|doc| doc.selected.clone())
+                    .unwrap_or_default();
+                if entity_at(&d.scene.entities, &d.selected).is_none() {
+                    d.selected = d
+                        .scene
+                        .entities
+                        .iter()
+                        .position(|e| {
+                            e.components.contains_key("core:mesh_renderer")
+                                && e.components.contains_key("core:transform")
+                        })
+                        .map(|i| vec![i])
+                        .unwrap_or_default();
+                }
+                Ok(d)
+            })
+            .transpose()?;
+        let first = self.document.is_none();
+        self.vfs = vfs;
+        self.document = doc;
+        if first {
+            self.initial_view();
+        }
+        self.studio.report = reg.modifications;
+        self.logs.push(format!(
+            "Scene loaded · {} changes",
+            self.studio.report.len()
+        ));
+        self.mesh_cache.clear();
+        self.preview_camera = None;
+        self.sync_selection();
+        self.preview_dirty = true;
+        Ok(())
+    }
+    pub(super) fn draw_thumbnail(
+        &mut self,
+        ui: &egui::Ui,
+        bg: egui::Rect,
+        root: &Path,
+        name: &str,
+    ) -> bool {
+        if name.ends_with(".png")
+            && !self.studio.thumbs.contains_key(name)
+            && self.studio.thumbs.len() < 128
+        {
+            let thumb = (|| {
+                let path = engine::sandbox::resolve_contained(root, name).ok()?;
+                if fs::metadata(&path).ok()?.len() > 4 * 1024 * 1024 {
+                    return None;
+                }
+                let img = engine::mods::preview_png(&fs::read(path).ok()?).ok()?;
+                if img.size.iter().any(|d| *d > 512) {
+                    return None;
+                }
+                Some(
+                    self.ctx
+                        .load_texture(name, img, egui::TextureOptions::LINEAR),
+                )
+            })();
+            self.studio.thumbs.insert(name.to_owned(), thumb);
+        }
+        if let Some(Some(image)) = self.studio.thumbs.get(name) {
+            ui.painter().image(
+                image.id(),
+                bg.shrink(2.),
+                egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
+                egui::Color32::WHITE,
+            );
+
+            true
+        } else {
+            false
+        }
+    }
+    pub(super) fn mod_files(&mut self, ui: &mut egui::Ui) {
+        let Some(root) = self.studio.root.clone() else {
+            return;
+        };
+        let mut open = None;
+        let query = self.asset_search.to_lowercase();
+        let files = std::mem::take(&mut self.studio.files);
+        egui::ScrollArea::vertical()
+            .id_salt("mod_files")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(11., 8.);
+                ui.horizontal_wrapped(|ui| {
+                    for name in &files {
+                        if name.starts_with("changes/original/")
+                            || name.starts_with('.')
+                            || !name.to_lowercase().contains(&query)
+                        {
+                            continue;
+                        }
+                        let short = name.rsplit('/').next().unwrap_or(name);
+                        let selected = self.studio.tabs.selected(&root, name);
+                        let (rect, response) =
+                            ui.allocate_exact_size(egui::vec2(112., 90.), egui::Sense::click());
+                        if !ui.is_rect_visible(rect) {
+                            continue;
+                        }
+                        let bg = egui::Rect::from_min_size(rect.min, egui::vec2(112., 48.));
+                        let (_, color) = browser::kind(short);
+                        ui.painter().rect_filled(
+                            bg,
+                            4.,
+                            if selected || response.hovered() {
+                                egui::Color32::from_rgb(39, 53, 71)
+                            } else {
+                                egui::Color32::from_rgb(18, 21, 25)
+                            },
+                        );
+                        ui.painter().rect_stroke(
+                            bg,
+                            4.,
+                            egui::Stroke::new(
+                                1.0_f32,
+                                if selected {
+                                    BLUE
+                                } else {
+                                    egui::Color32::from_rgb(53, 59, 68)
+                                },
+                            ),
+                            egui::StrokeKind::Inside,
+                        );
+                        if !self.draw_thumbnail(ui, bg, &root, name) {
+                            browser::icon(ui, bg.center(), 14., short);
+                        }
+                        let mut job = egui::text::LayoutJob::simple_singleline(
+                            short.into(),
+                            egui::FontId::proportional(12.),
+                            if selected {
+                                BLUE
+                            } else {
+                                egui::Color32::from_gray(232)
+                            },
+                        );
+                        job.wrap.max_width = 110.;
+                        job.wrap.max_rows = 1;
+                        job.wrap.break_anywhere = true;
+                        let g = ui.fonts(|f| f.layout_job(job));
+                        ui.painter().galley(
+                            egui::pos2(rect.center().x - g.size().x / 2., rect.top() + 53.),
+                            g,
+                            DIM,
+                        );
+                        let method = match name
+                            .strip_prefix("changes/")
+                            .and_then(|s| s.split('/').next())
+                        {
+                            Some("text") => "Text patch",
+                            Some("json") => "Structural",
+                            Some("replace") => "Replacement",
+                            Some("mixin") => "Mixin",
+                            Some("binary") => "Binary patch",
+                            _ => "",
+                        };
+                        ui.painter().text(
+                            rect.center_bottom() - egui::vec2(0., 11.),
+                            egui::Align2::CENTER_CENTER,
+                            method,
+                            egui::FontId::proportional(11.),
+                            color,
+                        );
+                        if response.clicked() {
+                            open = Some((name.clone(), response.double_clicked()));
+                        }
+                        response.on_hover_text(name).context_menu(|ui| {
+                            for (label, edit) in [("Preview", false), ("Open externally", true)] {
+                                if ui.button(label).clicked() {
+                                    open = Some((name.clone(), edit));
+                                    ui.close();
+                                }
+                            }
+                        });
+                    }
+                });
+            });
+        self.studio.files = files;
+        if let Some((name, edit)) = open {
+            let result = if edit {
+                self.edit_working_file(&root.join(name))
+            } else {
+                self.open_local(&root, &name)
+            };
+            self.report(result)
+        }
+    }
+    pub(super) fn mod_inspector(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(8.);
+        if let Some(e) = &self.inspector_entity {
+            ui.horizontal(|ui| {
+                let (r, _) = ui.allocate_exact_size(egui::Vec2::splat(35.), egui::Sense::hover());
+                ui.painter()
+                    .rect_filled(r, 5., egui::Color32::from_rgb(42, 54, 72));
+                cube(ui, r.center(), 8., BLUE);
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 2.;
+                    ui.strong(&e.name);
+                    ui.colored_label(DIM, e.script_id.as_deref().unwrap_or("Scene entity"));
+                });
+            });
+            ui.separator();
+            for key in ["core:transform"].into_iter().chain(
+                e.components
+                    .keys()
+                    .map(String::as_str)
+                    .filter(|k| *k != "core:transform"),
+            ) {
+                let Some(component) = e.components.get(key) else {
+                    continue;
+                };
+                let title = key.rsplit(':').next().unwrap_or(key).replace('_', " ");
+                let title = title
+                    .get(..1)
+                    .zip(title.get(1..))
+                    .map(|(a, b)| a.to_uppercase() + b)
+                    .unwrap_or(title);
+                egui::CollapsingHeader::new(egui::RichText::new(title).strong())
+                    .id_salt(key)
+                    .default_open(true)
+                    .show(ui, |ui| {
+                        if let Some(values) = component.as_object() {
+                            for (k, v) in values {
+                                ui.horizontal(|ui| {
+                                    ui.add_sized(
+                                        [77., 25.],
+                                        egui::Label::new(
+                                            egui::RichText::new(first_upper(k))
+                                                .size(13.)
+                                                .color(DIM),
+                                        )
+                                        .truncate()
+                                        .halign(egui::Align::Min),
+                                    )
+                                    .on_hover_text(k);
+                                    if let Some(a) = v.as_array().filter(|a| {
+                                        (3..=4).contains(&a.len())
+                                            && a.iter().all(|n| n.is_number())
+                                    }) {
+                                        ui.spacing_mut().item_spacing.x = 3.;
+                                        let w = ui.available_width() / a.len() as f32 - 3.;
+                                        for (i, n) in a.iter().enumerate() {
+                                            let (r, _) = ui.allocate_exact_size(
+                                                egui::vec2(w, 26.),
+                                                egui::Sense::hover(),
+                                            );
+                                            let col = [
+                                                egui::Color32::LIGHT_RED,
+                                                egui::Color32::LIGHT_GREEN,
+                                                BLUE,
+                                                DIM,
+                                            ][i];
+                                            ui.painter().rect_filled(
+                                                r,
+                                                4.,
+                                                egui::Color32::from_rgb(17, 20, 24),
+                                            );
+                                            ui.painter().text(
+                                                r.left_center() + egui::vec2(4., 0.),
+                                                egui::Align2::LEFT_CENTER,
+                                                ["X", "Y", "Z", "W"][i],
+                                                egui::FontId::proportional(10.),
+                                                col,
+                                            );
+                                            let f = n.as_f64().unwrap_or_default();
+                                            let txt = if f.fract() == 0. {
+                                                format!("{f:.0}")
+                                            } else {
+                                                format!("{f:.2}")
+                                            };
+                                            ui.painter().text(
+                                                r.center() + egui::vec2(5., 0.),
+                                                egui::Align2::CENTER_CENTER,
+                                                txt,
+                                                egui::FontId::proportional(11.),
+                                                egui::Color32::WHITE,
+                                            );
+                                        }
+                                    } else {
+                                        let s = if let Some(id) =
+                                            v.get("$entity").and_then(|x| x.as_str())
+                                        {
+                                            id.to_owned()
+                                        } else if let Some(kind) =
+                                            v.get("type").and_then(|x| x.as_str())
+                                        {
+                                            first_upper(kind)
+                                        } else {
+                                            v.as_str()
+                                                .map(str::to_owned)
+                                                .unwrap_or_else(|| v.to_string())
+                                        };
+                                        egui::Frame::new()
+                                            .fill(egui::Color32::from_rgb(18, 21, 25))
+                                            .corner_radius(4)
+                                            .inner_margin(6.)
+                                            .show(ui, |ui| {
+                                                ui.set_min_width(
+                                                    (ui.available_width() - 2.).max(40.),
+                                                );
+                                                ui.add(
+                                                    egui::Label::new(
+                                                        s.rsplit('/').next().unwrap_or(&s),
+                                                    )
+                                                    .truncate(),
+                                                )
+                                                .on_hover_text(&s);
+                                            });
+                                    }
+                                });
+                            }
+                        }
+                    });
+                ui.separator();
+            }
+            ui.weak("Game scene · Read only");
+        }
+        ui.add_space(10.);
+        ui.strong("Mod settings");
+        if let Some(p) = &self.studio.info {
+            ui.colored_label(
+                DIM,
+                format!(
+                    "{}  {}",
+                    p.game.as_deref().unwrap_or("Universal"),
+                    p.game_version.as_deref().unwrap_or("")
+                ),
+            );
+        }
+        if let Some(root) = self.studio.root.clone() {
+            ui.horizontal_wrapped(|ui| {
+                for (label, file) in [("Details", "mod.toml"), ("Compatibility", "mod.wproject")] {
+                    if ui.button(label).clicked() {
+                        let r = self.open_script(&root.join(file));
+                        self.report(r);
+                    }
+                }
+            });
+            if self.studio.info.as_ref().is_some_and(|p| !p.universal)
+                && ui.button("Review game update").clicked()
+            {
+                let r = self.review_update();
+                self.report(r);
+            }
+        }
+    }
+    fn review_update(&mut self) -> Result<()> {
+        let Some(path) = self
+            .file_dialog("Choose updated game")
+            .add_filter("Game project", &["wproject"])
+            .pick_file()
+        else {
+            return Ok(());
+        };
+        let game = target(&path)?;
+        let root = self.studio.root.as_deref().context("open a workspace")?;
+        let mut info = self.studio.info.clone().context("missing metadata")?;
+        ensure!(
+            info.game.as_deref() == Some(&game.game_id()),
+            "select the same game ID"
+        );
+        let mut report = vec![];
+        for mode in [RuntimeMode::Client, RuntimeMode::Server] {
+            let (registry, _) = game.review_mod(mode, root)?;
+            engine::script::load_component_types(&mut World::new(), &registry)?;
+            for line in registry.modifications {
+                if !report.contains(&line) {
+                    report.push(line)
+                }
+            }
+        }
+        info.game_version = Some(format!("={}", game.build.version));
+        if rfd::MessageDialog::new()
+            .set_title("Update compatibility?")
+            .set_description(format!(
+                "{} changes checked against {} {}. Update mod.wproject?",
+                report.len(),
+                game.name,
+                game.build.version
+            ))
+            .set_buttons(rfd::MessageButtons::OkCancel)
+            .show()
+            == rfd::MessageDialogResult::Ok
+        {
+            fs::write(root.join("mod.wproject"), toml::to_string(&info)?)?;
+            ModProject::bind(root, &game)?;
+            self.studio.info = Some(info);
+            self.studio.target = Some(game);
+            self.studio.report = report;
+            self.studio.assets = None;
+            self.studio.tab = 2;
+            self.refresh_target_types()?;
+            self.reload_mod_scene()?;
+        }
+        Ok(())
+    }
+}
+fn first_upper(value: &str) -> String {
+    let mut chars = value.chars();
+    match chars.next() {
+        Some(ch) => ch.to_uppercase().collect::<String>() + &chars.as_str().replace('_', " "),
+        None => String::new(),
+    }
+}
+pub(super) const BLUE: egui::Color32 = egui::Color32::from_rgb(125, 179, 255);
+pub(super) const DIM: egui::Color32 = egui::Color32::from_rgb(161, 178, 199);
+pub(super) fn tab(ui: &mut egui::Ui, label: &str, active: bool) -> bool {
+    let text =
+        egui::RichText::new(label)
+            .size(13.)
+            .color(if active { egui::Color32::WHITE } else { DIM });
+    let r = ui.add(
+        egui::Button::new(if active { text.strong() } else { text })
+            .frame(false)
+            .min_size(egui::vec2(
+                (label.chars().count() as f32 * 6.6 + 20.).clamp(54., 130.),
+                31.,
+            )),
+    );
+    if active || r.hovered() {
+        let y = r.rect.bottom() + 2.;
+        ui.painter().line_segment(
+            [
+                egui::pos2(r.rect.left() + 4., y),
+                egui::pos2(r.rect.right() - 4., y),
+            ],
+            egui::Stroke::new(2.0_f32, if active { BLUE } else { DIM }),
+        );
+    }
+    r.clicked()
+}
+pub(super) fn cube(ui: &egui::Ui, c: egui::Pos2, r: f32, col: egui::Color32) {
+    let p = |x: f32, y: f32| c + egui::vec2(x * r, y * r);
+    let s = egui::Stroke::new(1.15_f32, col);
+    ui.painter().add(egui::Shape::line(
+        vec![
+            p(0., -1.),
+            p(0.9, -0.5),
+            p(0.9, 0.5),
+            p(0., 1.),
+            p(-0.9, 0.5),
+            p(-0.9, -0.5),
+            p(0., -1.),
+        ],
+        s,
+    ));
+    for v in [p(-0.9, -0.5), p(0.9, -0.5), p(0., 1.)] {
+        ui.painter().line_segment([c, v], s);
+    }
+}
+fn icon_button(ui: &mut egui::Ui, right: bool, hidden: &mut bool) {
+    let (r, resp) = ui.allocate_exact_size(egui::vec2(30., 30.), egui::Sense::click());
+    if resp.clicked() {
+        *hidden = !*hidden
+    }
+    let col = if *hidden { DIM } else { BLUE };
+    ui.painter().rect_filled(
+        r,
+        5.,
+        if resp.hovered() {
+            egui::Color32::from_rgb(57, 78, 101)
+        } else if *hidden {
+            egui::Color32::from_gray(38)
+        } else {
+            egui::Color32::from_rgb(42, 54, 72)
+        },
+    );
+    let r = r.shrink(8.);
+    ui.painter().rect_stroke(
+        r,
+        2.,
+        egui::Stroke::new(1.0_f32, col),
+        egui::StrokeKind::Inside,
+    );
+    let x = if right { r.right() - 5. } else { r.left() + 5. };
+    ui.painter().line_segment(
+        [egui::pos2(x, r.top()), egui::pos2(x, r.bottom())],
+        egui::Stroke::new(1.0_f32, col),
+    );
+    resp.on_hover_text(if right {
+        "Toggle Inspector"
+    } else {
+        "Toggle Hierarchy"
+    });
+}
+impl Studio {
+    pub(super) fn show_scene(&mut self) {
+        self.tabs.scene();
+    }
+}
+impl Editor {
+    pub(super) fn studio_header(&mut self, ctx: &egui::Context) {
+        let is_mod = self.studio.root.is_some();
+        egui::TopBottomPanel::top("toolbar")
+            .exact_height(52.)
+            .show(ctx, |ui| {
+                if self.has_dialog() {
+                    ui.disable()
+                }
+                ui.horizontal_centered(|ui| {
+                    ui.add_space(6.);
+                    let (r, resp) =
+                        ui.allocate_exact_size(egui::vec2(31., 31.), egui::Sense::click());
+                    let p = |x: f32, y: f32| r.min + egui::vec2(x, y);
+                    for i in [0., 11.] {
+                        for points in [
+                            vec![p(2. + i, 7.), p(7. + i, 7.), p(6. + i, 25.), p(1. + i, 25.)],
+                            vec![
+                                p(12. + i, 7.),
+                                p(18. + i, 7.),
+                                p(7. + i, 25.),
+                                p(1. + i, 25.),
+                            ],
+                        ] {
+                            ui.painter().add(egui::Shape::convex_polygon(
+                                points,
+                                BLUE,
+                                egui::Stroke::NONE,
+                            ));
+                        }
+                    }
+                    if resp.on_hover_text("Welcome").clicked() {
+                        let r = self.action(Action::Home);
+                        self.report(r);
+                        return;
+                    }
+                    ui.add_space(5.);
+                    egui::MenuBar::new().ui(ui, |ui| {
+                        ui.spacing_mut().item_spacing.x = 18.;
+                        for (group, items) in menus::GROUPS {
+                            if is_mod && !matches!(*group, "File" | "Project") {
+                                continue;
+                            }
+                            if *group == "Build" {
+                                continue;
+                            }
+                            ui.menu_button(egui::RichText::new(*group).strong(), |ui| {
+                                for (_, label, a) in *items {
+                                    if is_mod
+                                        && !(*a == Action::Save && self.studio.tabs.active())
+                                        && !matches!(
+                                            a,
+                                            Action::Home
+                                                | Action::OpenProject
+                                                | Action::CreateMod
+                                                | Action::NewProject
+                                                | Action::Quit
+                                                | Action::ModSettings
+                                        )
+                                    {
+                                        continue;
+                                    }
+                                    if ui
+                                        .button(
+                                            if *a == Action::Save && self.studio.tabs.active() {
+                                                "Save file"
+                                            } else if is_mod && *a == Action::ModSettings {
+                                                "Mod settings"
+                                            } else {
+                                                *label
+                                            },
+                                        )
+                                        .clicked()
+                                    {
+                                        let r = self.action(*a);
+                                        self.report(r);
+                                        ui.close_kind(egui::UiKind::Menu);
+                                    }
+                                }
+                                if is_mod && *group == "Project" {
+                                    for (label, a) in [
+                                        ("Editor settings", Action::Preferences),
+                                        ("Build mod", Action::Build),
+                                    ] {
+                                        if ui.button(label).clicked() {
+                                            let r = self.action(a);
+                                            self.report(r);
+                                            ui.close_kind(egui::UiKind::Menu);
+                                        }
+                                    }
+                                }
+                            });
+                        }
+                    });
+                });
+                let outer = ui.max_rect();
+                let title = self
+                    .project
+                    .as_ref()
+                    .or(self.studio.target.as_ref())
+                    .map(|g| g.name.clone())
+                    .unwrap_or("Universal".into());
+                let sub = if is_mod {
+                    self.studio.name.clone()
+                } else {
+                    self.mod_roots
+                        .get(self.active_mod)
+                        .map(|p| p.0.clone())
+                        .unwrap_or_default()
+                };
+                let c = outer.center();
+                let bounds = egui::Rect::from_center_size(
+                    c,
+                    egui::vec2((outer.width() - 625.).clamp(100., 540.), 40.),
+                );
+                let trail = format!("{}    ›    {}", title, sub);
+                let f = egui::FontId::proportional(14.);
+                let galley = ui
+                    .painter()
+                    .layout_no_wrap(trail, f, egui::Color32::from_gray(230));
+                let x = (c.x - galley.size().x / 2. + 10.).max(bounds.left() + 24.);
+                cube(ui, egui::pos2(x - 16., c.y), 7., DIM);
+                ui.painter().with_clip_rect(bounds).galley(
+                    egui::pos2(x, c.y - galley.size().y / 2.),
+                    galley,
+                    DIM,
+                );
+                ui.scope_builder(
+                    egui::UiBuilder::new()
+                        .max_rect(egui::Rect::from_min_max(
+                            egui::pos2(outer.right() - 286., outer.top()),
+                            outer.right_bottom(),
+                        ))
+                        .layout(egui::Layout::right_to_left(egui::Align::Center)),
+                    |ui| {
+                        let ready = self.job.is_none()
+                            && !self.component_reload.is_busy()
+                            && self.component_reload.error.is_none();
+                        ui.add_space(4.);
+                        let build = ui.add_enabled(
+                            ready,
+                            primary(if is_mod {
+                                "      Build mod"
+                            } else {
+                                "      Build"
+                            })
+                            .min_size(egui::vec2(86., 32.)),
+                        );
+                        cube(
+                            ui,
+                            egui::pos2(build.rect.left() + 15., build.rect.center().y),
+                            7.,
+                            egui::Color32::from_rgb(17, 34, 52),
+                        );
+                        if build.clicked() {
+                            let result = self.action(if is_mod {
+                                Action::Build
+                            } else {
+                                Action::Settings
+                            });
+                            self.report(result);
+                        }
+                        if self.player.is_some() {
+                            if ui.button("■  Stop").clicked() {
+                                self.stop()
+                            }
+                        } else {
+                            let play = ui
+                                .add_enabled(
+                                    ready,
+                                    egui::Button::new("       Play  ")
+                                        .frame(false)
+                                        .min_size(egui::vec2(65., 32.)),
+                                )
+                                .on_hover_text("Play in viewport · Shift for separate window");
+                            let origin = play.rect.left_center() + egui::vec2(7., 0.);
+                            let start = origin - egui::vec2(0., 6.);
+                            ui.painter().add(egui::Shape::line(
+                                vec![
+                                    start,
+                                    origin + egui::vec2(10., 0.),
+                                    origin + egui::vec2(0., 6.),
+                                    start,
+                                ],
+                                egui::Stroke::new(
+                                    1.3_f32,
+                                    if ready { egui::Color32::WHITE } else { DIM },
+                                ),
+                            ));
+                            if play.clicked() {
+                                let result = self.play();
+                                self.report(result);
+                            }
+                        }
+                        ui.separator();
+                        icon_button(ui, true, &mut self.studio.hide_right);
+                        icon_button(ui, false, &mut self.studio.hide_left);
+                    },
+                );
+            });
+        egui::TopBottomPanel::bottom("status")
+            .exact_height(29.)
+            .show(ctx, |ui| {
+                ui.spacing_mut().interact_size.y = 19.;
+                ui.horizontal_centered(|ui| {
+                    ui.add_space(6.);
+                    if ui
+                        .add(
+                            egui::Button::new(egui::RichText::new("Console").color(BLUE))
+                                .frame(false),
+                        )
+                        .clicked()
+                    {
+                        self.browser_tab = browser::BrowserTab::Log;
+                    }
+                    ui.separator();
+                    let busy = self.job.is_some() || self.component_reload.is_busy();
+                    if busy {
+                        ui.spinner();
+                    }
+                    let text = if self.job.is_some() {
+                        &self.job_label
+                    } else if self.component_reload.is_busy() {
+                        &self.component_reload.label
+                    } else {
+                        &self.status
+                    };
+                    let r = ui
+                        .add_sized(
+                            [ui.available_width() - 156., 19.],
+                            egui::Label::new(egui::RichText::new(text).size(12.).color(DIM))
+                                .truncate()
+                                .halign(egui::Align::Min)
+                                .sense(egui::Sense::click()),
+                        )
+                        .on_hover_text(text);
+                    if r.clicked() {
+                        self.browser_tab = browser::BrowserTab::Log
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.add_space(6.);
+                        ui.colored_label(DIM, concat!("Whatever  ", env!("CARGO_PKG_VERSION")));
+                        ui.separator();
+                    });
+                });
+            });
+    }
+}

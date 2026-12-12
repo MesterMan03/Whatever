@@ -1,5 +1,11 @@
 # Mod runtime policy
 
+Installing a mod allows it to modify other mods in the game. A script replacement,
+patch or [mixin](MODDING.md) runs with the targeted script's identity and access
+to its game state. Treat all installed mods as mutually trusted for gameplay.
+The host API and import restrictions still apply. The optional trusted JavaScriptCore
+backend lacks the Wasmtime memory and instruction limits.
+
 This policy describes the default QuickJS Wasm backend hosted by Wasmtime.
 
 **The optional JavaScriptCore runtime runs all loaded mods in native code.

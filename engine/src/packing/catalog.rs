@@ -19,7 +19,7 @@ pub(crate) struct Catalog {
     pub owners: BTreeMap<String, Arc<Files>>,
 }
 #[derive(Default)]
-pub(crate) struct Files(BTreeMap<String, (Arc<Archive>, usize)>);
+pub(crate) struct Files(pub(super) BTreeMap<String, (Arc<Archive>, usize)>);
 impl Files {
     pub(super) fn entries(&self) -> &BTreeMap<String, (Arc<Archive>, usize)> {
         &self.0
@@ -137,6 +137,13 @@ pub(crate) fn pack_stage(project: &Project) -> Result<()> {
     let root = project.path.parent().context("project root")?;
     let dir = root.join("packs");
     fs::create_dir(&dir)?;
+    for (mod_root, _) in project.manifests()? {
+        ensure!(
+            mod_root.canonicalize()?.starts_with(root.canonicalize()?),
+            "export mod outside staging directory"
+        );
+        crate::mods::compile_stage(&mod_root)?;
+    }
     let mut groups: BTreeMap<String, Vec<InputFile>> = BTreeMap::new();
     for r in plan(project)? {
         if let Some(pack) = r.pack {

@@ -11,4 +11,4 @@ pub use whatever_script_vm::{EmbeddedLimits, EmbeddedRuntime};
 pub use api::{EngineContext, dispatch, mod_data_root};
 pub use host::ScriptHost;
 pub use render_updates::RenderCommand;
-pub use runtime::{compile_sources, inspect_components, load_component_types};
+pub use runtime::{bind_target_types, compile_sources, inspect_components, load_component_types};

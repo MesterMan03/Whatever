@@ -1,5 +1,5 @@
 import type { RunSession } from "./RunSession.ts";
-import { pad } from "./controls.ts";
+import { controls } from "./controls.ts";
 import {
   BuiltInComponents as C,
   Component,
@@ -13,6 +13,9 @@ import {
 } from "@whatever-engine/api";
 import { Projectile } from "./Projectile.ts";
 import { emit, playing, run, type Ref } from "./session.ts";
+export function weaponName(): string {
+  return "PULSE";
+}
 export type ShotOptions = {
   session: RunSession;
   world: Ref;
@@ -71,7 +74,7 @@ export class ProjectileWeapon extends Component {
     )
       return;
     if (
-      pad.fire.value < 0.25 &&
+      controls.fire.value < 0.25 &&
       !(
         Input.mouseCaptured &&
         (Input.isMouseButtonDown("Left") || Input.wasMouseButtonPressed("Left"))

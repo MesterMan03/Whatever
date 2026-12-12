@@ -1,0 +1,8 @@
+[mod]
+id = "coinwatch_prism"
+name = "Coinwatch · Prism"
+version = "1.0.0"
+description = "Switch between the pulse launcher and Prism beam with Q or X."
+
+[dependencies]
+core = "^0.1.0"

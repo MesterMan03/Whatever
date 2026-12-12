@@ -1,5 +1,6 @@
 // Side-effect import — starts the engine delivery dispatcher.
 import "./dispatch.ts";
+export * from "./mixins.ts";
 
 export type {
   RuntimeMode,

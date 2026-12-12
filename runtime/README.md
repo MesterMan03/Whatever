@@ -1,5 +1,16 @@
 # @whatever-engine/api
 
+## Script mixins
+
+- `@Mixin(className)`
+- `@Inject(method, At.HEAD | At.TAIL | At.RETURN | At.BEFORE_INVOKE | At.AFTER_INVOKE | At.FIELD_READ | At.FIELD_WRITE | At.CONSTANT, options?)`
+- `@Wrap(method)`
+- `@Redirect(method, { invoke, ordinal? })`
+
+See [hook contexts and examples](../docs/SCRIPTING.md#script-mixins).
+
+## Runtime
+
 The engine embeds this SDK, a TypeScript compiler and isolated QuickJS Wasm VMs.
 Mods distribute JS/TS/JSON source, compiled on the destination machine by the
 embedded compiler. The npm package supplies development types.

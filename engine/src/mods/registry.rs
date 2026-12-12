@@ -9,6 +9,10 @@ pub struct LoadedMod {
 
 pub struct ModRegistry {
     pub(crate) packs: crate::packing::Catalog,
+    pub(crate) review: Option<PathBuf>,
+    pub(crate) game: Option<(String, String)>,
+    pub(crate) script_edits: std::collections::BTreeMap<String, super::ScriptEdits>,
+    pub modifications: Vec<String>,
     mods: Vec<LoadedMod>,
     pub(super) excluded: std::collections::HashSet<String>,
     id_to_index: HashMap<String, usize>,
@@ -18,6 +22,10 @@ impl ModRegistry {
     pub fn new() -> Self {
         ModRegistry {
             packs: Default::default(),
+            review: None,
+            game: None,
+            script_edits: Default::default(),
+            modifications: Vec::new(),
             mods: Vec::new(),
             excluded: Default::default(),
             id_to_index: HashMap::new(),

@@ -52,9 +52,16 @@ pub fn source_files(root: &Path) -> anyhow::Result<BTreeMap<String, String>> {
                 "mod source directory exceeds entry limit"
             );
             let name = entry.file_name();
-            if ["node_modules", ".git", ".whatever", "assets", "logs"]
-                .iter()
-                .any(|skip| name == *skip)
+            if [
+                "node_modules",
+                ".git",
+                ".whatever",
+                "assets",
+                "logs",
+                "changes",
+            ]
+            .iter()
+            .any(|skip| name == *skip)
             {
                 continue;
             }
@@ -103,7 +110,7 @@ pub fn source_files(root: &Path) -> anyhow::Result<BTreeMap<String, String>> {
 }
 
 pub fn compile_sources(root: &Path, owner: &str) -> anyhow::Result<ScriptPackage> {
-    compile_with_packs(root, owner, None, false)
+    compile_with_packs(root, owner, None, false, None)
 }
 pub(crate) fn bake_sources(
     root: &Path,
@@ -121,15 +128,66 @@ pub(crate) fn compile_with_packs(
     owner: &str,
     packed: Option<&crate::packing::Files>,
     system: bool,
+    edits: Option<&crate::mods::ScriptEdits>,
 ) -> anyhow::Result<ScriptPackage> {
-    let mut files = source_files(root)?;
+    let mut files = collect_sources(root, packed)?;
+    apply_edits(&mut files, owner, edits)?;
+    compile_resolved(root, owner, packed, system, files)
+}
+
+pub fn bind_target_types(
+    directory: &Path,
+    registry: &crate::mods::ModRegistry,
+    owner: &str,
+) -> anyhow::Result<usize> {
+    let item = registry
+        .iter()
+        .find(|m| m.manifest.meta.id == owner)
+        .context("unknown target mod")?;
+    let packed = registry.packs.owners.get(owner).map(AsRef::as_ref);
+    if packed.is_some_and(|p| p.encrypted()) {
+        return Ok(0);
+    }
+    let files = collect_sources(&item.root, packed)?;
+    let declarations = super::EmbeddedRuntime::bundled()?.declarations(owner, &files)?;
+    for (name, source) in &declarations {
+        crate::packing::portable(name)?;
+        ensure!(
+            name.ends_with(".d.ts") || name.ends_with(".d.mts") || name.ends_with(".d.cts"),
+            "unexpected declaration output"
+        );
+        let path = crate::sandbox::resolve_contained(
+            directory,
+            &format!(".whatever/targets/{owner}/{name}"),
+        )?;
+        std::fs::create_dir_all(path.parent().context("missing target directory")?)?;
+        crate::sandbox::atomic_write(&path, source.as_bytes())?;
+    }
+    Ok(declarations.len())
+}
+fn collect_sources(
+    root: &Path,
+    packed: Option<&crate::packing::Files>,
+) -> anyhow::Result<BTreeMap<String, String>> {
+    let mut files = if root.is_file() && packed.is_some() {
+        BTreeMap::new()
+    } else {
+        source_files(root)?
+    };
     if let Some(packed) = packed {
         let mut total = files.values().map(String::len).sum::<usize>();
         for name in packed.paths() {
-            if name
-                .split('/')
-                .any(|p| ["node_modules", ".git", ".whatever", "assets", "logs"].contains(&p))
-                || !source_name(Path::new(name))
+            if name.split('/').any(|p| {
+                [
+                    "node_modules",
+                    ".git",
+                    ".whatever",
+                    "assets",
+                    "logs",
+                    "changes",
+                ]
+                .contains(&p)
+            }) || !source_name(Path::new(name))
             {
                 continue;
             }
@@ -148,6 +206,44 @@ pub(crate) fn compile_with_packs(
             );
         }
     }
+    Ok(files)
+}
+fn apply_edits(
+    files: &mut BTreeMap<String, String>,
+    owner: &str,
+    edits: Option<&crate::mods::ScriptEdits>,
+) -> anyhow::Result<()> {
+    if let Some(edits) = edits {
+        for (name, src) in &edits.sources {
+            ensure!(files.contains_key(name), "missing script {owner}://{name}");
+            files.insert(name.clone(), src.clone());
+        }
+        for (i, (name, id, src)) in edits.hooks.iter().enumerate() {
+            ensure!(
+                files.contains_key(name),
+                "missing mixin target {owner}://{name}"
+            );
+            files.insert(
+                format!("__whatever_hooks__/{i:06}/{id}/{name}"),
+                src.clone(),
+            );
+        }
+        ensure!(
+            files.len() <= 10000
+                && files.values().all(|v| v.len() <= 4 * 1024 * 1024)
+                && files.values().map(String::len).sum::<usize>() <= 32 * 1024 * 1024,
+            "modified script sources exceed limits"
+        );
+    }
+    Ok(())
+}
+fn compile_resolved(
+    root: &Path,
+    owner: &str,
+    packed: Option<&crate::packing::Files>,
+    system: bool,
+    files: BTreeMap<String, String>,
+) -> anyhow::Result<ScriptPackage> {
     let identity = whatever_script_vm::SourceCacheKey::new(owner, &files);
     let bundle_key = if system {
         identity.system_modules()
@@ -235,6 +331,7 @@ pub fn load_component_types(
             owner,
             registry.packs.owners.get(owner).map(AsRef::as_ref),
             false,
+            registry.script_edits.get(owner),
         )?
         .definitions
         {

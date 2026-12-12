@@ -1,6 +1,5 @@
 import type { RunSession } from "./RunSession.ts";
 import {
-  BuiltInComponents as C,
   Component,
   Engine,
   Physics,
@@ -32,7 +31,10 @@ export async function spawnEnemy(context: SpawnContext, at: Physics.Vec3): Promi
     root.destroy();
     return null;
   }
-  root.setComponent(new C.Transform({ position: [at[0], 1, at[2]] })).addTag("enemy");
+  root.editComponent("core:transform", (transform) => {
+    transform.position = [at[0], 1, at[2]];
+  });
+  root.addTag("enemy");
   root.setComponent(
     Physics.RigidBody.dynamic({
       world: context.world,

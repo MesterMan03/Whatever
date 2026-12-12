@@ -125,6 +125,7 @@ impl Simulation {
                 mod_id,
                 registry.packs.owners.get(mod_id).map(AsRef::as_ref),
                 system,
+                registry.script_edits.get(mod_id),
             )?;
             script_host.register(mod_id, package, script_entry, mode)?;
         }

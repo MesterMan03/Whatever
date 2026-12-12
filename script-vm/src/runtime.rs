@@ -252,12 +252,32 @@ impl EmbeddedRuntime {
         files: &std::collections::BTreeMap<String, String>,
         system: bool,
     ) -> anyhow::Result<Value> {
+        self.transform_sources(owner, files, system, false)
+    }
+    pub fn declarations(
+        &mut self,
+        owner: &str,
+        files: &std::collections::BTreeMap<String, String>,
+    ) -> anyhow::Result<std::collections::BTreeMap<String, String>> {
+        Ok(serde_json::from_value(
+            self.transform_sources(owner, files, false, true)?,
+        )?)
+    }
+    fn transform_sources(
+        &mut self,
+        owner: &str,
+        files: &std::collections::BTreeMap<String, String>,
+        system: bool,
+        types_only: bool,
+    ) -> anyhow::Result<Value> {
         let previous = self.limits.fuel_per_turn;
         self.limits.fuel_per_turn = 100_000_000_000;
         let result = self.execute(
             "compiler",
             "compile_sources",
-            &serde_json::to_string(&json!({"owner":owner,"files":files,"system":system}))?,
+            &serde_json::to_string(
+                &json!({"owner":owner,"files":files,"system":system,"typesOnly":types_only}),
+            )?,
         );
         self.limits.fuel_per_turn = previous;
         if result.is_err() {

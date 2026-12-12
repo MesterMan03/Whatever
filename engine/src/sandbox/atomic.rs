@@ -7,7 +7,7 @@ use std::{
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
 /// Stage in the same directory so replacement stays on one filesystem.
-pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     for _ in 0..64 {
         let temp = path.with_file_name(format!(
             ".whatever-save-{}-{}.tmp",

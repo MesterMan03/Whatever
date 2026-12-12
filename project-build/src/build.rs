@@ -15,15 +15,26 @@ fn run(
         .stderr(Stdio::piped())
         .spawn()
         .with_context(|| description.to_owned())?;
+    let mut reason = None;
+    let mut last = String::new();
     if let Some(stderr) = child.stderr.take() {
         use std::io::BufRead;
         for line in std::io::BufReader::new(stderr).lines() {
-            progress(line?);
+            let line = line?;
+            if reason.is_none() && line.trim_start().starts_with("error") {
+                reason = Some(line.clone());
+            }
+            if !line.trim().is_empty() {
+                last.clone_from(&line);
+            }
+            progress(line);
         }
     }
+    let status = child.wait()?;
     ensure!(
-        child.wait()?.success(),
-        "{description} failed; see the build log"
+        status.success(),
+        "{description} failed ({status}) — {}",
+        reason.unwrap_or(last)
     );
     Ok(())
 }
@@ -59,7 +70,25 @@ fn prepare(
             && source.join("runtime/guest/src/lib.rs").is_file(),
         "This editor installation is missing its engine support files. Reinstall the complete Whatever editor distribution."
     );
+    let target = std::env::var_os("CARGO_TARGET_DIR")
+        .map(PathBuf::from)
+        .map(|path| {
+            if path.is_absolute() {
+                path
+            } else {
+                source.join(path)
+            }
+        })
+        .unwrap_or_else(|| source.join("target"));
+    // An editor-only Cargo build can leave a player linked against a different
+    // feature set. Rebuild that player away from all mapped development DLLs.
+    let target = if cfg!(windows) && !release {
+        target.join("editor-play")
+    } else {
+        target
+    };
     let mut cargo = Command::new("bun");
+    cargo.env("CARGO_TARGET_DIR", &target);
     cargo
         .current_dir(&source)
         .args(["tools/build-native.ts", "--runtime-only"]);
@@ -77,16 +106,6 @@ fn prepare(
     )?;
     let suffix = std::env::consts::EXE_SUFFIX;
     let profile = if release { "release" } else { "debug" };
-    let target = std::env::var_os("CARGO_TARGET_DIR")
-        .map(PathBuf::from)
-        .map(|path| {
-            if path.is_absolute() {
-                path
-            } else {
-                source.join(path)
-            }
-        })
-        .unwrap_or_else(|| source.join("target"));
     let binaries = target.join(profile);
     let runtime = binaries.join("runtime-bin");
     run(
@@ -160,7 +179,60 @@ pub fn build_game(
     Ok(output)
 }
 
+fn matching_player(player: &Path) -> bool {
+    let Some(built) = player.metadata().and_then(|m| m.modified()).ok() else {
+        return false;
+    };
+    if !cfg!(windows) {
+        return true;
+    }
+    [
+        "whatever_engine.dll",
+        "whatever_script_vm.dll",
+        "whatever_render_deps.dll",
+    ]
+    .iter()
+    .all(|dll| {
+        player
+            .with_file_name(dll)
+            .metadata()
+            .and_then(|m| m.modified())
+            .is_ok_and(|t| t <= built)
+    })
+}
+
 pub fn prepare_player(vm: ScriptVm, mut progress: impl FnMut(String)) -> anyhow::Result<PathBuf> {
     progress(format!("Script runtime: {}", vm.label()));
+    // The Windows development editor keeps the shared engine DLLs mapped.
+    // Rebuilding the workspace here can try to relink those running binaries.
+    if installed()?.is_none() {
+        vm.check_host()?;
+        let exe = std::env::current_exe()?;
+        let player = exe.with_file_name(format!("Whatever{}", std::env::consts::EXE_SUFFIX));
+        if exe.file_stem().is_some_and(|s| s == "whatever-editor") && matching_player(&player) {
+            if vm == ScriptVm::JscTrusted && !exe.with_file_name("jsc/JavaScriptCore.dll").is_file()
+            {
+                run(
+                    Command::new("powershell.exe")
+                        .current_dir(whatever_engine::development_root())
+                        .args([
+                            "-NoProfile",
+                            "-NonInteractive",
+                            "-File",
+                            "tools/setup-jsc.ps1",
+                            "-Destination",
+                        ])
+                        .arg(project::portable_path(&exe.with_file_name("jsc"))),
+                    "Staging JavaScriptCore for Play",
+                    &mut progress,
+                )?;
+            }
+            progress(format!(
+                "Using development player {}",
+                project::display_path(&player)
+            ));
+            return Ok(player);
+        }
+    }
     Ok(prepare(false, vm, &mut progress)?.player)
 }

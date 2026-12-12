@@ -34,9 +34,9 @@ dependencies, including dependencies used only on the other runtime side. Build
 settings are optional; older projects use the default Whatever icon, an empty
 company and version `0.1.0`. The display name also determines the launcher name.
 
-Opening a game folder without a manifest discovers `mods/` and `mods_user/`.
-Deployed games include the same project manifest and mod sources, so the editor
-can open a finished game directly. The player also uses an adjacent manifest;
+Use **Open Project** to edit a game or an existing `mod.wproject`. Use **Create Mod**
+to work on a separate [mod workspace](MODDING.md) targeting an installed game.
+The player also uses an adjacent manifest and
 `--project <file-or-directory>` selects another and cannot be combined with `--mods`.
 
 ## Editor workspace
@@ -45,15 +45,24 @@ can open a finished game directly. The player also uses an adjacent manifest;
 cargo run -p whatever-editor -- games/test
 ```
 
-File, Edit, Scene, Project and Build commands live in the native menu on Windows
-and macOS. Other platforms use an in-window menu. Opening projects, game folders,
+The Studio toolbar contains the project menus, panel toggles, Play and Build.
+The blue W returns to Welcome. Opening projects, mod workspaces,
 scenes, assets, icons and build destinations uses native dialogs. Paths shown in
 the workspace omit Windows' internal verbatim prefix. Drop a project or scene
 file onto the window to open it.
 
-The workspace has a Hierarchy, central scene preview, Inspector and resizable
-Assets/Log browser. Opening a project selects the core mod's initial scene when
-configured. Select a mod in Assets and double-click a scene to open it. Use
+Click a local file in **Files** to open a tab beside the scene. Select the scene
+tab to return to the viewport. Switch between tabs without losing edits and use
+the × or middle-click to close a file. **Game Assets** opens read-only tabs.
+Use **Modify** there to make a local working copy. Studio supports highlighted
+quick edits in UTF-8 files up to 1 MiB. **Save** (Ctrl+S) writes the active file.
+Play and Build save pending file edits. **Open externally** opens the on-disk
+version. Use **Reload** to pick up external edits. Studio refuses to overwrite a
+file that has changed on disk since you opened it.
+
+The Studio workspace has a hierarchy, central scene preview, resizable file browser
+and right-hand Inspector, Game Assets and Changes tabs. Opening a project selects the core mod's initial scene when
+configured. Select a mod in Files and double-click a scene to open it. Use
 **Refresh** to update files and component types after external changes; returning
 focus to the editor also refreshes both. Drag in the viewport to orbit, middle-drag to pan, scroll to
 zoom, and press F over the viewport to frame the selected entity. The scene has no default grid. Transform handles and camera frustums are clipped editor overlays, not authored game entities.
@@ -82,7 +91,7 @@ responding after script changes. The bottom status bar shows a spinner, the
 current mod and overall mod progress. Repeated reload requests are coalesced;
 results from a closed or replaced project are discarded. Existing component
 types and unsaved edits stay available until a complete reload succeeds. Failures
-keep the previous types and offer **View log** for details. Saving, Play and Build
+keep the previous types and open **Console** for details. Saving, Play and Build
 wait for component types to finish loading successfully; scene saves reuse those
 loaded types instead of launching another inspection. Play, Build and Mod Settings
 validation also run in background jobs with status-bar progress. A host self-check
@@ -120,7 +129,10 @@ Installed editor distributions include their engine support payload. They requir
 no development toolchain or manually assembled runtime directory for
 game builds. From a source checkout, Build automatically compiles the release
 player and launcher with the already-built embedded guest; the normal engine
-development prerequisites apply. Play automatically prepares a debug player.
+development prerequisites apply. Play reuses the development player beside
+the editor when available. On Windows, if that player is missing or older than
+the shared libraries, Play builds it under `target/editor-play` to keep running
+editor libraries available.
 The following example shows a Windows desktop export.
 
 ```text
@@ -182,6 +194,13 @@ script, `package.json` and `tsconfig.json`. New games contain one scripted `mods
 
 Autocomplete references the editor's `sdk/index.d.ts` through a small git-ignored `.whatever/tsconfig.sdk.json`. Opening a project repairs this local binding after relocating the editor. `wmod project bind-sdk <project>` provides terminal setup. Legacy copied types are preserved until explicitly migrated. Game builds exclude local bindings and trash. The engine embeds matching API metadata for its VM.
 
+Opening a user mod refreshes the same SDK binding. Studio generates local
+declarations for its mixin targets under `.whatever/targets` when the target
+sources are available and unencrypted. Use `import type` from
+`@game/core/scripts/Example` for a type exported by `core://scripts/Example.ts`.
+Studio refreshes these declarations when you reopen the workspace or accept
+a game update.
+
 Release maintainers use `wmod runtime-kit` to assemble the support payload from
 the player and launcher binaries. CI adds the editor and CLI to that distribution.
 `package --runtime <distribution>` remains an advanced override.
@@ -214,6 +233,11 @@ Play embeds the ordinary player process in the viewport on Windows. Shift-click
 Play keeps it in a separate window. Other platforms currently use separate-window
 Play. The player retains its console (F2), input, audio and sandboxed hosts.
 
+The **Console** tab next to **Files** shows preparation, build and player
+messages in both game and mod projects. You can reopen it from the status
+bar and use **Copy log** to copy diagnostics. Failed Play and Build jobs open
+the tab automatically.
+
 The creation menu offers Empty Entity, Prefab, cameras and lights;
 object templates come from `.wprefab` documents. Scene > Instantiate Prefab opens
 the searchable project/official catalog. Choosing an official template imports
@@ -232,8 +256,8 @@ with a scene entity picker and hierarchy drag-and-drop.
 
 ## Welcome, scripts and editing controls
 
-Starting the editor without a path opens Welcome: create a project, open a project,
-open a deployed game folder, or choose a recent project. File â†’ Welcome / Close
+Welcome lets you create a game, create a mod, open a project or resume a
+recent workspace. File → Welcome / Close
 Project returns here after checking unsaved changes. An explicit project argument
 still opens it directly.
 

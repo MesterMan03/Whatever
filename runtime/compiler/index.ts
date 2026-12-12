@@ -1,4 +1,5 @@
 import ts from "typescript";
+import { weave } from "./mixins.ts";
 import { setSources } from "./environment.ts";
 import { inspectComponents } from "./components.ts";
 
@@ -68,8 +69,19 @@ function commonJs(text: string, name: string, output: string): string {
   );
 }
 
-export function compileSources(files: Record<string, string>, owner: string, system = false) {
+export function compileSources(
+  files: Record<string, string>,
+  owner: string,
+  system = false,
+  typesOnly = false,
+) {
+  files = weave(files);
   setSources(files);
+  if (typesOnly) {
+    const files: Record<string, string> = Object.create(null);
+    inspectComponents("/mod", owner, files);
+    return files;
+  }
   const definitions = inspectComponents("/mod", owner);
   const modules: Record<string, string> = Object.create(null);
   for (const [name, text] of Object.entries(files)) {

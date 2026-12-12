@@ -324,13 +324,49 @@ impl Project {
         }
     }
     pub fn registry(&self, mode: RuntimeMode) -> anyhow::Result<(ModRegistry, LayeredVfs)> {
-        let roots = self.roots()?;
+        self.registry_with_mod(mode, None)
+    }
+    pub fn registry_with_mod(
+        &self,
+        mode: RuntimeMode,
+        user: Option<&Path>,
+    ) -> anyhow::Result<(ModRegistry, LayeredVfs)> {
+        self.load_registry(mode, user, false)
+    }
+    /// Editor-only compatibility review. Never used by a player.
+    pub fn review_mod(
+        &self,
+        mode: RuntimeMode,
+        workspace: &Path,
+    ) -> anyhow::Result<(ModRegistry, LayeredVfs)> {
+        let info =
+            crate::packing::ModProject::parse(&std::fs::read(workspace.join("mod.wproject"))?)?;
+        ensure!(
+            info.game.as_deref() == Some(&self.game_id()),
+            "wrong game for review"
+        );
+        self.load_registry(mode, Some(workspace), true)
+    }
+    fn load_registry(
+        &self,
+        mode: RuntimeMode,
+        user: Option<&Path>,
+        review: bool,
+    ) -> anyhow::Result<(ModRegistry, LayeredVfs)> {
+        let mut roots = self.roots()?;
+        if let Some(path) = user {
+            roots.push(path.canonicalize()?)
+        }
         let sink = whatever_platform::tooling::null_file()?;
         let mut debug = DebugLogger::new(
             &DebugConfig::from_args(&[]),
             Arc::new(Mutex::new(std::io::BufWriter::new(sink))),
         );
         let mut registry = ModRegistry::new();
+        if review {
+            registry.review = user.map(Path::canonicalize).transpose()?;
+        }
+        registry.game = Some((self.game_id(), self.build.version.clone()));
         registry.packs = self.pack_catalog()?;
         let mut vfs = LayeredVfs::new();
         discover_and_load(

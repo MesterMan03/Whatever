@@ -150,6 +150,17 @@ fn load_types(
         completed: 0,
         total: 0,
     });
+    if project.build.packed
+        || project
+            .roots()?
+            .iter()
+            .any(|root| root.join("changes").is_dir())
+    {
+        let mut world = World::new();
+        let (registry, _) = project.registry(engine::runtime::RuntimeMode::Client)?;
+        engine::script::load_component_types(&mut world, &registry)?;
+        return Ok(world.component_types);
+    }
     let scripted: Vec<_> = project
         .manifests()?
         .into_iter()
@@ -204,6 +215,7 @@ impl Editor {
             Some(Err(error)) => {
                 self.status = "Component reload failed — previous types kept".into();
                 self.logs.push(format!("Component reload failed: {error}"));
+                self.browser_tab = browser::BrowserTab::Log;
             }
             None => {}
         }

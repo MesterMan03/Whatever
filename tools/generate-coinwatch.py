@@ -88,8 +88,14 @@ for j,z in enumerate(coords):
 scene.append(entity('Navigation graph — 25 connected lane nodes','navigation',children=nav))
 scene.append(entity('Enemy Spawner — cadence and population','spawner',components={'core:EnemySpawner':{'session':{'$component':'core:RunSession','$entity':'rules'},'world':{'$entity':'world'},'target':{'$entity':'player'},'graph':{'$entity':'navigation'}}}))
 coin_positions=[(0,6),(0,3),(-3,8),(3,8),(-8,0),(8,0),(0,-8),(-8,-8),(8,-8),(-8,8),(8,8),(-20,0),(20,0),(0,-20),(0,20),(-20,-20),(20,-20),(-20,20),(20,20),(8,20),(-8,-20),(20,8),(-20,-8)]
+# Keep the coins independently patchable without changing other gold objects.
+coin_texture = CORE / 'assets/textures/coin.png'
+if not coin_texture.exists():
+    coin_texture.parent.mkdir(parents=True, exist_ok=True)
+    coin_texture.write_bytes((LIB / 'textures/gold.png').read_bytes())
 for i,(x,z) in enumerate(coin_positions):
     e=prefab('scripted/spinning_coin',(x,1,z),scale=.55)
+    e['components']['core:mesh_renderer']['texture']='core://textures/coin.png'
     e['script_id']=f'coin_{i}';e['name']=f'Gold Coin {i+1:02d}'
     e['components']['core:CoinPickup']={'session':{'$component':'core:RunSession','$entity':'rules'},'collector':{'$entity':'player'}}
     scene.append(e)

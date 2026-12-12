@@ -12,6 +12,7 @@ const HELP: &str = "Whatever development companion\n\n\
 Usage:\n\
   wmod --version                                  Print the shared release version\n\
   wmod create <directory>                         Interactive mod creation\n\
+  wmod mod build <directory> --output <filename.wmod>\n\
   wmod mod create <directory> --id <id> [--name <name>] [--project <project>] [--no-scripts]\n\
   wmod project create <directory> --id <id> [--name <name>] [--core <core-mod>]\n\
   wmod project check <project-or-directory>\n\
@@ -155,6 +156,14 @@ fn main() -> anyhow::Result<()> {
         ("", &args[1..])
     };
     match (action, subcommand) {
+        ("mod", "build") => {
+            let args = Arguments::parse(tail, &["output"])?;
+            args.count(1)?;
+            whatever_engine::packing::build_mod(
+                Path::new(args.at(0, "mod directory")?),
+                Path::new(args.required("output")?),
+            )?;
+        }
         ("library", "pack") => {
             let args = Arguments::parse(tail, &["output"])?;
             args.count(1)?;

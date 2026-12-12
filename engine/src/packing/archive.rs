@@ -127,10 +127,11 @@ impl Archive {
         Self::read_index(
             File::open(path).with_context(|| format!("open {}", path.display()))?,
             password,
+            path.extension().is_some_and(|ext| ext == "wmod"),
         )
         .with_context(|| format!("invalid WPAK {}", path.display()))
     }
-    fn read_index(mut file: File, password: Option<&PackPassword>) -> Result<Self> {
+    fn read_index(mut file: File, password: Option<&PackPassword>, user_mod: bool) -> Result<Self> {
         let mut h = [0; HEADER];
         file.read_exact(&mut h)?;
         let protected = h[4..8] == [2, 0, 0, 0];
@@ -170,7 +171,8 @@ impl Archive {
             super::paths::pack_name(&entry.owner)?;
             super::paths::portable(&entry.path)?;
             ensure!(
-                !super::routing::bootstrap(&entry.owner, &entry.path),
+                !super::routing::bootstrap(&entry.owner, &entry.path)
+                    || (user_mod && entry.path == "mod.toml"),
                 "bootstrap file in archive"
             );
             names.add(&format!("{}/{}", entry.owner, entry.path))?;

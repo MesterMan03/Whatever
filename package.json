@@ -23,6 +23,7 @@
     "test:embedded": "bun test ./tools/tests/embedded-runtime.test.ts --timeout 60000",
     "test:jsc": "WHATEVER_SCRIPT_VM=jsc-trusted bun run test:embedded && WHATEVER_SCRIPT_VM=jsc-trusted bun run test:markbench:columns",
     "test:coinwatch": "bun test ./tools/tests/coinwatch.test.ts --timeout 120000",
+    "test:modding": "bun test ./tools/tests/mixins.test.ts ./tools/tests/prism.test.ts --timeout 120000",
     "test:mods": "bun test ./tools/tests/shipped-mods.test.ts --timeout 30000",
     "test:network": "bun test ./tools/tests/network.test.ts && bun run --bun tsc --project tools/tests/tsconfig.network.json",
     "test:snapshots": "bun test ./tools/tests/snapshots.test.ts",
@@ -47,6 +48,6 @@
     "smol-toml": "1.9.1",
     "@types/bun": "^1.3.14"
   },
-  "version": "0.11.0",
+  "version": "0.12.0",
   "packageManager": "bun@1.4.2"
 }

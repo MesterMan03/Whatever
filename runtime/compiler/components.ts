@@ -7,7 +7,11 @@ import { Type, DataType, defineStruct, toWire, type Schema } from "../src/schema
 import type { ComponentDefinition, FieldEditor } from "../src/component.ts";
 
 /** Source inspection only. Never imports a mod, executes an initializer, or reads project config. */
-export function inspectComponents(directory: string, owner: string): ComponentDefinition[] {
+export function inspectComponents(
+  directory: string,
+  owner: string,
+  declarations?: Record<string, string>,
+): ComponentDefinition[] {
   const root = realpathSync(directory);
   const apiPath = resolve(root, "__whatever_api__.d.ts");
   const libPath = resolve(root, "__whatever_lib__.d.ts");
@@ -47,7 +51,10 @@ export function inspectComponents(directory: string, owner: string): ComponentDe
     noLib: true,
     types: [],
     typeRoots: [],
-    noEmit: true,
+    noEmit: !declarations,
+    declaration: !!declarations,
+    emitDeclarationOnly: !!declarations,
+    allowImportingTsExtensions: true,
     moduleResolution: ts.ModuleResolutionKind.Bundler,
   };
   const host: ts.CompilerHost = {
@@ -90,6 +97,18 @@ export function inspectComponents(directory: string, owner: string): ComponentDe
       return undefined;
     });
   const program = ts.createProgram([...sources.keys()], options, host);
+  if (declarations) {
+    program.emit(
+      undefined,
+      (path, text) => {
+        const local = relative(root, path);
+        if (contained(path) && /\.d\.[cm]?ts$/.test(local)) declarations[local] = text;
+      },
+      undefined,
+      true,
+    );
+    return [];
+  }
   const checker = program.getTypeChecker();
   const fail = (node: ts.Node, message: string): never => {
     const file = node.getSourceFile();

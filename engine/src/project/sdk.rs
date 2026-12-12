@@ -36,7 +36,7 @@ pub fn bind_sdk(directory: &Path) -> anyhow::Result<()> {
     ensure!(sdk.is_file(), "SDK declarations are missing");
     let local = crate::sandbox::resolve_contained(directory, ".whatever")?;
     std::fs::create_dir_all(&local)?;
-    let binding = serde_json::json!({"compilerOptions":{"paths":{"@whatever-engine/api":[super::portable_path(&sdk).to_string_lossy()]}}});
+    let binding = serde_json::json!({"compilerOptions":{"paths":{"@whatever-engine/api":[super::portable_path(&sdk).to_string_lossy()],"@game/*":["./targets/*"]}}});
     std::fs::write(
         crate::sandbox::resolve_contained(directory, ".whatever/tsconfig.sdk.json")?,
         serde_json::to_vec_pretty(&binding)?,
@@ -57,7 +57,7 @@ pub fn configure_types(directory: &Path) -> anyhow::Result<()> {
     bind_sdk(directory)?;
     let config = serde_json::json!({"extends":"./.whatever/tsconfig.sdk.json", "compilerOptions":{
         "target":"ESNext","module":"ESNext","moduleResolution":"bundler","strict":true,"noEmit":true,"skipLibCheck":true,
-        "allowImportingTsExtensions":true,"allowJs":true,"resolveJsonModule":true},"include":["scripts/**/*","libraries/**/*","mods/**/*"],"exclude":["**/node_modules","**/assets"]});
+        "allowImportingTsExtensions":true,"allowJs":true,"resolveJsonModule":true},"include":["scripts/**/*","libraries/**/*","changes/mixin/**/*","mods/**/*"],"exclude":["**/node_modules","**/assets","**/changes/original/**","**/changes/text/**","**/changes/json/**","**/changes/binary/**","**/changes/replace/**"]});
     std::fs::write(
         crate::sandbox::resolve_contained(directory, "tsconfig.json")?,
         serde_json::to_vec_pretty(&config)?,

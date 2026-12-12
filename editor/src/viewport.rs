@@ -440,31 +440,222 @@ impl Editor {
         self.preview_dirty = true;
         Ok(())
     }
+    fn viewport_tools(&mut self, ui: &mut egui::Ui) {
+        let rect = self.viewport;
+        let readonly = self.studio.root.is_some();
+        let panel = egui::Frame::new()
+            .fill(egui::Color32::from_rgba_unmultiplied(25, 33, 45, 248))
+            .corner_radius(8)
+            .inner_margin(4.);
+        egui::Area::new(egui::Id::new("tools"))
+            .fixed_pos(rect.left_top() + egui::vec2(12., 12.))
+            .movable(false)
+            .show(ui.ctx(), |ui| {
+                panel.show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 2.;
+                    for (i, (tool, label)) in [
+                        (Tool::Select, "Select (Q)"),
+                        (Tool::Move, "Move (W)"),
+                        (Tool::Rotate, "Rotate (E)"),
+                        (Tool::Scale, "Scale (R)"),
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
+                        if readonly && i > 0 {
+                            continue;
+                        }
+                        let (r, res) =
+                            ui.allocate_exact_size(egui::vec2(30., 30.), egui::Sense::click());
+                        if res.clicked()
+                            && (tool != Tool::Scale
+                                || self.component_handle.is_none_or(|h| {
+                                    h == super::component_handles::ComponentHandle::Collider
+                                }))
+                        {
+                            self.tool = tool;
+                        }
+                        let active = self.tool == tool;
+                        let p = ui.painter();
+                        if active || res.hovered() {
+                            p.rect_filled(
+                                r,
+                                5.,
+                                if active {
+                                    studio::BLUE
+                                } else {
+                                    egui::Color32::from_gray(60)
+                                },
+                            );
+                        }
+                        let c = r.center();
+                        let line = egui::Stroke::new(
+                            1.3_f32,
+                            if active {
+                                egui::Color32::from_rgb(15, 34, 52)
+                            } else {
+                                egui::Color32::from_gray(229)
+                            },
+                        );
+                        let pt = |x, y| c + egui::vec2(x, y);
+                        match tool {
+                            Tool::Select => {
+                                p.add(egui::Shape::line(
+                                    vec![
+                                        pt(-6., -7.),
+                                        pt(7., -1.),
+                                        pt(2., 1.),
+                                        pt(5., 6.),
+                                        pt(2., 7.),
+                                        pt(-1., 2.),
+                                        pt(-4., 5.),
+                                        pt(-6., -7.),
+                                    ],
+                                    line,
+                                ));
+                            }
+                            Tool::Move => {
+                                for v in
+                                    [egui::Vec2::X, egui::Vec2::Y, -egui::Vec2::X, -egui::Vec2::Y]
+                                {
+                                    let a = c + v * 7.;
+                                    p.line_segment([c, a], line);
+                                    p.add(egui::Shape::line(
+                                        vec![
+                                            a - v * 3. + v.rot90() * 3.,
+                                            a,
+                                            a - v * 3. - v.rot90() * 3.,
+                                        ],
+                                        line,
+                                    ));
+                                }
+                            }
+                            Tool::Rotate => {
+                                p.circle_stroke(c, 6., line);
+                                p.add(egui::Shape::line(
+                                    vec![pt(-2., -9.), pt(2., -6.), pt(-2., -3.)],
+                                    line,
+                                ));
+                            }
+                            Tool::Scale => {
+                                p.rect_stroke(
+                                    egui::Rect::from_center_size(c, egui::Vec2::splat(12.)),
+                                    1.,
+                                    line,
+                                    egui::StrokeKind::Middle,
+                                );
+                                p.line_segment([pt(-3., 3.), pt(7., -7.)], line);
+                            }
+                        }
+                        res.on_hover_text(label);
+                    }
+                    let (r, button) =
+                        ui.allocate_exact_size(egui::vec2(30., 30.), egui::Sense::click());
+                    if button.hovered() {
+                        ui.painter()
+                            .rect_filled(r, 5., egui::Color32::from_gray(60));
+                    }
+                    for x in [-1., 1.] {
+                        for y in [-1., 1.] {
+                            let p = r.center() + egui::vec2(x * 6., y * 6.);
+                            ui.painter().add(egui::Shape::line(
+                                vec![p - egui::vec2(x * 4., 0.), p, p - egui::vec2(0., y * 4.)],
+                                egui::Stroke::new(1.4_f32, egui::Color32::WHITE),
+                            ));
+                        }
+                    }
+                    if button.on_hover_text("Frame selection (F)").clicked() {
+                        self.frame_selected();
+                    }
+                });
+            });
+        egui::Area::new(egui::Id::new("view_controls"))
+            .fixed_pos(egui::pos2(
+                (rect.right() - 155.).max(rect.left()),
+                rect.top() + 12.,
+            ))
+            .movable(false)
+            .show(ui.ctx(), |ui| {
+                panel.show(ui, |ui| {
+                    ui.menu_button(
+                        if self.preview_camera.is_some() {
+                            "Camera   ▼"
+                        } else {
+                            "Perspective   ▼"
+                        },
+                        |ui| {
+                            for (label, angles) in [
+                                ("Perspective", [0.6, 0.64]),
+                                ("Front", [0., 0.]),
+                                ("Top", [0., 1.56]),
+                                ("Side", [1.57, 0.]),
+                            ] {
+                                if ui.button(label).clicked() {
+                                    self.orbit = angles;
+                                    self.preview_camera = None;
+                                    ui.close()
+                                }
+                            }
+                            if !readonly {
+                                ui.separator();
+                                ui.checkbox(&mut self.snap.enabled, "Snap");
+                                let value = match self.tool {
+                                    Tool::Rotate => &mut self.snap.rotate,
+                                    Tool::Scale => &mut self.snap.scale,
+                                    _ => &mut self.snap.move_units,
+                                };
+                                ui.add(
+                                    egui::DragValue::new(value)
+                                        .range(0.001..=10000.)
+                                        .speed(0.01),
+                                );
+                            }
+                        },
+                    );
+                });
+            });
+    }
     pub(super) fn viewport_ui(&mut self, ui: &mut egui::Ui) {
         if self.has_dialog() {
             ui.disable();
         }
         ui.horizontal(|ui| {
             ui.add_space(7.0);
-            ui.selectable_value(&mut self.view, live::View::Scene, "Scene");
+            if self.studio.tabs.is_empty() || self.player.is_some() || self.live.is_some() {
+                let (r, _) = ui.allocate_exact_size(egui::vec2(15., 40.), egui::Sense::hover());
+                studio::cube(ui, r.center(), 7., studio::DIM);
+                let name = self
+                    .document
+                    .as_ref()
+                    .and_then(|d| d.path.file_stem())
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("Scene");
+                if studio::tab(ui, name, self.view == live::View::Scene) {
+                    self.view = live::View::Scene;
+                }
+            }
             if self.preview_camera.is_some() {
-                if ui.small_button("Exit camera view").clicked() {
+                if ui.button("Exit camera view").clicked() {
                     self.preview_camera = None;
                 }
             } else if let Some(id) = self.selected_id()
                 && self.world.camera_components.contains_key(&id.index)
-                && ui.small_button("Look through camera").clicked()
+                && ui.button("Look through camera").clicked()
             {
                 self.preview_camera = Some(id);
             }
-            if ui
-                .add_enabled(
-                    self.player.is_some(),
-                    egui::Button::new("Play").selected(self.view == live::View::Play),
-                )
-                .clicked()
+            if self.player.is_some()
+                && ui
+                    .add_enabled(
+                        self.player.is_some(),
+                        egui::Button::new("Play").selected(self.view == live::View::Play),
+                    )
+                    .clicked()
             {
                 self.view = live::View::Play;
+            }
+            if self.studio.root.is_some() && self.live.is_none() {
+                ui.weak("Read only");
             }
             if self.live.is_some() {
                 ui.colored_label(
@@ -480,22 +671,7 @@ impl Editor {
             ui.allocate_rect(self.viewport, egui::Sense::hover());
             return;
         }
-        ui.horizontal(|ui| {
-            for (tool, label) in [
-                (Tool::Select, "Select (Q)"),
-                (Tool::Move, "Move (W)"),
-                (Tool::Rotate, "Rotate (E)"),
-                (Tool::Scale, "Scale (R)"),
-            ] {
-                let allowed=tool!=Tool::Scale || self.component_handle.is_none_or(|h|h==super::component_handles::ComponentHandle::Collider);
-                if ui.add_enabled(allowed,egui::Button::new(label).selected(self.tool==tool)).clicked(){self.tool=tool;}
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
-                let value=match self.tool{Tool::Rotate=>&mut self.snap.rotate,Tool::Scale=>&mut self.snap.scale,_=>&mut self.snap.move_units};
-                ui.add(egui::DragValue::new(value).range(0.001..=10000.0).speed(0.01));
-                ui.checkbox(&mut self.snap.enabled,"Snap").on_hover_text("Shift: coarse | Ctrl: medium | Alt: fine\nShift+Ctrl: quarter | Shift+Alt: precise | Ctrl+Alt: finer | all three: finest\nMove: world units, Rotate: degrees, Scale: ratio increments. No modifiers uses this manual value when enabled.");
-            });
-        });
+        let read_only = self.studio.root.is_some();
         if let Some(handle) = self.component_handle {
             ui.horizontal(|ui| {
                 ui.colored_label(
@@ -512,7 +688,7 @@ impl Editor {
                         }
                     },
                 );
-                if ui.small_button("Done (Esc)").clicked() {
+                if ui.button("Done (Esc)").clicked() {
                     self.component_handle = None;
                 }
             });
@@ -520,6 +696,18 @@ impl Editor {
         ui.separator();
         self.viewport = ui.available_rect_before_wrap();
         let response = ui.allocate_rect(self.viewport, egui::Sense::click_and_drag());
+        if self.document.is_none() && read_only {
+            self.viewport = egui::Rect::NOTHING;
+            ui.painter().text(
+                response.rect.center(),
+                egui::Align2::CENTER_CENTER,
+                "Choose Play to select a test game, or open a file below.",
+                egui::FontId::proportional(15.),
+                studio::DIM,
+            );
+            return;
+        }
+        self.viewport_tools(ui);
         ui.set_clip_rect(ui.clip_rect().intersect(self.viewport));
         let ctx = ui.ctx().clone();
         if self.input_blocked() || self.live_waiting() {
@@ -537,7 +725,8 @@ impl Editor {
                 (egui::Key::E, Tool::Rotate),
                 (egui::Key::R, Tool::Scale),
             ] {
-                if ctx.input(|input| input.key_pressed(key))
+                if !read_only
+                    && ctx.input(|input| input.key_pressed(key))
                     && (tool != Tool::Scale
                         || self.component_handle.is_none_or(|h| {
                             h == super::component_handles::ComponentHandle::Collider
@@ -596,8 +785,10 @@ impl Editor {
             && ctx.layer_id_at(start) == Some(ui.layer_id())
         {
             self.viewport_press = Some(start);
-            let result = self.begin_drag(start);
-            self.report(result);
+            if !read_only {
+                let result = self.begin_drag(start);
+                self.report(result);
+            }
         }
         if self.gizmo_drag.is_some()
             && let Some(position) = position
@@ -613,6 +804,9 @@ impl Editor {
                 && self.viewport.contains(end)
             {
                 let path = self.pick(end).unwrap_or_default();
+                if read_only {
+                    self.studio.tab = 0;
+                }
                 let result = self.select(path);
                 self.report(result);
             }
@@ -624,6 +818,9 @@ impl Editor {
         }
         ui.set_clip_rect(ui.clip_rect().intersect(self.viewport));
         self.viewport_overlay(ui);
+        if read_only {
+            return;
+        }
         self.draw_component_handle(ui);
         let hovered = self.gizmo_drag.as_ref().map(|d| d.axis).or_else(|| {
             ctx.pointer_hover_pos()

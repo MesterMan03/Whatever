@@ -36,6 +36,8 @@ mod component_handles;
 mod component_reload;
 #[path = "entity_picker.rs"]
 mod entity_picker;
+#[path = "files.rs"]
+mod files;
 #[path = "hierarchy.rs"]
 mod hierarchy;
 #[path = "inspector.rs"]
@@ -54,6 +56,10 @@ mod player;
 mod preferences;
 #[path = "presets.rs"]
 mod presets;
+#[path = "source.rs"]
+mod source;
+#[path = "studio.rs"]
+mod studio;
 #[path = "ui.rs"]
 mod ui;
 #[path = "viewport.rs"]
@@ -118,7 +124,14 @@ pub fn run() -> anyhow::Result<()> {
         builder.with_default_menu(false);
     }
     let event_loop = builder.build()?;
-    let mut editor = Editor::new(project, Some(menus));
+    let mod_file = path
+        .as_deref()
+        .filter(|p| p.file_name().is_some_and(|s| s == "mod.wproject"));
+    let mut editor = Editor::new(if mod_file.is_some() { None } else { project }, Some(menus));
+    if let Some(path) = mod_file {
+        let result = editor.open_workspace(path);
+        editor.report(result);
+    }
     event_loop.run_app(&mut editor)?;
     if let Some(error) = &editor.fatal {
         anyhow::bail!("{error}");
@@ -184,6 +197,7 @@ struct Editor {
     job: Option<mpsc::Receiver<JobEvent>>,
     job_label: String,
     player: Option<Child>,
+    player_messages: Option<mpsc::Receiver<String>>,
     player_host: Option<player::EmbeddedWindow>,
     player_detached: bool,
     jsc_play_trusted: bool,
@@ -195,6 +209,7 @@ struct Editor {
     draft_id: String,
     draft_directory: Option<PathBuf>,
     asset_search: String,
+    studio: studio::Studio,
     browser_tab: browser::BrowserTab,
     asset_action: Option<asset_actions::AssetAction>,
     browser_path: String,
@@ -254,6 +269,7 @@ impl Editor {
             job: None,
             job_label: String::new(),
             player: None,
+            player_messages: None,
             player_host: None,
             player_detached: false,
             jsc_play_trusted: false,
@@ -265,6 +281,7 @@ impl Editor {
             draft_id: "my_game".into(),
             draft_directory: None,
             asset_search: String::new(),
+            studio: Default::default(),
             browser_tab: browser::BrowserTab::Assets,
             asset_action: None,
             browser_path: String::new(),
@@ -302,6 +319,11 @@ impl Editor {
         }
     }
     fn poll_jobs(&mut self) {
+        if let Some(messages) = &self.player_messages {
+            self.logs.extend(messages.try_iter().take(256));
+            let excess = self.logs.len().saturating_sub(2000);
+            self.logs.drain(..excess);
+        }
         let mut events = Vec::new();
         let mut disconnected = false;
         if let Some(receiver) = &self.job {
@@ -329,11 +351,11 @@ impl Editor {
                     self.job = None;
                     match result {
                         Ok(path) => {
-                            self.status = format!("Build complete — {}", display_path(&path))
+                            self.status = format!("Build complete — {}", display_path(&path));
+                            self.logs.push(self.status.clone());
                         }
                         Err(error) => {
-                            self.status = error.clone();
-                            self.logs.push(error);
+                            self.report(Err(anyhow::Error::msg(error)));
                         }
                     }
                 }
@@ -388,6 +410,10 @@ impl Editor {
         {
             self.stop();
             self.status = format!("Play finished: {status}");
+            self.logs.push(self.status.clone());
+            if !status.success() {
+                self.browser_tab = browser::BrowserTab::Log;
+            }
         }
         #[cfg(any(windows, target_os = "macos"))]
         if let Some(menus) = &self.menus {
@@ -614,6 +640,9 @@ impl ApplicationHandler for Editor {
             if let Some(project) = &self.project {
                 window.set_title(&format!("{} — Whatever Editor", project.name));
             }
+            if self.studio.root.is_some() {
+                window.set_title(&format!("{} — Whatever Editor", self.studio.name));
+            }
             self.window = Some(window);
             Ok(())
         })();
@@ -668,7 +697,7 @@ impl ApplicationHandler for Editor {
                 let result = if path.extension().is_some_and(|ext| ext == "wscene") {
                     self.request_scene(&path)
                 } else {
-                    Project::open(&path).and_then(|project| self.change_project(project))
+                    self.open_workspace(&path)
                 };
                 self.report(result);
             }
@@ -695,7 +724,8 @@ impl Drop for Editor {
 
 impl Editor {
     pub(super) fn has_dialog(&self) -> bool {
-        self.show_prefabs
+        self.studio.creating
+            || self.show_prefabs
             || self.show_settings
             || self.show_new_project
             || self.show_new_mod

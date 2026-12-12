@@ -1,6 +1,6 @@
 use anyhow::{Result, ensure};
 use std::path::Path;
-pub(super) fn portable(path: &str) -> Result<()> {
+pub(crate) fn portable(path: &str) -> Result<()> {
     ensure!(
         path.len() <= 4096 && path.split('/').count() <= 64,
         "pack path too long"
@@ -33,7 +33,7 @@ pub(super) fn pack_name(name: &str) -> Result<()> {
     );
     portable(name)
 }
-pub(super) fn walk(root: &Path, dir: &Path, result: &mut Vec<String>) -> Result<()> {
+pub(crate) fn walk(root: &Path, dir: &Path, result: &mut Vec<String>) -> Result<()> {
     for item in std::fs::read_dir(dir)? {
         let item = item?;
         let path = item.path();

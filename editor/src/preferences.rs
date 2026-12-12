@@ -165,10 +165,53 @@ impl Editor {
         }
     }
     pub(super) fn welcome_ui(&mut self, ctx: &egui::Context) {
-        egui::CentralPanel::default().show(ctx,|ui| {if self.has_dialog(){ui.disable();} ui.add_space(65.0);ui.vertical_centered(|ui| {ui.heading(egui::RichText::new("Whatever").size(44.0).color(egui::Color32::from_rgb(129,174,248)));ui.label(egui::RichText::new("Make a mod. Build a game.").size(22.0));ui.add_space(12.0);ui.label("Every game is a mod. A project brings your mods, scenes and assets together.");ui.add_space(30.0);
-            for (label,action) in [("Create a new project",Action::NewProject),("Open a project…",Action::OpenProject),("Open an existing game folder…",Action::OpenFolder),("Editor Settings…",Action::Preferences)] {if ui.add_sized([310.0,36.0],egui::Button::new(label)).clicked(){let result=self.action(action);self.report(result);}}
-            if !self.preferences.recent.is_empty(){ui.add_space(25.0);ui.heading("Recent projects");for path in self.preferences.recent.clone(){if ui.button(&path).clicked(){let result=Project::open(Path::new(&path)).and_then(|p|self.change_project(p));self.report(result);}}}
-            ui.add_space(20.0);ui.weak("Finished games open here using the same project format as mods in development.");if !self.status.is_empty(){ui.label(&self.status);}
-        });});
+        egui::CentralPanel::default().show(ctx, |ui| {
+            if self.has_dialog() {
+                ui.disable();
+            }
+            ui.add_space(65.0);
+            ui.vertical_centered(|ui| {
+                ui.heading(
+                    egui::RichText::new("Whatever")
+                        .size(44.0)
+                        .color(egui::Color32::from_rgb(129, 174, 248)),
+                );
+                ui.label(egui::RichText::new("Make a mod. Build a game.").size(22.0));
+                ui.add_space(12.0);
+                ui.label(
+                    "Every game is a mod. A project brings your mods, scenes and assets together.",
+                );
+                ui.add_space(30.0);
+                for (label, action) in [
+                    ("Create a new project", Action::NewProject),
+                    ("Open a project…", Action::OpenProject),
+                    ("Create a mod…", Action::CreateMod),
+                    ("Editor Settings…", Action::Preferences),
+                ] {
+                    if ui
+                        .add_sized([310.0, 36.0], egui::Button::new(label))
+                        .clicked()
+                    {
+                        let result = self.action(action);
+                        self.report(result);
+                    }
+                }
+                if !self.preferences.recent.is_empty() {
+                    ui.add_space(25.0);
+                    ui.heading("Recent projects");
+                    for path in self.preferences.recent.clone() {
+                        if ui.button(&path).clicked() {
+                            let result = self.open_workspace(Path::new(&path));
+                            self.report(result);
+                        }
+                    }
+                }
+                ui.add_space(20.0);
+                ui.weak("Open whatever.wproject for a game or mod.wproject for a user mod.");
+                if !self.status.is_empty() {
+                    ui.label(&self.status);
+                }
+            });
+        });
     }
 }

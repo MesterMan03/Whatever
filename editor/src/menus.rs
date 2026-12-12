@@ -14,7 +14,7 @@ pub(super) enum Action {
     Rename,
     NewProject,
     OpenProject,
-    OpenFolder,
+    CreateMod,
     NewScene,
     OpenScene,
     Save,
@@ -56,7 +56,7 @@ pub(super) const GROUPS: &[(&str, &[MenuEntry])] = &[
             ("home", "Welcome / Close Project", Action::Home),
             ("new_project", "New Project…", Action::NewProject),
             ("open_project", "Open Project…", Action::OpenProject),
-            ("open_folder", "Open Game Folder…", Action::OpenFolder),
+            ("create_mod", "Create User Mod…", Action::CreateMod),
             ("new_scene", "New Scene…", Action::NewScene),
             ("open_scene", "Open Scene…", Action::OpenScene),
             ("save", "Save Scene", Action::Save),
@@ -170,6 +170,8 @@ impl Menus {
                         .set_theme_for_hwnd(handle.hwnd.get(), muda::MenuTheme::Dark)
                 }
                 .context("theme native menu")?;
+                unsafe { self.bar.hide_for_hwnd(handle.hwnd.get()) }
+                    .context("use Studio menu bar")?;
             }
         }
         #[cfg(target_os = "macos")]

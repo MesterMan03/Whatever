@@ -1,5 +1,9 @@
 # Embedded scripting
 
+The loader composes script edits before component inspection and compilation.
+[Mixin handlers](SCRIPTING.md#script-mixins) run in the target mod's VM and can
+interact directly with its objects. An independent script entry still has its own VM.
+
 By default each scripted mod runs inside its own QuickJS Wasm instance hosted
 by Wasmtime. Games distribute ordinary JavaScript, TypeScript and JSON sources.
 
