@@ -60,6 +60,11 @@ libraries; keep binaries and libraries from the same build together.
 
 Windows and Xbox use Direct3D 12, Linux uses Vulkan, and macOS uses Metal. The platform crate selects the wgpu backend at build time. The desktop and Xbox hosts provide the window and drive the shared engine.
 
+See [Modding](docs/MODDING.md) to create a mod for an installed game or try Coinwatch Prism.
+After `bun run build:native`, run `bun run test:studio` for the
+[windowless Studio walkthrough](docs/EDITOR.md#replay-the-studio-walkthrough).
+It builds three user mods through editor controls and produces a local HTML report.
+
 ## Project Layout
 
 ```text
@@ -76,6 +81,7 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
     uwp.rs              Rust host boundary for Xbox rendering, input and simulation
     runtime/            Simulation worker, tick clock, modes and headless runner
       component_rows.rs Active script membership, packed fields and revision deltas
+      studio_client_tests.rs  Windowless player input and HUD verification
       simulation/columns.rs  Bulk field selection and validated commits
       simulation/typed.rs  Validated scalar and transform operations on the live world
       editor.rs         Atomic runtime edits and hierarchy projection
@@ -85,6 +91,7 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
       prefab.rs         Named single-root templates and independent runtime spawning
       references.rs     Scene asset ownership and direct mod dependency validation
     packing/            WPAK routing, archives, build catalogs and VFS mounts
+      user.rs           User mod workspaces, compatibility and WMOD packaging
     project/            Mod collections, scaffolding and managed game builds
       installation.rs   Distribution paths and private native-library manifests
       branding.rs       Game icon selection and launcher branding
@@ -114,8 +121,12 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
     physics/            Native Rapier configuration, state and lifecycle
     network/            QUIC, schemas/codecs, TLS and per-client data
     script/             Source compiler, native capabilities and synchronous dispatch
+      sdk.rs            Public TypeScript modules and direct dependency imports
     sandbox/            Native file/VFS broker containment
     mods/               Manifests, discovery, deterministic ordering and registry
+      changes.rs        Working files, patch compilation and script overlays
+      delta.rs          Contextual text, structural JSON, binary and pixel edits
+      change_tests.rs   Composition, compatibility and packaged Prism regression tests
     vfs/                Layered asset and folder mounts
       types.rs          VFS trait, paths, errors and handle type
     console/            Developer console, parser, completion and command registry
@@ -150,6 +161,18 @@ player/                 Whatever executable; depends on shared engine crate
 editor/                 Separate native editor application (own Cargo.toml)
   windows/editor.ico    Windows executable and installer icon
   src/app.rs            Window, renderer, input and background build jobs
+  src/studio.rs         Mod workspaces, Game Assets and update review
+  src/server_preview.rs Windowless server sessions and interactive Studio console
+  src/workspace.rs      Game selection, workspace setup and package review
+  src/guide.rs          First-use guidance and bundled API reference
+  src/mixin_editor.rs   Script method picker and typed hook templates
+  src/walkthrough.rs    Windowless Studio workflow test driven by visible controls
+  src/studio_render.rs  CPU rendering for the Studio UI test captures
+  src/files.rs          Studio file tabs, working copies and external editor handoff
+  src/fields.rs         Property edits that keep untouched JSON formatting intact
+  src/asset_picker.rs   Mounted file chooser and PNG recoloring
+  src/changes.rs        Mod validation, change review and removal with backup
+  src/source.rs         Syntax highlighting, line numbers and contextual diffs
   src/actions.rs        Project/scene commands and native file dialogs
   src/menus.rs          Native menus and keyboard shortcuts
   src/preferences.rs    Text editor preferences, recent projects and welcome screen
@@ -185,17 +208,22 @@ games/                  Ordinary game mod collections
   coinwatch/            Starter-library FPS survival game with script navigation
     whatever.wproject   Editable single-core game project
     mods/core/          Arena, game components and imported Whatever Starter assets
+  coinwatch_prism/      Standalone Coinwatch mod demonstrating all edit methods
 runtime/                @whatever-engine/api TypeScript package
   guest/                Engine-owned minimal QuickJS Wasm guest (independent Cargo build)
     src/typed.rs        QuickJS bindings for scalar fields, transforms and packed data
     polyfills.js        Explicit text, buffer, timer and microtask services
     src/lib.rs          Guest ABI, JavaScript evaluation and bounded promise-job pump
   compiler/             Embedded TypeScript transformation and static component metadata
+    sdks.ts             Dependency SDK bindings for scripts and mixins
     components.ts       Read-only class/field metadata extraction
+    mixins.ts           Script hook selection and source transformation
     environment.ts      Contained virtual source filesystem
   embedded/             SDK entry for engine deliveries and class registration
-  src/                  Public namespaces, direct calls, compatibility requests and references
+  src/                  Public namespaces, direct calls and entity references
+    host-fields.ts      Conversion between SDK and native field names
     dispatch.ts         Engine delivery and component/tick scheduling
+    mixins.ts           Public hook markers and context types
     live.ts             Checked nested component field handles
     input.ts            Current tick input, physical key codes and immutable keyboard snapshots
     actions.ts          Typed button, scalar and vector bindings
@@ -224,6 +252,8 @@ tools/                  VM builds, generated assets and integration tests
   test-msi.ps1          Disposable-runner install, repair, upgrade and uninstall checks
   process.ts            Native child-process capture for packaging and tests
   tests/native.ts       Shared debug/release binary selection for integration tests
+  tests/studio.ts       Packed-game Studio workflow and headless player checks
+  tests/studio-report.ts  Local walkthrough, screenshots and validation results
   generate-starter.py   Reproducible official library content generation
 .github/workflows/
   editor.yml            Build/test portable archives and installers on Windows/Linux/macOS
@@ -232,6 +262,7 @@ tools/                  VM builds, generated assets and integration tests
 docs/
   releases/             Curated GitHub release notes
   EDITOR.md             Projects, native editor, CLI and branded deployment layout
+  MODDING.md            Base and user mods, patches, mixins and packaging
   PACKING.md            Built-game archive format, routing and wmod commands
   XBOX_UWP.md           Xbox Developer Mode export, deployment and player source
   ASSETS.md             .wasset libraries, independent prefabs and official starter content
@@ -267,7 +298,7 @@ with **GitHub Actions** as its source.
 
 ## Editor and game builds
 
-Run `bun run build:native`, then `cargo run -p whatever-editor -- games/test` to open the current mod collection. A project is a `whatever.wproject` manifest selecting ordinary mod directories. Scenes are versioned JSON `.wscene` files in each mod's `scenes/` folder; scripts instantiate them with `await Scene.loadScene("my_mod://main")`.
+Run `bun run build:native`, then `cargo run -p whatever-editor -- games/test` to open the current mod collection. A project is a `whatever.wproject` manifest selecting ordinary mod directories. Scenes are versioned JSON `.wscene` files in each mod's `scenes/` folder; scripts instantiate them with `Scene.loadScene("my_mod://main")`.
 
 `wmod` creates projects and mods, validates collections and packages games through the same shared code as the editor. Deployed games contain a branded launcher, a `bin/` directory with the player and shared libraries, and ordinary mod sources. See [the editor and deployment guide](docs/EDITOR.md) for commands and the folder contract.
 

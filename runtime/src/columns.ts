@@ -1,4 +1,4 @@
-import type { ComponentClass } from "./component.ts";
+import type { ComponentClass, ComponentData } from "./component.ts";
 import { _componentId, bindingVersion } from "./component.ts";
 import { readColumns, commitColumns } from "./typed.ts";
 import { _installPoseRows, _invalidateColumns, type ComponentRow } from "./transport.ts";
@@ -24,7 +24,17 @@ type Meta = {
   ids?: string[];
   instances?: (string | null)[];
 };
-export function createQuery<const S extends ColumnSpec>(spec: S): ColumnQuery<S> {
+type ScalarField<T> = { [K in keyof T]-?: T[K] extends number | boolean ? K : never }[keyof T];
+type CheckedColumns<S extends ColumnSpec> = {
+  [K in keyof S]: S[K] extends readonly [infer C extends ComponentClass, infer F]
+    ? F extends ScalarField<ComponentData<InstanceType<C>>>
+      ? S[K]
+      : never
+    : S[K];
+};
+export function createQuery<const S extends ColumnSpec>(
+  spec: S & CheckedColumns<S>,
+): ColumnQuery<S> {
   const keys = Object.keys(spec);
   if (!keys.length || keys.length > 64) throw new RangeError("Expected 1 to 64 fields");
   const fields = keys.map((key) => {
@@ -82,8 +92,12 @@ interface CachedQuery {
   ids: string[];
 }
 const cached = new Map<string, CachedQuery>();
-export function liveQuery<T>(kinds: string[], make: (id: string) => T): readonly T[] {
-  const key = JSON.stringify(kinds);
+export function liveQuery<T>(
+  kinds: string[],
+  make: (id: string) => T,
+  names?: string[],
+): readonly T[] {
+  const key = JSON.stringify([kinds, names]);
   const old = cached.get(key);
   const fresh = old?.binding === bindingVersion ? old : undefined;
   const packet = readColumns(

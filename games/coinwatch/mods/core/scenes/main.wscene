@@ -7614,7 +7614,7 @@
         "core:mesh_renderer": {
           "mesh": "core://libraries/whatever_starter/meshes/coin.obj",
           "shader": "core://libraries/whatever_starter/shaders/mesh_lit.wgsl",
-          "texture": "core://libraries/whatever_starter/textures/gold.png"
+          "texture": "core://textures/coin.png"
         },
         "core:transform": {
           "position": [
@@ -7654,7 +7654,7 @@
         "core:mesh_renderer": {
           "mesh": "core://libraries/whatever_starter/meshes/coin.obj",
           "shader": "core://libraries/whatever_starter/shaders/mesh_lit.wgsl",
-          "texture": "core://libraries/whatever_starter/textures/gold.png"
+          "texture": "core://textures/coin.png"
         },
         "core:transform": {
           "position": [
@@ -7694,7 +7694,7 @@
         "core:mesh_renderer": {
           "mesh": "core://libraries/whatever_starter/meshes/coin.obj",
           "shader": "core://libraries/whatever_starter/shaders/mesh_lit.wgsl",
-          "texture": "core://libraries/whatever_starter/textures/gold.png"
+          "texture": "core://textures/coin.png"
         },
         "core:transform": {
           "position": [
@@ -7734,7 +7734,7 @@
         "core:mesh_renderer": {
           "mesh": "core://libraries/whatever_starter/meshes/coin.obj",
           "shader": "core://libraries/whatever_starter/shaders/mesh_lit.wgsl",
-          "texture": "core://libraries/whatever_starter/textures/gold.png"
+          "texture": "core://textures/coin.png"
         },
         "core:transform": {
           "position": [
@@ -7774,7 +7774,7 @@
         "core:mesh_renderer": {
           "mesh": "core://libraries/whatever_starter/meshes/coin.obj",
           "shader": "core://libraries/whatever_starter/shaders/mesh_lit.wgsl",
-          "texture": "core://libraries/whatever_starter/textures/gold.png"
+          "texture": "core://textures/coin.png"
         },
         "core:transform": {
           "position": [
@@ -7814,7 +7814,7 @@
         "core:mesh_renderer": {
           "mesh": "core://libraries/whatever_starter/meshes/coin.obj",
           "shader": "core://libraries/whatever_starter/shaders/mesh_lit.wgsl",
-          "texture": "core://libraries/whatever_starter/textures/gold.png"
+          "texture": "core://textures/coin.png"
         },
         "core:transform": {
           "position": [
@@ -7854,7 +7854,7 @@
         "core:mesh_renderer": {
           "mesh": "core://libraries/whatever_starter/meshes/coin.obj",
           "shader": "core://libraries/whatever_starter/shaders/mesh_lit.wgsl",
-          "texture": "core://libraries/whatever_starter/textures/gold.png"
+          "texture": "core://textures/coin.png"
         },
         "core:transform": {
           "position": [
@@ -7894,7 +7894,7 @@
         "core:mesh_renderer": {
           "mesh": "core://libraries/whatever_starter/meshes/coin.obj",
           "shader": "core://libraries/whatever_starter/shaders/mesh_lit.wgsl",
-          "texture": "core://libraries/whatever_starter/textures/gold.png"
+          "texture": "core://textures/coin.png"
         },
         "core:transform": {
           "position": [
@@ -7934,7 +7934,7 @@
         "core:mesh_renderer": {
           "mesh": "core://libraries/whatever_starter/meshes/coin.obj",
           "shader": "core://libraries/whatever_starter/shaders/mesh_lit.wgsl",
-          "texture": "core://libraries/whatever_starter/textures/gold.png"
+          "texture": "core://textures/coin.png"
         },
         "core:transform": {
           "position": [
@@ -7974,7 +7974,7 @@
         "core:mesh_renderer": {
           "mesh": "core://libraries/whatever_starter/meshes/coin.obj",
           "shader": "core://libraries/whatever_starter/shaders/mesh_lit.wgsl",
-          "texture": "core://libraries/whatever_starter/textures/gold.png"
+          "texture": "core://textures/coin.png"
         },
         "core:transform": {
           "position": [
@@ -8014,7 +8014,7 @@
         "core:mesh_renderer": {
           "mesh": "core://libraries/whatever_starter/meshes/coin.obj",
           "shader": "core://libraries/whatever_starter/shaders/mesh_lit.wgsl",
-          "texture": "core://libraries/whatever_starter/textures/gold.png"
+          "texture": "core://textures/coin.png"
         },
         "core:transform": {
           "position": [
@@ -8054,7 +8054,7 @@
         "core:mesh_renderer": {
           "mesh": "core://libraries/whatever_starter/meshes/coin.obj",
           "shader": "core://libraries/whatever_starter/shaders/mesh_lit.wgsl",
-          "texture": "core://libraries/whatever_starter/textures/gold.png"
+          "texture": "core://textures/coin.png"
         },
         "core:transform": {
           "position": [
@@ -8094,7 +8094,7 @@
         "core:mesh_renderer": {
           "mesh": "core://libraries/whatever_starter/meshes/coin.obj",
           "shader": "core://libraries/whatever_starter/shaders/mesh_lit.wgsl",
-          "texture": "core://libraries/whatever_starter/textures/gold.png"
+          "texture": "core://textures/coin.png"
         },
         "core:transform": {
           "position": [
@@ -8134,7 +8134,7 @@
         "core:mesh_renderer": {
           "mesh": "core://libraries/whatever_starter/meshes/coin.obj",
           "shader": "core://libraries/whatever_starter/shaders/mesh_lit.wgsl",
-          "texture": "core://libraries/whatever_starter/textures/gold.png"
+          "texture": "core://textures/coin.png"
         },
         "core:transform": {
           "position": [
@@ -8174,7 +8174,7 @@
         "core:mesh_renderer": {
           "mesh": "core://libraries/whatever_starter/meshes/coin.obj",
           "shader": "core://libraries/whatever_starter/shaders/mesh_lit.wgsl",
-          "texture": "core://libraries/whatever_starter/textures/gold.png"
+          "texture": "core://textures/coin.png"
         },
         "core:transform": {
           "position": [
@@ -8214,7 +8214,7 @@
         "core:mesh_renderer": {
           "mesh": "core://libraries/whatever_starter/meshes/coin.obj",
           "shader": "core://libraries/whatever_starter/shaders/mesh_lit.wgsl",
-          "texture": "core://libraries/whatever_starter/textures/gold.png"
+          "texture": "core://textures/coin.png"
         },
         "core:transform": {
           "position": [
@@ -8254,7 +8254,7 @@
         "core:mesh_renderer": {
           "mesh": "core://libraries/whatever_starter/meshes/coin.obj",
           "shader": "core://libraries/whatever_starter/shaders/mesh_lit.wgsl",
-          "texture": "core://libraries/whatever_starter/textures/gold.png"
+          "texture": "core://textures/coin.png"
         },
         "core:transform": {
           "position": [
@@ -8294,7 +8294,7 @@
         "core:mesh_renderer": {
           "mesh": "core://libraries/whatever_starter/meshes/coin.obj",
           "shader": "core://libraries/whatever_starter/shaders/mesh_lit.wgsl",
-          "texture": "core://libraries/whatever_starter/textures/gold.png"
+          "texture": "core://textures/coin.png"
         },
         "core:transform": {
           "position": [
@@ -8334,7 +8334,7 @@
         "core:mesh_renderer": {
           "mesh": "core://libraries/whatever_starter/meshes/coin.obj",
           "shader": "core://libraries/whatever_starter/shaders/mesh_lit.wgsl",
-          "texture": "core://libraries/whatever_starter/textures/gold.png"
+          "texture": "core://textures/coin.png"
         },
         "core:transform": {
           "position": [
@@ -8374,7 +8374,7 @@
         "core:mesh_renderer": {
           "mesh": "core://libraries/whatever_starter/meshes/coin.obj",
           "shader": "core://libraries/whatever_starter/shaders/mesh_lit.wgsl",
-          "texture": "core://libraries/whatever_starter/textures/gold.png"
+          "texture": "core://textures/coin.png"
         },
         "core:transform": {
           "position": [
@@ -8414,7 +8414,7 @@
         "core:mesh_renderer": {
           "mesh": "core://libraries/whatever_starter/meshes/coin.obj",
           "shader": "core://libraries/whatever_starter/shaders/mesh_lit.wgsl",
-          "texture": "core://libraries/whatever_starter/textures/gold.png"
+          "texture": "core://textures/coin.png"
         },
         "core:transform": {
           "position": [
@@ -8454,7 +8454,7 @@
         "core:mesh_renderer": {
           "mesh": "core://libraries/whatever_starter/meshes/coin.obj",
           "shader": "core://libraries/whatever_starter/shaders/mesh_lit.wgsl",
-          "texture": "core://libraries/whatever_starter/textures/gold.png"
+          "texture": "core://textures/coin.png"
         },
         "core:transform": {
           "position": [
@@ -8494,7 +8494,7 @@
         "core:mesh_renderer": {
           "mesh": "core://libraries/whatever_starter/meshes/coin.obj",
           "shader": "core://libraries/whatever_starter/shaders/mesh_lit.wgsl",
-          "texture": "core://libraries/whatever_starter/textures/gold.png"
+          "texture": "core://textures/coin.png"
         },
         "core:transform": {
           "position": [

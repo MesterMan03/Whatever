@@ -1,9 +1,24 @@
-import { Input, type KeyCode } from "./input.ts";
-import { lastDevice, lastPadId, pads, type PadButton, type Vec2 } from "./controllers.ts";
+import {
+  Input,
+  previousKeys,
+  previousMouseButtons,
+  type MouseButtonCode,
+  type KeyCode,
+} from "./input.ts";
+import {
+  lastDevice,
+  lastPadId,
+  pads,
+  previousPads,
+  type PadButton,
+  type Vec2,
+} from "./controllers.ts";
 
 type KeyBinding = { kind: "key"; code: KeyCode };
 type PadBinding = { kind: "pad"; button: PadButton };
-type Digital = KeyBinding | PadBinding;
+type MouseBinding = { kind: "mouse"; button: MouseButtonCode };
+type Threshold = { kind: "threshold"; side: "left" | "right"; threshold: number };
+type Digital = KeyBinding | PadBinding | MouseBinding | Threshold;
 type Directions = { up: KeyCode; down: KeyCode; left: KeyCode; right: KeyCode };
 type Vector =
   | { kind: "keys"; directions: Directions }
@@ -24,10 +39,21 @@ type Action<D extends Definition> = {
   rebind(...bindings: D["bindings"]): void;
   prompt(): BindingPrompt | null;
 } & (D["kind"] extends "button"
-  ? { readonly wasPressed: boolean; readonly wasReleased: boolean }
+  ? {
+      readonly wasPressed: boolean;
+      readonly wasReleased: boolean;
+      readonly becameDown: boolean;
+      readonly becameUp: boolean;
+    }
   : {});
 export const actionBindings = {
   key: (code: KeyCode): KeyBinding => ({ kind: "key", code }),
+  mouseButton: (button: MouseButtonCode): MouseBinding => ({ kind: "mouse", button }),
+  triggerButton: (side: "left" | "right", threshold = 0.5): Threshold => {
+    if (!Number.isFinite(threshold) || threshold <= 0 || threshold > 1)
+      throw new RangeError("Expected a trigger threshold in (0, 1]");
+    return { kind: "threshold", side, threshold };
+  },
   padButton: (button: PadButton): PadBinding => ({ kind: "pad", button }),
   keys2D: (directions: Directions): Vector => ({ kind: "keys", directions }),
   stick: (side: "left" | "right", options: { deadzone?: number } = {}): Vector => {
@@ -44,12 +70,34 @@ export const actionBindings = {
     definitions: D,
     options: { gamepadId?: string } = {},
   ): { [K in keyof D]: Action<D[K]> } {
-    const devices = () =>
-      options.gamepadId === undefined ? pads : pads.filter((p) => p.id === options.gamepadId);
-    function digital(b: Digital, mode: "value" | "pressed" | "released"): boolean {
+    const devices = (source = pads) =>
+      options.gamepadId === undefined ? source : source.filter((p) => p.id === options.gamepadId);
+    function digital(b: Digital, mode: "value" | "pressed" | "released" | "prior"): boolean {
+      if (b.kind === "mouse") {
+        if (mode === "prior") return previousMouseButtons.includes(b.button);
+        if (mode === "value") return Input.isMouseButtonDown(b.button);
+        return mode === "pressed"
+          ? Input.wasMouseButtonPressed(b.button)
+          : Input.wasMouseButtonReleased(b.button);
+      }
+      if (b.kind === "threshold") {
+        const held = (source: typeof pads) =>
+          devices(source).some(
+            (p) => (b.side === "left" ? p.leftTrigger : p.rightTrigger) >= b.threshold,
+          );
+        if (mode === "prior") return held(previousPads);
+        if (mode === "value") return held(pads);
+        return mode === "pressed"
+          ? held(pads) && !held(previousPads)
+          : held(previousPads) && !held(pads);
+      }
+      if (mode === "prior")
+        return b.kind === "key"
+          ? previousKeys.isPressed(b.code)
+          : devices(previousPads).some((p) => p.isDown(b.button));
       if (b.kind === "key")
         return mode === "value"
-          ? Input.isPressed(b.code)
+          ? Input.isKeyDown(b.code)
           : mode === "pressed"
             ? Input.wasKeyPressed(b.code)
             : Input.wasKeyReleased(b.code);
@@ -64,8 +112,8 @@ export const actionBindings = {
     function vector(b: Vector): Vec2 {
       if (b.kind === "keys") {
         const d = b.directions,
-          x = Number(Input.isPressed(d.right)) - Number(Input.isPressed(d.left)),
-          y = Number(Input.isPressed(d.up)) - Number(Input.isPressed(d.down));
+          x = Number(Input.isKeyDown(d.right)) - Number(Input.isKeyDown(d.left)),
+          y = Number(Input.isKeyDown(d.up)) - Number(Input.isKeyDown(d.down));
         const n = Math.max(1, Math.hypot(x, y));
         return [x / n, y / n];
       }
@@ -82,6 +130,7 @@ export const actionBindings = {
       return best;
     }
     function prompt(b: Binding): BindingPrompt {
+      if (b.kind === "mouse") return { device: "keyboard", label: b.button + " mouse button" };
       if (b.kind === "key")
         return { device: "keyboard", label: b.code.replace(/^Key(?=[A-Z]$)/, "") };
       if (b.kind === "keys")
@@ -145,6 +194,20 @@ export const actionBindings = {
                 0,
               );
             return (bindings as Digital[]).some((b) => digital(b, "value"));
+          },
+          get becameDown() {
+            return (
+              definition.kind === "button" &&
+              this.value &&
+              !(bindings as Digital[]).some((b) => digital(b, "prior"))
+            );
+          },
+          get becameUp() {
+            return (
+              definition.kind === "button" &&
+              !this.value &&
+              (bindings as Digital[]).some((b) => digital(b, "prior"))
+            );
           },
           get wasPressed() {
             return (

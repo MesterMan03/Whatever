@@ -38,6 +38,7 @@ struct AudioHandle {
 }
 
 pub struct LoadOpts {
+    pub seek_ms: u64,
     pub play: bool,
     pub volume: f32,
     pub speed: f32,
@@ -81,7 +82,7 @@ impl AudioManager {
         if self.stream_handle.is_none() {
             anyhow::bail!("Audio is unavailable in server mode");
         }
-        let source =
+        let mut source =
             Decoder::new(Cursor::new(data.clone())).map_err(|e| anyhow!("decode error: {e}"))?;
 
         let channels = source.channels();
@@ -102,18 +103,18 @@ impl AudioManager {
         sink.set_volume(opts.volume);
         sink.set_speed(opts.speed);
 
-        if opts.loop_ {
-            let src = Decoder::new(Cursor::new(data.clone()))
-                .map_err(|e| anyhow!("decode error: {e}"))?;
-            sink.append(src.repeat_infinite());
-        } else {
-            let src = Decoder::new(Cursor::new(data.clone()))
-                .map_err(|e| anyhow!("decode error: {e}"))?;
-            sink.append(src);
+        if opts.seek_ms != 0 {
+            source
+                .try_seek(Duration::from_millis(opts.seek_ms))
+                .map_err(|e| anyhow!("seek failed: {e}"))?;
         }
-
         if !opts.play {
             sink.pause();
+        }
+        if opts.loop_ {
+            sink.append(source.repeat_infinite());
+        } else {
+            sink.append(source);
         }
 
         self.handles.insert(

@@ -1,0 +1,125 @@
+import { expect, test } from "bun:test";
+import ts from "typescript";
+import { hostComponent, hostOptions, scriptComponent, scriptFields, scriptOptions } from "../../runtime/src/host-fields.ts";
+import { liveValue } from "../../runtime/src/live.ts";
+
+test("SDK field conversion preserves identifiers, record keys and native camelCase options", () => {
+  const dependencies = { game_tools: "^1" };
+  const manifest = scriptFields({ load_order: { after: ["game_tools"] }, dependencies });
+  expect(manifest.loadOrder.after).toEqual(["game_tools"]);
+  expect(manifest.dependencies).toBe(dependencies);
+  const fields = [{ name: "player_name", schema: { kind: "string", maxLength: 32 } }];
+  const nativeFields = hostOptions(fields);
+  expect(nativeFields).toEqual([{ name: "player_name", schema: { kind: "string", max_length: 32 } }]);
+  expect(scriptOptions(nativeFields)).toEqual(fields);
+  const motors = { angularX: { targetVelocity: 1, maxForce: 2 } };
+  const joint = { connectedBody: { $entity: "4:1" }, rapier: { coupledAxes: ["angularX"], motors } };
+  const nativeJoint = hostComponent("core:joint", joint);
+  expect(nativeJoint).toEqual({
+    connectedBody: joint.connectedBody, rapier: { coupled_axes: ["angularX"], motors },
+  });
+  expect(scriptComponent("core:joint", nativeJoint)).toEqual(joint);
+  const custom = { font_size: 16, rapier: { key_name: "value" } };
+  expect(scriptComponent("game_tools:custom", custom)).toBe(custom);
+  expect(hostComponent("game_tools:custom", custom)).toBe(custom);
+});
+
+test("nested live fields support reflection when the backing page is frozen", () => {
+  let page: readonly { readonly value: number }[] = Object.freeze([Object.freeze({ value: 1 })]);
+  const rows = liveValue(() => page, (value) => { page = value; });
+  expect(Object.keys(rows)).toEqual(["0"]);
+  expect(Object.keys(rows[0])).toEqual(["value"]);
+  const row = Object.getOwnPropertyDescriptor(rows, "0")!.value;
+  row.value = 2;
+  expect(page[0].value).toBe(2);
+});
+
+test("the public source, declarations and executable SDK agree on value and type exports", async () => {
+  const source = "runtime/src/index.ts";
+  const types = "runtime/dist/index.d.ts";
+  const program = ts.createProgram([source, types], {
+    module: ts.ModuleKind.ESNext,
+    moduleResolution: ts.ModuleResolutionKind.Bundler,
+    target: ts.ScriptTarget.ESNext,
+    allowImportingTsExtensions: true,
+    noEmit: true,
+    strict: true,
+    types: [],
+  });
+  const checker = program.getTypeChecker();
+  function surface(file: string) {
+    const module = checker.getSymbolAtLocation(program.getSourceFile(file)!)!;
+    return checker.getExportsOfModule(module).map((symbol) => {
+      const target = symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+      const typeOnly = symbol.declarations?.some((d) =>
+        ts.isExportSpecifier(d) && (d.isTypeOnly || d.parent.parent.isTypeOnly)
+      );
+      return { name: symbol.name, value: !typeOnly && !!(target.flags & ts.SymbolFlags.Value) };
+    }).sort((a, b) => a.name.localeCompare(b.name));
+  }
+  const expected = surface(source);
+  expect(surface(types)).toEqual(expected);
+  expect(expected.filter(({ name }) => name === "Pending" || name === "PendingEntity")).toEqual([]);
+  const leakedNames = new Set<string>();
+  function visit(node: ts.Node) {
+    if (ts.isIdentifier(node) && /[a-z]_[a-z]/.test(node.text)) leakedNames.add(node.text);
+    ts.forEachChild(node, visit);
+  }
+  visit(program.getSourceFile(types)!);
+  expect([...leakedNames]).toEqual([]);
+  const api = await import("../../runtime/dist/index.js");
+  expect(Object.keys(api).sort()).toEqual(expected.filter((s) => s.value).map((s) => s.name).sort());
+});
+
+test("audio forwards millisecond offsets and returns a single state snapshot per query", async () => {
+  const commands: unknown[] = [];
+  const host = globalThis as typeof globalThis & { __engineCall?: (payload: string) => string };
+  const previous = host.__engineCall;
+  host.__engineCall = (payload) => {
+    const message = JSON.parse(payload).message;
+    commands.push(message);
+    const { request_id, audio_id } = message;
+    if (message.type === "AudioLoad" && !message.play) {
+      return JSON.stringify({ value: [{
+        type: "AudioLoaded", request_id, audio_id, duration_ms: 3000, channels: 2, sample_rate: 48000,
+      }] });
+    }
+    if (message.type === "AudioQuery") {
+      return JSON.stringify({ value: [{
+        type: "AudioState", request_id, audio_id, position_ms: 300, volume: 0.8, speed: 1,
+        is_playing: false, is_looping: true,
+      }] });
+    }
+    return JSON.stringify({ value: [] });
+  };
+  try {
+    // The bundle captures its native connection at module initialization.
+    const path = "../../runtime/dist/index.js?audio";
+    const { Audio } = await import(path) as typeof import("../../runtime/dist/index.js");
+    const tone = "core://tone.ogg";
+    Audio.play({ path: tone, seekMs: 1500 });
+    Audio.play({ path: tone, seek: 420 });
+    expect(() => Audio.play({ path: tone, seekMs: -1 })).toThrow(RangeError);
+    expect(commands).toEqual([
+      expect.objectContaining({ type: "AudioLoad", path: tone, seek_ms: 1500 }),
+      expect.objectContaining({ type: "AudioLoad", path: tone, seek_ms: 420 }),
+    ]);
+    const handle = await Audio.load({ path: tone, loop: true });
+    expect(handle.info.durationMs).toBe(3000);
+    expect(await handle.state()).toEqual({
+      positionMs: 300, volume: 0.8, speed: 1, isPlaying: false, isLooping: true,
+    });
+    expect(commands).toHaveLength(4);
+    let closed = 0;
+    const off = handle.on("close", () => closed++);
+    off();
+    handle.on("close", () => closed++);
+    handle.stop();
+    handle.stop();
+    expect(closed).toBe(1);
+    await expect(handle.state()).rejects.toThrow("stopped");
+  } finally {
+    if (previous) host.__engineCall = previous;
+    else delete host.__engineCall;
+  }
+});

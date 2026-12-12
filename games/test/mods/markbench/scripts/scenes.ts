@@ -29,7 +29,7 @@ export function scenes(create: Factory, quick: boolean) {
   }
   function sky() {
     mesh([0, 0, -80], [1600, 1200, 1], "markbench://shaders/sky.wgsl");
-    camera = pose([0, 4, 22]).setComponent(new C.Camera({ fovy_degrees: 44, zfar: 1200 }));
+    camera = pose([0, 4, 22]).setComponent(new C.Camera({ fovyDegrees: 44, zfar: 1200 }));
     Engine.setMainCamera(camera);
     create().setComponent(new C.AmbientLight({ color: [0.18, 0.28, 0.54], intensity: 0.6 }));
     create().setComponent(

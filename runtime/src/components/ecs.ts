@@ -1,3 +1,4 @@
+import { hostComponent, scriptFields } from "../host-fields.ts";
 import {
   _pose,
   _submitPositions,
@@ -11,7 +12,6 @@ import { liveQuery, createQuery } from "../columns.ts";
 import { liveValue } from "../live.ts";
 import {
   worldTransform,
-  canonical,
   immutable,
   listEntityIds,
   queryEntityIds,
@@ -20,7 +20,6 @@ import {
   entityAlive,
   sceneRevision,
   SceneSnapshot,
-  type ComponentSnapshot,
 } from "../scene-store.ts";
 import {
   Component,
@@ -32,23 +31,12 @@ import {
   _componentFields,
   _componentReference,
   type ComponentClass,
+  type ComponentData,
 } from "../component.ts";
 import { _startupScene } from "../shared.ts";
 import type { NativeComponentData, QueryResult } from "../types.ts";
-import { _pending, type Pending } from "../pending.ts";
 import { EntityRef, type EntityReference, type ComponentValue } from "../references.ts";
-import {
-  _send,
-  nextReqId,
-  _tagCallbacks,
-  _entityListCallbacks,
-  _componentGetCallbacks,
-  _componentQueryCallbacks,
-  _entityParentCallbacks,
-  _entityChildrenCallbacks,
-  _sceneCallbacks,
-  type LoadedSceneData,
-} from "../shared.ts";
+import { _send, nextReqId, type LoadedSceneData } from "../shared.ts";
 
 export namespace BuiltInComponents {
   export const TRANSFORM_ID = "core:transform";
@@ -56,7 +44,7 @@ export namespace BuiltInComponents {
   export const TEXT_RENDERER_ID = "core:text_renderer";
   export const CAMERA_ID = "core:camera";
 
-  /** Transform component. Returned by `getComponent("core:transform")` as immutable data. */
+  /** Transform component. Returned by `getComponent("core:transform")` as a live handle. */
   export class Transform implements NativeComponentData {
     readonly id = TRANSFORM_ID;
     position: [number, number, number];
@@ -77,9 +65,11 @@ export namespace BuiltInComponents {
 
     // --- Position ---
 
+    /** @deprecated Use .position[0] directly. */
     getX(): number {
       return this.position[0];
     }
+    /** @deprecated Use .position[0] directly. */
     setX(x: number): this {
       this.position[0] = x;
       return this;
@@ -88,9 +78,11 @@ export namespace BuiltInComponents {
       this.position[0] += x;
       return this;
     }
+    /** @deprecated Use .position[1] directly. */
     getY(): number {
       return this.position[1];
     }
+    /** @deprecated Use .position[1] directly. */
     setY(y: number): this {
       this.position[1] = y;
       return this;
@@ -99,9 +91,11 @@ export namespace BuiltInComponents {
       this.position[1] += y;
       return this;
     }
+    /** @deprecated Use .position[2] directly. */
     getZ(): number {
       return this.position[2];
     }
+    /** @deprecated Use .position[2] directly. */
     setZ(z: number): this {
       this.position[2] = z;
       return this;
@@ -124,23 +118,29 @@ export namespace BuiltInComponents {
 
     // --- Scale ---
 
+    /** @deprecated Use .scale[0] directly. */
     getScaleX(): number {
       return this.scale[0];
     }
+    /** @deprecated Use .scale[0] directly. */
     setScaleX(x: number): this {
       this.scale[0] = x;
       return this;
     }
+    /** @deprecated Use .scale[1] directly. */
     getScaleY(): number {
       return this.scale[1];
     }
+    /** @deprecated Use .scale[1] directly. */
     setScaleY(y: number): this {
       this.scale[1] = y;
       return this;
     }
+    /** @deprecated Use .scale[2] directly. */
     getScaleZ(): number {
       return this.scale[2];
     }
+    /** @deprecated Use .scale[2] directly. */
     setScaleZ(z: number): this {
       this.scale[2] = z;
       return this;
@@ -278,7 +278,7 @@ export namespace BuiltInComponents {
   export const DIRECTIONAL_LIGHT_ID = "core:directional_light";
   export const POINT_LIGHT_ID = "core:point_light";
 
-  /** SpriteRenderer component. Returned by `getComponent("core:sprite_renderer")` as immutable data. */
+  /** SpriteRenderer component. Returned by `getComponent("core:sprite_renderer")` as a live handle. */
   export class SpriteRenderer implements NativeComponentData {
     readonly id = SPRITE_RENDERER_ID;
     texture: string;
@@ -290,16 +290,20 @@ export namespace BuiltInComponents {
       this.shader = init.shader;
     }
 
+    /** @deprecated Use .texture directly. */
     getTexture(): string {
       return this.texture;
     }
+    /** @deprecated Use .texture directly. */
     setTexture(texture: string): this {
       this.texture = texture;
       return this;
     }
+    /** @deprecated Use .shader directly. */
     getShader(): string {
       return this.shader;
     }
+    /** @deprecated Use .shader directly. */
     setShader(shader: string): this {
       this.shader = shader;
       return this;
@@ -337,30 +341,38 @@ export namespace BuiltInComponents {
       this.texture = init.texture ?? null;
     }
 
+    /** @deprecated Use .scene directly. */
     getScene(): string | null {
       return this.scene;
     }
+    /** @deprecated Use .scene directly. */
     setScene(scene: string | null): this {
       this.scene = scene;
       return this;
     }
+    /** @deprecated Use .mesh directly. */
     getMesh(): string {
       return this.mesh;
     }
+    /** @deprecated Use .mesh directly. */
     setMesh(mesh: string): this {
       this.mesh = mesh;
       return this;
     }
+    /** @deprecated Use .shader directly. */
     getShader(): string {
       return this.shader;
     }
+    /** @deprecated Use .shader directly. */
     setShader(shader: string): this {
       this.shader = shader;
       return this;
     }
+    /** @deprecated Use .texture directly. */
     getTexture(): string | null {
       return this.texture;
     }
+    /** @deprecated Use .texture directly. */
     setTexture(texture: string | null): this {
       this.texture = texture;
       return this;
@@ -378,35 +390,41 @@ export namespace BuiltInComponents {
   export class Camera implements NativeComponentData {
     readonly id = CAMERA_ID;
     /** Vertical field-of-view in **degrees**. Default: `45`. */
-    fovy_degrees: number;
+    fovyDegrees: number;
     /** Near clip plane distance. Default: `0.1`. */
     znear: number;
     /** Far clip plane distance. Default: `1000`. */
     zfar: number;
 
-    constructor(init: { fovy_degrees?: number; znear?: number; zfar?: number } = {}) {
-      this.fovy_degrees = init.fovy_degrees ?? 45;
+    constructor(init: { fovyDegrees?: number; znear?: number; zfar?: number } = {}) {
+      this.fovyDegrees = init.fovyDegrees ?? 45;
       this.znear = init.znear ?? 0.1;
       this.zfar = init.zfar ?? 1000;
     }
 
+    /** @deprecated Use .fovyDegrees directly. */
     getFov(): number {
-      return this.fovy_degrees;
+      return this.fovyDegrees;
     }
+    /** @deprecated Use .fovyDegrees directly. */
     setFov(degrees: number): this {
-      this.fovy_degrees = degrees;
+      this.fovyDegrees = degrees;
       return this;
     }
+    /** @deprecated Use .znear directly. */
     getZNear(): number {
       return this.znear;
     }
+    /** @deprecated Use .znear directly. */
     setZNear(v: number): this {
       this.znear = v;
       return this;
     }
+    /** @deprecated Use .zfar directly. */
     getZFar(): number {
       return this.zfar;
     }
+    /** @deprecated Use .zfar directly. */
     setZFar(v: number): this {
       this.zfar = v;
       return this;
@@ -421,7 +439,7 @@ export namespace BuiltInComponents {
     font: string;
     /** VFS path to a WGSL shader that satisfies the engine shader contract. */
     shader: string;
-    font_size: number;
+    fontSize: number;
     /** RGBA colour, each channel in `[0.0, 1.0]`. Defaults to opaque white. */
     color: [number, number, number, number];
 
@@ -429,35 +447,41 @@ export namespace BuiltInComponents {
       text?: string;
       font: string;
       shader: string;
-      font_size?: number;
+      fontSize?: number;
       color?: [number, number, number, number];
     }) {
       this.text = init.text ?? "";
       this.font = init.font;
       this.shader = init.shader;
-      this.font_size = init.font_size ?? 24;
+      this.fontSize = init.fontSize ?? 24;
       this.color = init.color ?? [1, 1, 1, 1];
     }
 
+    /** @deprecated Use .text directly. */
     getText(): string {
       return this.text;
     }
+    /** @deprecated Use .text directly. */
     setText(text: string): this {
       this.text = text;
       return this;
     }
+    /** @deprecated Use .font directly. */
     getFont(): string {
       return this.font;
     }
+    /** @deprecated Use .font directly. */
     setFont(font: string): this {
       this.font = font;
       return this;
     }
+    /** @deprecated Use .fontSize directly. */
     getFontSize(): number {
-      return this.font_size;
+      return this.fontSize;
     }
+    /** @deprecated Use .fontSize directly. */
     setFontSize(size: number): this {
-      this.font_size = size;
+      this.fontSize = size;
       return this;
     }
     getColor(): [number, number, number, number] {
@@ -489,9 +513,11 @@ export namespace BuiltInComponents {
       this.color = [r, g, b];
       return this;
     }
+    /** @deprecated Use .intensity directly. */
     getIntensity(): number {
       return this.intensity;
     }
+    /** @deprecated Use .intensity directly. */
     setIntensity(v: number): this {
       this.intensity = v;
       return this;
@@ -534,9 +560,11 @@ export namespace BuiltInComponents {
       this.color = [r, g, b];
       return this;
     }
+    /** @deprecated Use .intensity directly. */
     getIntensity(): number {
       return this.intensity;
     }
+    /** @deprecated Use .intensity directly. */
     setIntensity(v: number): this {
       this.intensity = v;
       return this;
@@ -571,16 +599,20 @@ export namespace BuiltInComponents {
       this.color = [r, g, b];
       return this;
     }
+    /** @deprecated Use .intensity directly. */
     getIntensity(): number {
       return this.intensity;
     }
+    /** @deprecated Use .intensity directly. */
     setIntensity(v: number): this {
       this.intensity = v;
       return this;
     }
+    /** @deprecated Use .range directly. */
     getRange(): number {
       return this.range;
     }
+    /** @deprecated Use .range directly. */
     setRange(v: number): this {
       this.range = v;
       return this;
@@ -609,7 +641,7 @@ export interface ComponentRegistry {
   [BuiltInComponents.POINT_LIGHT_ID]: BuiltInComponents.PointLight;
 }
 
-// Accepted data shapes for setComponent — plain objects and class instances both satisfy this.
+/** Native authoring shapes. Pass a registered instance to setComponent. */
 export interface ComponentSetRegistry {
   [BuiltInComponents.TRANSFORM_ID]: {
     position: [number, number, number];
@@ -621,11 +653,16 @@ export interface ComponentSetRegistry {
     text: string;
     font: string;
     shader: string;
-    font_size?: number;
+    fontSize?: number;
     color?: [number, number, number, number];
   };
-  [BuiltInComponents.CAMERA_ID]: { fovy_degrees?: number; znear?: number; zfar?: number };
-  [BuiltInComponents.MESH_RENDERER_ID]: { mesh: string; shader: string; texture?: string | null };
+  [BuiltInComponents.CAMERA_ID]: { fovyDegrees?: number; znear?: number; zfar?: number };
+  [BuiltInComponents.MESH_RENDERER_ID]: {
+    mesh: string;
+    shader: string;
+    scene?: string | null;
+    texture?: string | null;
+  };
   [BuiltInComponents.AMBIENT_LIGHT_ID]: { color?: [number, number, number]; intensity?: number };
   [BuiltInComponents.DIRECTIONAL_LIGHT_ID]: {
     direction?: [number, number, number];
@@ -680,6 +717,34 @@ type NativeComponent = ComponentRegistry[Extract<
   keyof ComponentSetRegistry,
   keyof ComponentRegistry
 >];
+type NativeClass = new (...args: any[]) => NativeComponent;
+type Selector = keyof ComponentRegistry | NativeClass | ComponentClass;
+type Selected<S> = S extends keyof ComponentRegistry
+  ? ComponentRegistry[S]
+  : S extends new (
+        ...args: any[]
+      ) => infer T
+    ? T
+    : never;
+type Draft<S> = S extends ComponentClass ? ComponentData<InstanceType<S>> : Selected<S>;
+type EditResult<R> = R extends PromiseLike<unknown> ? never : R;
+type SelectorId<S> = S extends string
+  ? S
+  : S extends NativeClass
+    ? InstanceType<S>["id"]
+    : S extends { readonly type: infer K extends string }
+      ? K
+      : string;
+type RowFields<S extends readonly Selector[]> = {
+  readonly [K in S[number] as SelectorId<K>]: Selected<K>;
+};
+function normalize(s: Selector): string | ComponentClass {
+  return typeof s === "string" ? s : (nativeClasses.get(s) ?? (s as ComponentClass));
+}
+function selectorId(s: Selector): string {
+  const kind = normalize(s);
+  return typeof kind === "string" ? kind : _componentId(kind);
+}
 const nativeClasses = new Map<Function, string>([
   [BuiltInComponents.Transform, "core:transform"],
   [BuiltInComponents.SpriteRenderer, "core:sprite_renderer"],
@@ -710,36 +775,14 @@ function _setComponentImpl(entity_id: string, component: NativeComponent | Compo
   if (!component_type)
     throw new Error("setComponent requires a registered component class instance");
   const { id: _id, ...data } = component;
-  _send({ type: "ComponentSet", entity_id, component_type, data });
+  _send({
+    type: "ComponentSet",
+    entity_id,
+    component_type,
+    data: hostComponent(component_type, data),
+  });
 }
 
-function _getComponentImpl<K extends keyof ComponentRegistry>(
-  entity_id: string,
-  component_type: K,
-): Pending<ComponentRegistry[K] | null>;
-function _getComponentImpl<T extends Component>(
-  entity_id: string,
-  component_type: ComponentClass<T>,
-): Pending<T | null>;
-function _getComponentImpl(entity_id: string, selector: string | ComponentClass): Pending<any> {
-  const component_type = typeof selector === "string" ? selector : _componentId(selector);
-  return _pending(
-    new Promise((resolve, reject) => {
-      const request_id = nextReqId();
-      _componentGetCallbacks.set(request_id, { resolve, reject });
-      _send({ type: "ComponentGet", request_id, entity_id, component_type });
-    }).then((data) => {
-      if (data === null) return null;
-      const hydrator = _componentHydrators[component_type];
-      return (
-        _hydrateComponent(entity_id, component_type) ??
-        (hydrator ? hydrator(hydrateReferences(data)) : hydrateReferences(data))
-      );
-    }),
-  );
-}
-
-/** A live entity in the scene. Wraps an entity ID and provides component access. */
 export interface CloneOptions {
   enabled?: boolean;
   recursive?: boolean;
@@ -748,11 +791,8 @@ export interface CloneOptions {
 function snapshotComponent<K extends keyof ComponentRegistry>(
   id: string,
   kind: K,
-): ComponentSnapshot<ComponentRegistry[K]> | null;
-function snapshotComponent<T extends Component>(
-  id: string,
-  kind: ComponentClass<T>,
-): ComponentSnapshot<T> | null;
+): ComponentRegistry[K] | null;
+function snapshotComponent<T extends Component>(id: string, kind: ComponentClass<T>): T | null;
 function snapshotComponent(id: string, kind: any): any {
   return readComponent(id, kind);
 }
@@ -760,24 +800,23 @@ const liveComponents = new Map<string, any>();
 let componentTurn = -1;
 const transforms = new Map<string, any>();
 const references = new WeakMap<object, Component>();
-function readComponent(entity_id: string, selector: string | ComponentClass): any {
+function readComponent(id: string, selector: string | ComponentClass): any {
   if (componentTurn !== _turn()) {
     componentTurn = _turn();
     liveComponents.clear();
   }
   const kind = typeof selector === "string" ? selector : _componentId(selector);
   if (typeof selector !== "string") {
-    return _hydrateComponent(entity_id, kind);
+    return _hydrateComponent(id, kind);
   }
   if (kind === "core:entity") {
-    const metadata = readMetadata(entity_id);
+    const metadata = readMetadata(id);
     return metadata ? { id: kind, enabled: metadata.enabled, active: metadata.active } : null;
   }
   if (kind === "core:world_transform") {
-    const data = worldTransform(entity_id);
+    const data = worldTransform(id);
     return data ? immutable(data) : null;
   }
-  const id = canonical(entity_id);
   const row = _readComponentRow(id, kind);
   if (!row) return null;
   const { data, instance_id: incarnation } = row;
@@ -800,7 +839,7 @@ function readComponent(entity_id: string, selector: string | ComponentClass): an
       const code = field === "position" ? 1 : field === "rotation" ? 2 : field === "scale" ? 3 : 0;
       if (code && _pose(id, code, value)) return;
     }
-    _native("component_patch", { id, kind, data: { [field]: value } });
+    _native("component_patch", { id, kind, data: hostComponent(kind, { [field]: value }) });
   };
   const target = _componentHydrators[kind]?.(hydrateReferences(data)) ?? {};
   const proxy = new Proxy(target, {
@@ -835,7 +874,7 @@ function readComponent(entity_id: string, selector: string | ComponentClass): an
 export class Entity {
   constructor(protected _entityId: string) {}
   get id(): string {
-    return canonical(this._entityId);
+    return this._entityId;
   }
   toJSON(): { $entity: string } {
     return { $entity: this.id };
@@ -858,14 +897,11 @@ export class Entity {
   get exists(): boolean {
     return entityAlive(this._entityId);
   }
-  get isPending(): boolean {
-    return this.id.startsWith("pending:");
-  }
   get name(): string | null {
     return readMetadata(this._entityId)?.name ?? null;
   }
-  hasComponent(selector: keyof ComponentRegistry | ComponentClass): boolean {
-    const kind = typeof selector === "string" ? selector : _componentId(selector);
+  hasComponent(selector: Selector): boolean {
+    const kind = selectorId(selector);
     if (kind === "core:entity" || kind === "core:world_transform") return this.exists;
     return _readComponentRow(this.id, kind) !== null;
   }
@@ -878,8 +914,15 @@ export class Entity {
   }
 
   /** Clone components and descendants, remapping references within the clone. */
-  clone(options: CloneOptions = {}): PendingEntity {
-    return new PendingEntity({ entity_id: this._entityId, ...options });
+  clone(options: CloneOptions = {}): Entity {
+    const response = _requestNow({
+      type: "EntityClone",
+      request_id: nextReqId(),
+      entity_id: this.id,
+      enabled: options.enabled,
+      recursive: options.recursive,
+    });
+    return new Entity(response.entity_id);
   }
   setEnabled(enabled: boolean): this {
     _send({ type: "EntitySetEnabled", entity_id: this._entityId, enabled });
@@ -891,7 +934,7 @@ export class Entity {
   getActive(): boolean {
     return readMetadata(this._entityId)?.active ?? false;
   }
-  /** Destroy this entity and all its components. Fire-and-forget. */
+  /** Destroy this entity and all its components. */
   destroy(): void {
     _send({ type: "EntityDestroy", entity_id: this._entityId });
   }
@@ -902,36 +945,39 @@ export class Entity {
     return this;
   }
 
-  /** Remove a component from this entity. Fire-and-forget. */
-  removeComponent(selector: keyof ComponentRegistry | ComponentClass): this {
-    const component_type = typeof selector === "string" ? selector : _componentId(selector);
+  /** Remove a component from this entity. */
+  removeComponent(selector: Selector): this {
+    const component_type = selectorId(selector);
     _send({ type: "ComponentRemove", entity_id: this._entityId, component_type });
     return this;
   }
 
   /** Read a live component handle; edits commit synchronously. */
-  getComponent<K extends keyof ComponentRegistry>(
-    kind: K,
-  ): ComponentSnapshot<ComponentRegistry[K]> | null;
-  getComponent<T extends Component>(kind: ComponentClass<T>): ComponentSnapshot<T> | null;
-  getComponent(kind: keyof ComponentRegistry | ComponentClass): any {
-    return readComponent(this._entityId, kind);
+  getComponent<S extends Selector>(kind: S): Selected<S> | null {
+    return readComponent(this._entityId, normalize(kind));
   }
-  /** Compatibility request capturing native data immediately. */
-  requestComponent<K extends keyof ComponentRegistry>(
-    kind: K,
-  ): Pending<ComponentRegistry[K] | null>;
-  requestComponent<T extends Component>(kind: ComponentClass<T>): Pending<T | null>;
-  requestComponent(kind: any): Pending<any> {
-    return _getComponentImpl(this._entityId, kind);
+  /** Copy fields now. Linked entities and component references still point to live objects. */
+  copyComponent<S extends Selector>(selector: S): Draft<S> | null {
+    const kind = normalize(selector);
+    if (kind === "core:entity" || kind === "core:world_transform") {
+      const value = readComponent(this.id, kind);
+      return value === null ? null : JSON.parse(JSON.stringify(value));
+    }
+    const id = selectorId(selector);
+    const row = _readComponentRow(this.id, id);
+    if (!row) return null;
+    const data = JSON.parse(JSON.stringify(row.data));
+    if (typeof kind !== "string") return _componentFields(kind, data) as Draft<S>;
+    const hydrated = hydrateReferences(data);
+    return _componentHydrators[id]?.(hydrated) ?? hydrated;
   }
   /** Edit a detached draft; only changed fields are sent to the engine. The callback must be synchronous. */
-  editComponent<K extends keyof ComponentSetRegistry & keyof ComponentRegistry>(
-    kind: K,
-    edit: (draft: ComponentRegistry[K]) => void,
-  ): this;
-  editComponent<T extends Component>(kind: ComponentClass<T>, edit: (draft: T) => void): this;
-  editComponent(kind: any, edit: (draft: any) => unknown): this {
+  editComponent<
+    S extends (keyof ComponentSetRegistry & keyof ComponentRegistry) | NativeClass | ComponentClass,
+    R,
+  >(selector: S, edit: (draft: Draft<S>) => R & EditResult<R>): this;
+  editComponent(selector: Selector, edit: (draft: any) => unknown): this {
+    const kind = normalize(selector);
     const id = typeof kind === "string" ? kind : _componentId(kind);
     const raw = _readComponentRow(this.id, id)?.data;
     if (!raw) throw new Error(`Entity has no component '${id}'`);
@@ -990,7 +1036,12 @@ export class Entity {
         data[key] = after[key] ?? null;
     const keys = Object.keys(data);
     if (keys.length)
-      _send({ type: "ComponentPatch", entity_id: this._entityId, component_type: id, data });
+      _send({
+        type: "ComponentPatch",
+        entity_id: this._entityId,
+        component_type: id,
+        data: hostComponent(id, data),
+      });
     return this;
   }
   /** Replace just the rotation, preserving position and scale from other commands. */
@@ -1018,7 +1069,7 @@ export class Entity {
 
   /**
    * Attach this entity to a parent. Pass `null` to detach from the current
-   * parent. Fire-and-forget.
+   * parent.
    *
    * Transform components are interpreted as *local* — i.e. relative to the
    * parent's world-space transform. If the entity has no parent its local
@@ -1031,30 +1082,6 @@ export class Entity {
     return this;
   }
 
-  requestParent(): Pending<Entity | null> {
-    return _pending(
-      new Promise((resolve, reject) => {
-        const request_id = nextReqId();
-        _entityParentCallbacks.set(request_id, {
-          resolve: (id) => resolve(id ? new Entity(id) : null),
-          reject,
-        });
-        _send({ type: "EntityGetParent", request_id, entity_id: this._entityId });
-      }),
-    );
-  }
-  requestChildren(): Pending<Entity[]> {
-    return _pending(
-      new Promise((resolve, reject) => {
-        const request_id = nextReqId();
-        _entityChildrenCallbacks.set(request_id, {
-          resolve: (ids) => resolve(ids.map((id) => new Entity(id))),
-          reject,
-        });
-        _send({ type: "EntityGetChildren", request_id, entity_id: this._entityId });
-      }),
-    );
-  }
   getParent(): Entity | null {
     const id = readMetadata(this._entityId)?.parent;
     return id ? new Entity(id) : null;
@@ -1066,31 +1093,11 @@ export class Entity {
   }
 }
 
-/** An immediately created entity with a compatibility get() result. */
-export class PendingEntity extends Entity {
-  private result?: Promise<Entity>;
-
-  constructor(clone?: CloneOptions & { entity_id: string }) {
-    const request_id = nextReqId();
-    const response = _requestNow(
-      clone ? { type: "EntityClone", request_id, ...clone } : { type: "EntityCreate", request_id },
-    );
-    super(response.entity_id);
-  }
-
-  override get id(): string {
-    return canonical(this._entityId);
-  }
-
-  get(): Promise<Entity> {
-    return (this.result ??= Promise.resolve(new Entity(this.id)));
-  }
-}
-
 /** Ordered position updates for a fixed set of entity handles. */
 export class PositionBatch {
   readonly #bytes: Uint8Array;
   readonly #values: Float32Array;
+  #initialized = false;
   constructor(entities: readonly Entity[]) {
     if (entities.length > 65536) throw new RangeError("At most 65536 positions per batch");
     this.#bytes = new Uint8Array(entities.length * 20);
@@ -1121,6 +1128,12 @@ export class PositionBatch {
   }
   /** Validate and apply all rows in order. The buffer can then be reused. */
   commit(): void {
+    if (!this.#initialized) {
+      for (let i = 0; i < this.length; i++)
+        if (!Number.isFinite(this.#values[i * 5 + 2]))
+          throw new RangeError("Missing or non-finite position at row " + i);
+      this.#initialized = true;
+    }
     if (this.length) _submitPositions(this.#bytes);
   }
 }
@@ -1131,15 +1144,19 @@ export class LoadedScene {
   readonly loadTime: number;
   readonly entityCount: number;
   private readonly byName: Map<string, Entity>;
-  private readonly all: Entity[];
+  protected readonly all: Entity[];
   constructor(data: LoadedSceneData) {
     this.path = data.path ?? "";
-    this.loadTime = data.load_time;
-    this.all = data.entity_ids.map((id) => new Entity(id));
+    this.loadTime = data.loadTime;
+    this.all = data.entityIds.map((id) => new Entity(id));
     this.entityCount = this.all.length;
     this.byName = new Map(
-      Object.entries(data.script_ids).map(([name, id]) => [name, new Entity(id)]),
+      Object.entries(data.scriptIds).map(([name, id]) => [name, new Entity(id)]),
     );
+  }
+  /** Optional lookup for a scene-local script ID. */
+  find(scriptId: string): Entity | null {
+    return this.byName.get(scriptId) ?? null;
   }
   /** Look up a scene-local script ID. Throws if it was not authored in this scene. */
   get(scriptId: string): Entity {
@@ -1155,7 +1172,7 @@ export class LoadedScene {
 /** One independent prefab hierarchy with fresh entity IDs and local named references. */
 export class PrefabInstance extends LoadedScene {
   get root(): Entity {
-    return this.entities()[0]!;
+    return this.all[0]!;
   }
 }
 
@@ -1163,7 +1180,7 @@ export const Prefab = {
   /** Spawn an authored prefab immediately. No prefab code runs during discovery. */
   spawn(path: string): PrefabInstance {
     const response = _requestNow({ type: "PrefabSpawn", request_id: nextReqId(), path });
-    return new PrefabInstance(response.scene);
+    return new PrefabInstance(scriptFields(response.scene) as LoadedSceneData);
   },
 };
 
@@ -1183,6 +1200,33 @@ function validateTag(tag: string): void {
     throw new Error("Tags must contain 1–128 UTF-8 bytes and no control characters");
 }
 
+/** Snapshot membership with live component values. Use named selectors for inferred aliases. */
+function query<const S extends readonly Selector[]>(
+  selectors: S,
+): readonly Readonly<QueryResult<Entity, RowFields<S>>>[];
+function query<const S extends Record<string, Selector>>(
+  selectors: S & { entity?: never },
+): readonly ({ readonly entity: Entity } & { readonly [K in keyof S]: Selected<S[K]> })[];
+function query(input: readonly Selector[] | Record<string, Selector>): readonly unknown[] {
+  const named = !Array.isArray(input);
+  const names = named ? Object.keys(input) : undefined;
+  if (names?.includes("entity")) throw new Error("The query alias 'entity' is reserved");
+  const selectors: (string | ComponentClass)[] = Object.values(input).map(normalize);
+  const kinds = selectors.map((s) => (typeof s === "string" ? s : _componentId(s)));
+  const make = (id: string) => {
+    const entity = new Entity(id);
+    const fields = Object.fromEntries(
+      selectors.map((s, i) => [names?.[i] ?? kinds[i], readComponent(id, s)]),
+    );
+    return names
+      ? Object.freeze({ entity, ...fields })
+      : Object.freeze({ entity, components: Object.freeze(fields) });
+  };
+  if (kinds.length && selectors.every((s) => typeof s !== "string" || s === "core:transform"))
+    return liveQuery(kinds, make, names);
+  return Object.freeze(queryEntityIds(kinds).map(make));
+}
+
 export const Scene = {
   /** Compile a reusable numeric query. read() captures a detached batch, commit() writes it once. */
   createQuery,
@@ -1196,8 +1240,9 @@ export const Scene = {
   snapshot(): SceneSnapshot {
     return new SceneSnapshot();
   },
-  find(id: string): Entity | null {
-    return entityAlive(id) ? new Entity(canonical(id)) : null;
+  find(target: string | EntityReference): Entity | null {
+    const id = typeof target === "string" ? target : target.id;
+    return entityAlive(id) ? new Entity(id) : null;
   },
   findByTag(tag: string, options: { includeDisabled?: boolean } = {}): readonly Entity[] {
     return Scene.findByTags({ all: [tag], ...options });
@@ -1218,20 +1263,20 @@ export const Scene = {
   /** Instantiate an ordinary mod scene immediately. */
   loadScene(path: string): LoadedScene {
     const response = _requestNow({ type: "SceneLoad", request_id: nextReqId(), path });
-    return new LoadedScene(response.scene);
+    return new LoadedScene(scriptFields(response.scene) as LoadedSceneData);
   },
   /** Embed an entity or opaque entity ID in any component field. */
   ref(target: EntityReference | string): EntityRef {
     return new EntityRef(target);
   },
   /** Create a new entity and return it. */
-  createEntity(): PendingEntity {
-    return new PendingEntity();
+  createEntity(): Entity {
+    return new Entity(_requestNow({ type: "EntityCreate", request_id: nextReqId() }).entity_id);
   },
 
-  /** Destroy an entity and all its components. Fire-and-forget. */
-  destroyEntity(entity_id: string): void {
-    _send({ type: "EntityDestroy", entity_id });
+  /** @deprecated Use entity.destroy(). */
+  destroyEntity(entityId: string): void {
+    _send({ type: "EntityDestroy", entity_id: entityId });
   },
 
   /** Return all living entities. */
@@ -1239,69 +1284,15 @@ export const Scene = {
     return Object.freeze(listEntityIds().map((id) => new Entity(id)));
   },
 
-  /** Remove a component from an entity. Fire-and-forget. */
-  removeComponent(entity_id: string, selector: keyof ComponentRegistry | ComponentClass): void {
-    const component_type = typeof selector === "string" ? selector : _componentId(selector);
-    _send({ type: "ComponentRemove", entity_id, component_type });
+  /** @deprecated Use entity.removeComponent(). */
+  removeComponent(entityId: string, selector: Selector): void {
+    const component_type = selectorId(selector);
+    _send({ type: "ComponentRemove", entity_id: entityId, component_type });
   },
 
-  /** Get a component's data by entity ID. Returns `null` if the component is not set. */
+  /** @deprecated Use entity.getComponent(). */
   getComponent: snapshotComponent,
-  requestComponent: _getComponentImpl,
-
-  query(
-    selectors: readonly (keyof ComponentRegistry | ComponentClass)[],
-  ): readonly { entity: Entity; components: Readonly<Record<string, any>> }[] {
-    const kinds = selectors.map((selector) =>
-      typeof selector === "string" ? selector : _componentId(selector),
-    );
-    const make = (id: string) =>
-      Object.freeze({
-        entity: new Entity(id),
-        components: Object.freeze(
-          Object.fromEntries(
-            selectors.map((selector, i) => [kinds[i], readComponent(id, selector)]),
-          ),
-        ),
-      });
-    if (kinds.length && selectors.every((s) => typeof s !== "string" || s === "core:transform"))
-      return liveQuery(kinds, make);
-    return Object.freeze(queryEntityIds(kinds).map(make));
-  },
-
-  /** Query all entities that have every listed component type. */
-  requestQuery(
-    selectors: readonly (keyof ComponentRegistry | ComponentClass)[],
-  ): Pending<QueryResult<Entity>[]> {
-    const component_types = selectors.map((selector) =>
-      typeof selector === "string" ? selector : _componentId(selector),
-    );
-    return _pending(
-      new Promise((resolve, reject) => {
-        const request_id = nextReqId();
-        _componentQueryCallbacks.set(request_id, {
-          resolve: (results) =>
-            resolve(
-              results.map((r) => ({
-                entity: new Entity(r.entity_id),
-                components: Object.fromEntries(
-                  Object.entries(r.components).map(([k, v]) => {
-                    const hydrator = _componentHydrators[k];
-                    return [
-                      k,
-                      _hydrateComponent(r.entity_id, k) ??
-                        (hydrator ? hydrator(hydrateReferences(v)) : hydrateReferences(v)),
-                    ];
-                  }),
-                ),
-              })),
-            ),
-          reject,
-        });
-        _send({ type: "ComponentQuery", request_id, component_types });
-      }),
-    );
-  },
+  query,
 
   /**
    * Convenience: create an entity and attach `core:transform` + `core:sprite_renderer`.
@@ -1312,7 +1303,7 @@ export const Scene = {
     shader: string,
     position: [number, number, number],
     scale: [number, number, number] = [1, 1, 1],
-  ): PendingEntity {
+  ): Entity {
     return Scene.createEntity()
       .setComponent(new BuiltInComponents.Transform({ position, rotation: [0, 0, 0, 1], scale }))
       .setComponent(new BuiltInComponents.SpriteRenderer({ texture, shader }));
@@ -1328,10 +1319,10 @@ export const Scene = {
     options: {
       shader: string;
       font: string;
-      font_size?: number;
+      fontSize?: number;
       color?: [number, number, number, number];
     },
-  ): PendingEntity {
+  ): Entity {
     return Scene.createEntity()
       .setComponent(
         new BuiltInComponents.Transform({ position, rotation: [0, 0, 0, 1], scale: [1, 1, 1] }),
@@ -1341,7 +1332,7 @@ export const Scene = {
           text,
           shader: options.shader,
           font: options.font,
-          font_size: options.font_size ?? 24,
+          fontSize: options.fontSize ?? 24,
           color: options.color ?? [1, 1, 1, 1],
         }),
       );
@@ -1360,7 +1351,7 @@ export const Scene = {
       scene?: string | null;
       scale?: [number, number, number];
     } = {},
-  ): PendingEntity {
+  ): Entity {
     return Scene.createEntity()
       .setComponent(
         new BuiltInComponents.Transform({
@@ -1379,39 +1370,31 @@ export const Scene = {
       );
   },
 
-  /**
-   * Convenience: move an entity by updating the `position` field of its `core:transform`
-   * while preserving existing rotation and scale.
-   */
-  moveEntity(entity_id: string, position: [number, number, number]): void {
-    if (!_pose(entity_id, 0, position)) _send({ type: "EntityMove", entity_id, position });
+  /** @deprecated Use entity.move(). */
+  moveEntity(entityId: string, position: [number, number, number]): void {
+    if (!_pose(entityId, 0, position)) _send({ type: "EntityMove", entity_id: entityId, position });
   },
 
-  /**
-   * Attach `entity_id` to `parent_id`. Pass `null` as `parent_id` to detach.
-   * Fire-and-forget.
-   */
-  setParent(entity_id: string, parent_id: string | null): void {
-    _send({ type: "EntitySetParent", entity_id, parent_id });
+  /** @deprecated Use entity.setParent(). */
+  setParent(entityId: string, parentId: string | null): void {
+    _send({ type: "EntitySetParent", entity_id: entityId, parent_id: parentId });
   },
 
-  /** Return the parent entity ID, or `null` if the entity has no parent. */
-  getParent(entity_id: string): string | null {
-    return readMetadata(entity_id)?.parent ?? null;
+  /** @deprecated Use entity.getParent(). */
+  getParent(entityId: string): string | null {
+    return readMetadata(entityId)?.parent ?? null;
   },
 
-  getChildren(entity_id: string): readonly string[] {
-    return [...(readMetadata(entity_id)?.children ?? [])];
+  /** @deprecated Use entity.getChildren(). */
+  getChildren(entityId: string): readonly string[] {
+    return [...(readMetadata(entityId)?.children ?? [])];
   },
 
   /**
    * Convenience: create an entity and attach `core:ambient_light`.
    * Multiple ambient lights are additive.
    */
-  addAmbientLight(
-    color: [number, number, number] = [1, 1, 1],
-    intensity: number = 0.1,
-  ): PendingEntity {
+  addAmbientLight(color: [number, number, number] = [1, 1, 1], intensity: number = 0.1): Entity {
     const entity = Scene.createEntity();
     entity.setComponent(new BuiltInComponents.AmbientLight({ color, intensity }));
     return entity;
@@ -1425,7 +1408,7 @@ export const Scene = {
     direction: [number, number, number],
     color: [number, number, number] = [1, 1, 1],
     intensity: number = 1.0,
-  ): PendingEntity {
+  ): Entity {
     const entity = Scene.createEntity();
     entity.setComponent(new BuiltInComponents.DirectionalLight({ direction, color, intensity }));
     return entity;
@@ -1440,7 +1423,7 @@ export const Scene = {
     color: [number, number, number] = [1, 1, 1],
     intensity: number = 1.0,
     range: number = 10,
-  ): PendingEntity {
+  ): Entity {
     const entity = Scene.createEntity();
     entity.setComponent(
       new BuiltInComponents.Transform({ position, rotation: [0, 0, 0, 1], scale: [1, 1, 1] }),

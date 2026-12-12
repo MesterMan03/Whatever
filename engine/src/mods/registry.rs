@@ -9,6 +9,13 @@ pub struct LoadedMod {
 
 pub struct ModRegistry {
     pub(crate) packs: crate::packing::Catalog,
+    pub(crate) review: Option<PathBuf>,
+    /// User mods discovered automatically, after explicit Studio/CLI workspaces.
+    pub(crate) installed: std::collections::HashSet<PathBuf>,
+    pub(crate) game: Option<(String, String)>,
+    pub(crate) script_edits: std::collections::BTreeMap<String, super::ScriptEdits>,
+    pub(crate) sdks: std::collections::BTreeMap<String, String>,
+    pub modifications: Vec<String>,
     mods: Vec<LoadedMod>,
     pub(super) excluded: std::collections::HashSet<String>,
     id_to_index: HashMap<String, usize>,
@@ -18,6 +25,12 @@ impl ModRegistry {
     pub fn new() -> Self {
         ModRegistry {
             packs: Default::default(),
+            review: None,
+            installed: Default::default(),
+            game: None,
+            script_edits: Default::default(),
+            sdks: Default::default(),
+            modifications: Vec::new(),
             mods: Vec::new(),
             excluded: Default::default(),
             id_to_index: HashMap::new(),
@@ -51,9 +64,11 @@ impl ModRegistry {
     }
 
     pub fn get(&self, id: &str) -> Option<&ModManifest> {
-        self.id_to_index
-            .get(id)
-            .map(|&idx| &self.mods[idx].manifest)
+        self.loaded(id).map(|item| &item.manifest)
+    }
+
+    pub(crate) fn loaded(&self, id: &str) -> Option<&LoadedMod> {
+        self.id_to_index.get(id).map(|&idx| &self.mods[idx])
     }
 }
 

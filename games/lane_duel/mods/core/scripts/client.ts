@@ -78,8 +78,8 @@ Engine.on("init", async () => {
       Input.padButton("south"),
     ),
   });
-  Engine.on("tick", async ({ delta_seconds }) => {
-    arena.tick(delta_seconds);
+  Engine.on("tick", async ({ deltaSeconds }) => {
+    arena.tick(deltaSeconds);
     const fire = input.fire.wasPressed;
     if (!client.connected) {
       if (fire) await join(address);

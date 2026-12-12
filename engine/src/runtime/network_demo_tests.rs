@@ -23,6 +23,7 @@ impl Node {
         let log = std::fs::File::create(root.join("node.log")).expect("log");
         let game = LoadedGame::load(
             &LaunchOptions {
+                user_mods: Vec::new(),
                 project: None,
                 mode: Some(mode),
                 mods: Some(crate::development_root().join("games/test/mods")),

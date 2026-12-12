@@ -1,6 +1,35 @@
 use super::*;
 
-fn kind(name: &str) -> (&'static str, egui::Color32) {
+// Keep full timestamps in Copy log, but leave room for the message on screen.
+fn console_text(line: &str) -> egui::RichText {
+    let text = if let Some((stamp, message)) = line.split_once(' ')
+        && stamp.as_bytes().get(10) == Some(&b'T')
+        && stamp.ends_with('Z')
+        && let Some(time) = stamp.get(11..19)
+        && time.as_bytes().get(2) == Some(&b':')
+        && time.as_bytes().get(5) == Some(&b':')
+    {
+        let body = message.trim_start();
+        format!("{time}   {}", body.strip_prefix("INFO ").unwrap_or(body))
+    } else {
+        line.to_owned()
+    };
+    let lower = text.to_ascii_lowercase();
+    let color = if line.starts_with("> ") {
+        studio::BLUE
+    } else if lower.contains("error") || lower.contains("failed") {
+        egui::Color32::LIGHT_RED
+    } else if lower.contains("warn") {
+        egui::Color32::LIGHT_YELLOW
+    } else if line.starts_with("Build complete") || line.starts_with("Changes checked") {
+        egui::Color32::from_rgb(122, 221, 172)
+    } else {
+        studio::DIM
+    };
+    egui::RichText::new(text).monospace().color(color)
+}
+
+pub(super) fn kind(name: &str) -> (&'static str, egui::Color32) {
     let (label, color) = match name
         .rsplit('.')
         .next()
@@ -10,14 +39,17 @@ fn kind(name: &str) -> (&'static str, egui::Color32) {
     {
         "wgsl" => ("SHADER", [177, 135, 235]),
         "ttf" | "otf" => ("Aa", [229, 177, 117]),
-        "json" | "toml" => ("{ }", [231, 191, 98]),
+        "json" => ("JSON", [231, 191, 98]),
+        "toml" => ("TOML", [174, 190, 211]),
+        "wproject" => ("MOD", [145, 171, 209]),
         "txt" | "md" => ("TEXT", [177, 190, 204]),
         "gltf" | "glb" | "obj" | "blend" => ("3D", [113, 194, 222]),
         "png" | "jpg" | "jpeg" => ("IMAGE", [126, 202, 151]),
         "wscene" => ("SCENE", [133, 177, 245]),
         "wprefab" => ("PREFAB", [100, 211, 180]),
         "wasset" => ("LIBRARY", [222, 177, 92]),
-        "ts" | "js" => ("CODE", [130, 174, 238]),
+        "ts" | "tsx" | "mts" | "cts" => ("TS", [130, 174, 238]),
+        "js" | "jsx" | "mjs" | "cjs" => ("JS", [245, 196, 100]),
         _ => ("FILE", [155, 165, 180]),
     };
     (label, egui::Color32::from_rgb(color[0], color[1], color[2]))
@@ -32,99 +64,111 @@ fn folder_icon(ui: &egui::Ui, rect: egui::Rect) {
     ui.painter()
         .rect_filled(r, 3.0, egui::Color32::from_rgb(228, 181, 88));
 }
-fn file_icon(ui: &egui::Ui, rect: egui::Rect, badge: &str, color: egui::Color32) {
-    let painter = ui.painter();
-    let r = egui::Rect::from_center_size(rect.center(), egui::vec2(32.0, 39.0));
-    let fold = 8.0;
-    painter.add(egui::Shape::convex_polygon(
-        vec![
-            r.left_top(),
-            r.right_top() - egui::vec2(fold, 0.0),
-            r.right_top() + egui::vec2(0.0, fold),
-            r.right_bottom(),
-            r.left_bottom(),
-        ],
-        color.gamma_multiply(0.12),
-        egui::Stroke::new(1.3_f32, color),
-    ));
-    painter.line_segment(
-        [
-            r.right_top() - egui::vec2(fold, 0.0),
-            r.right_top() + egui::vec2(-fold, fold),
-        ],
-        egui::Stroke::new(1.0_f32, color),
-    );
-    painter.line_segment(
-        [
-            r.right_top() + egui::vec2(-fold, fold),
-            r.right_top() + egui::vec2(0.0, fold),
-        ],
-        egui::Stroke::new(1.0_f32, color),
-    );
-    let center = r.center() + egui::vec2(0.0, 4.0);
-    if matches!(badge, "3D" | "SCENE") {
-        let points = [
-            [0.0, -10.0],
-            [10.0, -5.0],
-            [0.0, 0.0],
-            [-10.0, -5.0],
-            [10.0, 7.0],
-            [0.0, 12.0],
-            [-10.0, 7.0],
-        ];
-        for (a, b) in [
-            (0, 1),
-            (1, 2),
-            (2, 3),
-            (3, 0),
-            (1, 4),
-            (4, 5),
-            (5, 6),
-            (6, 3),
-            (2, 5),
-        ] {
-            painter.line_segment(
-                [
-                    center + egui::vec2(points[a][0], points[a][1]),
-                    center + egui::vec2(points[b][0], points[b][1]),
-                ],
-                egui::Stroke::new(1.3_f32, color),
+pub(super) fn icon(ui: &egui::Ui, c: egui::Pos2, r: f32, name: &str) {
+    use egui::{Color32, Rect, Stroke, vec2};
+    let (kind, color) = kind(name);
+    let p = ui.painter();
+    let at = |x: f32, y: f32| c + vec2(x * r, y * r);
+    let stroke = Stroke::new((r * 0.13).max(1.2), color);
+    let ink = Color32::from_rgb(19, 26, 38);
+    let rect = Rect::from_center_size(c, vec2(2. * r, 2. * r));
+    let line = |a, b| {
+        p.line_segment([a, b], stroke);
+    };
+    match kind {
+        "3D" | "PREFAB" | "LIBRARY" => {
+            p.add(egui::Shape::convex_polygon(
+                vec![at(0., -1.), at(0.9, -0.5), c, at(-0.9, -0.5)],
+                color.gamma_multiply(0.7),
+                Stroke::NONE,
+            ));
+            p.add(egui::Shape::convex_polygon(
+                vec![at(-0.9, -0.5), c, at(0., 1.), at(-0.9, 0.5)],
+                color.gamma_multiply(0.3),
+                Stroke::NONE,
+            ));
+            studio::cube(ui, c, r, color);
+            if kind == "PREFAB" && r > 9. {
+                let s = at(0.78, 0.68);
+                p.circle_filled(s, 5.6, ink);
+                p.circle_stroke(s, 4., stroke);
+                p.circle_filled(s, 1.4, color);
+            }
+        }
+        "TS" | "JS" | "JSON" => {
+            p.rect_filled(rect, 3., color);
+            p.text(
+                c + vec2(0., r * 0.06),
+                egui::Align2::CENTER_CENTER,
+                if kind == "JSON" { "{}" } else { kind },
+                egui::FontId::monospace(r * 1.14),
+                ink,
             );
         }
-    } else if badge == "IMAGE" {
-        painter.circle_filled(center + egui::vec2(6.0, -6.0), 2.5, color);
-        painter.add(egui::Shape::line(
-            vec![
-                center + egui::vec2(-11.0, 8.0),
-                center + egui::vec2(-3.0, -3.0),
-                center + egui::vec2(2.0, 3.0),
-                center + egui::vec2(6.0, 0.0),
-                center + egui::vec2(11.0, 8.0),
-            ],
-            egui::Stroke::new(1.5_f32, color),
-        ));
-    } else if matches!(badge, "TEXT" | "FILE") {
-        for (y, width) in [(-5.0, 20.0), (1.0, 20.0), (7.0, 13.0)] {
-            painter.line_segment(
-                [
-                    center + egui::vec2(-10.0, y),
-                    center + egui::vec2(width - 10.0, y),
+        "TOML" => {
+            for (x, y) in [(-0.38, -0.72), (0.4, 0.), (-0.18, 0.72)] {
+                line(at(-0.93, y), at(0.93, y));
+                p.circle_filled(at(x, y), r * 0.29, ink);
+                p.circle_stroke(at(x, y), r * 0.21, stroke);
+            }
+        }
+        "IMAGE" | "SCENE" => {
+            p.rect_stroke(rect, 3., stroke, egui::StrokeKind::Inside);
+            p.circle_filled(at(0.36, -0.39), r * 0.2, color);
+            p.add(egui::Shape::line(
+                vec![
+                    at(-0.89, 0.43),
+                    at(-0.36, -0.27),
+                    at(0.1, 0.32),
+                    at(0.36, 0.07),
+                    at(0.9, 0.65),
                 ],
-                egui::Stroke::new(1.5_f32, color),
+                stroke,
+            ));
+        }
+        "MOD" => {
+            for x in [-0.96, -0.12] {
+                p.add(egui::Shape::line(
+                    vec![
+                        at(x + 0.12, -0.7),
+                        at(x, 0.67),
+                        at(x + 0.2, 0.67),
+                        at(x + 0.94, -0.7),
+                    ],
+                    Stroke::new(r * 0.35, studio::BLUE),
+                ));
+            }
+        }
+        "SHADER" => {
+            for (x, y) in [(0., -1.), (1., 0.), (0., 1.), (-1., 0.)] {
+                line(at(x, y), at(-y * 0.3 + x * 0.3, x * 0.3 + y * 0.3));
+                line(at(x, y), at(y * 0.3 + x * 0.3, -x * 0.3 + y * 0.3));
+            }
+        }
+        "Aa" => {
+            p.text(
+                c,
+                egui::Align2::CENTER_CENTER,
+                "Aa",
+                egui::FontId::proportional(r * 1.45),
+                color,
             );
         }
-    } else {
-        painter.text(
-            center,
-            egui::Align2::CENTER_CENTER,
-            match badge {
-                "SHADER" => "<>",
-                "CODE" => "TS",
-                other => other,
-            },
-            egui::FontId::monospace(14.0),
-            color,
-        );
+        _ => {
+            p.add(egui::Shape::closed_line(
+                vec![
+                    at(-0.75, -1.),
+                    at(0.24, -1.),
+                    at(0.75, -0.49),
+                    at(0.75, 1.),
+                    at(-0.75, 1.),
+                ],
+                stroke,
+            ));
+            for y in [-0.3, 0.1, 0.5] {
+                line(at(-0.45, y), at(if y > 0.4 { 0.14 } else { 0.45 }, y));
+            }
+        }
     }
 }
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -163,109 +207,148 @@ impl Editor {
         }
         ui.set_min_height(ui.available_height());
         ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.browser_tab, BrowserTab::Assets, "Assets");
-            ui.selectable_value(&mut self.browser_tab, BrowserTab::Log, "Log");
+            if studio::tab(ui, "Files", self.browser_tab == BrowserTab::Assets) {
+                self.browser_tab = BrowserTab::Assets
+            }
+            if studio::tab(ui, "Console", self.browser_tab == BrowserTab::Log) {
+                self.browser_tab = BrowserTab::Log
+            }
             if self.browser_tab == BrowserTab::Assets {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if self.studio.root.is_none() {
+                        let active = self
+                            .mod_roots
+                            .get(self.active_mod)
+                            .map(|p| p.0.clone())
+                            .unwrap_or_default();
+                        egui::ComboBox::from_id_salt("active_mod")
+                            .width(97.)
+                            .selected_text(&active)
+                            .show_ui(ui, |ui| {
+                                for (i, (id, _)) in self.mod_roots.iter().enumerate() {
+                                    if ui.selectable_value(&mut self.active_mod, i, id).clicked() {
+                                        self.browser_path.clear();
+                                        self.studio.invalidate_assets();
+                                    }
+                                }
+                            });
+                        if ui
+                            .button("Settings")
+                            .on_hover_text("Mod settings")
+                            .clicked()
+                        {
+                            let result = self.edit_mod();
+                            self.report(result);
+                        }
+                        ui.menu_button("Create", |ui| {
+                            if ui.button("Folder").clicked() {
+                                self.begin_asset_action(
+                                    &active,
+                                    &self.browser_path.clone(),
+                                    super::asset_actions::AssetOperation::Folder,
+                                );
+                                ui.close_kind(egui::UiKind::Menu);
+                            }
+                            if ui.button("Script").clicked() {
+                                let result = self.new_script();
+                                self.report(result);
+                                ui.close_kind(egui::UiKind::Menu);
+                            }
+                            if ui.button("Scene").clicked() {
+                                let result = self.action(Action::NewScene);
+                                self.report(result);
+                                ui.close_kind(egui::UiKind::Menu);
+                            }
+                            if ui.button("Prefab from selection…").clicked() {
+                                let result = self.action(Action::SavePrefab);
+                                self.report(result);
+                                ui.close_kind(egui::UiKind::Menu);
+                            }
+                            if ui.button("Import asset library…").clicked() {
+                                let result = self.action(Action::ImportLibrary);
+                                self.report(result);
+                                ui.close_kind(egui::UiKind::Menu);
+                            }
+                        });
+                        if ui
+                            .button("Refresh")
+                            .on_hover_text("Refresh files and component types")
+                            .clicked()
+                        {
+                            let result = self.refresh_resources();
+                            self.report(result);
+                        }
+                    }
+                    if self.studio.root.is_some() {
+                        if ui.button("New script").clicked() {
+                            let r = self.new_script();
+                            self.report(r);
+                        }
+                        if ui.button("Refresh").clicked() {
+                            let r = self
+                                .refresh_workspace()
+                                .and_then(|_| self.refresh_target_types())
+                                .and_then(|_| self.reload_mod_scene());
+                            self.report(r)
+                        }
+                    }
                     ui.add(
-                        egui::TextEdit::singleline(&mut self.asset_search)
+                        studio::input(&mut self.asset_search)
                             .hint_text("Search files")
-                            .desired_width(190.0),
+                            .desired_width((ui.available_width() - 12.).clamp(54., 190.)),
                     );
                 });
-            } else if ui.small_button("Clear").clicked() {
-                self.logs.clear();
+            } else {
+                if ui.button("Clear").clicked() {
+                    self.logs.clear();
+                }
+                if ui.button("Copy log").clicked() {
+                    ui.ctx().copy_text(self.logs.join("\n"));
+                }
+                self.server_controls(ui);
             }
         });
         ui.add_space(4.0);
         ui.separator();
         if self.browser_tab == BrowserTab::Log {
+            let controls = if self.studio.server.is_some() {
+                ui.spacing().interact_size.y + ui.spacing().item_spacing.y + 6.
+            } else {
+                0.
+            };
             egui::ScrollArea::vertical()
                 .id_salt("editor_log")
+                .max_height((ui.available_height() - controls).max(28.))
                 .auto_shrink([false, false])
                 .stick_to_bottom(true)
                 .show(ui, |ui| {
+                    if self.logs.is_empty() {
+                        ui.weak("Play and Build output appears here. Test server runs the game's commands without opening a window.");
+                    }
                     for line in &self.logs {
-                        ui.monospace(line);
+                        ui.add(
+                            egui::Label::new(console_text(line))
+                                .wrap()
+                                .selectable(true),
+                        );
                     }
                 });
+            self.server_command(ui);
             return;
         }
-        ui.horizontal_top(|ui| {
-            ui.allocate_ui_with_layout(
-                egui::vec2(150.0, ui.available_height()),
-                egui::Layout::top_down(egui::Align::Min),
-                |ui| {
-                    egui::ScrollArea::vertical()
-                        .id_salt("mod_browser")
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
-                            for (index, (id, _)) in self.mod_roots.iter().enumerate() {
-                                if ui
-                                    .add_sized(
-                                        [140.0, 25.0],
-                                        egui::Button::selectable(self.active_mod == index, id),
-                                    )
-                                    .clicked()
-                                {
-                                    self.active_mod = index;
-                                    self.browser_path.clear();
-                                }
-                            }
-                        });
-                },
-            );
-            ui.separator();
-            ui.vertical(|ui| {
-                let active = self
-                    .mod_roots
-                    .get(self.active_mod)
-                    .map(|(id, _)| id.clone())
-                    .unwrap_or_default();
-                ui.horizontal(|ui| {
-                    if ui.small_button("Mod Settings").clicked() {
-                        let result = self.edit_mod();
-                        self.report(result);
-                    }
-                    ui.menu_button("Create", |ui| {
-                        if ui.button("Folder").clicked() {
-                            self.begin_asset_action(
-                                &active,
-                                &self.browser_path.clone(),
-                                super::asset_actions::AssetOperation::Folder,
-                            );
-                            ui.close_kind(egui::UiKind::Menu);
-                        }
-                        if ui.button("Script").clicked() {
-                            let result = self.new_script();
-                            self.report(result);
-                            ui.close_kind(egui::UiKind::Menu);
-                        }
-                        if ui.button("Scene").clicked() {
-                            let result = self.action(Action::NewScene);
-                            self.report(result);
-                            ui.close_kind(egui::UiKind::Menu);
-                        }
-                        if ui.button("Prefab from selection…").clicked() {
-                            let result = self.action(Action::SavePrefab);
-                            self.report(result);
-                            ui.close_kind(egui::UiKind::Menu);
-                        }
-                        if ui.button("Import asset library…").clicked() {
-                            let result = self.action(Action::ImportLibrary);
-                            self.report(result);
-                            ui.close_kind(egui::UiKind::Menu);
-                        }
-                    });
-                    if ui
-                        .small_button("Refresh")
-                        .on_hover_text("Refresh files and component types")
-                        .clicked()
-                    {
-                        let result = self.refresh_resources();
-                        self.report(result);
-                    }
-                    if ui.small_button(&active).clicked() {
+        if self.studio.root.is_some() {
+            self.mod_files(ui);
+            return;
+        }
+        ui.vertical(|ui| {
+            let active = self
+                .mod_roots
+                .get(self.active_mod)
+                .map(|(id, _)| id.clone())
+                .unwrap_or_default();
+            if !self.browser_path.is_empty() {
+                ui.horizontal_wrapped(|ui| {
+                    if !self.browser_path.is_empty() && ui.button(&active).clicked() {
                         self.browser_path.clear();
                     }
                     let mut path = String::new();
@@ -280,167 +363,173 @@ impl Editor {
                             path.push('/');
                         }
                         path.push_str(part);
-                        if ui.small_button(part).clicked() {
+                        if ui.button(part).clicked() {
                             self.browser_path = path.clone();
                         }
                     }
                 });
-                let prefix = if self.browser_path.is_empty() {
-                    String::new()
-                } else {
-                    format!("{}/", self.browser_path)
-                };
-                let query = self.asset_search.to_lowercase();
-                let items: Vec<_> = self
-                    .resources
-                    .iter()
-                    .filter(|r| r.mod_id == active)
-                    .filter_map(|r| {
-                        let name = if query.is_empty() {
-                            let tail = r.relative.strip_prefix(&prefix)?;
-                            if tail.contains('/') {
-                                return None;
-                            }
-                            tail.to_owned()
-                        } else {
-                            if !r.relative.to_lowercase().contains(&query) {
-                                return None;
-                            }
-                            r.relative.clone()
-                        };
-                        Some((
-                            name,
-                            r.relative.clone(),
-                            r.path.clone(),
-                            r.uri.clone(),
-                            r.directory,
-                            r.scene,
-                        ))
-                    })
-                    .collect();
-                egui::ScrollArea::vertical()
-                    .id_salt("folder_contents")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        if items.is_empty() {
-                            ui.weak(
-                                "No matching files. Use Create to add a folder, script, or scene.",
-                            );
+            }
+            let prefix = if self.browser_path.is_empty() {
+                String::new()
+            } else {
+                format!("{}/", self.browser_path)
+            };
+            let query = self.asset_search.to_lowercase();
+            let items: Vec<_> = self
+                .resources
+                .iter()
+                .filter(|r| r.mod_id == active)
+                .filter_map(|r| {
+                    let name = if query.is_empty() {
+                        let tail = r.relative.strip_prefix(&prefix)?;
+                        if tail.contains('/') {
+                            return None;
                         }
-                        ui.horizontal_wrapped(|ui| {
-                            for (name, relative, path, uri, directory, scene) in items {
-                                let (rect, response) = ui.allocate_exact_size(
-                                    egui::vec2(120.0, 75.0),
-                                    egui::Sense::click_and_drag(),
+                        tail.to_owned()
+                    } else {
+                        if !r.relative.to_lowercase().contains(&query) {
+                            return None;
+                        }
+                        r.relative.clone()
+                    };
+                    Some((
+                        name,
+                        r.relative.clone(),
+                        r.path.clone(),
+                        r.uri.clone(),
+                        r.directory,
+                        r.scene,
+                    ))
+                })
+                .collect();
+            egui::ScrollArea::vertical()
+                .id_salt("folder_contents")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    if items.is_empty() {
+                        ui.weak("No matching files. Use Create to add a folder, script, or scene.");
+                    }
+                    ui.horizontal_wrapped(|ui| {
+                        for (name, relative, path, uri, directory, scene) in items {
+                            let (rect, response) = ui.allocate_exact_size(
+                                egui::vec2(120.0, 75.0),
+                                egui::Sense::click_and_drag(),
+                            );
+                            if response.hovered() {
+                                ui.painter().rect_filled(
+                                    rect,
+                                    4.0,
+                                    egui::Color32::from_rgb(44, 51, 64),
                                 );
-                                if response.hovered() {
-                                    ui.painter().rect_filled(
-                                        rect,
-                                        4.0,
-                                        egui::Color32::from_rgb(44, 51, 64),
-                                    );
-                                }
-                                if directory {
-                                    folder_icon(
-                                        ui,
-                                        egui::Rect::from_min_size(
-                                            rect.min,
-                                            egui::vec2(120.0, 43.0),
-                                        ),
-                                    );
-                                } else {
-                                    let (badge, color) = kind(&name);
-                                    file_icon(
-                                        ui,
-                                        egui::Rect::from_min_size(
-                                            rect.min,
-                                            egui::vec2(120.0, 48.0),
-                                        ),
-                                        badge,
-                                        color,
-                                    );
-                                }
-                                tile_label(ui, rect, name.rsplit('/').next().unwrap_or(&name));
-                                let response = response.on_hover_text(if uri.is_empty() {
-                                    display_path(&path)
-                                } else {
-                                    uri.clone()
-                                });
-                                if !directory && !uri.is_empty() {
-                                    response.dnd_set_drag_payload(uri.clone());
-                                }
-                                response.context_menu(|ui| {
-                                    for (label, operation) in [
-                                        ("Rename…", super::asset_actions::AssetOperation::Rename),
-                                        ("Move…", super::asset_actions::AssetOperation::Move),
-                                        ("Delete…", super::asset_actions::AssetOperation::Delete),
-                                    ] {
-                                        if ui
-                                            .add_enabled(
-                                                self.live.is_none() && self.job.is_none(),
-                                                egui::Button::new(label),
-                                            )
-                                            .clicked()
-                                        {
-                                            self.begin_asset_action(&active, &relative, operation);
-                                            ui.close_kind(egui::UiKind::Menu);
-                                        }
-                                    }
-                                    if !uri.is_empty() && ui.button("Copy VFS path").clicked() {
-                                        ui.ctx().copy_text(uri.clone());
-                                        ui.close_kind(egui::UiKind::Menu);
-                                    }
-                                    if ui.button("Copy file path").clicked() {
-                                        ui.ctx().copy_text(display_path(&path));
-                                        ui.close_kind(egui::UiKind::Menu);
-                                    }
-                                });
-                                if response.double_clicked() {
-                                    if directory {
-                                        self.browser_path = relative;
-                                    } else {
-                                        let result = if path
-                                            .extension()
-                                            .is_some_and(|e| e == "wprefab")
-                                        {
-                                            self.place_prefab(&uri)
-                                        } else if path.extension().is_some_and(|e| e == "wasset") {
-                                            self.start_library_import(path.clone(), None, false)
-                                        } else if scene {
-                                            self.request_scene(&path)
-                                        } else {
-                                            if matches!(
-                                                path.extension().and_then(|v| v.to_str()),
-                                                Some(
-                                                    "ts" | "js"
-                                                        | "tsx"
-                                                        | "jsx"
-                                                        | "mts"
-                                                        | "cts"
-                                                        | "mjs"
-                                                        | "cjs"
-                                                        | "json"
-                                                        | "toml"
-                                                        | "wgsl"
-                                                        | "glsl"
-                                                        | "txt"
-                                                        | "md"
-                                                )
-                                            ) {
-                                                self.open_script(&path)
-                                            } else {
-                                                self.status =
-                                                    format!("Selected {}", display_path(&path));
-                                                Ok(())
-                                            }
-                                        };
-                                        self.report(result);
-                                    }
+                            }
+                            let bg = egui::Rect::from_min_size(rect.min, egui::vec2(120., 47.));
+                            ui.painter()
+                                .rect_filled(bg, 4., egui::Color32::from_rgb(18, 21, 25));
+                            ui.painter().rect_stroke(
+                                bg,
+                                4.,
+                                egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(53, 59, 68)),
+                                egui::StrokeKind::Inside,
+                            );
+                            if directory {
+                                folder_icon(ui, bg);
+                            } else if ui.is_rect_visible(bg) {
+                                let root = self.mod_roots.get(self.active_mod).map(|m| m.1.clone());
+                                if !root.is_some_and(|root| {
+                                    self.draw_thumbnail(ui, bg, &root, &relative)
+                                }) {
+                                    icon(ui, bg.center(), 14., &name);
                                 }
                             }
-                        });
+                            tile_label(ui, rect, name.rsplit('/').next().unwrap_or(&name));
+                            let response = response.on_hover_text(if uri.is_empty() {
+                                display_path(&path)
+                            } else {
+                                uri.clone()
+                            });
+                            if !directory && !uri.is_empty() {
+                                response.dnd_set_drag_payload(uri.clone());
+                            }
+                            response.context_menu(|ui| {
+                                for (label, operation) in [
+                                    ("Rename…", super::asset_actions::AssetOperation::Rename),
+                                    ("Move…", super::asset_actions::AssetOperation::Move),
+                                    ("Delete…", super::asset_actions::AssetOperation::Delete),
+                                ] {
+                                    if ui
+                                        .add_enabled(
+                                            self.live.is_none() && self.job.is_none(),
+                                            egui::Button::new(label),
+                                        )
+                                        .clicked()
+                                    {
+                                        self.begin_asset_action(&active, &relative, operation);
+                                        ui.close_kind(egui::UiKind::Menu);
+                                    }
+                                }
+                                if !uri.is_empty() && ui.button("Copy VFS path").clicked() {
+                                    ui.ctx().copy_text(uri.clone());
+                                    ui.close_kind(egui::UiKind::Menu);
+                                }
+                                if ui.button("Copy file path").clicked() {
+                                    ui.ctx().copy_text(display_path(&path));
+                                    ui.close_kind(egui::UiKind::Menu);
+                                }
+                            });
+                            if response.clicked()
+                                && !directory
+                                && !scene
+                                && self.player.is_none()
+                                && let Some((_, root)) =
+                                    self.mod_roots.get(self.active_mod).cloned()
+                            {
+                                let result = self.open_local(&root, &relative);
+                                self.report(result);
+                            }
+                            if response.double_clicked() {
+                                if directory {
+                                    self.browser_path = relative;
+                                } else {
+                                    let result = if !relative.starts_with("changes/")
+                                        && path.extension().is_some_and(|e| e == "wprefab")
+                                    {
+                                        self.place_prefab(&uri)
+                                    } else if path.extension().is_some_and(|e| e == "wasset") {
+                                        self.start_library_import(path.clone(), None, false)
+                                    } else if scene {
+                                        self.request_scene(&path)
+                                    } else {
+                                        if matches!(
+                                            path.extension().and_then(|v| v.to_str()),
+                                            Some(
+                                                "ts" | "js"
+                                                    | "tsx"
+                                                    | "jsx"
+                                                    | "mts"
+                                                    | "cts"
+                                                    | "mjs"
+                                                    | "cjs"
+                                                    | "json"
+                                                    | "toml"
+                                                    | "wgsl"
+                                                    | "glsl"
+                                                    | "txt"
+                                                    | "md"
+                                            )
+                                        ) {
+                                            self.open_script(&path)
+                                        } else {
+                                            self.status =
+                                                format!("Selected {}", display_path(&path));
+                                            Ok(())
+                                        }
+                                    };
+                                    self.report(result);
+                                }
+                            }
+                        }
                     });
-            });
+                });
         });
     }
 
@@ -480,11 +569,14 @@ impl Editor {
                     .strip_prefix(root)?
                     .to_string_lossy()
                     .replace('\\', "/");
+                if relative == "changes/original" || relative == "changes/built" {
+                    continue;
+                }
                 let extension = path.extension().and_then(|v| v.to_str()).unwrap_or("");
                 out.push(Resource {
                     uri: engine::project::resource_uri(manifest, &relative).unwrap_or_default(),
                     path: path.clone(),
-                    scene: extension == "wscene",
+                    scene: extension == "wscene" && !relative.starts_with("changes/"),
                     source: matches!(
                         extension,
                         "ts" | "js" | "tsx" | "jsx" | "mts" | "cts" | "mjs" | "cjs"

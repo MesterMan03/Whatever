@@ -1,13 +1,13 @@
 import type { RunSession } from "./RunSession.ts";
-import { Component, Physics, Type, field } from "@whatever-engine/api";
+import { type Entity, Component, Physics, Type, field } from "@whatever-engine/api";
 import { sweepLength } from "./navigation.ts";
 import { emit, playing, position, resolve, run } from "./session.ts";
 /** One entity owns one swept projectile and its lifetime. */
 export class Projectile extends Component {
   static readonly type = "core:Projectile";
   session: RunSession | null = null;
-  world = field(Type.Nullable(Type.Entity), null);
-  owner = field(Type.Nullable(Type.Entity), null);
+  world: Entity | null = null;
+  owner: Entity | null = null;
   direction = field(Type.Tuple(Type.F64, Type.F64, Type.F64), [0, 0, -1]);
   speed = field(Type.F64.with({ min: 1, max: 200 }), 30);
   range = field(Type.F64.with({ min: 1, max: 200 }), 40);
@@ -16,7 +16,7 @@ export class Projectile extends Component {
   private generation = -1;
   private active = true;
   private origin: Physics.Vec3 | null = null;
-  override async tick(dt: number): Promise<void> {
+  override tick(dt: number): void {
     if (!this.active) return;
     const state = run(this.session),
       world = resolve(this.world);
@@ -28,7 +28,7 @@ export class Projectile extends Component {
     }
     this.origin ??= position(this.entity);
     const step = sweepLength(this.speed, dt, this.travelled, this.range);
-    const hit = await Physics.world(world).castRay(this.origin, this.direction, {
+    const hit = Physics.world(world).castRay(this.origin, this.direction, {
       maxDistance: step,
       excludeBody: resolve(this.owner) ?? undefined,
       flags: Physics.QueryFilterFlag.EXCLUDE_SENSORS,

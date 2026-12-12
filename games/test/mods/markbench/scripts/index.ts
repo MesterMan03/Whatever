@@ -1,4 +1,6 @@
 import {
+  Type,
+  Struct,
   BuiltInComponents as C,
   Console,
   Engine,
@@ -58,8 +60,8 @@ let run: Run | null = null;
 let report: any = null;
 let checksum = 0;
 const packet = Network.Packet({
-  sequence: Network.Type.I32,
-  points: Network.Type.Array(Network.Type.F64, { maxLength: 64 }),
+  sequence: Type.I32,
+  points: Type.Array(Type.F64, { maxLength: 64 }),
 });
 const specification = Network.Specification("markbench:codec", {
   sample: { serverbound: { data: packet }, clientbound: { data: packet } },
@@ -76,7 +78,7 @@ Engine.on("init", async () => {
     Engine.mode === "client"
       ? await Network.registerClient(specification)
       : await Network.registerServer(specification, {
-          clientData: Network.Struct({}),
+          clientData: Struct({}),
           initialClientData: {},
         });
   Engine.log("info", "Markbench ready: markbench run " + presets().join(" | "));
@@ -197,13 +199,12 @@ function readHeldFields(count: number): void {
   const tagged = Scene.findByTag("markbench:entity");
   if (tagged.length !== count) throw new Error("Tag index mismatch");
   const ids = new Set(tagged.map((e) => e.id));
-  const rows = Scene.query([Payload, "core:transform"]);
+  const rows = Scene.query({ data: Payload, pose: C.Transform });
   if (rows.length !== count) throw new Error("Component index mismatch");
   let sum = 0;
-  for (const { entity, components } of rows) {
+  for (const { entity, data, pose } of rows) {
     if (!entity.exists || !ids.delete(entity.id)) throw new Error("Entity index mismatch");
-    const data = components[Payload.type];
-    const position = components["core:transform"].position;
+    const position = pose.position;
     for (let repeat = 0; repeat < 8; repeat++) sum += data.value + position[0];
   }
   // Each complete row of the staging grid contains x = 0..63 and value = 0.
@@ -426,7 +427,7 @@ function restore(r: Run): void {
     Engine.setMainCamera(r.previousCamera ?? "");
     if (r.previous?.frame) {
       Engine.setVsync(r.previous.frame.vsync);
-      Engine.setFpsCap(r.previous.frame.fps_cap);
+      Engine.setFpsCap(r.previous.frame.fpsCap);
     }
   }
 }
@@ -441,42 +442,32 @@ function beginStage(r: Run): void {
   r.setupPart = 0;
   if ((stage.setupParts ?? 1) === 1) stage.setup(r.setupPart++);
   r.frame = -3;
-  r.lastFrame = Profiler.latest()?.frame?.frame_number ?? 0;
+  r.lastFrame = Profiler.latest()?.frame?.frameNumber ?? 0;
   Engine.log("info", `Markbench stage ${stage.id} (${stage.count} work units/tick)`);
 }
 function summarize(r: Run) {
   const results = r.stages.map((stage, i) => {
     const samples = r.samples[i]!;
-    const metric = (
-      key:
-        | "total_ms"
-        | "scripts_ms"
-        | "commands_ms"
-        | "physics_ms"
-        | "snapshot_ms"
-        | "presentation_ms"
-        | "snapshot_bytes",
-    ) => distribution(samples.map((sample) => sample.native[key]));
+    const metric = (key: "totalMs" | "scriptsMs" | "commandsMs" | "physicsMs" | "presentationMs") =>
+      distribution(samples.map((sample) => sample.native[key]));
     const native = {
-      total_ms: metric("total_ms"),
-      scripts_ms: metric("scripts_ms"),
-      commands_ms: metric("commands_ms"),
-      physics_ms: metric("physics_ms"),
-      snapshot_ms: metric("snapshot_ms"),
-      presentation_ms: metric("presentation_ms"),
-      snapshot_bytes: metric("snapshot_bytes"),
+      total_ms: metric("totalMs"),
+      scripts_ms: metric("scriptsMs"),
+      commands_ms: metric("commandsMs"),
+      physics_ms: metric("physicsMs"),
+      presentation_ms: metric("presentationMs"),
     };
     const frames = r.frames[i]!.filter(
       (frame): frame is NonNullable<typeof frame> => frame !== null,
     );
-    const frame_ms = distribution(frames.map((frame) => frame.frame_ms));
+    const frame_ms = distribution(frames.map((frame) => frame.frameMs));
     return {
       id: stage.id,
       units_per_tick: stage.count,
       expected_draws: stage.draws,
       samples: samples.length,
-      first_tick: samples[0]?.native.tick_number ?? null,
-      last_tick: samples[samples.length - 1]?.native.tick_number ?? null,
+      first_tick: samples[0]?.native.tickNumber ?? null,
+      last_tick: samples[samples.length - 1]?.native.tickNumber ?? null,
       interval_ms: distribution(samples.map((sample) => sample.interval_ms)),
       valid:
         samples.length === r.measured &&
@@ -484,25 +475,24 @@ function summarize(r: Run) {
           (frames.length >= 2 &&
             frames.every(
               (frame) =>
-                (frame.unbatched_draw_calls ?? frame.draw_calls) >= (stage.draws ?? stage.count) &&
-                frame.draw_calls > 0 &&
+                (frame.unbatchedDrawCalls ?? frame.drawCalls) >= (stage.draws ?? stage.count) &&
+                frame.drawCalls > 0 &&
                 !frame.vsync &&
-                frame.fps_cap === null,
+                frame.fpsCap === null,
             ))),
       native,
       workload_ms: distribution(samples.map((sample) => sample.workload_ms)),
-      runtime_script_ms: distribution(samples.map((sample) => sample.runtime.script_ms)),
-      runtime_snapshot_ms: distribution(samples.map((sample) => sample.runtime.snapshot_ms)),
+      runtime_script_ms: distribution(samples.map((sample) => sample.runtime.scriptMs)),
       frame_ms,
-      encode_ms: distribution(frames.map((frame) => frame.encode_ms)),
-      submit_ms: distribution(frames.map((frame) => frame.submit_ms)),
-      present_ms: distribution(frames.map((frame) => frame.present_ms)),
-      render_cpu_ms: distribution(frames.map((frame) => frame.cpu_ms)),
-      surface_wait_ms: distribution(frames.map((frame) => frame.acquire_ms)),
+      encode_ms: distribution(frames.map((frame) => frame.encodeMs)),
+      submit_ms: distribution(frames.map((frame) => frame.submitMs)),
+      present_ms: distribution(frames.map((frame) => frame.presentMs)),
+      render_cpu_ms: distribution(frames.map((frame) => frame.cpuMs)),
+      surface_wait_ms: distribution(frames.map((frame) => frame.acquireMs)),
       unbatched_draw_calls: distribution(
-        frames.map((frame) => frame.unbatched_draw_calls ?? frame.draw_calls),
+        frames.map((frame) => frame.unbatchedDrawCalls ?? frame.drawCalls),
       ),
-      draw_calls: distribution(frames.map((frame) => frame.draw_calls)),
+      draw_calls: distribution(frames.map((frame) => frame.drawCalls)),
       score: score(native.total_ms.p95),
       presentation_score: stage.graphics ? score(frame_ms.p95) : null,
     };
@@ -638,7 +628,7 @@ Console.register({
     { name: "report", handler: () => (report ? JSON.stringify(report) : "No completed report") },
   ],
 });
-Engine.on("tick", ({ tick_number }) => {
+Engine.on("tick", ({ tickNumber }) => {
   const r = run;
   if (!r) return;
   try {
@@ -647,7 +637,7 @@ Engine.on("tick", ({ tick_number }) => {
     r.lastTick = now;
     const sample = Profiler.latest();
     if (sample) {
-      const scheduled = r.scheduled.get(sample.tick_number);
+      const scheduled = r.scheduled.get(sample.tickNumber);
       if (scheduled) {
         r.samples[scheduled.stage]!.push({
           native: sample as TickTimings,
@@ -655,10 +645,10 @@ Engine.on("tick", ({ tick_number }) => {
           runtime: Profiler.runtime(),
           workload_ms: scheduled.workload_ms,
         });
-        r.scheduled.delete(sample.tick_number);
-        if (sample.frame && sample.frame.frame_number !== r.lastFrame) {
+        r.scheduled.delete(sample.tickNumber);
+        if (sample.frame && sample.frame.frameNumber !== r.lastFrame) {
           r.frames[scheduled.stage]!.push(sample.frame as NonNullable<TickTimings["frame"]>);
-          r.lastFrame = sample.frame.frame_number;
+          r.lastFrame = sample.frame.frameNumber;
         }
       }
     }
@@ -684,7 +674,7 @@ Engine.on("tick", ({ tick_number }) => {
       const started = Profiler.now();
       stage.step(r.frame);
       if (r.frame >= r.warmup)
-        r.scheduled.set(tick_number, { stage: r.index, workload_ms: Profiler.now() - started });
+        r.scheduled.set(tickNumber, { stage: r.index, workload_ms: Profiler.now() - started });
     }
     r.frame++;
   } catch (error) {

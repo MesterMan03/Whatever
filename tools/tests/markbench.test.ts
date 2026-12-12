@@ -58,7 +58,7 @@ test("Markbench runs every headless workload, produces native timings and a comp
     expect(report.presentation_score).toBeNull();
     expect(report.environment.hosts).toBe(1);
     expect(report.environment.frame).toBeNull();
-    expect(report.results.every((stage: any) => stage.native.snapshot_bytes.mean === 0)).toBe(true);
+    expect(report.results.every((stage: any) => !("snapshot_bytes" in stage.native))).toBe(true);
     expect(stdout).not.toContain("failed:");
     console.log(`Markbench ${preset}: score ${report.score.toFixed(1)}, ${report.results.length} stages, ${report.elapsed_ms.toFixed(0)} ms`);
   } finally {

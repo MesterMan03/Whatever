@@ -18,11 +18,14 @@ pub fn discover_and_load(
 ) -> anyhow::Result<()> {
     let mut manifests: Vec<(ModManifest, std::path::PathBuf)> = Vec::new();
 
+    // Only compatible, explicitly opened workspaces take priority over an
+    // installed copy. Duplicate IDs within an installation still fail below.
+    let mut workspaces = HashSet::new();
     for dir in search_dirs {
         if !dir.exists() {
             continue;
         }
-        let mod_roots = if dir.join("mod.toml").is_file() {
+        let mod_roots = if dir.is_file() || dir.join("mod.toml").is_file() {
             vec![dir.to_path_buf()]
         } else {
             std::fs::read_dir(dir)
@@ -31,6 +34,25 @@ pub fn discover_and_load(
                 .collect::<Result<Vec<_>, _>>()?
         };
         for mod_root in mod_roots {
+            if mod_root.is_file() && mod_root.extension().is_some_and(|e| e == "wmod") {
+                let (info, manifest, files) = crate::packing::open_mod(&mod_root)?;
+                if registry.review.as_ref() != Some(&mod_root) && !compatible(&info, registry)? {
+                    tracing::warn!("skipping incompatible {}", mod_root.display());
+                    continue;
+                }
+                let id = manifest.meta.id.clone();
+                if registry.installed.contains(&mod_root) && workspaces.contains(&id) {
+                    tracing::info!(%id, "previewing workspace in place of installed package");
+                    continue;
+                }
+                anyhow::ensure!(
+                    !registry.packs.owners.contains_key(&id),
+                    "duplicate mod ID: {id}"
+                );
+                registry.packs.owners.insert(id, files);
+                manifests.push((manifest, mod_root));
+                continue;
+            }
             if !mod_root.is_dir() {
                 continue;
             }
@@ -38,10 +60,28 @@ pub fn discover_and_load(
             if !toml_path.exists() {
                 continue;
             }
+            let user = mod_root.join("mod.wproject").is_file();
+            if user {
+                let info = crate::packing::ModProject::parse(&std::fs::read(
+                    mod_root.join("mod.wproject"),
+                )?)?;
+                if registry.review.as_ref() != Some(&mod_root) && !compatible(&info, registry)? {
+                    tracing::warn!("skipping incompatible {}", mod_root.display());
+                    continue;
+                }
+            }
             let src = std::fs::read_to_string(&toml_path)
                 .with_context(|| format!("reading {}", toml_path.display()))?;
             let manifest: ModManifest =
                 toml::from_str(&src).with_context(|| format!("parsing {}", toml_path.display()))?;
+            if user {
+                if !registry.installed.contains(&mod_root) {
+                    workspaces.insert(manifest.meta.id.clone());
+                } else if workspaces.contains(&manifest.meta.id) {
+                    tracing::info!(id=%manifest.meta.id,"previewing workspace in place of installed mod");
+                    continue;
+                }
+            }
             debug.modloader(&format!(
                 "discovered mod '{}' at {}",
                 manifest.meta.id,
@@ -115,7 +155,9 @@ pub fn discover_and_load(
     let mod_assets: HashMap<String, std::path::PathBuf> = sorted
         .iter()
         .map(|(m, root)| {
-            let assets = if m.assets.root == "." {
+            let assets = if root.is_file() {
+                root.clone()
+            } else if m.assets.root == "." {
                 crate::sandbox::resolved_path(root).context("resolve mod root")?
             } else {
                 crate::sandbox::resolve_contained(root, &m.assets.root)
@@ -158,9 +200,11 @@ pub fn discover_and_load(
 
         let packed = registry.packs.owners.get(&mod_id);
         if let Some(files) = packed {
-            files
-                .validate_loose(&mod_root)
-                .with_context(|| format!("loose and packed files for '{mod_id}'"))?;
+            if mod_root.is_dir() {
+                files
+                    .validate_loose(&mod_root)
+                    .with_context(|| format!("loose and packed files for '{mod_id}'"))?;
+            }
             vfs.push_layer(Box::new(crate::packing::PackedLayer::new(
                 &mod_id,
                 files.clone(),
@@ -168,7 +212,9 @@ pub fn discover_and_load(
                 "",
             )));
         }
-        vfs.push_layer(Box::new(DiskLayer::new(mod_id.clone(), assets_root)));
+        if mod_root.is_dir() {
+            vfs.push_layer(Box::new(DiskLayer::new(mod_id.clone(), assets_root)));
+        }
         let mut mounts = manifest.mounts.clone();
         mounts
             .entry("scenes".into())
@@ -184,8 +230,7 @@ pub fn discover_and_load(
                 crate::sandbox::valid_storage_id(&prefix),
                 "invalid VFS mount '{prefix}'"
             );
-            let root = crate::sandbox::resolve_contained(&mod_root, &directory)
-                .with_context(|| format!("invalid mount '{prefix}' in mod '{mod_id}'"))?;
+
             if let Some(files) = packed {
                 vfs.push_layer(Box::new(crate::packing::PackedLayer::new(
                     &mod_id,
@@ -194,7 +239,11 @@ pub fn discover_and_load(
                     &prefix,
                 )));
             }
-            vfs.push_layer(Box::new(DiskLayer::mounted(mod_id.clone(), root, &prefix)));
+            if mod_root.is_dir() {
+                let root = crate::sandbox::resolve_contained(&mod_root, &directory)
+                    .with_context(|| format!("invalid mount '{prefix}' in mod '{mod_id}'"))?;
+                vfs.push_layer(Box::new(DiskLayer::mounted(mod_id.clone(), root, &prefix)));
+            }
         }
 
         // register explicit path overrides
@@ -204,7 +253,8 @@ pub fn discover_and_load(
             } else {
                 format!("{}://{}", mod_id, to_str)
             };
-            if let (Some(from), Some(to)) = (VfsPath::parse(from_str), VfsPath::parse(&to_resolved))
+            if let (Some(from), Some(_to)) =
+                (VfsPath::parse(from_str), VfsPath::parse(&to_resolved))
             {
                 let from_key = from.as_string();
                 if let Some(prev_mod) = first_overriders.get(&from_key)
@@ -219,7 +269,6 @@ pub fn discover_and_load(
                     );
                 }
                 first_overriders.insert(from_key, mod_id.clone());
-                vfs.add_override(from, to);
             }
         }
 
@@ -229,6 +278,8 @@ pub fn discover_and_load(
         });
     }
 
+    registry.resolve_changes(vfs)?;
+    registry.load_sdks()?;
     // Warn about dangling overrides: source asset doesn't physically exist
     for (source_str, declaring_mod) in &first_overriders {
         let Some(from) = VfsPath::parse(source_str) else {
@@ -253,6 +304,13 @@ pub fn discover_and_load(
     Ok(())
 }
 
+fn compatible(info: &crate::packing::ModProject, registry: &ModRegistry) -> anyhow::Result<bool> {
+    if let Some((id, v)) = &registry.game {
+        info.matches(id, v)
+    } else {
+        Ok(info.universal)
+    }
+}
 fn toposort(
     mut manifests: Vec<(ModManifest, std::path::PathBuf)>,
     debug: &mut DebugLogger,
@@ -294,11 +352,17 @@ fn toposort(
         }
     }
 
-    let key = |i: usize| (ids[i] != "core", ids[i].clone(), i);
+    // User workspaces start from the game's already composed asset view.
+    // Explicit dependencies and before/after edges still take precedence.
+    let user: Vec<_> = manifests
+        .iter()
+        .map(|(_, root)| root.is_file() || root.join("mod.wproject").is_file())
+        .collect();
+    let key = |i: usize| (ids[i] != "core", user[i], ids[i].clone(), i);
     let mut queue: BTreeSet<_> = (0..n).filter(|&i| in_degree[i] == 0).map(key).collect();
     let mut order: Vec<usize> = Vec::with_capacity(n);
 
-    while let Some((_, _, i)) = queue.pop_first() {
+    while let Some((_, _, _, i)) = queue.pop_first() {
         order.push(i);
         for &j in &adj[i] {
             in_degree[j] -= 1;

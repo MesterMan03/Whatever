@@ -1,11 +1,9 @@
 import { sceneCamera } from "../scene-store.ts";
 import { _getMode, _requireClient } from "../environment.ts";
 import type { EventName, EventPayloads } from "../types.ts";
-import { _handlers, _send, _EVENT_SUBSCRIBE } from "../shared.ts";
-import { _mainCameraCallbacks, nextReqId } from "../shared.ts";
+import { _handlers, _ticks, _send, _EVENT_SUBSCRIBE } from "../shared.ts";
 import { Entity } from "./ecs.ts";
 import type { EntityReference } from "../references.ts";
-import { _pending, type Pending } from "../pending.ts";
 
 /** Core engine events and logging. */
 export const Engine = {
@@ -15,19 +13,28 @@ export const Engine = {
   },
   /**
    * Subscribe to an engine event. The handler is called each time the event fires.
-   * Tick commands are submitted automatically before awaiting user promises.
+   * Returns a function that removes this subscription. Native writes take effect immediately.
    * A handler still awaiting a result is skipped on later ticks until it finishes.
    * Registering a handler also sends a `Subscribe` message to the engine automatically
-   * (except `mod_message`, which the engine routes unconditionally).
+   * (except `modMessage`, which the engine routes unconditionally).
    */
   on<E extends EventName>(
     event: E,
     handler: (payload: EventPayloads[E]) => void | Promise<void>,
-  ): void {
-    if (!_handlers.has(event)) _handlers.set(event, new Set());
+  ): () => void {
+    if (!_handlers.has(event)) {
+      _handlers.set(event, new Set());
+      const msgType = _EVENT_SUBSCRIBE[event];
+      if (msgType) _send({ type: "Subscribe", events: [msgType] });
+    }
     _handlers.get(event)!.add(handler as (payload: any) => void | Promise<void>);
-    const msgType = _EVENT_SUBSCRIBE[event];
-    if (msgType) _send({ type: "Subscribe", events: [msgType] });
+    let active = true;
+    return () => {
+      if (!active) return;
+      active = false;
+      _handlers.get(event)?.delete(handler);
+      if (event === "tick") _ticks.delete(handler);
+    };
   },
 
   /** Log a message via the engine logger. Output includes timestamp and mod ID. */
@@ -36,8 +43,8 @@ export const Engine = {
   },
 
   /** Change the next tick's interval. This tick keeps the delta already delivered to mods. */
-  setTickRate(ticks_per_second: number): void {
-    _send({ type: "SetTickRate", ticks_per_second });
+  setTickRate(ticksPerSecond: number): void {
+    _send({ type: "SetTickRate", ticks_per_second: ticksPerSecond });
   },
 
   /** Set the FPS cap. Pass `null` to remove the cap (uncapped). */
@@ -81,15 +88,5 @@ export const Engine = {
     _requireClient("Engine.getMainCamera");
     const id = sceneCamera();
     return id ? new Entity(id) : null;
-  },
-  requestMainCamera(): Pending<Entity | null> {
-    _requireClient("Engine.getMainCamera");
-    const request_id = nextReqId();
-    return _pending(
-      new Promise<string | null>((resolve, reject) => {
-        _mainCameraCallbacks.set(request_id, { resolve, reject });
-        _send({ type: "GetMainCamera", request_id });
-      }).then((id) => (id === null ? null : new Entity(id))),
-    );
   },
 };

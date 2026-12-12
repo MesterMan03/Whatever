@@ -1,8 +1,8 @@
 import { _send } from "../shared.ts";
 
 /** Public arg type for Console.register().
- * mod_id and entity_id are completed and validated by the engine; handlers receive strings. */
-export type ArgType = "string" | "int" | "float" | "bool" | "mod_id" | "entity_id";
+ * modId and entityId are completed and validated by the engine; handlers receive strings. */
+export type ArgType = "string" | "int" | "float" | "bool" | "modId" | "entityId";
 
 /** Argument specification for a command. */
 export type ArgSpec = {
@@ -12,24 +12,34 @@ export type ArgSpec = {
   description?: string;
   /** Called to provide autocomplete suggestions for this argument.
    *  Receives the current raw text the user has typed (empty string if nothing yet).
-   *  Return a list of candidate strings. Ignored for engine-provided mod_id/entity_id types. */
+   *  Return a list of candidate strings. Ignored for engine-provided modId/entityId types. */
   suggest?: (current: string) => string[] | Promise<string[]>;
 };
 
 /** A command or subcommand specification. */
-export type CommandSpec = {
+type ArgumentValue<A extends ArgSpec> = A["type"] extends "bool"
+  ? boolean
+  : A["type"] extends "int" | "float"
+    ? number
+    : string;
+type CommandArgs<A extends readonly ArgSpec[]> = string extends A[number]["name"]
+  ? Record<string, string | number | boolean>
+  : {
+      [K in A[number] as K["name"]]:
+        | ArgumentValue<K>
+        | (K extends { required: true } ? never : undefined);
+    };
+export type CommandSpec<A extends readonly ArgSpec[] = readonly ArgSpec[]> = {
   name: string;
   description?: string;
   subcommands?: CommandSpec[];
-  args?: ArgSpec[];
-  handler?: (
-    args: Record<string, string | number | boolean>,
-  ) => string | string[] | Promise<string | string[]>;
+  args?: A;
+  handler?: (args: CommandArgs<A>) => string | string[] | Promise<string | string[]>;
 };
 
 type _ArgSpec = {
   name: string;
-  type: ArgType;
+  type: Exclude<ArgType, "modId" | "entityId"> | "mod_id" | "entity_id";
   required: boolean;
   description: string;
   has_suggest: boolean;
@@ -52,13 +62,13 @@ const _argSuggesters = new Map<string, NonNullable<ArgSpec["suggest"]>>();
 function _specToInternal(spec: CommandSpec, pathPrefix: string): _CommandNodeSpec {
   const path = pathPrefix ? `${pathPrefix}.${spec.name}` : spec.name;
   const mappedArgs: _ArgSpec[] = (spec.args ?? []).map((a, i) => {
-    const engineSuggested = a.type === "mod_id" || a.type === "entity_id";
+    const engineSuggested = a.type === "modId" || a.type === "entityId";
     if (a.suggest && !engineSuggested) {
       _argSuggesters.set(`${path}:${i}`, a.suggest);
     }
     return {
       name: a.name,
-      type: a.type,
+      type: a.type === "modId" ? "mod_id" : a.type === "entityId" ? "entity_id" : a.type,
       required: a.required ?? false,
       description: a.description ?? "",
       has_suggest: !!a.suggest && !engineSuggested,
@@ -137,11 +147,15 @@ export async function _handleArgSuggestRequest(msg: {
 
 /** Register a command that users can invoke from the developer console. */
 export const Console = {
-  register(spec: CommandSpec): void {
+  /** Preserve inferred argument names when building nested subcommands. */
+  command<const A extends readonly ArgSpec[]>(spec: CommandSpec<A>): CommandSpec {
+    return spec as unknown as CommandSpec;
+  },
+  register<const A extends readonly ArgSpec[]>(spec: CommandSpec<A>): void {
     if (!/^[a-z_]+$/.test(spec.name)) {
       throw new Error(`Console.register: command name '${spec.name}' must match [a-z_]+`);
     }
-    const internal = _specToInternal(spec, "");
+    const internal = _specToInternal(Console.command(spec), "");
     _send({
       type: "RegisterCommand",
       name: internal.name,

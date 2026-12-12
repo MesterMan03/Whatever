@@ -188,7 +188,7 @@ impl Project {
             if item.meta.id == owner
                 && let Some(script) = value.get_mut("script").and_then(toml::Value::as_table_mut)
             {
-                for key in ["entry", "client", "server"] {
+                for key in ["entry", "client", "server", "sdk"] {
                     if let Some(toml::Value::String(path)) = script.get_mut(key) {
                         *path = replace_prefix(path, source, destination);
                     }
@@ -348,6 +348,12 @@ impl Project {
             .find(|(_, m)| m.meta.id == owner)
             .context("mod")?;
         editable(&manifest, relative)?;
+        if let Some(sdk) = manifest.script.as_ref().and_then(|s| s.sdk.as_ref()) {
+            ensure!(
+                !Path::new(sdk).starts_with(relative),
+                "Remove the SDK declaration from Mod Settings before deleting its file"
+            );
+        }
         let from = checked(&root, relative)?;
         ensure!(from.exists(), "source is missing");
         let trash = root.join(".whatever/trash").join(format!(

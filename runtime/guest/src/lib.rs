@@ -106,7 +106,11 @@ pub extern "C" fn initialize() -> i32 {
 }
 
 struct Sources(BTreeMap<String, String>);
-impl Resolver for Sources {
+struct Imports {
+    names: std::collections::BTreeSet<String>,
+    sdks: BTreeMap<String, Vec<String>>,
+}
+impl Resolver for Imports {
     fn resolve<'js>(
         &mut self,
         _ctx: &Ctx<'js>,
@@ -117,11 +121,24 @@ impl Resolver for Sources {
         if name == "@whatever-engine/api" {
             return Ok(name.into());
         }
-        if name.contains('\\') || (!name.starts_with('.') && base != "@engine/bootstrap") {
+        if name.starts_with("@mods/")
+            && self.names.contains(name)
+            && self
+                .sdks
+                .get(base)
+                .or_else(|| self.sdks.get(""))
+                .is_some_and(|ids| ids.iter().any(|id| id == name))
+        {
+            return Ok(name.into());
+        }
+        if base.starts_with("@mods/")
+            || name.contains('\\')
+            || (!name.starts_with('.') && base != "@engine/bootstrap")
+        {
             return Err(rquickjs::Error::new_resolving_message(
                 base,
                 name,
-                "Whatever module policy denied: only contained relative source imports and @whatever-engine/api are available",
+                "Whatever module policy denied: expected a contained source, @whatever-engine/api or a direct dependency SDK",
             ));
         }
         let mut parts: Vec<&str> = if name.starts_with('/') {
@@ -162,7 +179,7 @@ impl Resolver for Sources {
             "/index.js",
         ] {
             let candidate = format!("{path}{suffix}");
-            if self.0.contains_key(&candidate) {
+            if !candidate.starts_with("@mods/") && self.names.contains(&candidate) {
                 return Ok(candidate);
             }
         }
@@ -209,8 +226,12 @@ pub unsafe extern "C" fn compile_sources(pointer: *const u8, length: usize) -> i
                 guest.compiler_loaded.set(true);
             }
             let script = format!(
-                "JSON.stringify(__compileSources({},{},{}))",
-                input["files"], input["owner"], input["system"] == true
+                "JSON.stringify(__compileSources({},{},{},{},{}))",
+                input["files"],
+                input["owner"],
+                input["system"] == true,
+                input["typesOnly"] == true,
+                input["inspectTargets"] == true
             );
             ctx.eval::<String, _>(script)
                 .map_err(|e| exception(&ctx, e))
@@ -260,7 +281,8 @@ pub unsafe extern "C" fn load_package(pointer: *const u8, length: usize) -> i32 
         let guest=slot.as_ref().ok_or("Guest is not initialized")?;
         let input:serde_json::Value=serde_json::from_slice(input).map_err(|e|e.to_string())?;
         let modules:BTreeMap<String,String>=serde_json::from_value(input["modules"].clone()).map_err(|e|e.to_string())?;
-        guest.runtime.set_loader(Sources(modules.clone()),Sources(modules));
+        let sdks=input.get("sdk_imports").map(|v|serde_json::from_value(v.clone())).transpose().map_err(|e|e.to_string())?.unwrap_or_default();
+        guest.runtime.set_loader(Imports{names:modules.keys().cloned().collect(),sdks},Sources(modules));
         let script=format!(r#"import * as api from '@whatever-engine/api';
             api.__mode({mode});globalThis.__deliver=api.__deliver;
             globalThis.console=Object.freeze(Object.fromEntries(['log','info','warn','error','debug','trace'].map(level=>[level,(...values)=>api.Engine.log(level==='error'?'error':level==='warn'?'warn':'info',values.map(v=>typeof v==='string'?v:JSON.stringify(v)).join(' '))])));

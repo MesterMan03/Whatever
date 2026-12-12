@@ -1,10 +1,10 @@
-import { Network } from "@whatever-engine/api";
+import { Type, Struct, Network } from "@whatever-engine/api";
 
-const T = Network.Type;
+const T = Type;
 
 const PlayerId = T.VarInt.with({ min: 1 });
 const Text = T.String.with({ maxLength: 1024 });
-export const ClientData = Network.Struct({ playerId: T.Optional(PlayerId) });
+export const ClientData = Struct({ playerId: T.Optional(PlayerId) });
 export const Game = Network.Specification("network_example:game", {
   session: {
     serverbound: { list: Network.Packet({}) },

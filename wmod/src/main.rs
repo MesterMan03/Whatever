@@ -12,6 +12,7 @@ const HELP: &str = "Whatever development companion\n\n\
 Usage:\n\
   wmod --version                                  Print the shared release version\n\
   wmod create <directory>                         Interactive mod creation\n\
+  wmod mod build <directory> --output <filename.wmod>\n\
   wmod mod create <directory> --id <id> [--name <name>] [--project <project>] [--no-scripts]\n\
   wmod project create <directory> --id <id> [--name <name>] [--core <core-mod>]\n\
   wmod project check <project-or-directory>\n\
@@ -155,6 +156,14 @@ fn main() -> anyhow::Result<()> {
         ("", &args[1..])
     };
     match (action, subcommand) {
+        ("mod", "build") => {
+            let args = Arguments::parse(tail, &["output"])?;
+            args.count(1)?;
+            whatever_engine::packing::build_mod(
+                Path::new(args.at(0, "mod directory")?),
+                Path::new(args.required("output")?),
+            )?;
+        }
         ("library", "pack") => {
             let args = Arguments::parse(tail, &["output"])?;
             args.count(1)?;
@@ -200,12 +209,22 @@ fn main() -> anyhow::Result<()> {
         ("project", "bind-sdk") => {
             let args = Arguments::parse(tail, &[])?;
             args.count(1)?;
-            let project = Project::open(Path::new(args.at(0, "project")?))?;
-            project::bind_sdk(project.path.parent().context("project directory")?)?;
-            for root in project.roots()? {
-                if root.join("tsconfig.json").exists() {
-                    project::bind_sdk(&root)?;
+            let path = Path::new(args.at(0, "project")?);
+            let root = if path.is_file() {
+                path.parent().context("project directory")?
+            } else {
+                path
+            };
+            if root.join("mod.wproject").is_file() {
+                let target = root.join(".whatever/game.path");
+                if target.is_file() {
+                    Project::open(Path::new(std::fs::read_to_string(target)?.trim()))?
+                        .bind_mod_sdks(root)?;
+                } else {
+                    project::bind_sdk(root)?;
                 }
+            } else {
+                Project::open(path)?.bind_sdks()?;
             }
             tracing::info!("SDK binding updated");
         }

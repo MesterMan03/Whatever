@@ -53,6 +53,8 @@ pub struct ScriptConfig {
     pub entry: Option<String>,
     pub client: Option<String>,
     pub server: Option<String>,
+    /// One public TypeScript module. It does not need a startup entry.
+    pub sdk: Option<String>,
     #[serde(default = "default_runtime")]
     pub runtime: String,
 }

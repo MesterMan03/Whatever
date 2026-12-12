@@ -123,18 +123,33 @@ fn vector(ui: &mut egui::Ui, data: &mut Value, key: &str, label: &str, default: 
             .and_then(Value::as_f64)
             .unwrap_or(*value);
     }
-    ui.label(label);
     let mut changed = false;
     ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 3.;
+        ui.spacing_mut().button_padding.x = 3.;
+        ui.spacing_mut().interact_size.x = 23.;
+        ui.add_sized(
+            [67., 27.],
+            egui::Label::new(
+                egui::RichText::new(if key == "euler" { "Rotation" } else { label })
+                    .color(studio::DIM)
+                    .size(13.),
+            )
+            .truncate()
+            .halign(egui::Align::Min),
+        )
+        .on_hover_text(label);
+        let width = (ui.available_width() / 3. - 19.).max(26.);
         for i in 0..3 {
             let color = [
                 egui::Color32::from_rgb(220, 106, 117),
                 egui::Color32::from_rgb(125, 198, 142),
                 egui::Color32::from_rgb(106, 166, 235),
             ][i];
-            ui.colored_label(color, ["X", "Y", "Z"][i]);
+            ui.colored_label(color, egui::RichText::new(["X", "Y", "Z"][i]).size(11.));
             changed |= ui
-                .add(
+                .add_sized(
+                    [width, 26.],
                     egui::DragValue::new(&mut values[i])
                         .speed(0.05)
                         .max_decimals(3),
@@ -834,40 +849,41 @@ impl Editor {
             }
         });
         ui.add_space(8.0);
-        ui.horizontal_wrapped(|ui| {
-            ui.label(format!("Tags ({}/32)", entity.tags.len()));
-            let mut remove_tag = None;
-            for (index, tag) in entity.tags.iter().enumerate() {
-                if ui.small_button(format!("{tag} ×")).clicked() {
-                    remove_tag = Some(index);
+        egui::CollapsingHeader::new(format!("Tags ({}/32)", entity.tags.len())).show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                let mut remove_tag = None;
+                for (index, tag) in entity.tags.iter().enumerate() {
+                    if ui.small_button(format!("{tag} ×")).clicked() {
+                        remove_tag = Some(index);
+                    }
                 }
-            }
-            if let Some(index) = remove_tag {
-                entity.tags.remove(index);
-                changed = true;
-            }
-        });
-        ui.horizontal(|ui| {
-            let id = ui.make_persistent_id("new_entity_tag");
-            let mut tag = ui
-                .ctx()
-                .data_mut(|state| state.get_temp::<String>(id).unwrap_or_default());
-            let response = ui.add(egui::TextEdit::singleline(&mut tag).hint_text("New tag"));
-            let valid = entity.tags.len() < 32
-                && engine::ecs::validate_tag(&tag).is_ok()
-                && !entity.tags.contains(&tag);
-            if (ui
-                .add_enabled(valid, egui::Button::new("Add tag"))
-                .clicked()
-                || (response.lost_focus()
-                    && ui.input(|i| i.key_pressed(egui::Key::Enter))
-                    && valid))
-                && valid
-            {
-                entity.tags.push(std::mem::take(&mut tag));
-                changed = true;
-            }
-            ui.ctx().data_mut(|state| state.insert_temp(id, tag));
+                if let Some(index) = remove_tag {
+                    entity.tags.remove(index);
+                    changed = true;
+                }
+            });
+            ui.horizontal(|ui| {
+                let id = ui.make_persistent_id("new_entity_tag");
+                let mut tag = ui
+                    .ctx()
+                    .data_mut(|state| state.get_temp::<String>(id).unwrap_or_default());
+                let response = ui.add(egui::TextEdit::singleline(&mut tag).hint_text("New tag"));
+                let valid = entity.tags.len() < 32
+                    && engine::ecs::validate_tag(&tag).is_ok()
+                    && !entity.tags.contains(&tag);
+                if (ui
+                    .add_enabled(valid, egui::Button::new("Add tag"))
+                    .clicked()
+                    || (response.lost_focus()
+                        && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                        && valid))
+                    && valid
+                {
+                    entity.tags.push(std::mem::take(&mut tag));
+                    changed = true;
+                }
+                ui.ctx().data_mut(|state| state.insert_temp(id, tag));
+            });
         });
         ui.add_space(8.0);
         let mut remove = None;
@@ -887,11 +903,15 @@ impl Editor {
                 .find(|(id, _)| *id == kind)
                 .map(|(_, title)| *title)
                 .unwrap_or(&kind);
-            egui::Frame::group(ui.style())
-                .inner_margin(egui::Margin::same(10))
+            ui.separator();
+            egui::Frame::new()
+                .inner_margin(egui::Margin::symmetric(6, 5))
                 .show(ui, |ui| {
                     ui.push_id(&kind, |ui| {
                         ui.horizontal(|ui| {
+                            let (r, _) =
+                                ui.allocate_exact_size(egui::vec2(17., 23.), egui::Sense::hover());
+                            studio::cube(ui, r.center(), 7., studio::DIM);
                             ui.strong(title);
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),

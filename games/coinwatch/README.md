@@ -1,8 +1,12 @@
 # Coinwatch
 
 Session fields reference `RunSession` components directly. The Inspector filters compatible
-targets, and gameplay callbacks invoke the linked session behavior. Each scripted mod runs in
-an isolated QuickJS Wasm VM hosted directly by the engine.
+targets, and gameplay callbacks invoke the linked session behavior. Coinwatch
+works with QuickJS Wasm and the trusted JavaScriptCore backend.
+
+Try [Prism](../coinwatch_prism/README.md) to switch firing modes with Q or
+gamepad X and see the same game with modded assets. The coin has a dedicated
+texture at `core://textures/coin.png` so other gold scenery keeps its color.
 
 A small first-person survival game built entirely as an ordinary `core` mod. It exercises the official Whatever Starter `.wasset`: 31 distinct prefab designs decorate the arena, with 23 collectible spinning/bobbing coins, starter meshes for the sentinel and pulse launcher, textures, shaders, font, and audio. The complete imported library stays editable under `mods/core/libraries/whatever_starter`.
 

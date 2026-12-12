@@ -11,3 +11,4 @@
 /dosstub/snake-stub.exe
 # Retired local third-party checkout.
 /vendor/
+games/**/build

@@ -3,11 +3,32 @@ use super::*;
 impl Editor {
     pub(super) fn theme(&self) {
         let mut style = (*self.ctx.style()).clone();
+        #[cfg(windows)]
+        if let Ok(bytes) = std::fs::read(
+            Path::new(&std::env::var_os("WINDIR").unwrap_or("C:/Windows".into()))
+                .join("Fonts/segoeui.ttf"),
+        ) {
+            let mut fonts = egui::FontDefinitions::default();
+            fonts
+                .font_data
+                .insert("Studio".into(), egui::FontData::from_owned(bytes).into());
+            fonts
+                .families
+                .entry(egui::FontFamily::Proportional)
+                .or_default()
+                .insert(0, "Studio".into());
+            self.ctx.set_fonts(fonts);
+        }
+        for kind in [egui::TextStyle::Button, egui::TextStyle::Body] {
+            style
+                .text_styles
+                .insert(kind, egui::FontId::proportional(14.));
+        }
         let mut visuals = egui::Visuals::dark();
         visuals.override_text_color = Some(egui::Color32::from_rgb(214, 219, 227));
-        visuals.panel_fill = egui::Color32::from_rgb(29, 32, 38);
+        visuals.panel_fill = egui::Color32::from_rgb(27, 30, 35);
         visuals.window_fill = egui::Color32::from_rgb(34, 37, 44);
-        visuals.extreme_bg_color = egui::Color32::from_rgb(21, 24, 29);
+        visuals.extreme_bg_color = egui::Color32::from_rgb(18, 21, 25);
         visuals.faint_bg_color = egui::Color32::from_rgb(37, 41, 49);
         visuals.selection.bg_fill = egui::Color32::from_rgb(50, 79, 116);
         visuals.selection.stroke =
@@ -17,12 +38,40 @@ impl Editor {
         visuals.widgets.inactive.bg_fill = egui::Color32::from_rgb(43, 48, 57);
         visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(55, 66, 82);
         style.visuals = visuals;
-        style.spacing.item_spacing = egui::vec2(8.0, 7.0);
+        style.spacing.item_spacing = egui::vec2(7.0, 5.0);
+        style.spacing.interact_size.y = 29.0;
+        style.spacing.window_margin = egui::Margin::same(18);
+        style.spacing.menu_margin = egui::Margin::same(7);
         style.spacing.button_padding = egui::vec2(10.0, 5.0);
+        style.spacing.combo_width = 162.0;
+        style.spacing.scroll = egui::style::ScrollStyle {
+            floating: false,
+            foreground_color: false,
+            bar_width: 7.,
+            bar_inner_margin: 4.,
+            bar_outer_margin: 2.,
+            handle_min_length: 26.,
+            ..Default::default()
+        };
+        for state in [
+            &mut style.visuals.widgets.inactive,
+            &mut style.visuals.widgets.hovered,
+            &mut style.visuals.widgets.active,
+        ] {
+            state.corner_radius = egui::CornerRadius::same(5);
+            state.weak_bg_fill = state.bg_fill;
+        }
         style.spacing.text_edit_width = 180.0;
+        style.visuals.widgets.inactive.bg_fill = egui::Color32::from_rgb(73, 82, 96);
+        style.visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(96, 111, 135);
         self.ctx.set_style(style);
     }
     pub(super) fn ui(&mut self, ctx: &egui::Context) {
+        self.workspace_dialog(ctx);
+        self.mixin_dialog(ctx);
+        self.studio
+            .tabs
+            .edit_dialog(ctx, self.studio.target.as_ref().or(self.project.as_ref()));
         self.dialogs(ctx);
         self.preferences_ui(ctx);
         self.mod_editor_ui(ctx);
@@ -38,31 +87,23 @@ impl Editor {
             self.dragging_entity = None;
             self.dragging_entity = None;
         }
-        if self.project.is_none() {
+        let user_mod = self.studio.root.is_some();
+        if self.project.is_none() && !user_mod {
             self.viewport = egui::Rect::NOTHING;
             self.welcome_ui(ctx);
             return;
         }
-        self.entity_shortcuts(ctx);
+        if self.studio.tabs.active() && !self.input_blocked() && self.player.is_none() {
+            if ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::S)) {
+                let result = self.action(Action::Save);
+                self.report(result);
+            }
+        } else if !user_mod {
+            self.entity_shortcuts(ctx);
+        }
 
         ctx.data_mut(|state| {
             state.remove_temp::<hierarchy::DroppedEntity>(egui::Id::new("entity_drop"))
-        });
-        #[cfg(not(any(windows, target_os = "macos")))]
-        egui::TopBottomPanel::top("menu").show(ctx, |ui| {
-            egui::MenuBar::new().ui(ui, |ui| {
-                for (name, items) in menus::GROUPS {
-                    ui.menu_button(*name, |ui| {
-                        for (_, label, action) in *items {
-                            if ui.button(*label).clicked() {
-                                let result = self.action(*action);
-                                self.report(result);
-                                ui.close_kind(egui::UiKind::Menu);
-                            }
-                        }
-                    });
-                }
-            });
         });
         #[cfg(not(any(windows, target_os = "macos")))]
         if !ctx.wants_keyboard_input() {
@@ -79,104 +120,48 @@ impl Editor {
                 }
             }
         }
-        egui::TopBottomPanel::top("toolbar")
-            .exact_height(45.0)
-            .show(ctx, |ui| {
-                if self.has_dialog() {
-                    ui.disable();
-                }
-                ui.horizontal_centered(|ui| {
-                    ui.add_space(6.0);
-                    ui.label(
-                        egui::RichText::new("W")
-                            .strong()
-                            .size(22.0)
-                            .color(egui::Color32::from_rgb(129, 174, 248)),
-                    );
-                    let project = self
-                        .project
-                        .as_ref()
-                        .map(|p| p.name.as_str())
-                        .unwrap_or("Whatever Editor");
-                    ui.strong(project);
-                    if let Some(doc) = &self.document {
-                        ui.weak("/");
-                        let name = doc.path.file_name().unwrap_or_default().to_string_lossy();
-                        ui.label(format!("{name}{}", if self.unsaved() { " *" } else { "" }));
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .add_enabled(
-                                self.project.is_some()
-                                    && self.job.is_none()
-                                    && !self.component_reload.is_busy()
-                                    && self.component_reload.error.is_none(),
-                                egui::Button::new("Build Game"),
-                            )
-                            .on_hover_text(
-                                "Package the engine, mod runtime, launcher and selected mods",
-                            )
-                            .clicked()
+        self.studio_header(ctx);
+        if !self.studio.hide_right {
+            egui::SidePanel::right("inspector")
+                .resizable(true)
+                .default_width(345.0)
+                .width_range(290.0..=550.0)
+                .show(ctx, |ui| {
+                    ui.add_space(7.0);
+                    ui.horizontal(|ui| {
+                        ui.set_min_height(28.0);
+                        ui.spacing_mut().item_spacing.x = 3.;
+                        for (n, title) in ["Inspector", "Game Assets", "Changes"].iter().enumerate()
                         {
-                            let result = self.action(Action::Build);
-                            self.report(result);
-                        }
-                        ui.separator();
-                        if self.player.is_some() {
-                            if ui.button("■  Stop").clicked() {
-                                self.stop();
+                            if n == 1 && self.studio.info_universal {
+                                continue;
                             }
-                        } else if ui
-                            .add_enabled(
-                                self.project.is_some()
-                                    && self.job.is_none()
-                                    && !self.component_reload.is_busy()
-                                    && self.component_reload.error.is_none(),
-                                egui::Button::new("▶  Play"),
-                            )
-                            .on_hover_text(
-                                "Play in the viewport. Hold Shift to open a separate window.",
-                            )
-                            .clicked()
-                        {
-                            let result = self.play();
-                            self.report(result);
+                            if studio::tab(ui, title, self.studio.tab == n as u8) {
+                                self.studio.tab = n as u8
+                            }
                         }
                     });
-                });
-            });
-        egui::TopBottomPanel::bottom("status")
-            .exact_height(26.0)
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    if self.job.is_some() {
-                        ui.spinner();
-                        ui.add(egui::Label::new(&self.job_label).truncate())
-                            .on_hover_text(&self.job_label);
-                    } else if self.component_reload.is_busy() {
-                        ui.spinner();
-                        if let Some(progress) = self.component_reload.progress {
-                            ui.add(egui::ProgressBar::new(progress).desired_width(90.0));
-                        }
-                        ui.add(egui::Label::new(&self.component_reload.label).truncate())
-                            .on_hover_text(&self.component_reload.label);
-                    } else if let Some(error) = &self.component_reload.error {
-                        ui.colored_label(egui::Color32::LIGHT_RED, "Component reload failed")
-                            .on_hover_text(error);
-                        if ui.small_button("View log").clicked() {
-                            self.browser_tab = browser::BrowserTab::Log;
-                        }
-                    } else {
-                        ui.add(egui::Label::new(&self.status).truncate());
+                    ui.separator();
+                    if self.studio.tab != 0 {
+                        self.game_assets_ui(ui);
+                        return;
                     }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if let Some(project) = &self.project {
-                            ui.weak("Project")
-                                .on_hover_text(display_path(&project.path));
-                        }
-                    });
+                    egui::ScrollArea::vertical()
+                        .id_salt("inspector_scroll")
+                        .scroll_source(egui::scroll_area::ScrollSource {
+                            drag: false,
+                            ..Default::default()
+                        })
+                        .show(ui, |ui| {
+                            ui.set_min_width(ui.available_width());
+                            if user_mod {
+                                self.mod_inspector(ui)
+                            } else {
+                                self.inspector_ui(ui);
+                            }
+                        });
                 });
-            });
+        }
         egui::TopBottomPanel::bottom("project_browser")
             .frame(
                 egui::Frame::side_top_panel(&ctx.style())
@@ -186,63 +171,52 @@ impl Editor {
             .default_height(220.0)
             .min_height(130.0)
             .show(ctx, |ui| self.browser_ui(ui));
-        egui::SidePanel::left("hierarchy")
-            .resizable(true)
-            .default_width(260.0)
-            .width_range(210.0..=450.0)
-            .show(ctx, |ui| {
-                ui.add_space(7.0);
-                ui.horizontal(|ui| {
-                    ui.set_min_height(28.0);
-                    ui.strong("Hierarchy");
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.menu_button("+", |ui| {
-                            for &(label, action) in menus::PRESETS {
-                                if ui.button(label).clicked() {
-                                    let result = self.action(action);
-                                    self.report(result);
-                                    ui.close_kind(egui::UiKind::Menu);
+        if !self.studio.hide_left {
+            egui::SidePanel::left("hierarchy")
+                .resizable(true)
+                .default_width(260.0)
+                .width_range(210.0..=450.0)
+                .show(ctx, |ui| {
+                    ui.add_space(7.0);
+                    ui.horizontal(|ui| {
+                        ui.set_min_height(28.0);
+                        ui.strong("Hierarchy");
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if user_mod {
+                                if ui.button("↻").on_hover_text("Reload game scene").clicked() {
+                                    let r = self.reload_mod_scene();
+                                    self.report(r);
                                 }
+                                return;
                             }
+                            ui.menu_button("+", |ui| {
+                                for &(label, action) in menus::PRESETS {
+                                    if ui.button(label).clicked() {
+                                        let result = self.action(action);
+                                        self.report(result);
+                                        ui.close_kind(egui::UiKind::Menu);
+                                    }
+                                }
+                            });
                         });
                     });
+                    ui.separator();
+                    self.hierarchy_focused |= ui.rect_contains_pointer(ui.max_rect())
+                        && ui.input(|i| i.pointer.primary_pressed());
+                    egui::ScrollArea::vertical()
+                        .scroll_source(egui::scroll_area::ScrollSource {
+                            drag: false,
+                            ..Default::default()
+                        })
+                        .show(ui, |ui| self.hierarchy_ui(ui));
                 });
-                ui.separator();
-                self.hierarchy_focused |= ui.rect_contains_pointer(ui.max_rect())
-                    && ui.input(|i| i.pointer.primary_pressed());
-                egui::ScrollArea::vertical()
-                    .scroll_source(egui::scroll_area::ScrollSource {
-                        drag: false,
-                        ..Default::default()
-                    })
-                    .show(ui, |ui| self.hierarchy_ui(ui));
-            });
-        egui::SidePanel::right("inspector")
-            .resizable(true)
-            .default_width(345.0)
-            .width_range(290.0..=550.0)
-            .show(ctx, |ui| {
-                ui.add_space(7.0);
-                ui.horizontal(|ui| {
-                    ui.set_min_height(28.0);
-                    ui.strong("Inspector");
-                });
-                ui.separator();
-                egui::ScrollArea::vertical()
-                    .id_salt("inspector_scroll")
-                    .scroll_source(egui::scroll_area::ScrollSource {
-                        drag: false,
-                        ..Default::default()
-                    })
-                    .show(ui, |ui| {
-                        ui.set_min_width(ui.available_width());
-                        self.inspector_ui(ui);
-                    });
-            });
+        }
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(ctx, |ui| {
-                self.viewport_ui(ui);
+                if !self.files_ui(ui) {
+                    self.viewport_ui(ui);
+                }
             });
     }
     pub(super) fn viewport_overlay(&self, ui: &mut egui::Ui) {
@@ -258,6 +232,9 @@ impl Editor {
                     && let Some(point) = project(Vec3::from(transform.position))
                 {
                     let selected = paths.get(index) == Some(&doc.selected);
+                    if !selected && self.studio.root.is_some() {
+                        continue;
+                    }
                     let color = if selected {
                         egui::Color32::from_rgb(255, 184, 95)
                     } else {
@@ -287,38 +264,39 @@ impl Editor {
             }
         }
         painter.text(
-            rect.left_top() + egui::vec2(16.0, 12.0),
-            egui::Align2::LEFT_TOP,
-            "SCENE",
-            egui::FontId::monospace(11.0),
-            egui::Color32::from_gray(170),
-        );
-        painter.text(
             rect.left_bottom() + egui::vec2(16.0, -12.0),
             egui::Align2::LEFT_BOTTOM,
             "Drag to orbit   ·   MMB pan   ·   Scroll zoom   ·   F frame",
             egui::FontId::proportional(11.0),
             egui::Color32::from_gray(145),
         );
-        if self.project.is_none() {
-            painter.text(
-                rect.center(),
-                egui::Align2::CENTER_CENTER,
-                "Create or open a project from the File menu",
-                egui::FontId::proportional(20.0),
-                egui::Color32::GRAY,
-            );
-        }
     }
     fn dialogs(&mut self, ctx: &egui::Context) {
         if self.show_settings {
             let mut open = true;
-            egui::Modal::new(egui::Id::new("project_settings")).show(ctx,|ui|{ui.set_width(460.0);ui.horizontal(|ui| {ui.heading("Project & Build Settings");if ui.button("Close").clicked(){open=false;}});
-            egui::ScrollArea::vertical().max_height((ctx.screen_rect().height()-110.0).max(160.0)).show(ui, |ui| {
+            egui::Modal::new(egui::Id::new("project_settings")).show(ctx,|ui|{ui.set_width(520.0_f32.min(ctx.screen_rect().width()-60.0));
+            ui.spacing_mut().item_spacing=egui::vec2(12.,13.);
+            ui.horizontal(|ui|{
+                ui.heading("Project & build settings");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{if ui.button("Close").clicked(){open=false;}});
+            });
+            ui.horizontal(|ui|{
+                ui.selectable_value(&mut self.studio.settings,1,"Project");
+                ui.selectable_value(&mut self.studio.settings,0,"Build");
+                ui.selectable_value(&mut self.studio.settings,2,"Mods");
+            });
+            ui.separator();
+            egui::ScrollArea::vertical().id_salt(("settings",self.studio.settings)).max_height((ctx.screen_rect().height()-224.0).max(155.0)).show(ui, |ui| {
             if let Some(mut project)=self.project.clone(){
-                let mut changed=false;ui.heading("Game branding");ui.label("Game ID");changed|=ui.text_edit_singleline(&mut project.id).changed();ui.label("Display name / executable name");changed|=ui.text_edit_singleline(&mut project.name).changed();
-                ui.horizontal(|ui|{ui.label("Version");changed|=ui.text_edit_singleline(&mut project.build.version).changed();});
-                ui.horizontal(|ui|{ui.label("Company");changed|=ui.text_edit_singleline(&mut project.build.company).changed();});
+                let mut changed=false;
+                let previous_vm=project.build.script_vm;
+                if self.studio.settings==1{
+                    egui::Grid::new("branding").min_col_width(138.).spacing([12.,13.]).show(ui,|ui|{
+                        ui.spacing_mut().text_edit_width=270.;
+                        for (label,value) in [("Game ID",&mut project.id),("Display name",&mut project.name),("Version",&mut project.build.version),("Company",&mut project.build.company)]{
+                            ui.label(label);changed|=ui.text_edit_singleline(value).changed();ui.end_row();
+                        }
+                    });
                 ui.separator();ui.label("Executable icon");
                 ui.horizontal(|ui|{ui.label(project.build.icon.as_deref().and_then(|path|Path::new(path).file_name()).map(|name|name.to_string_lossy().into_owned()).unwrap_or("Whatever icon".into()));
                     if ui.button("Choose…").clicked()&&let Some(path)=self.file_dialog("Choose game icon").add_filter("Game icon",&["png","ico"]).pick_file(){
@@ -330,18 +308,18 @@ impl Editor {
                     if project.build.icon.is_some()&&ui.button("Reset").clicked(){project.build.icon=None;changed=true;}
                 });
                 ui.weak("PNG or ICO. Build embeds multiple icon sizes and game metadata into the launcher.");
-                ui.separator();ui.heading("Build");
+                }
+                if self.studio.settings==0{
                 let previous_target=project.build.target;
                 use engine::project::BuildTarget;
-                egui::ComboBox::from_label("Build target").selected_text(match previous_target {BuildTarget::Desktop=>"Desktop (host platform)",BuildTarget::Xbox=>"Xbox (UWP x64)"}).show_ui(ui,|ui|{
+                ui.horizontal(|ui|{ui.add_sized([144.,29.],egui::Label::new("Build target"));egui::ComboBox::from_id_salt("build_target").width(283.).selected_text(match previous_target {BuildTarget::Desktop=>"Desktop (host platform)",BuildTarget::Xbox=>"Xbox (UWP x64)"}).show_ui(ui,|ui|{
                     ui.selectable_value(&mut project.build.target,BuildTarget::Desktop,"Desktop (host platform)");
                     ui.selectable_value(&mut project.build.target,BuildTarget::Xbox,"Xbox (UWP x64)");
                 });
-                if previous_target!=project.build.target {changed=true; self.build_destination=None;}
+                });if previous_target!=project.build.target {changed=true; self.build_destination=None;}
                 if project.build.target==BuildTarget::Xbox {ui.weak("Builds a Developer Mode MSIX and deployable layout. Requires Windows and the Windows SDK.");}
-                let previous_vm = project.build.script_vm;
                 let native_available = ScriptVm::JscTrusted.check_host().is_ok();
-                egui::ComboBox::from_label("Script runtime")
+                ui.horizontal(|ui|{ui.add_sized([144.,29.],egui::Label::new("Script runtime"));egui::ComboBox::from_id_salt("script_runtime").width(283.)
                     .selected_text(previous_vm.label())
                     .show_ui(ui, |ui| {
                         ui.selectable_value(&mut project.build.script_vm, ScriptVm::Wasm, ScriptVm::Wasm.label());
@@ -349,9 +327,9 @@ impl Editor {
                             ui.selectable_value(&mut project.build.script_vm, ScriptVm::JscTrusted, "JavaScriptCore (trusted mods only)");
                         }).response.on_disabled_hover_text("Requires a Windows x64 build host.");
                     });
-                changed |= previous_vm != project.build.script_vm;
+                });changed |= previous_vm != project.build.script_vm;
                 if project.build.script_vm == ScriptVm::JscTrusted {
-                    ui.colored_label(egui::Color32::from_rgb(255, 202, 117), "Trusted mods only. Play and exported games run all scripts without Wasm memory or instruction limits.");
+                    egui::Frame::new().fill(egui::Color32::from_rgb(65,49,31)).corner_radius(6).inner_margin(12.).show(ui,|ui|{ui.colored_label(egui::Color32::from_rgb(255,218,156),"Trusted mods only. Native scripts run without Wasm memory or instruction limits.");});
                     if !native_available {
                         ui.colored_label(egui::Color32::LIGHT_RED, "Select QuickJS to play or build on this platform.");
                     }
@@ -360,7 +338,7 @@ impl Editor {
                 }
                 changed |= ui.checkbox(&mut project.build.encrypt_packs, "Password-protect game packs").changed();
                 if project.build.encrypt_packs { ui.weak("Build Game will ask for a password. All mod content is packed, including files marked loose. Bootstrap manifests and branding remain public."); }
-                ui.label("Exclude mods from the final build");
+                }else if self.studio.settings==2{ui.strong("Exclude from build");
                 for (id,_) in &self.mod_roots {
                     if id=="core" {continue;}
                     let mut excluded=project.build.exclude_mods.contains(id);
@@ -381,17 +359,21 @@ impl Editor {
                     }
                 }
                 if let Err(error)=project.validate_build_selection(){ui.colored_label(egui::Color32::LIGHT_RED,format!("{error:#}"));}
-                ui.weak("Player and mod runtime are included automatically.");
+                ui.weak("Player and mod runtime are included automatically.");}
+                if self.studio.settings==0{ui.separator();ui.strong("Output folder");
                 ui.horizontal(|ui|{ui.add(egui::Label::new(self.build_destination.as_ref().map(|path|display_path(path)).unwrap_or("Choose a destination on first Build".into())).truncate());
                     if ui.button("Browse…").clicked(){self.build_destination=self.file_dialog("Choose game build folder").pick_folder();}});
-                ui.weak("An empty folder or a previous Whatever build can be used. Source mods are protected.");
+                ui.weak("Choose an empty folder or a previous Whatever build.");}
                 if changed{match project.save(){Ok(())=>{
                     if previous_vm != project.build.script_vm {
                         self.jsc_play_trusted = project.build.script_vm == ScriptVm::JscTrusted;
                     }
                     if let Some(window)=&self.window{window.set_title(&format!("{} — Whatever Editor",project.name));}self.project=Some(project);},Err(error)=>self.status=format!("{error:#}")}}
-                ui.add_space(10.0);if ui.button("Build Game").clicked(){let result=self.action(Action::Build);self.report(result);}
             }
+            });
+            ui.separator();
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
+                if ui.add(studio::primary("Build game")).clicked(){let result=self.action(Action::Build);self.report(result);}
             });
         });
             self.show_settings = open && !ctx.input(|i| i.key_pressed(egui::Key::Escape));

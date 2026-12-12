@@ -1,37 +1,11 @@
+import { hostOptions } from "../host-fields.ts";
 import { Entity, _componentHydrators, _registerNativeComponent, hydrateReferences } from "./ecs.ts";
 import { Engine } from "./engine.ts";
 import { EntityRef, type EntityReference } from "../references.ts";
-import { _pending, type Pending } from "../pending.ts";
-import { _send, nextReqId } from "../shared.ts";
+import { nextReqId } from "../shared.ts";
 import type * as Options from "../physics-options.ts";
 import { _requestNow } from "../transport.ts";
 
-const callbacks = new Map<
-  string,
-  { resolve: (value: any) => void; reject: (error: Error) => void }
->();
-/** @internal */
-export function _handlePhysicsResponse(message: {
-  request_id: string;
-  result: unknown;
-  error: string | null;
-}): void {
-  const callback = callbacks.get(message.request_id);
-  if (!callback) return;
-  callbacks.delete(message.request_id);
-  message.error
-    ? callback.reject(new Error(message.error))
-    : callback.resolve(hydrateReferences(message.result));
-}
-function request<T>(command: object): Pending<T> {
-  const request_id = nextReqId();
-  return _pending(
-    new Promise<T>((resolve, reject) => {
-      callbacks.set(request_id, { resolve, reject });
-      _send({ type: "PhysicsRequest", request_id, request: command });
-    }),
-  );
-}
 function query<T>(request: object): T {
   return hydrateReferences(
     _requestNow({ type: "PhysicsRequest", request_id: nextReqId(), request }).result,
@@ -46,8 +20,8 @@ class DefaultWorldReference extends Entity {
     super("default:physics_world");
   }
   /** Obtain the real generational entity ID behind the default world's symbolic alias. */
-  get(): Promise<Entity> {
-    return request<Entity>({ op: "worldEntity", world: this }).get();
+  resolve(): Entity {
+    return query<Entity>({ op: "worldEntity", world: this });
   }
 }
 
@@ -139,7 +113,6 @@ export namespace Physics {
     rapier: NonNullable<WorldOptions["rapier"]> = {};
     constructor(options: WorldOptions = {}) {
       Object.assign(this, options);
-      delete (this as unknown as Record<string, unknown>).bodyB;
     }
   }
   export class RigidBody {
@@ -219,11 +192,12 @@ export namespace Physics {
     motor?: Motor | null;
     rapier: JointRapierOptions = {};
     constructor(options: JointOptions & { type?: Options.PhysicsJointType }) {
-      this.bodyA = options.bodyA ? ref(options.bodyA) : undefined;
-      this.connectedBody = ref(options.connectedBody ?? options.bodyB!);
+      const connected = options.connectedBody ?? options.bodyB;
+      if (connected === undefined || connected === null)
+        throw new TypeError("Joint requires connectedBody");
       Object.assign(this, options);
       this.bodyA = options.bodyA ? ref(options.bodyA) : undefined;
-      this.connectedBody = ref(options.connectedBody ?? options.bodyB!);
+      this.connectedBody = ref(connected);
     }
     static fixed(options: JointOptions): Joint {
       return new Joint({ ...options, type: "fixed" });
@@ -271,15 +245,11 @@ export namespace Physics {
     },
   };
   /** Native operations on an existing body component. Does not add or enable a component. */
-  export class BodyHandle implements Pending<void> {
+  export class BodyHandle {
     constructor(private readonly entity: EntityRef) {}
     private command(action: string, options: object = {}): this {
       query<void>({ op: "body", entity: this.entity, action, ...options });
       return this;
-    }
-    /** Wait for the commands queued on this handle so far, including their validation errors. */
-    get(): Promise<void> {
-      return Promise.resolve();
     }
     state(): BodyState {
       return query({ op: "state", entity: this.entity });
@@ -290,16 +260,20 @@ export namespace Physics {
     addForce(vector: Vec3, options: { point?: Vec3; wake?: boolean } = {}): this {
       return this.command("addForce", { vector, ...options });
     }
-    applyTorqueImpulse(vector: Vec3, wake = true): this {
+    applyTorqueImpulse(vector: Vec3, options: { wake?: boolean } | boolean = {}): this {
+      const wake = typeof options === "boolean" ? options : (options.wake ?? true);
       return this.command("applyTorqueImpulse", { vector, wake });
     }
-    addTorque(vector: Vec3, wake = true): this {
+    addTorque(vector: Vec3, options: { wake?: boolean } | boolean = {}): this {
+      const wake = typeof options === "boolean" ? options : (options.wake ?? true);
       return this.command("addTorque", { vector, wake });
     }
-    resetForces(wake = true): this {
+    resetForces(options: { wake?: boolean } | boolean = {}): this {
+      const wake = typeof options === "boolean" ? options : (options.wake ?? true);
       return this.command("resetForces", { wake });
     }
-    resetTorques(wake = true): this {
+    resetTorques(options: { wake?: boolean } | boolean = {}): this {
+      const wake = typeof options === "boolean" ? options : (options.wake ?? true);
       return this.command("resetTorques", { wake });
     }
     /** Select axes to preserve velocity on the others (e.g. steer horizontally without cancelling gravity). */
@@ -309,7 +283,8 @@ export namespace Physics {
     ): this {
       return this.command("setLinearVelocity", { vector, ...options });
     }
-    setAngularVelocity(vector: Vec3, wake = true): this {
+    setAngularVelocity(vector: Vec3, options: { wake?: boolean } | boolean = {}): this {
+      const wake = typeof options === "boolean" ? options : (options.wake ?? true);
       return this.command("setAngularVelocity", { vector, wake });
     }
     teleport(position: Vec3, options: { rotation?: Quat; wake?: boolean } = {}): this {
@@ -336,6 +311,7 @@ export namespace Physics {
         origin,
         direction,
         ...rest,
+        groups: hostOptions(rest.groups),
         excludeBody: excludeBody === undefined ? undefined : ref(excludeBody),
         excludeCollider: excludeCollider === undefined ? undefined : ref(excludeCollider),
       });
@@ -347,8 +323,8 @@ export namespace Physics {
   export function world(entity: EntityInput = defaultWorld): WorldHandle {
     return new WorldHandle(ref(entity));
   }
-  export function onEvent(handler: (event: Event) => void | Promise<void>): void {
-    Engine.on("physics", ({ event }) => handler(event));
+  export function onEvent(handler: (event: Event) => void | Promise<void>): () => void {
+    return Engine.on("physics", ({ event }) => handler(event));
   }
 }
 

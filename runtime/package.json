@@ -3,7 +3,7 @@
   "author": "Mester",
   "license": "Apache-2.0",
   "description": "TypeScript scripting API for Whatever Engine mods",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "type": "module",
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -12,7 +12,7 @@
   },
   "scripts": {
     "build:bundle": "bun ../tools/build-script-assets.ts",
-    "build:types": "bun run --bun dts-bundle-generator --project tsconfig.dts.json --out-file dist/index.d.ts src/index.ts",
+    "build:types": "bun run --bun dts-bundle-generator --export-referenced-types=false --project tsconfig.dts.json --out-file dist/index.d.ts src/index.ts",
     "build": "bun run build:types && bun run build:bundle",
     "prepublishOnly": "bun run build"
   },

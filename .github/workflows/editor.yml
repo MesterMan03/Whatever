@@ -22,20 +22,20 @@ jobs:
             platform: windows
             architecture: x86_64
             package: msi
-            previous_version: 0.10.0
-            previous_digest: 2ccd07c0fdcdf06df87366f1cdb5812d742af6277daee37882147cc33892b6a6
+            previous_version: 0.11.0
+            previous_digest: 2e646930d16ea24b471cef0a43713edd9d148ca6ecada986fdb3dbc25a1ec811
           - os: ubuntu-24.04
             platform: linux
             architecture: x86_64
             package: deb
-            previous_version: 0.10.0
-            previous_digest: 403b22d80f80ce0f8dd3bab4f3dfe5ca284c3616d232451b8aa75f27abddebc1
+            previous_version: 0.11.0
+            previous_digest: 7efd60bacd8f8fcfe9a477e138621171c968c1b6acd3e86ec1c435b9be3e0322
           - os: macos-15
             platform: macos
             architecture: arm64
             package: pkg
-            previous_version: 0.10.0
-            previous_digest: d35e83c1e2b343ec2f0f774cc1747829a1850449a3dd92a0c903fa99167193be
+            previous_version: 0.11.0
+            previous_digest: 2b57078fdaf988a887a111fd23ff9b8dab7da9fdabbf66f1724a1697b8621a12
     runs-on: ${{ matrix.os }}
     timeout-minutes: 180
     env:
@@ -107,6 +107,7 @@ jobs:
           bun run test:runtime
           bun run test:embedded
           bun run test:coinwatch
+          bun run test:modding
           bun run test:components
           bun run test:snapshots
           bun run test:server -- --bail=1

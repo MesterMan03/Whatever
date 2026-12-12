@@ -583,6 +583,14 @@ impl Engine {
                         .drain()
                         .map(|button| InputState::button_name(&button)),
                 );
+                input.mouse_buttons_released.extend(
+                    self.input
+                        .mouse_buttons_released
+                        .drain()
+                        .map(|button| InputState::button_name(&button)),
+                );
+                input.mouse_buttons_released.sort_unstable();
+                input.mouse_buttons_released.dedup();
                 input.mouse_buttons.sort_unstable();
                 input.mouse_buttons_pressed.sort_unstable();
                 input.mouse_buttons_pressed.dedup();
@@ -590,6 +598,7 @@ impl Engine {
                 self.input.clear_mouse_buttons();
                 input.mouse_buttons.clear();
                 input.mouse_buttons_pressed.clear();
+                input.mouse_buttons_released.clear();
             }
             let (dx, dy) = self.input.flush_mouse();
             if !input.mouse_captured {

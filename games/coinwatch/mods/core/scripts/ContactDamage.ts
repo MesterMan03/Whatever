@@ -1,11 +1,11 @@
 import type { RunSession } from "./RunSession.ts";
-import { Component, Type, field } from "@whatever-engine/api";
+import { type Entity, Component, Type, field } from "@whatever-engine/api";
 import { onContact } from "./contacts.ts";
 import { emit, id, playing } from "./session.ts";
 export class ContactDamage extends Component {
   static readonly type = "core:ContactDamage";
   session: RunSession | null = null;
-  target = field(Type.Nullable(Type.Entity), null);
+  target: Entity | null = null;
   private unsubscribe: (() => void) | null = null;
   override start(): void {
     const self = this.entity.id;

@@ -1,3 +1,7 @@
+mod user;
+pub(crate) use paths::{portable, walk};
+pub(crate) use user::open_mod;
+pub use user::{ModProject, build_mod};
 mod archive;
 mod catalog;
 mod crypto;

@@ -5,7 +5,8 @@ mod source_cache;
 pub use source_cache::SourceCacheKey;
 
 pub use runtime::{
-    EmbeddedLimits, EmbeddedRuntime, HostReply, HostRequest, SimulationRuntime, valid_mod_id,
+    EmbeddedLimits, EmbeddedRuntime, HostReply, HostRequest, MixinTarget, SimulationRuntime,
+    valid_mod_id,
 };
 
 #[cfg(test)]

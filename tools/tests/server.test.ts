@@ -72,28 +72,28 @@ const normal='import { Component, Engine, Scene, Mods } from "@whatever-engine/a
   'if(Engine.mode!=="server")throw new Error("mode missing before evaluation");'+
   'let ready=false;'+
   'Engine.on("init",async({mode})=>{if(mode!=="server")throw new Error("wrong init mode");'+
-  'const entity=await Scene.createEntity().get();entity.setComponent(new Check());'+
-  'const component=await entity.requestComponent(Check).get();if(!component?.ok)throw new Error("ECS IPC failed");'+
+  'const entity=Scene.createEntity();entity.setComponent(new Check());'+
+  'const component=entity.getComponent(Check);if(!component?.ok)throw new Error("ECS IPC failed");'+
   'const mods=await Mods.list();if(mods.some(mod=>mod.id==="client_only"))throw new Error("side filtering failed");'+
   'if(!mods.find(mod=>mod.id==="server_only")?.sides.includes("server"))throw new Error("side metadata missing");'+
   'ready=true;Engine.setTickRate(-1);Engine.log("info","INIT_COMPLETE");});'+
-  'Engine.on("tick",({tick_number,keys_pressed,mouse_delta})=>{if(keys_pressed.length||mouse_delta.some(x=>x!==0))throw new Error("server has input");'+
-  'if(ready&&tick_number>=5)Engine.log("info","FIXTURE_DONE");});';
+  'Engine.on("tick",({tickNumber,keysPressed,mouseDelta})=>{if(keysPressed.length||mouseDelta.some(x=>x!==0))throw new Error("server has input");'+
+  'if(ready&&tickNumber>=5)Engine.log("info","FIXTURE_DONE");});';
 
 test("prefabs spawn independent trees through the sandboxed embedded API", async () => {
   const prefab = JSON.stringify({version:1,name:"Pair",entity:{script_id:"root",components:{"fixture:link":{target:{$entity:"child"}}},children:[{script_id:"child",components:{"core:transform":{position:[0,1,0],rotation:[0,0,0,1],scale:[1,1,1]}}}]}});
   const source = `import { Component, Entity, Engine, Prefab, Scene } from "@whatever-engine/api";
 export class Link extends Component { static readonly type="fixture:link"; target: Entity | null=null; }
-Engine.on("init", async () => {
-  const a = await Prefab.spawn("fixture://pair");
-  const b = await Prefab.spawn("fixture://prefabs/pair.wprefab");
+Engine.on("init", () => {
+  const a = Prefab.spawn("fixture://pair");
+  const b = Prefab.spawn("fixture://prefabs/pair.wprefab");
   if (a.entityCount !== 2 || a.root.id !== a.get("root").id || a.root.id === b.root.id) throw Error("independent prefab roots failed");
-  const linkA = await a.root.requestComponent(Link).get();
-  const linkB = await b.root.requestComponent(Link).get();
+  const linkA = a.root.getComponent(Link);
+  const linkB = b.root.getComponent(Link);
   if (linkA?.target?.id !== a.get("child").id || linkB?.target?.id !== b.get("child").id) throw Error("prefab-local references leaked");
   let rejected = 0;
   for (const path of ["fixture://missing", "server_only://foreign"]) {
-    try { await Prefab.spawn(path); } catch { rejected++; }
+    try { Prefab.spawn(path); } catch { rejected++; }
   }
   if (rejected !== 2) throw Error("missing/dependency checks failed");
   if (!Scene.find(a.root.id) || !Scene.find(b.root.id)) throw Error("failed spawns disturbed earlier objects");
@@ -113,17 +113,17 @@ export class Pickup extends Component {
   session: Session | null=null;
   collect() { this.session?.award(10); }
 }
-Engine.on("init", async()=>{
-  const a=await Prefab.spawn("fixture://pair");
-  const b=await Prefab.spawn("fixture://pair");
-  const sa=await a.root.requestComponent(Session).get();
-  const sb=await b.root.requestComponent(Session).get();
+Engine.on("init", () => {
+  const a=Prefab.spawn("fixture://pair");
+  const b=Prefab.spawn("fixture://pair");
+  const sa=a.root.getComponent(Session);
+  const sb=b.root.getComponent(Session);
   if (!sa || !sb) throw Error("missing session");
   sa.peer?.collect();
   if(sa.score!==10 || sb.score!==0) throw Error("component references leaked between instances");
   if(sa.peer?.session?.entity.id!==sa.entity.id) throw Error("cyclic component references failed");
   a.get("pickup").destroy();
-  await a.root.requestComponent(Session).get();
+  a.root.getComponent(Session);
   let stale=false;
   try {sa.peer?.collect();} catch {stale=true;}
   if(!stale) throw Error("destroyed component target remained callable");
@@ -139,22 +139,22 @@ test("scene files instantiate independent hierarchies and reject invalid loads a
   const source = `
 import { Component, Entity, Engine, Scene } from "@whatever-engine/api";
 export class Link extends Component { static readonly type="fixture:link"; target: Entity | null=null; text=""; }
-Engine.on("init", async () => {
+Engine.on("init", () => {
   try {
-    const first = await Scene.loadScene("fixture://graph");
-    const second = await Scene.loadScene("fixture://scenes/graph.wscene");
+    const first = Scene.loadScene("fixture://graph");
+    const second = Scene.loadScene("fixture://scenes/graph.wscene");
     if (first.entityCount !== 2 || second.entities().length !== 2 || first.loadTime < 0) throw Error("scene metadata");
     if (first.get("root").id === second.get("root").id) throw Error("instances reused IDs");
     const child = second.get("child");
-    if ((await child.requestParent().get())?.id !== second.get("root").id) throw Error("parent");
-    const link = await child.requestComponent(Link).get();
+    if ((child.getParent())?.id !== second.get("root").id) throw Error("parent");
+    const link = child.getComponent(Link);
     if (link.target.id !== second.get("root").id || link.text !== "root") throw Error("reference remapping");
     for (const path of ["fixture://invalid", "fixture://missing", "fixture://../outside"]) {
       let rejected = false;
-      try { await Scene.loadScene(path); } catch { rejected = true; }
+      try { Scene.loadScene(path); } catch { rejected = true; }
       if (!rejected) throw Error("invalid load succeeded: " + path);
     }
-    if ((await Scene.listEntities()).length !== 4) throw Error("partial scene leaked entities");
+    if (Scene.listEntities().length !== 4) throw Error("partial scene leaked entities");
     Engine.log("info", "FIXTURE_DONE");
   } catch (error) { Engine.log("error", "SCENE_FAILURE " + error.stack); Engine.log("info", "FIXTURE_DONE"); }
 });`;
@@ -171,29 +171,25 @@ test("synchronous calls execute entity chains and capture intermediate query res
   const source = `
 import { Component, Engine, Scene, BuiltInComponents } from "@whatever-engine/api";
 export class Selected extends Component { ok = true; }
-Engine.on("init", async () => {
+Engine.on("init", () => {
   try {
     const parent = Scene.createEntity();
     const value = new BuiltInComponents.Transform({position:[1,0,0]});
     const child = Scene.createEntity().setComponent(value).setParent(parent);
-    const before = child.requestComponent("core:transform");
+    const first = child.copyComponent(BuiltInComponents.Transform);
     value.position[0] = 99;
     child.setComponent(new BuiltInComponents.Transform({position:[2,0,0]}));
-    const after = child.requestComponent("core:transform");
-    const ancestry = child.requestParent();
-    const children = parent.requestChildren();
-    const firstGet = before.get();
-    if (firstGet !== before.get()) throw new Error("get repeated work");
-    const [entity, parentEntity, first, second, actualParent, actualChildren] = await Promise.all([
-      child.get(), parent.get(), firstGet, after.get(), ancestry.get(), children.get(),
-    ]);
+    const second = child.getComponent(BuiltInComponents.Transform);
+    const actualParent = child.getParent();
+    const actualChildren = parent.getChildren();
     if (first.position[0] !== 1 || second.position[0] !== 2) throw new Error("query order or snapshot");
-    if (actualParent.id !== parentEntity.id || actualChildren[0].id !== entity.id) throw new Error("pending references");
+    if (actualParent.id !== parent.id || actualChildren[0].id !== child.id) throw new Error("entity references");
+    if ("get" in child || "isPending" in child || child.constructor.name === "PendingEntity") throw Error("deferred creation API leaked");
     const transform = { position: [0,0,0], rotation: [0,0,0,1], scale: [2,3,4] };
     const moved = Scene.createEntity().setComponent(new BuiltInComponents.Transform(transform)).move([3,4,5]);
-    const position = await moved.requestComponent("core:transform").get();
+    const position = moved.getComponent("core:transform");
     if (position.position.join() !== "3,4,5" || position.scale.join() !== "2,3,4") throw new Error("native move");
-    const selected = await Scene.createEntity().setComponent(new Selected()).requestComponent(Selected).get();
+    const selected = Scene.createEntity().setComponent(new Selected()).getComponent(Selected);
     if (!selected.ok) throw new Error("selected result");
     Engine.log("info", "FIXTURE_DONE");
   } catch (error) { Engine.log("error", "CHAIN_FAILURE " + error); }
@@ -207,13 +203,13 @@ test("mod dependency order exposes prior writes before a synchronous query", asy
   const source = `
 import { Engine, Scene, Entity, BuiltInComponents } from "@whatever-engine/api";
 Engine.on("init", () => Scene.createEntity().setComponent(new BuiltInComponents.Transform()));
-Engine.on("tick", ({ tick_number }) => {
-  const previous = new Entity("0:0").requestComponent("core:transform");
+Engine.on("tick", ({ tickNumber }) => {
+  const value = new Entity("0:0").copyComponent("core:transform");
   new Entity("0:0").setComponent(new BuiltInComponents.Transform({position:[1,0,0]}));
-  if (tick_number > 1) void previous.get().then(value => {
+  if (tickNumber > 1) {
     if (value.position[0] !== 2) Engine.log("error", "ORDER_FAILURE " + value.position[0]);
-    if (tick_number >= 4) Engine.log("info", "FIXTURE_DONE");
-  });
+    if (tickNumber >= 4) Engine.log("info", "FIXTURE_DONE");
+  }
 });`;
   const serverSource = `
 import { Engine, Entity, BuiltInComponents } from "@whatever-engine/api";
@@ -268,48 +264,50 @@ test("native network registration and offline codecs work through the embedded s
 });
 test("headless stdin executes registered mod commands using engine argument validation", async () => {
   const source='import {Engine,Console} from "@whatever-engine/api";'+
-    'Console.register({name:"probe",args:[{name:"target",type:"mod_id",required:true}],handler:({target})=>"FIXTURE_DONE target="+target});'+
+    'Console.register({name:"probe",args:[{name:"target",type:"modId",required:true}],handler:({target})=>"FIXTURE_DONE target="+target});'+
     'Engine.on("init",()=>Engine.log("info","CONSOLE_READY"));';
   const result=await runServer(source,{mode:"server",commandsOnReady:["probe core"]});
   expect(result.stdout).toContain("FIXTURE_DONE target=core");
 });
 
-test("pending ECS references, physics configuration and intermediate results round-trip through the embedded runtime",async()=>{
+test("synchronous ECS references, physics configuration and intermediate results round-trip through the embedded runtime",async()=>{
   const source=String.raw`
 import {Component,Engine,Entity,Physics,Scene} from "@whatever-engine/api";
 export class Refs extends Component {static readonly type="fixture:refs";target:Entity|null=null;nested:Entity[]=[];}
 function check(value,message){if(!value)throw new Error(message);}
-Engine.on("init",async()=>{try{
-  const arena=Scene.createEntity().setComponent(new Physics.World({gravity:[0,0,0],substeps:2,rapier:{integration:{num_solver_iterations:8,friction_model:"Coulomb"}}}));
-  const body=Scene.createEntity().move([0,4,0]).setComponent(Physics.RigidBody.dynamic({world:arena,ccd:true,rapier:{additional_solver_iterations:3}}));
+Engine.on("init", () => {try{
+  const arena=Scene.createEntity().setComponent(new Physics.World({gravity:[0,0,0],substeps:2,rapier:{integration:{numSolverIterations:8,frictionModel:"Coulomb"}}}));
+  const body=Scene.createEntity().move([0,4,0]).setComponent(Physics.RigidBody.dynamic({world:arena,ccd:true,rapier:{additionalSolverIterations:3}}));
   const left=Scene.createEntity().setComponent(new Physics.Collider({body,position:[-1,0,0],shape:Physics.Shape.sphere(0.5),mass:3}));
   const right=Scene.createEntity().setComponent(new Physics.Collider({body,position:[1,0,0],shape:Physics.Shape.box({size:[1,1,1]}),mass:4}));
   left.setParent(Scene.ref(right));
   const references=new Refs();references.target=left;references.nested=[right];body.setComponent(references);
   Physics.body(body).setLinearVelocity([3,1,0]);
-  const selected=left.requestComponent("core:collider");
-  const selectedState=Physics.body(body).state();
-  const selectedRefs=body.requestComponent(Refs);
-  const [entity,collider,state,refs,settings,parent]=await Promise.all([body.get(),selected.get(),selectedState,selectedRefs.get(),arena.requestComponent("core:physics_world").get(),left.requestParent().get()]);
+  const entity=body;
+  const collider=left.getComponent(Physics.Collider);
+  const state=Physics.body(body).state();
+  const refs=body.getComponent(Refs);
+  const settings=arena.getComponent(Physics.World);
+  const parent=left.getParent();
   check(parent.id===right.id,"typed entity reference parenting");
   check(collider instanceof Physics.Collider,"typed collider hydration");
-  check(collider.body.id===entity.id,"pending body reference");
+  check(collider.body.id===entity.id,"body reference");
   check(refs.target instanceof Entity && refs.nested[0] instanceof Entity,"custom nested reference hydration");
   check(refs.target.id===left.id && refs.nested[0].id===right.id,"custom reference targets");
   check(Math.abs(state.mass-7)<0.001 && state.linearVelocity[0]===3 && state.world.id===arena.id,"mass, velocity and world state: "+JSON.stringify(state));
-  check(settings.rapier.integration.num_solver_iterations===8 && settings.rapier.integration.dt===undefined,"world settings and engine dt");
-  const config=await entity.requestComponent("core:rigid_body").get();
+  check(settings.rapier.integration.numSolverIterations===8 && settings.rapier.integration.dt===undefined,"world settings and engine dt");
+  const config=entity.copyComponent(Physics.RigidBody);
   config.world=arena;
-  config.rapier.additional_solver_iterations=6;entity.setComponent(config);
+  config.rapier.additionalSolverIterations=6;entity.setComponent(config);
   left.removeComponent("core:collider");
-  const next=await Physics.body(entity).state();
+  const next=Physics.body(entity).state();
   check(Math.abs(next.mass-4)<0.001 && next.linearVelocity[0]===3,"ordered removal/configuration must preserve velocity");
-  const defaultWorld=await Physics.defaultWorld.get();
+  const defaultWorld=Physics.defaultWorld.resolve();
   check(defaultWorld instanceof Entity && defaultWorld.id.includes(":"),"default world entity");
-  const defaultSettings=await defaultWorld.requestComponent("core:physics_world").get();
+  const defaultSettings=defaultWorld.getComponent("core:physics_world");
   check(defaultSettings instanceof Physics.World,"default world ECS configuration");
-  try {await Physics.body(left).applyImpulse([1,0,0]).get();throw new Error("missing body accepted");}
-  catch(error){check(String(error).includes("no active rigid body"),"native mutation error must reach Pending.get");}
+  try {Physics.body(left).applyImpulse([1,0,0]);throw new Error("missing body accepted");}
+  catch(error){check(String(error).includes("no active rigid body"),"native mutation error must throw immediately");}
   Engine.log("info","PHYSICS_REFS_OK");
 }catch(error){Engine.log("error","PHYSICS_FAILURE "+error+" "+error.stack);}Engine.log("info","FIXTURE_DONE");});`;
   const result=await runServer(source,{mode:"server"});
@@ -325,11 +323,11 @@ Physics.onEvent(event=>{
  if(event.kind==="started" && !event.sensor)collision=true;
  if(event.kind==="contactForce" && event.totalForceMagnitude>0 && event.totalForce.length===3)force=true;
 });
-Engine.on("init",async()=>{try{
- floor=Scene.createEntity().move([0,-0.5,0]).setComponent(Physics.RigidBody.fixed()).setComponent(new Physics.Collider({shape:Physics.Shape.box({size:[30,1,30]}),events:["collision","contactForce"],rapier:{contact_force_event_threshold:0}}));
+Engine.on("init", () => {try{
+ floor=Scene.createEntity().move([0,-0.5,0]).setComponent(Physics.RigidBody.fixed()).setComponent(new Physics.Collider({shape:Physics.Shape.box({size:[30,1,30]}),events:["collision","contactForce"],rapier:{contactForceEventThreshold:0}}));
  body=Scene.createEntity().move([0,3,0]).setComponent(Physics.RigidBody.dynamic()).setComponent(new Physics.Collider({shape:Physics.Shape.box({size:[1,1,1]}),mass:2}));
  const implicit=Scene.createEntity().setComponent(Physics.RigidBody.fixed());
- const first=await Physics.world().castRay([0,10,0],[0,-1,0],{maxDistance:20});
+ const first=Physics.world().castRay([0,10,0],[0,-1,0],{maxDistance:20});
  if(first.collider.id!==body.id || Math.abs(first.distance-6.5)>0.001)throw new Error("same-batch creation query");
  const rows=Scene.query(["core:transform"]);
  const held=rows.find(row=>row.entity.id===implicit.id).components["core:transform"].position;
@@ -338,13 +336,13 @@ Engine.on("init",async()=>{try{
  Physics.body(body).teleport([3,3,0]);
  if(held[0]!==0 || position[0]!==3 || body.getComponent("core:world_transform").position[0]!==3)
    throw new Error("packed and individual poses disagree after teleport");
- const second=await Physics.world().castRay([0,10,0],[0,-1,0],{maxDistance:20,flags:Physics.QueryFilterFlag.EXCLUDE_SENSORS});
+ const second=Physics.world().castRay([0,10,0],[0,-1,0],{maxDistance:20,flags:Physics.QueryFilterFlag.EXCLUDE_SENSORS});
  if(second.collider.id!==floor.id)throw new Error("ordered teleport query");
  ready=true;
 }catch(error){finish(error);}});
-Engine.on("tick",async({tick_number})=>{if(!ready||done)return;if(!started)started=tick_number;if(tick_number-started<180)return;try{
- const state=await Physics.body(body).state();
- const transform=await body.requestComponent("core:transform").get();
+Engine.on("tick",async({tickNumber})=>{if(!ready||done)return;if(!started)started=tickNumber;if(tickNumber-started<180)return;try{
+ const state=Physics.body(body).state();
+ const transform=body.getComponent("core:transform");
  if(Math.abs(state.position[1]-0.5)>0.03 || Math.abs(transform.position[1]-0.5)>0.03)throw new Error("body did not settle or write back to ECS");
  if(!collision || !force)throw new Error("collision/force events missing");
  finish();
@@ -361,25 +359,25 @@ let scene,ready=false,started=0,done=false;
 function finish(error){if(done)return;done=true;if(error)Engine.log("error","PHYSICS_FAILURE "+error+" "+error.stack);else Engine.log("info","PHYSICS_SCENE_OK");Engine.log("info","FIXTURE_DONE");}
 Engine.on("init",async()=>{try{
  scene=await createDemoScene(undefined,"core://playground");
- const cubes=await Scene.findByTag("physics_demo:cube");if(cubes.length!==24)throw new Error("initial cubes");
- const transforms=await Promise.all(cubes.map(entity=>entity.requestComponent("core:transform").get()));
+ const cubes=Scene.findByTag("physics_demo:cube");if(cubes.length!==24)throw new Error("initial cubes");
+ const transforms=cubes.map(entity=>entity.getComponent("core:transform"));
  if(transforms.some(transform=>Math.abs(transform.position[0]-20)>4.51))throw new Error("authored spawn point was ignored");
- if(await scene.baseCube.getEnabled())throw new Error("base cube must remain disabled");
- const colliders=await Scene.requestQuery(["core:collider"]).get();if(colliders.length!==30)throw new Error("compound frame colliders");
+ if(scene.baseCube.getEnabled())throw new Error("base cube must remain disabled");
+ const colliders=Scene.query(["core:collider"]);if(colliders.length!==30)throw new Error("compound frame colliders");
  spawnCubes(scene,3);
- const more=await Scene.findByTag("physics_demo:cube");if(more.length!==27)throw new Error("additional cubes");
+ const more=Scene.findByTag("physics_demo:cube");if(more.length!==27)throw new Error("additional cubes");
  ready=true;
 }catch(error){finish(error);}});
-Engine.on("tick",async({tick_number})=>{if(!ready||done)return;if(!started)started=tick_number;if(tick_number-started<120)return;try{
- const state=await Physics.body(scene.player).state();
+Engine.on("tick",async({tickNumber})=>{if(!ready||done)return;if(!started)started=tickNumber;if(tickNumber-started<120)return;try{
+ const state=Physics.body(scene.player).state();
  if(Math.abs(state.position[1]-1)>0.04 || state.mass!==75)throw new Error("player capsule did not settle");
- const statuses=await Scene.requestQuery(["core:physics_status"]).get();
+ const statuses=Scene.query(["core:physics_status"]);
  for(const row of statuses)for(const status of Object.values(row.components["core:physics_status"]))if(!status.active)throw new Error("inactive playground physics: "+status.error);
- const cubes=await Scene.findByTag("physics_demo:cube");
- const cubeStates=await Promise.all(cubes.map(entity=>entity.requestComponent("core:rigid_body_state").get()));
+ const cubes=Scene.findByTag("physics_demo:cube");
+ const cubeStates=cubes.map(entity=>entity.getComponent("core:rigid_body_state"));
  if(cubeStates.some(state=>state.position[1]<0))throw new Error("cube fell through floor");
  destroyDemoScene(scene);
- const remaining=await Scene.listEntities();if(remaining.length!==0)throw new Error("playground leaked "+remaining.length+" entities");
+ const remaining=Scene.listEntities();if(remaining.length!==0)throw new Error("playground leaked "+remaining.length+" entities");
  finish();
 }catch(error){finish(error);}});`;
   const sceneSource=readFileSync(join(repository,"games/physics_demo/mods/core/scripts/scene.ts"),"utf8");
@@ -395,15 +393,15 @@ import {Engine,Physics,Scene} from "@whatever-engine/api";
 let body, first;
 Engine.on("init",()=>{
  const arena=Scene.createEntity().setComponent(new Physics.World({gravity:[0,0,0]}));
- body=Scene.createEntity().setComponent(Physics.RigidBody.dynamic({world:arena,rapier:{additional_mass:1}}));
+ body=Scene.createEntity().setComponent(Physics.RigidBody.dynamic({world:arena,rapier:{additionalMass:1}}));
  Physics.body(body).setLinearVelocity([1,0,0]);
 });
-Engine.on("tick",({tick_number,delta_seconds})=>{try{
- if(tick_number===1){if(Math.abs(delta_seconds-.01)>.00001)throw Error("first delta");Engine.setTickRate(20);}
- if(tick_number===2)first=Physics.body(body).state();
- if(tick_number===3){
+Engine.on("tick",({tickNumber,deltaSeconds})=>{try{
+ if(tickNumber===1){if(Math.abs(deltaSeconds-.01)>.00001)throw Error("first delta");Engine.setTickRate(20);}
+ if(tickNumber===2)first=Physics.body(body).state();
+ if(tickNumber===3){
   const second=Physics.body(body).state();
-  if(Math.abs(first.position[0]-.01)>.0001||Math.abs(second.position[0]-.06)>.0001||Math.abs(delta_seconds-.05)>.00001)throw Error("tick deltas were not stable: "+JSON.stringify([first.position,second.position]));
+  if(Math.abs(first.position[0]-.01)>.0001||Math.abs(second.position[0]-.06)>.0001||Math.abs(deltaSeconds-.05)>.00001)throw Error("tick deltas were not stable: "+JSON.stringify([first.position,second.position]));
   Engine.log("info","PHYSICS_CLOCK_OK");Engine.log("info","FIXTURE_DONE");
  }
 }catch(error){Engine.log("error","PHYSICS_FAILURE "+error);Engine.log("info","FIXTURE_DONE");}});`;
@@ -416,21 +414,21 @@ test("clones remap hierarchy references and disabled entities leave active queri
  const source=String.raw`
 import {Component,Entity,Engine,Scene} from "@whatever-engine/api";
 export class ChildLink extends Component {child:Entity|null=null;}
-Engine.on("init",async()=>{try {
+Engine.on("init", () => {try {
  const root=Scene.createEntity().setEnabled(false);
  const child=Scene.createEntity().setParent(root).addTag("fixture:active");
  const linked=new ChildLink();linked.child=child;root.setComponent(linked);
  const copy=root.clone({enabled:true});
- const children=await copy.requestChildren().get();
+ const children=copy.getChildren();
  if(children.length!==1)throw Error("clone hierarchy missing");
- const link=await copy.requestComponent(ChildLink).get();
+ const link=copy.getComponent(ChildLink);
  if(link.child.id!==children[0].id)throw Error("clone reference did not remap");
- if(!await copy.getEnabled()||await root.getEnabled())throw Error("enabled state mismatch");
- if((await Scene.findByTag("fixture:active")).length!==1)throw Error("inactive hierarchy queried");
+ if(!copy.getEnabled()||root.getEnabled())throw Error("enabled state mismatch");
+ if((Scene.findByTag("fixture:active")).length!==1)throw Error("inactive hierarchy queried");
  copy.setEnabled(false);
- if((await Scene.findByTag("fixture:active")).length!==0)throw Error("disable did not propagate");
+ if((Scene.findByTag("fixture:active")).length!==0)throw Error("disable did not propagate");
  root.destroy();copy.destroy();let rejected=false;
- try{await root.clone().get();}catch{rejected=true;}
+ try{root.clone();}catch{rejected=true;}
  if(!rejected)throw Error("stale clone did not reject");
  Engine.log("info","ENTITY_LIFECYCLE_OK");
  }catch(error){Engine.log("error","ENTITY_LIFECYCLE_FAILURE "+error.stack);}Engine.log("info","FIXTURE_DONE");});`;
@@ -441,9 +439,9 @@ Engine.on("init",async()=>{try {
 test("core initial scene is live before init and is not instantiated again by the API",async()=>{
  const scene={version:1,entities:[{name:"Startup Camera",script_id:"camera",components:{"core:transform":{position:[0,0,5],rotation:[0,0,0,1],scale:[1,1,1]},"core:camera":{}}},{name:"Template",script_id:"template",enabled:false,tags:["fixture:template"],components:{}}]};
  const source=String.raw`import {Engine,Scene} from "@whatever-engine/api";
-Engine.on("init",async()=>{try{const startup=Scene.initialScene();if(!startup||startup.entityCount!==2||startup.path!=="core://startup")throw Error("startup metadata missing");
- if((await Scene.listEntities()).length!==2)throw Error("startup loaded twice");
- if(await startup.get("template").getEnabled())throw Error("startup disabled flag lost");Engine.log("info","INITIAL_SCENE_OK");
+Engine.on("init", () => {try{const startup=Scene.initialScene();if(!startup||startup.entityCount!==2||startup.path!=="core://startup")throw Error("startup metadata missing");
+ if(Scene.listEntities().length!==2)throw Error("startup loaded twice");
+ if(startup.get("template").getEnabled())throw Error("startup disabled flag lost");Engine.log("info","INITIAL_SCENE_OK");
  }catch(error){Engine.log("error","INITIAL_SCENE_FAILURE "+error.stack);}Engine.log("info","FIXTURE_DONE");});`;
  const result=await runServer(source,{mode:"server",initialScene:"core://startup",files:{"scenes/startup.wscene":JSON.stringify(scene)}});
  expect(result.stdout).toContain("INITIAL_SCENE_OK");expect(result.stdout).not.toContain("INITIAL_SCENE_FAILURE");
@@ -476,15 +474,15 @@ test.each(["fixture://graph", "fixture://scenes/graph.wscene", "fixture://missin
   const source = `import {Component,Entity,Engine,Scene} from "@whatever-engine/api";
 export class ConsoleLink extends Component {static readonly type="fixture:link";target:Entity|null=null;}
 let ready=false, checked=false;
-Engine.on("init",async()=>{await Scene.createEntity().get();ready=true;Engine.log("info","CONSOLE_READY");});
-Engine.on("tick",async({tick_number})=>{if(!ready||checked||tick_number<15)return;checked=true;
+Engine.on("init", () => {Scene.createEntity();ready=true;Engine.log("info","CONSOLE_READY");});
+Engine.on("tick",async({tickNumber})=>{if(!ready||checked||tickNumber<15)return;checked=true;
 try {
- const entities=await Scene.listEntities();
+ const entities=Scene.listEntities();
  if(entities.length!==${valid ? 3 : 1})throw Error("wrong entity count: "+entities.length);
  if(${valid}) {
   const child=entities.find(entity=>entity.id==="2:0");
-  const parent=await child.requestParent().get();
-  const ref=await child.requestComponent(ConsoleLink).get();
+  const parent=child.getParent();
+  const ref=child.getComponent(ConsoleLink);
   if(ref.target.id!==parent.id)throw Error("scene reference/hierarchy mismatch");
  }
  Engine.log("info","SCENE_CONSOLE_OK");
@@ -522,9 +520,9 @@ export class Counter extends Component {
   count = field(Type.I32.with({min:0,max:10}),0);
   samples: number[] = [];
   private starts = 0;
-  override async start() {
+  override start() {
     this.starts++;
-    if (!(await this.entity.hasTag("tracked"))) throw Error("tag missing in start");
+    if (!(this.entity.hasTag("tracked"))) throw Error("tag missing in start");
     if (this.entity.getComponent(Counter)?.count !== this.count) throw Error("component snapshot mismatch");
     Engine.log("info","COMPONENT_STARTED");
   }
@@ -545,21 +543,21 @@ Engine.on("init",()=>Scene.createEntity().addTag("tracked").setComponent(new Cou
 test("native tags enforce capacity, clone membership and filter disabled entities", async () => {
   const source = `
 import { Engine, Scene } from "@whatever-engine/api";
-Engine.on("init",async()=>{
+Engine.on("init", () => {
   try {
     const entity = Scene.createEntity().addTag("enemy").addTag("flying");
     for(let i=2;i<32;i++) entity.addTag("tag"+i);
     entity.addTag("enemy");
     let capped=false;try{entity.addTag("overflow");}catch{capped=true;}if(!capped)throw Error("tag cap did not throw");
-    if((await entity.getTags()).length!==32)throw Error("tag cap");
-    if(await entity.hasTag("overflow"))throw Error("overflow accepted");
+    if(entity.getTags().length!==32)throw Error("tag cap");
+    if(entity.hasTag("overflow"))throw Error("overflow accepted");
     const clone=entity.clone();
-    if(!(await clone.hasTag("flying")))throw Error("clone tags");
+    if(!(clone.hasTag("flying")))throw Error("clone tags");
     clone.setEnabled(false);
-    if((await Scene.findByTags({all:["enemy"],any:["flying","walking"],none:["dead"]})).length!==1)throw Error("tag query");
-    if((await Scene.findByTag("enemy",{includeDisabled:true})).length!==2)throw Error("disabled filter");
+    if((Scene.findByTags({all:["enemy"],any:["flying","walking"],none:["dead"]})).length!==1)throw Error("tag query");
+    if((Scene.findByTag("enemy",{includeDisabled:true})).length!==2)throw Error("disabled filter");
     entity.removeTag("enemy");
-    if((await Scene.findByTag("enemy")).length!==0)throw Error("tag removal");
+    if((Scene.findByTag("enemy")).length!==0)throw Error("tag removal");
     Engine.log("info","FIXTURE_DONE");
   } catch(error){Engine.log("error","TAG_FAILURE "+error);Engine.log("info","FIXTURE_DONE");}
 });`;
@@ -587,23 +585,22 @@ Engine.on("init",()=>Scene.createEntity().setComponent(new Replaced()));`;
 test("live components update immediately while explicit snapshots retain old generations", async () => {
   const result = await runServer(`
 import {Engine,Scene,Entity,BuiltInComponents as C,Profiler} from "@whatever-engine/api";
-Engine.on("init",async()=>{try {
+Engine.on("init", () => {try {
  const parent=Scene.createEntity().setComponent(new C.Transform({position:[10,0,0]}));
  const child=Scene.createEntity().setComponent(new C.Transform({position:[1,0,0]})).setParent(parent).addTag("snapshot");
  const first=child.getComponent("core:transform");
- if(!child.exists||child.isPending||first.position[0]!==1||Object.isFrozen(first.position))throw Error("immediate read");
+ if(!child.exists||first.position[0]!==1||Object.isFrozen(first.position))throw Error("immediate read");
  child.move([2,0,0]).setEulerDegrees(0,90,0);
  if(first.position[0]!==2||child.getComponent("core:world_transform").position[0]!==12)throw Error("retained/local world transform");
- await child.get();
  const retained=Scene.snapshot();const id=child.id;
- if(!retained.has(id)||!Scene.find(id)||child.isPending)throw Error("commit missing");
- const native=await child.requestComponent("core:transform").get();
+ if(!retained.has(id)||!Scene.find(id))throw Error("commit missing");
+ const native=child.getComponent("core:transform");
  if(native.position[0]!==2||Math.abs(native.rotation[1]-Math.SQRT1_2)>0.001)throw Error("patch lost fields");
  const oldPose=child.getComponent("core:world_transform");
  parent.getComponent("core:transform").position[0]=20;
  if(oldPose.position[0]!==12||child.getComponent("core:world_transform").position[0]!==22)throw Error("parent patch left stale world transform");
  child.destroy();if(child.exists||parent.getChildren().length)throw Error("local removal");
- const next=await Scene.createEntity().get();
+ const next=Scene.createEntity();
  if(new Entity(id).exists||!next.exists||!retained.has(id))throw Error("generation/retained snapshot");
  if(Profiler.now()<0||Profiler.memory().rss<=0)throw Error("native metrics missing");
  Engine.log("info","SNAPSHOT_OK");

@@ -1,9 +1,9 @@
-import { Component, Type, field, type Physics } from "@whatever-engine/api";
+import { type Entity, Component, Type, field, type Physics } from "@whatever-engine/api";
 import { EnemyNavigation } from "./EnemyNavigation.ts";
 import { library, position, resolve } from "./session.ts";
 export class EnemyAppearance extends Component {
   static readonly type = "core:EnemyAppearance";
-  body = field(Type.Nullable(Type.Entity), null);
+  body: Entity | null = null;
   private previous: Physics.Vec3 | null = null;
   override tick(): void {
     const body = resolve(this.body);

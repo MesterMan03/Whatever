@@ -29,8 +29,10 @@ function freeze<T>(value: T): T {
   return value;
 }
 export class PacketDefinition<F extends Fields> extends StructDefinition<F> {}
-export function definePacket<const F extends Fields>(fields: F): PacketDefinition<F> {
-  const packet = new PacketDefinition(fields);
+export function definePacket<const F extends Fields>(
+  fields: F & Record<string, DataType<unknown> & import("../schema.ts").NetworkField>,
+): PacketDefinition<F> {
+  const packet = new PacketDefinition<F>(fields);
   assertNetworkSchema(packet.schema);
   return Object.freeze(packet);
 }

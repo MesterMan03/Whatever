@@ -1,5 +1,6 @@
 import type { RunSession } from "./RunSession.ts";
 import {
+  type Entity,
   BuiltInComponents as C,
   Component,
   Engine,
@@ -8,12 +9,12 @@ import {
   field,
 } from "@whatever-engine/api";
 import { clamp } from "./navigation.ts";
-import { pad } from "./controls.ts";
+import { controls } from "./controls.ts";
 import { listen, playing, resolve } from "./session.ts";
 export class MouseLook extends Component {
   static readonly type = "core:MouseLook";
   session: RunSession | null = null;
-  camera = field(Type.Nullable(Type.Entity), null);
+  camera: Entity | null = null;
   sensitivity = field(Type.F64.with({ min: 0.0001, max: 0.02 }), 0.002);
   pitchLimit = field(Type.F64.with({ min: 0.1, max: 1.56 }), 1.45);
   private yaw = 0;
@@ -43,7 +44,7 @@ export class MouseLook extends Component {
   }
   override tick(dt: number): void {
     if (!playing(this.session)) return;
-    const [x, y] = pad.look.value;
+    const [x, y] = controls.look.value;
     const [mx, my] = Input.mouseCaptured ? Input.mouseDelta : [0, 0];
     if (!x && !y && !mx && !my) return;
     this.yaw -= mx * this.sensitivity + x * 2.8 * dt;

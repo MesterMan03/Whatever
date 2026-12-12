@@ -1,0 +1,17 @@
+{
+  "compilerOptions": {
+    "target": "ESNext",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "allowImportingTsExtensions": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "rootDirs": ["changes/mixin/core", "../coinwatch/mods/core"],
+    "paths": {
+      "@whatever-engine/api": ["../../runtime/dist/index.d.ts"],
+      "@game/core/*": ["../coinwatch/mods/core/*"]
+    }
+  },
+  "include": ["changes/mixin/**/*.ts"]
+}

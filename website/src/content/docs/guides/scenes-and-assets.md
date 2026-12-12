@@ -23,7 +23,7 @@ Share authoring content as `.wasset` ZIPs with creator/license metadata. Import 
 ```ts
 import { Prefab } from "@whatever-engine/api";
 
-const instance = await Prefab.spawn("core://prefabs/my_object.wprefab");
+const instance = Prefab.spawn("core://prefabs/my_object.wprefab");
 instance.root.setEulerDegrees(0, 90, 0);
 ```
 
@@ -32,8 +32,8 @@ instance.root.setEulerDegrees(0, 90, 0);
 ```ts
 import { Engine, Scene } from "@whatever-engine/api";
 
-Engine.on("init", async () => {
-  const scene = await Scene.loadScene("core://main");
+Engine.on("init", () => {
+  const scene = Scene.loadScene("core://main");
   const camera = scene.get("camera");
   if (Engine.mode === "client") Engine.setMainCamera(camera);
   Engine.log("info", `Loaded ${scene.entityCount} entities in ${scene.loadTime} ms`);
@@ -63,8 +63,8 @@ root = "assets"
 The engine instantiates it before script Init and selects its first enabled camera. Adopt the existing instance instead of loading a second copy:
 
 ```ts
-Engine.on("init", async () => {
-  const scene = Scene.initialScene() ?? await Scene.loadScene("core://main");
+Engine.on("init", () => {
+  const scene = Scene.initialScene() ?? Scene.loadScene("core://main");
   if (Engine.mode === "client") Engine.setMainCamera(scene.get("camera"));
 });
 ```
@@ -73,7 +73,7 @@ This assumes the project's startup scene is `core://main`. When writing a reusab
 
 ## Edit data explicitly
 
-Synchronous reads return immutable committed data plus your local command overlay. Modify components through a draft or set a new class instance:
+Access a live handle directly or change several fields in a synchronous draft.
 
 ```ts
 import { BuiltInComponents, Scene } from "@whatever-engine/api";
@@ -86,6 +86,6 @@ entity.editComponent("core:transform", (transform) => {
 });
 ```
 
-Use `requestComponent(...).get()` for an explicit ordered native query. A plain snapshot read does not wait for the engine to execute pending commands.
+Use `entity.copyComponent(BuiltInComponents.Transform)` to retain the previous values across edits.
 
 For file shapes, hierarchy, clone behavior, tags, references, and built-in component options, use the [scene reference](/reference/api/scenes/) and [entity reference](/reference/api/entities/). Custom WGSL and supported mesh formats are in the [shader reference](/reference/shaders/).

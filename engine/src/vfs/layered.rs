@@ -6,6 +6,7 @@ use std::io::Write;
 use std::sync::{Arc, Mutex};
 
 pub struct LayeredVfs {
+    modified: HashMap<String, Vec<u8>>,
     layers: Vec<Box<dyn Vfs>>,
     overrides: HashMap<String, VfsPath>,
     override_dests: HashSet<String>,
@@ -17,6 +18,7 @@ pub struct LayeredVfs {
 impl LayeredVfs {
     pub fn new() -> Self {
         LayeredVfs {
+            modified: HashMap::new(),
             layers: Vec::new(),
             overrides: HashMap::new(),
             override_dests: HashSet::new(),
@@ -45,12 +47,16 @@ impl LayeredVfs {
         self.layers.iter().any(|layer| layer.exists(path))
     }
 
+    pub(crate) fn set_modified(&mut self, path: String, bytes: Vec<u8>) {
+        self.modified.insert(path, bytes);
+    }
     pub fn add_override(&mut self, from: VfsPath, to: VfsPath) {
         self.vfs_log(&format!(
             "override: {} -> {}",
             from.as_string(),
             to.as_string()
         ));
+        self.modified.remove(&from.as_string());
         self.override_dests.insert(to.as_string());
         self.overrides.insert(from.as_string(), to);
     }
@@ -80,6 +86,9 @@ impl Vfs for LayeredVfs {
                 path.as_string()
             ));
             return Err(VfsError::NotFound(path.as_string()));
+        }
+        if let Some(data) = self.modified.get(&path.as_string()) {
+            return Ok(data.clone());
         }
         let resolved = self.overrides.get(&path.as_string()).unwrap_or(path);
         for layer in self.layers.iter().rev() {

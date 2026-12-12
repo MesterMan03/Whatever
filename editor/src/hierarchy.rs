@@ -154,34 +154,81 @@ fn rows(
             egui::pos2(x + 28.0, rect.center().y),
             egui::vec2(10.0, 10.0),
         );
-        let stroke = egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(130, 177, 229));
+        let c = icon.center();
         if entity.components.keys().any(|kind| kind.ends_with("light")) {
-            ui.painter().circle_stroke(icon.center(), 4.0, stroke);
+            let line = egui::Stroke::new(1.2_f32, egui::Color32::from_rgb(248, 191, 85));
+            ui.painter().circle_stroke(c, 3.4, line);
+            for n in 0..8 {
+                let dir = egui::Vec2::angled(n as f32 * std::f32::consts::FRAC_PI_4);
+                ui.painter()
+                    .line_segment([c + dir * 5., c + dir * 7.], line);
+            }
+        } else if entity.components.contains_key("core:camera") {
+            let stroke = egui::Stroke::new(1.1_f32, studio::DIM);
+            ui.painter().rect_stroke(
+                icon.translate(egui::vec2(-2., 0.)),
+                1.,
+                stroke,
+                egui::StrokeKind::Middle,
+            );
+            ui.painter().add(egui::Shape::line(
+                vec![
+                    c + egui::vec2(3., -2.),
+                    c + egui::vec2(7., -4.),
+                    c + egui::vec2(7., 4.),
+                    c + egui::vec2(3., 2.),
+                ],
+                stroke,
+            ));
         } else {
-            ui.painter()
-                .rect_stroke(icon, 1.0, stroke, egui::StrokeKind::Middle);
-            ui.painter()
-                .line_segment([icon.left_top(), icon.right_bottom()], stroke);
+            studio::cube(
+                ui,
+                c,
+                6.6,
+                if entity.components.contains_key("core:mesh_renderer") {
+                    studio::BLUE
+                } else if entity.children.is_empty() {
+                    studio::DIM
+                } else {
+                    egui::Color32::from_rgb(114, 204, 169)
+                },
+            );
         }
         let name = if entity.name.is_empty() {
             entity.script_id.as_deref().unwrap_or("Entity")
         } else {
             &entity.name
         };
-        ui.painter().text(
-            egui::pos2(x + 44.0, rect.center().y),
-            egui::Align2::LEFT_CENTER,
+        let mut label = rect;
+        label.min.x = x + 44.;
+        label.max.x -= 6.;
+        if studio::fit_text(
+            ui,
+            label,
             name,
-            egui::FontId::proportional(13.0),
+            13.,
             egui::Color32::from_gray(if entity.enabled { 217 } else { 95 }),
-        );
+        ) {
+            response.clone().on_hover_text(name);
+        }
         if response.clicked() && !toggle {
             events.push(TreeEvent::Select(path.clone()));
         }
-        if response.drag_started() {
+        let read_only = ui.ctx().data(|d| {
+            d.get_temp::<bool>(egui::Id::new("studio_read_only"))
+                .unwrap_or(false)
+        });
+        if !read_only && response.drag_started() {
             *dragging = Some(path.clone());
         }
         response.context_menu(|ui| {
+            if read_only {
+                if ui.button("Frame selected").clicked() {
+                    events.push(TreeEvent::Command(path.clone(), Action::Frame));
+                    ui.close();
+                }
+                return;
+            }
             ui.menu_button("Create", |ui| {
                 for &(label, action) in menus::PRESETS {
                     if ui.button(label).clicked() {
@@ -267,6 +314,13 @@ impl Editor {
         if self.has_dialog() || self.live_waiting() {
             ui.disable();
         }
+        ui.spacing_mut().item_spacing.y = 2.;
+        ui.ctx().data_mut(|d| {
+            d.insert_temp(
+                egui::Id::new("studio_read_only"),
+                self.studio.root.is_some(),
+            )
+        });
         let mut events = Vec::new();
         let mut hits = Vec::new();
         if let Some(doc) = &self.document {
@@ -313,7 +367,8 @@ impl Editor {
                     doc.scene.entities.len(),
                 ));
             }
-            if !self.input_blocked()
+            if self.studio.root.is_none()
+                && !self.input_blocked()
                 && let Some((start, end)) = pointer_gesture(ui.ctx(), &mut self.hierarchy_press)
                 && ui.ctx().layer_id_at(start) == Some(ui.layer_id())
             {
@@ -346,7 +401,13 @@ impl Editor {
         }
         for event in events {
             let result = match event {
-                TreeEvent::Select(path) => self.select(path),
+                TreeEvent::Select(path) => {
+                    if self.studio.root.is_some() {
+                        self.studio.show_scene();
+                        self.studio.tab = 0;
+                    }
+                    self.select(path)
+                }
                 TreeEvent::Command(path, action) => {
                     self.select(path).and_then(|()| self.action(action))
                 }

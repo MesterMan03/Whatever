@@ -135,6 +135,9 @@ impl Editor {
                 .context("mod")?
                 .1;
             let old = engine::sandbox::resolve_contained(root, &action.source).ok();
+            if action.operation != AssetOperation::Folder {
+                self.studio.tabs.invalidate_path(root, &action.source);
+            }
             if action.operation != AssetOperation::Folder
                 && let Some(doc) = &mut self.document
             {

@@ -19,7 +19,7 @@ const state = selectedState;
 
 This executes creation, configuration, impulse and state selection immediately. The
 state query returns pre-step state after the impulse; integration still runs after
-scripts. Legacy `.get()` helpers return resolved promises.
+scripts. Commands and queries return immediately.
 `Physics.body(entity)` binds operations to a reference; it does not add a body component.
 
 ## ECS components and references
@@ -37,7 +37,7 @@ The six IDs are also `Physics.WORLD_ID`, `BODY_ID`, `COLLIDER_ID`, `JOINT_ID`,
 `BODY_STATE_ID`, and `STATUS_ID`. ECS queries include them normally. Configuration
 reads hydrate the corresponding classes; states/statuses are plain snapshots.
 
-Reference fields accept `Entity`, `PendingEntity`, `EntityRef`, or opaque ID strings
+Reference fields accept `Entity`, `EntityRef`, or opaque ID strings
 (`Physics.EntityInput`). Created references already contain native IDs before returning. Stored references contain real generational IDs; destroying an entity never
 retargets a stored reference to another entity reusing its slot.
 
@@ -96,11 +96,9 @@ set collider shape dimensions explicitly to resize physics geometry.
 - `teleport(position, { rotation?, wake? }?)`
 - `setKinematicTarget(position, rotation?)`
 - `sleep()`, `wake()`
-- `get(): Promise<void>` waits for mutations recorded on this handle so far and reports
-  native validation errors. Repeated calls return the same promise until another mutation
-  is recorded on this handle; previously obtained promises keep their original boundary.
 - `state(): Physics.BodyState` selects state at this command's position.
 
+Commands apply in call order. Invalid arguments throw at the call site.
 Vectors and points are world-space. Angular velocities use radians/second; quaternion
 arrays use **xyzw**. `wake` defaults to true. Forces accumulate until reset, while an
 impulse changes velocity immediately. Select velocity axes to preserve the others:
@@ -208,18 +206,18 @@ with a status diagnostic.
 const arena = Scene.createEntity().setComponent(new Physics.World({
   dimension: "3d", gravity: [0, -9.81, 0], substeps: 2,
   rapier: { integration: {
-    num_solver_iterations: 8, num_internal_pgs_iterations: 2, max_ccd_substeps: 4,
+    numSolverIterations: 8, numInternalPgsIterations: 2, maxCcdSubsteps: 4,
   } },
 }));
 const object = Scene.createEntity().setComponent(Physics.RigidBody.dynamic({
-  world: arena, ccd: true, rapier: { additional_solver_iterations: 4 },
+  world: arena, ccd: true, rapier: { additionalSolverIterations: 4 },
 }));
 ```
 
 `WorldOptions` includes `dimension` (3d), `gravity` ([0,-9.81,0]), `substeps` (1,
 1–1024), `timeScale` (1; zero pauses integration), and `rapier.integration`.
 Read/modify/set the world component to change settings. `Physics.defaultWorld` is a
-lazy symbolic entity reference with normal component methods; `.get()` resolves its
+lazy symbolic entity reference with normal component methods; `.resolve()` returns its
 actual entity. Its `.id` is the resource alias; use the resolved entity's ID for identity
 comparisons. References stored in components are always resolved to actual generational IDs.
 
@@ -229,36 +227,36 @@ the current tick uses the already sampled delta. Physics writes ECS poses before
 engine publishes native presentation/editor state. Rendering FPS has no
 effect on physics stepping.
 
-Expert options are typed and use native snake_case. Unknown keys, invalid enum/flag
+In TypeScript, expert options use camelCase. Serialized scene files keep their native field names. Unknown keys, invalid enum/flag
 values, invalid references and illegal geometry are rejected. Configuration reads fill
 defaults; calculated quantities such as effective body mass belong in `BodyState`.
 
 | Scope | `rapier` configuration |
 |---|---|
-| World `integration` | `min_ccd_dt`, `contact_softness`, `static_contact_softness`, `warmstart_coefficient`, `length_unit`, `normalized_allowed_linear_error`, `normalized_max_corrective_velocity`, `normalized_prediction_distance`, `normalized_max_linear_velocity`, `num_solver_iterations`, `num_internal_pgs_iterations`, `num_internal_stabilization_iterations`, `max_ccd_substeps`, `contact_clustering`, `contact_recycling`, `normalized_contact_recycle_distance`, `friction_in_bias_pass`, `warmstart_joints`, `friction_model`, `soft_bodies` |
-| Body | `additional_solver_iterations`, `additional_pgs_iterations`, `dominance_group`, `soft_ccd_prediction`, `allow_fast_rotation`, `gyroscopic_forces_enabled`, `additional_mass`, `additional_mass_properties`, `activation`, `user_data` |
-| Collider | `friction_combine_rule`, `restitution_combine_rule`, `collision_groups`, `solver_groups`, `active_collision_types`, `contact_skin`, `contact_force_event_threshold`, `mass_properties`, `user_data` |
-| Joint | `locked_axes`, `coupled_axes`, `limits`, `motors`, `softness`, `user_data` |
+| World `integration` | `minCcdDt`, `contactSoftness`, `staticContactSoftness`, `warmstartCoefficient`, `lengthUnit`, `normalizedAllowedLinearError`, `normalizedMaxCorrectiveVelocity`, `normalizedPredictionDistance`, `normalizedMaxLinearVelocity`, `numSolverIterations`, `numInternalPgsIterations`, `numInternalStabilizationIterations`, `maxCcdSubsteps`, `contactClustering`, `contactRecycling`, `normalizedContactRecycleDistance`, `frictionInBiasPass`, `warmstartJoints`, `frictionModel`, `softBodies` |
+| Body | `additionalSolverIterations`, `additionalPgsIterations`, `dominanceGroup`, `softCcdPrediction`, `allowFastRotation`, `gyroscopicForcesEnabled`, `additionalMass`, `additionalMassProperties`, `activation`, `userData` |
+| Collider | `frictionCombineRule`, `restitutionCombineRule`, `collisionGroups`, `solverGroups`, `activeCollisionTypes`, `contactSkin`, `contactForceEventThreshold`, `massProperties`, `userData` |
+| Joint | `lockedAxes`, `coupledAxes`, `limits`, `motors`, `softness`, `userData` |
 
 `Physics.IntegrationOptions`, `BodyRapierOptions`, `ColliderRapierOptions` and
 `JointRapierOptions` define all supported fields. Spring coefficients are
-`{ natural_frequency, damping_ratio }`; world patches may set either member. Friction
+`{ naturalFrequency, dampingRatio }`; world patches may set either member. Friction
 models are `Simplified` / `Coulomb`. Combine rules are `Average`, `Min`, `Multiply`, `Max`.
-World `soft_bodies` retains the compiled backend's typed tuning structure for completeness;
+World `softBodies` retains the compiled backend's typed tuning structure for completeness;
 there are no soft-body ECS components yet. The optional FEM backend is not compiled in.
 
 `Physics.Groups` contains unsigned u32 `memberships` and `filter` masks (both all bits
-by default), plus `test_mode: "And" | "Or"` (And). Collider collision-type bits are
+by default), plus `testMode: "And" | "Or"` (And). Collider collision-type bits are
 available as `Physics.CollisionType`. Native mass properties use `Physics.MassProperties`
-with `mass`, `center_of_mass`, `principal_angular_inertia`, and optional
-`principal_inertia_local_frame` (xyzw identity). Additional body mass and additional
+with `mass`, `centerOfMass`, `principalAngularInertia`, and optional
+`principalInertiaLocalFrame` (xyzw identity). Additional body mass and additional
 mass properties are exclusive. Body activation tuning contains
-`normalized_linear_threshold`, `angular_threshold`, and `time_until_sleep`; negative
-thresholds disable sleeping. `user_data` is a decimal **u128 string**, without JS precision loss.
+`normalizedLinearThreshold`, `angularThreshold`, and `timeUntilSleep`; negative
+thresholds disable sleeping. `userData` is a decimal **u128 string**, without JS precision loss.
 
 Joint axes are `linearX/Y/Z` and `angularX/Y/Z`. Per-axis `rapier.limits` maps these
-names to `{ min, max }`; `rapier.motors` maps them to `Physics.Motor`. `locked_axes`
-overrides the factory's constraints, `coupled_axes` enables coupled degrees of freedom,
+names to `{ min, max }`; `rapier.motors` maps them to `Physics.Motor`. `lockedAxes`
+overrides the factory's constraints, `coupledAxes` enables coupled degrees of freedom,
 and `softness` controls constraint softness.
 
 `Physics.capabilities` reports the backend version, dimensions, enhanced determinism,
@@ -271,7 +269,7 @@ settings and backend version; arbitrary JS randomness/asynchrony is still game c
 ## Queries and events
 
 ```ts
-const hit = await Physics.world(arena).castRay([0, 10, 0], [0, -1, 0], {
+const hit = Physics.world(arena).castRay([0, 10, 0], [0, -1, 0], {
   maxDistance: 100, excludeBody: object,
   flags: Physics.QueryFilterFlag.EXCLUDE_SENSORS,
 });

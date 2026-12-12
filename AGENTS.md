@@ -57,8 +57,8 @@ See docs/EMBEDDED_SCRIPTING.md and docs/SANDBOX.md.
 Native calls execute synchronously on the simulation worker, in dependency/load
 order across mods and call order within each mod. Live component setters/nested
 edits affect later queries immediately. Physics integration follows scripts and
-editor commands. Retained scene snapshots and Pending.get() are compatibility
-helpers; no IPC barrier or script-side scene replica remains. Component references
+editor commands. Scene.snapshot() explicitly retains a snapshot. All entity and
+component lookups are synchronous without an IPC barrier. Component references
 resolve mod-local class instances; isolated mods use messaging for communication.
 
 ## Commands

@@ -16,7 +16,7 @@ const MOVE_SPEED = 5.0; // world units per second
 let cameraRig: Entity;
 let cameraEntity: Entity;
 
-Engine.on("init", async () => {
+Engine.on("init", () => {
   // A free camera needs a transform rig, not a visible player/sprite entity.
   const rig = Scene.createEntity().setComponent(new BuiltInComponents.Transform());
   const camera = Scene.createEntity()
@@ -24,13 +24,12 @@ Engine.on("init", async () => {
     .setComponent(new Camera())
     .setParent(rig);
   Engine.setMainCamera(camera);
-  [cameraRig, cameraEntity] = await Promise.all([rig.get(), camera.get()]);
+  [cameraRig, cameraEntity] = [rig, camera];
 });
 
 // --- Tick: camera controller -------------------------------------------------
 
 Engine.on("tick", () => {
-  // Entities aren't ready until after init resolves.
   if (!cameraRig || !cameraEntity) return;
 
   const [activeCamera, rigTransform, camTransform] = [
@@ -66,23 +65,23 @@ Engine.on("tick", () => {
     moveY = 0,
     moveZ = 0;
 
-  if (Input.isPressed("KeyW")) {
+  if (Input.isKeyDown("KeyW")) {
     moveX += fwdX;
     moveZ += fwdZ;
   }
-  if (Input.isPressed("KeyS")) {
+  if (Input.isKeyDown("KeyS")) {
     moveX -= fwdX;
     moveZ -= fwdZ;
   }
-  if (Input.isPressed("KeyD")) {
+  if (Input.isKeyDown("KeyD")) {
     moveX += rgtX;
     moveZ += rgtZ;
   }
-  if (Input.isPressed("KeyA")) {
+  if (Input.isKeyDown("KeyA")) {
     moveX -= rgtX;
     moveZ -= rgtZ;
   }
-  if (Input.isPressed("Space")) {
+  if (Input.isKeyDown("Space")) {
     moveY += 1;
   }
   if (Input.isShiftPressed()) {

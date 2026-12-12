@@ -1,4 +1,3 @@
-import { canonical } from "./scene-store.ts";
 /** An entity reference embedded in component data. The wire representation is private. */
 export interface EntityReference {
   readonly id: string;
@@ -9,8 +8,7 @@ export interface EntityReference {
 export class EntityRef implements EntityReference {
   constructor(private readonly target: string | EntityReference) {}
   get id(): string {
-    const id = this.toJSON().$entity;
-    return canonical(id);
+    return typeof this.target === "string" ? this.target : this.target.id;
   }
   toJSON(): { $entity: string } {
     return typeof this.target === "string" ? { $entity: this.target } : this.target.toJSON();

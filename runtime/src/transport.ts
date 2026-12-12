@@ -1,3 +1,4 @@
+import { scriptComponent } from "./host-fields.ts";
 /** Private synchronous Wasm boundary for engine capabilities. */
 import { readPose, writePose, moveMany } from "./typed.ts";
 type Native = (payload: string) => string;
@@ -88,6 +89,7 @@ export function _readComponentRow(id: string, kind: string): ComponentRow | null
       ? (readPose(id, kind === "core:world_transform") ?? null)
       : (_native("component_row", { id, kind }) as ComponentRow | null);
   if (!nativeHandle.test(id)) aliasedKinds.add(kind);
+  if (row) row.data = scriptComponent(kind, row.data);
   if (row?.ancestors) {
     for (const ancestor of row.ancestors) {
       let readers = poseReaders.get(ancestor);
@@ -144,7 +146,6 @@ function invalidateWrite(op: string, args: object, payload: string): void {
   if (
     !kind ||
     !id ||
-    id.startsWith("pending:") ||
     id === "default:physics_world" ||
     kind === "core:entity" ||
     kind === "core:rigid_body" ||
@@ -240,7 +241,6 @@ export function _requestNow(message: any): any {
   return response;
 }
 export const _now = (): number => _native("clock");
-export const _memory = (): { heap_used: number; rss: number } => _native("memory");
-export function _exit(_code: number): never {
-  throw new Error("Mod execution stopped");
-}
+export const _memory = (): Omit<import("./profiler.ts").MemoryUsage, "heapUsed"> & {
+  heap_used: number;
+} => _native("memory");

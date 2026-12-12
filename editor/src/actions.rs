@@ -1,6 +1,12 @@
 use super::*;
 
 impl Editor {
+    #[cfg(test)]
+    pub(super) fn file_dialog(&self, title: &str) -> rfd::FileDialog {
+        panic!("A windowless test tried to open a native dialog: {title}")
+    }
+
+    #[cfg(not(test))]
     pub(super) fn file_dialog(&self, title: &str) -> rfd::FileDialog {
         let mut dialog = rfd::FileDialog::new().set_title(title);
         if let Some(window) = &self.window {
@@ -20,6 +26,23 @@ impl Editor {
         self.inspector_dirty || self.document.as_ref().is_some_and(|doc| doc.dirty)
     }
     pub(super) fn confirm_leave(&mut self) -> anyhow::Result<bool> {
+        if self.studio.tabs.dirty() {
+            let mut dialog = rfd::MessageDialog::new()
+                .set_title("Unsaved files")
+                .set_description("Save changes in all open files before continuing?")
+                .set_buttons(rfd::MessageButtons::YesNoCancel);
+            if let Some(window) = &self.window {
+                dialog = dialog.set_parent(window.as_ref());
+            }
+            match dialog.show() {
+                rfd::MessageDialogResult::Yes => self.save_files(true)?,
+                rfd::MessageDialogResult::No => (),
+                _ => return Ok(false),
+            }
+        }
+        self.confirm_scene()
+    }
+    fn confirm_scene(&mut self) -> anyhow::Result<bool> {
         if !self.unsaved() {
             return Ok(true);
         }
@@ -76,6 +99,29 @@ impl Editor {
                 _ => {}
             }
         }
+        if self.studio.tabs.active() && self.player.is_none() && action == Action::Save {
+            return self.save_files(false);
+        }
+        if action == Action::Build {
+            self.save_files(true)?;
+        }
+        if self.studio.root.is_some() {
+            match action {
+                Action::Frame => {
+                    self.frame_selected();
+                    return Ok(());
+                }
+                Action::Build => return self.build_workspace(),
+                Action::Settings | Action::ModSettings => return self.workspace_settings(),
+                Action::Home
+                | Action::OpenProject
+                | Action::CreateMod
+                | Action::NewProject
+                | Action::Preferences
+                | Action::Quit => (),
+                _ => anyhow::bail!("Open a game project to use scene tools"),
+            }
+        }
         match action {
             Action::Home => {
                 if self.confirm_leave()? {
@@ -84,6 +130,8 @@ impl Editor {
                     self.prefabs.clear();
                     self.stop();
                     self.component_reload.reset();
+                    self.status.clear();
+                    self.studio = Default::default();
                     self.project = None;
                     self.document = None;
                     self.inspector_entity = None;
@@ -141,18 +189,13 @@ impl Editor {
                     .add_filter("Whatever project", &["wproject"])
                     .pick_file()
                 {
-                    let project = Project::open(&path)?;
-                    self.change_project(project)?;
+                    self.open_workspace(&path)?;
                 }
             }
-            Action::OpenFolder => {
-                if let Some(path) = self
-                    .file_dialog("Open game or mod collection")
-                    .pick_folder()
-                {
-                    let project = Project::open(&path)?;
-                    self.change_project(project)?;
-                }
+            Action::CreateMod => {
+                self.studio.creating = Some(workspace::NewWorkspace::from_game(
+                    self.project.clone().or(self.studio.target.clone()),
+                ));
             }
             Action::NewProject => {
                 self.draft_name = "My Game".into();
@@ -195,7 +238,7 @@ impl Editor {
                 {
                     ensure!(!path.exists(), "this scene already exists; open it instead");
                     self.scene_owner(&path)?;
-                    if self.confirm_leave()? {
+                    if self.confirm_scene()? {
                         std::fs::write(
                             &path,
                             serde_json::to_vec_pretty(&SceneDocument::default())?,
@@ -299,15 +342,15 @@ impl Editor {
         self.show_prefabs = false;
         self.preview_camera = None;
         self.component_reload.reset();
-        if project.path.parent().is_some_and(|root| {
-            root.join(".whatever").exists() || root.join("tsconfig.json").exists()
-        }) {
-            engine::project::bind_sdk(project.path.parent().context("project directory")?)?;
-        }
-        for root in project.roots()? {
-            if root.join("tsconfig.json").exists() {
-                engine::project::bind_sdk(&root)?;
-            }
+        if !project.build.packed
+            && (project.path.parent().is_some_and(|root| {
+                root.join(".whatever").exists() || root.join("tsconfig.json").exists()
+            }) || project
+                .roots()?
+                .iter()
+                .any(|root| root.join("tsconfig.json").exists()))
+        {
+            project.bind_sdks()?;
         }
         self.preferences.remember(&project.path);
         self.component_handle = None;
@@ -325,6 +368,7 @@ impl Editor {
             .map(|(root, manifest)| (manifest.meta.id, root))
             .collect();
         self.active_mod = usize::from(self.mod_roots.len() > 1);
+        self.studio = Default::default();
         self.project = Some(project);
         self.jsc_play_trusted = false;
         self.vfs = vfs;
@@ -362,6 +406,7 @@ impl Editor {
             .map(|resource| resource.path.clone());
         if let Some(path) = first {
             self.open_scene(&path)?;
+            self.initial_view();
         }
         Ok(())
     }
@@ -377,10 +422,22 @@ impl Editor {
         Ok(())
     }
     pub(super) fn refresh_resources(&mut self) -> anyhow::Result<()> {
+        self.studio.invalidate_assets();
+        if let Some(project) = &self.project
+            && self
+                .mod_roots
+                .iter()
+                .any(|(_, root)| root.join("changes").is_dir())
+        {
+            self.vfs = project.registry(engine::runtime::RuntimeMode::Client)?.1;
+            self.mesh_cache.clear();
+            self.preview_dirty = true;
+        }
         self.refresh_component_types()?;
         self.refresh_file_inventory()
     }
     pub(super) fn refresh_file_inventory(&mut self) -> anyhow::Result<()> {
+        self.studio.review.validation = None;
         self.resources.clear();
         self.mod_dependencies.clear();
         let manifests = self
@@ -453,7 +510,7 @@ impl Editor {
         );
         ensure!(self.live.is_none(), "Stop Play before opening a scene file");
         self.scene_owner(path)?;
-        if self.confirm_leave()? {
+        if self.confirm_scene()? {
             self.open_scene(path)?;
         }
         Ok(())
@@ -462,6 +519,7 @@ impl Editor {
         self.preview_camera = None;
         let owner = self.scene_owner(path)?;
         let doc = Document::open(path)?;
+        self.studio.show_scene();
         self.document = Some(doc);
         self.active_mod = owner;
         self.inspector_dirty = false;
@@ -584,6 +642,7 @@ impl Editor {
         Ok(())
     }
     pub(super) fn save_if_dirty(&mut self) -> anyhow::Result<()> {
+        self.save_files(true)?;
         if self.unsaved() {
             self.save_scene()?;
         }
@@ -656,11 +715,6 @@ impl Editor {
         Ok(())
     }
     pub(super) fn play(&mut self) -> anyhow::Result<()> {
-        if self.job.is_some() || self.player.is_some() {
-            return Ok(());
-        }
-        self.component_reload.ensure_ready()?;
-        self.save_if_dirty()?;
         self.player_detached = self.ctx.input(|input| {
             input
                 .events
@@ -683,15 +737,39 @@ impl Editor {
                 })
                 .unwrap_or(input.modifiers.shift)
         }) || !cfg!(windows);
-        let project = self.project.clone().context("open a project")?;
-        let vm = project.build.script_vm;
+        self.begin_preview(None)
+    }
+    /// Both previews save and validate the same inputs and run the same installed player.
+    /// The console lets a modder explicitly use Wasm even on a native game.
+    pub(super) fn begin_preview(&mut self, server_vm: Option<ScriptVm>) -> anyhow::Result<()> {
+        ensure!(
+            self.job.is_none() && self.player.is_none() && self.studio.server.is_none(),
+            "Stop the current preview or wait for the background job first."
+        );
+        let root = self.studio.root.clone();
+        let project = if root.is_some() {
+            self.save_files(true)?;
+            self.refresh_workspace()?;
+            if self.studio.target.is_none() {
+                self.choose_test_game()?;
+                if self.studio.target.is_none() {
+                    return Ok(());
+                }
+            }
+            self.compatible_game()?.clone()
+        } else {
+            self.component_reload.ensure_ready()?;
+            self.save_if_dirty()?;
+            self.project.clone().context("open a project")?
+        };
+        let vm = server_vm.unwrap_or(project.build.script_vm);
         vm.check_host()?;
         // A project received from someone else can request a native build.
         // Opening it must not implicitly authorize native execution in Play.
         if vm == ScriptVm::JscTrusted && !self.jsc_play_trusted {
             let mut dialog = rfd::MessageDialog::new()
-                .set_title("Play with JavaScriptCore?")
-                .set_description("All mods in this project will run without the Wasm memory and instruction limits. Only continue if you trust every mod. You can select QuickJS in Project & Build Settings.")
+                .set_title("Run with JavaScriptCore?")
+                .set_description("All mods in this project will run without the Wasm memory and instruction limits. Only continue if you trust every mod.")
                 .set_buttons(rfd::MessageButtons::OkCancel);
             if let Some(window) = &self.window {
                 dialog = dialog.set_parent(window.as_ref());
@@ -701,27 +779,52 @@ impl Editor {
             }
             self.jsc_play_trusted = true;
         }
-        project.save()?;
+        if root.is_none() && !project.build.packed {
+            project.save()?;
+        }
         let (sender, receiver) = mpsc::channel();
         self.job = Some(receiver);
-        self.job_label = "Preparing Play…".into();
+        let label = if server_vm.is_some() {
+            "Test server"
+        } else {
+            "Play"
+        };
+        self.job_label = format!("{label} · Checking game and mods…");
+        self.logs.push(self.job_label.clone());
         std::thread::spawn(move || {
             let result = (|| {
-                let _ = sender.send(JobEvent::Line(
-                    "Validating project and component types…".into(),
-                ));
-                project.validate()?;
-                whatever_project_build::prepare_player(vm, |line| {
+                if let Some(root) = root {
+                    studio::inspect(&project, Some(&root))?;
+                } else {
+                    project.validate()?;
+                }
+                let progress = |line| {
                     let _ = sender.send(JobEvent::Line(line));
-                })
+                };
+                #[cfg(not(test))]
+                return whatever_project_build::prepare_player(vm, progress);
+                #[cfg(test)]
+                {
+                    let editor = std::env::var_os("WHATEVER_STUDIO_EDITOR")
+                        .context("Build the native editor before running the walkthrough")?;
+                    whatever_project_build::prepare_player_for(Path::new(&editor), vm, progress)
+                }
             })()
-            .map_err(|e| format!("{e:#}"));
-            let _ = sender.send(JobEvent::Player(vm, result));
+            .map_err(|e: anyhow::Error| format!("{e:#}"));
+            let _ = sender.send(if server_vm.is_some() {
+                JobEvent::Server(vm, result)
+            } else {
+                JobEvent::Player(vm, result)
+            });
         });
         Ok(())
     }
     pub(super) fn launch_player(&mut self, path: &Path, vm: ScriptVm) -> anyhow::Result<()> {
-        let project = self.project.as_ref().context("open a project")?;
+        let project = if self.studio.root.is_some() {
+            self.compatible_game()?
+        } else {
+            self.project.as_ref().context("open a project")?
+        };
         ensure!(
             project.build.script_vm == vm && (vm == ScriptVm::Wasm || self.jsc_play_trusted),
             "The scripting settings changed while the player was being prepared. Start Play again."
@@ -729,6 +832,10 @@ impl Editor {
         let mut command = Command::new(path);
         command.env("WHATEVER_SCRIPT_VM", vm.id());
         command.arg("--project").arg(&project.path);
+        self.studio.show_scene();
+        if let Some(root) = &self.studio.root {
+            command.arg("--user-mod").arg(root);
+        }
         if !self.player_detached {
             command.env("WHATEVER_EDITOR_EMBEDDED", "1");
             #[cfg(windows)]
@@ -748,16 +855,53 @@ impl Editor {
         command
             .env("WHATEVER_EDITOR_ENDPOINT", &link.endpoint)
             .env("WHATEVER_EDITOR_TOKEN", &link.token);
-        self.player = Some(command.spawn().context("start player")?);
+        let mut child = command
+            .env("NO_COLOR", "1")
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .context("start player")?;
+        self.capture_player_output(&mut child);
+        self.player = Some(child);
         let saved = self.document.take();
         self.live = Some(live::LiveSession::new(link, saved));
         self.document = Some(Document::live(SceneDocument::default()));
         self.view = live::View::Play;
         self.sync_selection();
         self.status = "Playing — close the game window or press Stop".into();
+        self.logs.push(self.status.clone());
         Ok(())
     }
+    pub(super) fn capture_player_output(&mut self, child: &mut Child) {
+        let (send, recv) = mpsc::sync_channel(1024);
+        fn read_output(
+            reader: impl std::io::Read + Send + 'static,
+            send: mpsc::SyncSender<String>,
+        ) {
+            std::thread::spawn(move || {
+                use std::io::BufRead;
+                for line in std::io::BufReader::new(reader)
+                    .lines()
+                    .map_while(Result::ok)
+                {
+                    if let Err(mpsc::TrySendError::Disconnected(_)) =
+                        send.try_send(engine::logging::strip_ansi(&line))
+                    {
+                        break;
+                    }
+                }
+            });
+        }
+        if let Some(stream) = child.stdout.take() {
+            read_output(stream, send.clone());
+        }
+        if let Some(stream) = child.stderr.take() {
+            read_output(stream, send);
+        }
+        self.player_messages = Some(recv);
+    }
     pub(super) fn stop(&mut self) {
+        self.studio.server = None;
         self.player_host = None;
         if let Some(session) = self.live.take() {
             self.document = session.saved;

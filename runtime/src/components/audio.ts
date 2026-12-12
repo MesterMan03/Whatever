@@ -6,8 +6,8 @@ const _send = (message: unknown): void => {
 };
 
 export type AudioMetadata = {
-  duration_ms: number | null;
-  sample_rate: number;
+  durationMs: number | null;
+  sampleRate: number;
   channels: number;
 };
 
@@ -20,25 +20,54 @@ export const _audioLoadCallbacks = new Map<string, Cb<AudioHandle>>();
 /** Maps request_id → pending AudioState promise resolver. */
 export const _audioStateCallbacks = new Map<string, Cb<_AudioStatePayload>>();
 /** Maps audio_id → live AudioHandle. */
-export const _audioHandles = new Map<string, AudioHandle>();
+export const _audioHandles = new Map<string, LoadedAudio>();
 
 export type _AudioStatePayload = {
-  position_ms: number;
+  positionMs: number;
   volume: number;
   speed: number;
-  is_playing: boolean;
-  is_looping: boolean;
+  isPlaying: boolean;
+  isLooping: boolean;
 };
 
-export class AudioHandle {
-  readonly audio_id: string;
+export type AudioState = Readonly<_AudioStatePayload>;
+/** A handle returned by Audio.load. Positions and offsets are milliseconds. */
+export interface AudioHandle {
+  readonly audioId: string;
+  readonly info: Readonly<AudioMetadata>;
+  state(): Promise<AudioState>;
+  on(event: "close", fn: () => void): () => void;
+  isStopped(): boolean;
+  stop(): void;
+  loop(enabled: boolean): void;
+  play(opts?: { volume?: number; speed?: number }): Promise<number>;
+  pause(): Promise<number>;
+  /** Returns the previous position in milliseconds. */
+  seekTo(ms: number): Promise<number>;
+  /** Returns the new position in milliseconds. */
+  seek(offsetMs: number): Promise<number>;
+  /** @deprecated Use info. */
+  metadata(): Promise<AudioMetadata>;
+  /** @deprecated Use state(). */
+  position(): Promise<number>;
+  /** @deprecated Use state(). */
+  isPlaying(): Promise<boolean>;
+  /** @deprecated Use state(). */
+  volume(): Promise<number>;
+  /** @deprecated Use state(). */
+  speed(): Promise<number>;
+  /** @deprecated Use state(). */
+  isLooping(): Promise<boolean>;
+}
+export class LoadedAudio implements AudioHandle {
+  readonly audioId: string;
   private _isStopped = false;
-  private _metadata: AudioMetadata | null = null;
+  readonly info: Readonly<AudioMetadata>;
   private _closeHandlers: Set<() => void> = new Set();
 
   constructor(audio_id: string, metadata: AudioMetadata) {
-    this.audio_id = audio_id;
-    this._metadata = metadata;
+    this.audioId = audio_id;
+    this.info = Object.freeze(metadata);
     _audioHandles.set(audio_id, this);
   }
 
@@ -46,28 +75,31 @@ export class AudioHandle {
     return this._isStopped;
   }
 
-  on(event: "close", fn: () => void): void {
-    this._closeHandlers.add(fn);
+  on(event: "close", fn: () => void): () => void {
+    if (!this._isStopped) this._closeHandlers.add(fn);
+    return () => {
+      this._closeHandlers.delete(fn);
+    };
   }
 
   _handleClose(): void {
     if (this._isStopped) return;
     this._isStopped = true;
-    _audioHandles.delete(this.audio_id);
-    for (const fn of this._closeHandlers) fn();
+    _audioHandles.delete(this.audioId);
+    const handlers = [...this._closeHandlers];
+    this._closeHandlers.clear();
+    for (const fn of handlers) fn();
   }
 
   stop(): void {
     if (this._isStopped) return;
-    this._isStopped = true;
-    _audioHandles.delete(this.audio_id);
-    _send({ type: "AudioStop", audio_id: this.audio_id });
-    for (const fn of this._closeHandlers) fn();
+    _send({ type: "AudioStop", audio_id: this.audioId });
+    this._handleClose();
   }
 
   loop(enabled: boolean): void {
     if (this._isStopped) throw new Error("AudioHandle is stopped");
-    _send({ type: "AudioSetLoop", audio_id: this.audio_id, loop_: enabled });
+    _send({ type: "AudioSetLoop", audio_id: this.audioId, loop_: enabled });
   }
 
   async play(opts?: { volume?: number; speed?: number }): Promise<number> {
@@ -76,13 +108,13 @@ export class AudioHandle {
     return new Promise((resolve, reject) => {
       const request_id = nextReqId();
       _audioStateCallbacks.set(request_id, {
-        resolve: (s) => resolve(s.position_ms),
+        resolve: (s) => resolve(s.positionMs),
         reject,
       });
       _send({
         type: "AudioPlay",
         request_id,
-        audio_id: this.audio_id,
+        audio_id: this.audioId,
         volume: opts?.volume,
         speed: opts?.speed,
       });
@@ -95,19 +127,19 @@ export class AudioHandle {
     return new Promise((resolve, reject) => {
       const request_id = nextReqId();
       _audioStateCallbacks.set(request_id, {
-        resolve: (s) => resolve(s.position_ms),
+        resolve: (s) => resolve(s.positionMs),
         reject,
       });
-      _send({ type: "AudioPause", request_id, audio_id: this.audio_id });
+      _send({ type: "AudioPause", request_id, audio_id: this.audioId });
     });
   }
 
   async position(): Promise<number> {
-    return (await this._query()).position_ms;
+    return (await this._query()).positionMs;
   }
 
   async isPlaying(): Promise<boolean> {
-    return (await this._query()).is_playing;
+    return (await this._query()).isPlaying;
   }
 
   async volume(): Promise<number> {
@@ -119,15 +151,14 @@ export class AudioHandle {
   }
 
   async isLooping(): Promise<boolean> {
-    return (await this._query()).is_looping;
+    return (await this._query()).isLooping;
   }
 
   async metadata(): Promise<AudioMetadata> {
-    if (this._metadata) return this._metadata;
-    const state = await this._query();
-    // metadata fields are static — we can cache once received
-    // (already set in constructor from AudioLoaded, but fallback path)
-    return this._metadata!;
+    return this.info;
+  }
+  async state(): Promise<AudioState> {
+    return Object.freeze(await this._query());
   }
 
   /** Seek to an absolute position in ms. Returns the previous position. */
@@ -137,10 +168,10 @@ export class AudioHandle {
     return new Promise((resolve, reject) => {
       const request_id = nextReqId();
       _audioStateCallbacks.set(request_id, {
-        resolve: (s) => resolve(s.position_ms),
+        resolve: (s) => resolve(s.positionMs),
         reject,
       });
-      _send({ type: "AudioSeekTo", request_id, audio_id: this.audio_id, position_ms: ms });
+      _send({ type: "AudioSeekTo", request_id, audio_id: this.audioId, position_ms: ms });
     });
   }
 
@@ -151,10 +182,10 @@ export class AudioHandle {
     return new Promise((resolve, reject) => {
       const request_id = nextReqId();
       _audioStateCallbacks.set(request_id, {
-        resolve: (s) => resolve(s.position_ms),
+        resolve: (s) => resolve(s.positionMs),
         reject,
       });
-      _send({ type: "AudioSeek", request_id, audio_id: this.audio_id, offset_ms: offsetMs });
+      _send({ type: "AudioSeek", request_id, audio_id: this.audioId, offset_ms: offsetMs });
     });
   }
 
@@ -164,7 +195,7 @@ export class AudioHandle {
     return new Promise((resolve, reject) => {
       const request_id = nextReqId();
       _audioStateCallbacks.set(request_id, { resolve, reject });
-      _send({ type: "AudioQuery", request_id, audio_id: this.audio_id });
+      _send({ type: "AudioQuery", request_id, audio_id: this.audioId });
     });
   }
 }
@@ -174,12 +205,23 @@ export const Audio = {
    * Fire-and-forget playback. The engine loads and plays the audio automatically,
    * freeing the handle when playback ends. No AudioHandle is returned.
    */
-  play(opts: { path: string; seek?: number; speed?: number; volume?: number }): void {
+  play(opts: {
+    path: string;
+    seekMs?: number;
+    /** @deprecated Use seekMs. */
+    seek?: number;
+    speed?: number;
+    volume?: number;
+  }): void {
+    const seek_ms = opts.seekMs ?? opts.seek ?? 0;
+    if (!Number.isSafeInteger(seek_ms) || seek_ms < 0)
+      throw new RangeError("Expected a non-negative integer seekMs");
     const audio_id = nextReqId();
     _send({
       type: "AudioLoad",
       request_id: audio_id,
       audio_id,
+      seek_ms,
       path: opts.path,
       play: true,
       volume: opts.volume ?? 1.0,
@@ -187,7 +229,7 @@ export const Audio = {
       loop_: false,
       close_strategy: "Auto",
     });
-    // No callback registered — AudioLoaded response is silently ignored.
+    // Dispatch logs load failures for one-shot playback.
   },
 
   /**

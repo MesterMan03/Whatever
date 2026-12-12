@@ -17,6 +17,21 @@ mod jsc;
 mod typed;
 pub use typed::{HostReply, HostRequest};
 
+#[derive(serde::Deserialize, Debug)]
+pub struct MixinTarget {
+    pub target: String,
+    pub method: String,
+    pub args: Vec<String>,
+    pub typed: bool,
+    pub reason: String,
+}
+
+enum Transform {
+    Modules,
+    Declarations,
+    MixinTargets,
+}
+
 const MAX_BUFFER: usize = 64 * 1024 * 1024;
 pub fn valid_mod_id(value: &str) -> bool {
     !value.is_empty()
@@ -252,12 +267,50 @@ impl EmbeddedRuntime {
         files: &std::collections::BTreeMap<String, String>,
         system: bool,
     ) -> anyhow::Result<Value> {
+        self.transform_sources(owner, files, system, Transform::Modules)
+    }
+    pub fn declarations(
+        &mut self,
+        owner: &str,
+        files: &std::collections::BTreeMap<String, String>,
+    ) -> anyhow::Result<std::collections::BTreeMap<String, String>> {
+        Ok(serde_json::from_value(self.transform_sources(
+            owner,
+            files,
+            false,
+            Transform::Declarations,
+        )?)?)
+    }
+    /// Read signatures using the embedded compiler. Never evaluate the target script.
+    pub fn mixin_targets(
+        &mut self,
+        owner: &str,
+        path: &str,
+        source: String,
+    ) -> anyhow::Result<Vec<MixinTarget>> {
+        let files = std::collections::BTreeMap::from([(path.to_owned(), source)]);
+        Ok(serde_json::from_value(self.transform_sources(
+            owner,
+            &files,
+            false,
+            Transform::MixinTargets,
+        )?)?)
+    }
+    fn transform_sources(
+        &mut self,
+        owner: &str,
+        files: &std::collections::BTreeMap<String, String>,
+        system: bool,
+        task: Transform,
+    ) -> anyhow::Result<Value> {
         let previous = self.limits.fuel_per_turn;
         self.limits.fuel_per_turn = 100_000_000_000;
         let result = self.execute(
             "compiler",
             "compile_sources",
-            &serde_json::to_string(&json!({"owner":owner,"files":files,"system":system}))?,
+            &serde_json::to_string(&json!({"owner":owner,"files":files,"system":system,
+                "typesOnly":matches!(task,Transform::Declarations),
+                "inspectTargets":matches!(task,Transform::MixinTargets)}))?,
         );
         self.limits.fuel_per_turn = previous;
         if result.is_err() {
@@ -373,7 +426,7 @@ impl EmbeddedRuntime {
                         )),
                         Some("memory") => {
                             let size = memory(&mut caller)?.data_size(&caller);
-                            Ok(json!({"heap_used":size,"rss":size}))
+                            Ok(json!({"backend":"wasm","linearMemoryBytes":size,"heapUsedBytes":null,"heapCapacityBytes":null,"heap_used":size,"rss":size}))
                         }
                         _ if HOST.is_set() => {
                             HOST.with(|callback| match callback(HostRequest::Json(operation))? {

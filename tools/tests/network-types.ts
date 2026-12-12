@@ -40,3 +40,11 @@ async function check() {
   const decoded = await client.decodePacket(new Uint8Array());
   if (decoded.packet === "login.welcome") {const n:number=decoded.data.id;}
 }
+
+// @ts-expect-error references are local to the simulation
+Network.Packet({owner:Network.Type.Entity});
+const local=Network.Struct({links:Network.Type.Array(Network.Type.Optional(Network.Type.Asset))});
+// @ts-expect-error nested unsupported types must not leak into packets
+Network.Packet({local});
+// @ts-expect-error client data must also use serializable types
+Network.registerServer(game,{clientData:local,initialClientData:{links:[]}});

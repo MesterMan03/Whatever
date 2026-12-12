@@ -34,6 +34,7 @@ pub struct ScriptConfigDto {
     pub entry: Option<String>,
     pub client: Option<String>,
     pub server: Option<String>,
+    pub sdk: Option<String>,
     pub runtime: String,
 }
 
@@ -56,6 +57,7 @@ impl From<&ModManifest> for ModManifestDto {
                 entry: s.entry.clone(),
                 client: s.client.clone(),
                 server: s.server.clone(),
+                sdk: s.sdk.clone(),
                 runtime: s.runtime.clone(),
             }),
         }
@@ -73,19 +75,10 @@ pub enum EngineMessage {
     Performance {
         sample: Box<crate::runtime::TickTimings>,
     },
-    EntityTagsResponse {
-        request_id: String,
-        tags: Vec<String>,
-        error: Option<String>,
-    },
     SceneLoaded {
         request_id: String,
         scene: Option<crate::scene::LoadedScene>,
         error: Option<String>,
-    },
-    MainCameraResponse {
-        request_id: String,
-        entity_id: Option<String>,
     },
     PhysicsResponse {
         request_id: String,
@@ -124,8 +117,10 @@ pub enum EngineMessage {
         keys_pressed: Vec<String>,
         mouse_delta: [f32; 2],
         mouse_captured: bool,
-        mouse_buttons: Vec<String>,
-        mouse_buttons_pressed: Vec<String>,
+        mouse_buttons: Box<[String]>,
+        mouse_buttons_pressed: Box<[String]>,
+        #[serde(default)]
+        mouse_buttons_released: Box<[String]>,
         controllers: crate::gamepad::ControllerInput,
     },
     AssetResponse {
@@ -155,6 +150,7 @@ pub enum EngineMessage {
     },
     ModMessageReplyDelivered {
         request_id: String,
+        error: Option<String>,
         payload: serde_json::Value,
     },
     EntityCreateFailed {
@@ -164,32 +160,6 @@ pub enum EngineMessage {
     EntityCreated {
         request_id: String,
         entity_id: String,
-    },
-    EntityListResponse {
-        request_id: String,
-        entity_ids: Vec<String>,
-    },
-    EntityParentResponse {
-        request_id: String,
-        entity_id: String,
-        /// `None` means the entity has no parent.
-        parent_id: Option<String>,
-    },
-    EntityChildrenResponse {
-        request_id: String,
-        entity_id: String,
-        child_ids: Vec<String>,
-    },
-    ComponentGetResponse {
-        request_id: String,
-        entity_id: String,
-        component_type: String,
-        data: Option<serde_json::Value>,
-        error: Option<String>,
-    },
-    ComponentQueryResponse {
-        request_id: String,
-        results: Vec<QueryResultDto>,
     },
     Shutdown {
         exit_code: i32,
@@ -228,13 +198,6 @@ pub enum EngineMessage {
     },
 }
 
-/// One row returned by a `ComponentQuery` response.
-#[derive(Debug, Clone, Serialize)]
-pub struct QueryResultDto {
-    pub entity_id: String,
-    pub components: HashMap<String, serde_json::Value>,
-}
-
 // --- Script → Engine messages ---
 
 #[derive(Debug, Clone, Deserialize)]
@@ -247,9 +210,6 @@ pub enum ScriptMessage {
     SceneLoad {
         request_id: String,
         path: String,
-    },
-    GetMainCamera {
-        request_id: String,
     },
     PhysicsRequest {
         request_id: String,
@@ -306,6 +266,9 @@ pub enum ScriptMessage {
         request_id: Option<String>,
         payload: serde_json::Value,
     },
+    ModMessageCancel {
+        request_id: String,
+    },
     ModMessageReply {
         request_id: String,
         payload: serde_json::Value,
@@ -348,21 +311,10 @@ pub enum ScriptMessage {
         entity_id: String,
         position: [f32; 3],
     },
-    EntityListRequest {
-        request_id: String,
-    },
     /// Attach or detach a parent. `parent_id = None` detaches the entity from its current parent.
     EntitySetParent {
         entity_id: String,
         parent_id: Option<String>,
-    },
-    EntityGetParent {
-        request_id: String,
-        entity_id: String,
-    },
-    EntityGetChildren {
-        request_id: String,
-        entity_id: String,
     },
     EntityTagAdd {
         entity_id: String,
@@ -372,15 +324,6 @@ pub enum ScriptMessage {
         entity_id: String,
         tag: String,
     },
-    EntityTagsGet {
-        request_id: String,
-        entity_id: String,
-    },
-    EntityTagQuery {
-        request_id: String,
-        query: crate::ecs::TagQuery,
-    },
-    /// Fire-and-forget: sets a component on an entity.
     ComponentPatch {
         entity_id: String,
         component_type: String,
@@ -396,15 +339,6 @@ pub enum ScriptMessage {
         entity_id: String,
         component_type: String,
     },
-    ComponentGet {
-        request_id: String,
-        entity_id: String,
-        component_type: String,
-    },
-    ComponentQuery {
-        request_id: String,
-        component_types: Vec<String>,
-    },
     SetWindowSize {
         width: u32,
         height: u32,
@@ -413,6 +347,8 @@ pub enum ScriptMessage {
         mode: String,
     },
     AudioLoad {
+        #[serde(default)]
+        seek_ms: u64,
         request_id: String,
         audio_id: String,
         path: String,

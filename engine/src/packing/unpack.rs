@@ -132,16 +132,25 @@ fn pack_content(project: &Project, out: &Path, script_cache: bool, brand: bool) 
         let mut p = selected.clone();
         p.mods.clear();
         p.path = out.join("whatever.wproject");
+        let mut registries = std::collections::BTreeMap::new();
         for (root, m) in selected.manifests()? {
             pack_name(&m.meta.id)?;
             let rel = format!("mods/{}", m.meta.id);
             crate::project::copy_export_tree(&root, &out.join(&rel))?;
-            if script_cache && m.script.is_some() {
+            if script_cache
+                && m.script.is_some()
+                && let Some(&mode) = m.meta.sides.first()
+            {
+                let key = mode.to_string();
+                if !registries.contains_key(&key) {
+                    registries.insert(key.clone(), selected.registry(mode)?.0);
+                }
                 crate::script::bake_sources(
                     &out.join(&rel),
                     &m.meta.id,
                     &out.join("script-cache").join(format!("{}.wsc", m.meta.id)),
                     selected.build.script_vm == crate::project::ScriptVm::JscTrusted,
+                    &registries[&key],
                 )?;
             }
             p.mods.push(rel);

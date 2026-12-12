@@ -1,3 +1,5 @@
+import { scriptComponent } from "./host-fields.ts";
+import type { JsonValue } from "./types.ts";
 import { componentSync, isScalar } from "./typed.ts";
 import type { ComponentDefinition, Component } from "./component.ts";
 /** Private revisioned scene store. Protocol data never contains script instances. */
@@ -12,7 +14,7 @@ export interface EntityMetadata {
 export interface EntityRecord {
   id: string;
   metadata: EntityMetadata;
-  components: Record<string, any>;
+  components: Record<string, JsonValue>;
   instances: Record<string, string>;
 }
 export type DeepReadonly<T> = T extends Component
@@ -32,7 +34,6 @@ import {
   _readComponentRow,
   type ComponentRow,
 } from "./transport.ts";
-const aliases = new Map<string, string>();
 export function immutable<T>(value: T): DeepReadonly<T> {
   if (value && typeof value === "object" && !Object.isFrozen(value)) {
     for (const child of Object.values(value)) immutable(child);
@@ -40,21 +41,19 @@ export function immutable<T>(value: T): DeepReadonly<T> {
   }
   return value as DeepReadonly<T>;
 }
-export const canonical = (id: string): string => aliases.get(id) ?? id;
-export const hasSceneRevision = (): boolean => true;
 export const sceneRevision = (): number => _native("scene_info").revision;
 export const sceneCamera = (): string | null => _native("scene_info").camera;
-export const readEntity = (id: string): EntityRecord | null =>
-  _native("entity_record", { id: canonical(id) });
+export function readEntity(id: string): EntityRecord | null {
+  const record: EntityRecord | null = _native("entity_record", { id });
+  if (!record) return null;
+  const components = Object.fromEntries(
+    Object.entries(record.components).map(([kind, data]) => [kind, scriptComponent(kind, data)]),
+  );
+  return { ...record, components };
+}
 export const readMetadata = (id: string): EntityMetadata | null =>
-  _native("entity_metadata", { id: canonical(id) });
-export const entityAlive = (id: string): boolean => _entityAlive(canonical(id));
-export function resolveEntityAlias(alias: string, id: string): void {
-  aliases.set(alias, id);
-}
-export function rejectEntityAlias(alias: string): void {
-  aliases.delete(alias);
-}
+  _native("entity_metadata", { id });
+export const entityAlive = (id: string): boolean => _entityAlive(id);
 export const listEntityIds = (): string[] => _native("entity_list");
 export function queryEntityIds(kinds: readonly string[]): string[] {
   return _native("query_entities", { kinds });
@@ -68,7 +67,7 @@ export function queryTagIds(query: {
   return _native("query_tags", { query });
 }
 export const worldTransform = (id: string): any =>
-  _readComponentRow(canonical(id), "core:world_transform")?.data ?? null;
+  _readComponentRow(id, "core:world_transform")?.data ?? null;
 
 export type ComponentMembership = ComponentRow & {
   entity_id: string;
@@ -146,10 +145,10 @@ export class SceneSnapshot {
   readonly revision = sceneRevision();
   readonly #records = new Map(listEntityIds().map((id) => [id, immutable(readEntity(id)!)]));
   has(id: string): boolean {
-    return this.#records.has(canonical(id));
+    return this.#records.has(id);
   }
   get(id: string): DeepReadonly<EntityRecord> | null {
-    return this.#records.get(canonical(id)) ?? null;
+    return this.#records.get(id) ?? null;
   }
   entities(): readonly DeepReadonly<EntityRecord>[] {
     return Object.freeze([...this.#records.values()]);

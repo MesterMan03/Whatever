@@ -4,6 +4,7 @@ id = "coinwatch"
 mods = ["mods/core"]
 
 [build]
+script_vm = "jsc-trusted"
 exclude_mods = []
-company = ""
+company = "Gedanken Versichert"
 version = "0.1.0"

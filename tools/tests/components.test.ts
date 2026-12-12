@@ -30,10 +30,10 @@ describe("component source metadata", () => {
       }
     `);
     const pickup = definitions.find((definition) => definition.id === "fixture:Pickup")!;
-    for (const field of pickup.fields) expect(field.schema).toEqual({kind:"nullable",inner:{kind:"component",component_type:"fixture:game_session"}});
+    for (const field of pickup.fields) expect(field.schema).toEqual({kind:"nullable",inner:{kind:"component",componentType:"fixture:game_session"}});
     expect(definitions.find((definition) => definition.id === "fixture:game_session")?.fields.find(field => field.name === "peer")?.schema)
-      .toEqual({kind:"nullable",inner:{kind:"component",component_type:"fixture:Pickup"}});
-    const schema = {kind:"component",component_type:"fixture:game_session"} as const;
+      .toEqual({kind:"nullable",inner:{kind:"component",componentType:"fixture:Pickup"}});
+    const schema = {kind:"component",componentType:"fixture:game_session"} as const;
     expect(toWire(schema, {$entity:"2:1",$component:"fixture:game_session"})).toEqual({$entity:"2:1",$component:"fixture:game_session"});
     expect(() => toWire(schema, {$entity:"2:1",$component:"fixture:Pickup"})).toThrow("component");
     expect(() => toWire(schema, {$entity:"2:1"})).toThrow("component");

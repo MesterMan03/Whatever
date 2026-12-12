@@ -1,4 +1,5 @@
 import ts from "typescript";
+import { sdkName, sdkPath } from "./sdks.ts";
 import { readdirSync, readFileSync, realpathSync } from "node:fs";
 import { resolve, relative, isAbsolute, extname, sep } from "node:path";
 import apiDeclarations from "../dist/index.d.ts?raw";
@@ -7,7 +8,12 @@ import { Type, DataType, defineStruct, toWire, type Schema } from "../src/schema
 import type { ComponentDefinition, FieldEditor } from "../src/component.ts";
 
 /** Source inspection only. Never imports a mod, executes an initializer, or reads project config. */
-export function inspectComponents(directory: string, owner: string): ComponentDefinition[] {
+export function inspectComponents(
+  directory: string,
+  owner: string,
+  declarations?: Record<string, string>,
+  published?: string,
+): ComponentDefinition[] {
   const root = realpathSync(directory);
   const apiPath = resolve(root, "__whatever_api__.d.ts");
   const libPath = resolve(root, "__whatever_lib__.d.ts");
@@ -47,7 +53,10 @@ export function inspectComponents(directory: string, owner: string): ComponentDe
     noLib: true,
     types: [],
     typeRoots: [],
-    noEmit: true,
+    noEmit: !declarations,
+    declaration: !!declarations,
+    emitDeclarationOnly: !!declarations,
+    allowImportingTsExtensions: true,
     moduleResolution: ts.ModuleResolutionKind.Bundler,
   };
   const host: ts.CompilerHost = {
@@ -76,6 +85,9 @@ export function inspectComponents(directory: string, owner: string): ComponentDe
     names.map((name) => {
       if (name === "@whatever-engine/api")
         return { resolvedFileName: apiPath, extension: ts.Extension.Dts };
+      const sdk = sdkPath(name);
+      if (sdk && sources.has(resolve(root, sdk)))
+        return { resolvedFileName: resolve(root, sdk), extension: ts.Extension.Ts };
       if (!name.startsWith(".")) return undefined;
       const base = resolve(containing, "..", name);
       for (const candidate of [
@@ -90,6 +102,19 @@ export function inspectComponents(directory: string, owner: string): ComponentDe
       return undefined;
     });
   const program = ts.createProgram([...sources.keys()], options, host);
+  if (declarations) {
+    program.emit(
+      undefined,
+      (path, text) => {
+        const local = relative(root, path);
+        if (contained(path) && !sdkName(local) && /\.d\.[cm]?ts$/.test(local))
+          declarations[local] = text;
+      },
+      undefined,
+      true,
+    );
+    return [];
+  }
   const checker = program.getTypeChecker();
   const fail = (node: ts.Node, message: string): never => {
     const file = node.getSourceFile();
@@ -262,10 +287,10 @@ export function inspectComponents(directory: string, owner: string): ComponentDe
           m.name.getText() === "type" &&
           ts.getCombinedModifierFlags(m) & ts.ModifierFlags.Static,
       ) as ts.PropertyDeclaration | undefined;
-      const component_type = member?.initializer
+      const componentType = member?.initializer
         ? literal(member.initializer)
         : `${owner}:${declaration.name.text}`;
-      return { kind: "component", component_type };
+      return { kind: "component", componentType };
     }
     if (seen.size > 32 || seen.has(type))
       return fail(node, "recursive field types are unsupported");
@@ -287,7 +312,7 @@ export function inspectComponents(directory: string, owner: string): ComponentDe
     if (type.flags & ts.TypeFlags.BooleanLike) return { kind: "bool" };
     const symbol = type.getSymbol();
     if (
-      ["Entity", "EntityReference", "EntityRef", "PendingEntity"].includes(symbol?.name ?? "") &&
+      ["Entity", "EntityReference", "EntityRef"].includes(symbol?.name ?? "") &&
       symbol?.declarations?.some((d) => resolve(d.getSourceFile().fileName) === apiPath)
     )
       return { kind: "entity" };
@@ -337,7 +362,8 @@ export function inspectComponents(directory: string, owner: string): ComponentDe
   const result: ComponentDefinition[] = [];
   const ids = new Set<string>();
   for (const source of program.getSourceFiles()) {
-    if (source.isDeclarationFile) continue;
+    const local = relative(root, source.fileName).split(sep).join("/");
+    if (source.isDeclarationFile || sdkName(local) || local === published) continue;
     for (const node of source.statements) {
       if (
         !ts.isClassDeclaration(node) ||

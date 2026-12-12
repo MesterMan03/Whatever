@@ -24,19 +24,15 @@ let adoptedStartup = false;
 const sceneKey = (path: string) => path.replace("://scenes/", "://").replace(/\.wscene$/, "");
 
 /** Adopt the preloaded scene or load it, then instantiate the authored cube template. */
-export async function createDemoScene(
-  seed?: number,
-  path = "core://playground",
-): Promise<DemoScene> {
+export function createDemoScene(seed?: number, path = "core://playground"): DemoScene {
   const startup = Scene.initialScene();
   const adopt = !adoptedStartup && startup && sceneKey(startup.path) === sceneKey(path);
-  const loaded = adopt ? startup : await Scene.loadScene(path);
+  const loaded = adopt ? startup : Scene.loadScene(path);
   if (adopt) adoptedStartup = true;
-  const [spawn, collider, baseTransform] = await Promise.all([
-    loaded.get("cube_spawn").getComponent("core:world_transform"),
-    loaded.get("base_cube").requestComponent("core:collider").get(),
-    loaded.get("base_cube").getComponent("core:transform"),
-  ]);
+  const spawn = loaded.get("cube_spawn").getComponent("core:world_transform");
+  const base = loaded.get("base_cube");
+  const collider = base.copyComponent(Physics.Collider);
+  const baseTransform = base.getComponent(BuiltInComponents.Transform);
   if (!collider || !baseTransform) throw new Error("Base Cube needs a Collider and Transform");
   if (!spawn) throw new Error("Cube Spawn Point needs a Transform");
   const scene: DemoScene = {

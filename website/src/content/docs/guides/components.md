@@ -77,7 +77,7 @@ export class Counter extends Component {
 An active instance receives `onEnable()`, `start()` once, then `tick(deltaSeconds)`. Disabling it or an ancestor pauses ticks and calls `onDisable()`. Reenabling calls `onEnable()` again. Removal and orderly shutdown dispose the instance with `destroy()`.
 
 Import `Input` and `Time` to read the current tick from any component method: for
-example, `Input.isPressed("KeyW")`, `Input.isShiftPressed()`, and
+example, `Input.isKeyDown("KeyW")`, `Input.isShiftPressed()`, and
 `Time.deltaSeconds`. These read-only objects update before lifecycle hooks run,
 even when no `Engine.on("tick")` handler exists.
 

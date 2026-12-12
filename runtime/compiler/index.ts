@@ -1,13 +1,22 @@
+import { hostOptions } from "../src/host-fields.ts";
 import ts from "typescript";
+import { weave, mixinTargets } from "./mixins.ts";
 import { setSources } from "./environment.ts";
 import { inspectComponents } from "./components.ts";
+import { sdkBindings, sdkName, checkImport } from "./sdks.ts";
 
-function commonJs(text: string, name: string, output: string): string {
+function commonJs(
+  text: string,
+  name: string,
+  output: string,
+  bindings: ReturnType<typeof sdkBindings>,
+): string {
   const source = ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true);
   const dependencies = new Set<string>();
   const exports = new Set<string>();
   let usesCommonJs = /\.[cm]?[jt]s$/.test(name) && /\.(cjs|cts)$/.test(name);
   function visit(node: ts.Node): void {
+    checkImport(node, name, bindings.imports, bindings.published);
     if (
       ts.isCallExpression(node) &&
       ts.isIdentifier(node.expression) &&
@@ -68,9 +77,28 @@ function commonJs(text: string, name: string, output: string): string {
   );
 }
 
-export function compileSources(files: Record<string, string>, owner: string, system = false) {
+export function compileSources(
+  files: Record<string, string>,
+  owner: string,
+  system = false,
+  typesOnly = false,
+  inspectTargets = false,
+) {
+  if (inspectTargets) {
+    const inputs = Object.entries(files);
+    if (inputs.length !== 1) throw Error("Choose one mixin target script");
+    return mixinTargets(inputs[0]![0], inputs[0]![1]);
+  }
+  const hooks = new Map<string, string>();
+  files = weave(files, hooks);
+  const bindings = sdkBindings(files, owner, hooks);
   setSources(files);
-  const definitions = inspectComponents("/mod", owner);
+  if (typesOnly) {
+    const files: Record<string, string> = Object.create(null);
+    inspectComponents("/mod", owner, files, bindings.published);
+    return files;
+  }
+  const definitions = inspectComponents("/mod", owner, undefined, bindings.published);
   const modules: Record<string, string> = Object.create(null);
   for (const [name, text] of Object.entries(files)) {
     if (name.endsWith(".json")) {
@@ -96,8 +124,9 @@ export function compileSources(files: Record<string, string>, owner: string, sys
           ": " +
           failures.map((d) => ts.flattenDiagnosticMessageText(d.messageText, "\n")).join("\n"),
       );
-    modules[name] =
-      commonJs(text, name, result.outputText) + "\n//# sourceURL=" + owner + "://" + name;
+    const key = sdkName(name) ?? name;
+    modules[key] =
+      commonJs(text, key, result.outputText, bindings) + "\n//# sourceURL=" + owner + "://" + key;
   }
   if (system) {
     // The JSC C API has no public module loader. Lower the normalized ESM
@@ -114,6 +143,12 @@ export function compileSources(files: Record<string, string>, owner: string, sys
       }).outputText;
     }
   }
-  return { definitions, modules };
+  // Compiled component metadata retains the native scene schema. Only descriptor
+  // keys change spelling. Authored field names and default values are opaque.
+  const nativeDefinitions = definitions.map((definition) => ({
+    ...definition,
+    fields: definition.fields.map((field) => ({ ...field, schema: hostOptions(field.schema) })),
+  }));
+  return { definitions: nativeDefinitions, modules, sdk_imports: bindings.imports };
 }
 (globalThis as any).__compileSources = compileSources;
