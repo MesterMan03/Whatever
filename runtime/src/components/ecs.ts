@@ -1169,7 +1169,7 @@ export class Entity {
         _send({ type: "ComponentPatch", entity_id: this._entityId, component_type: id, data });
       return this;
     }
-    const draft = _componentHydrators[id]?.(JSON.parse(JSON.stringify(raw)));
+    const draft = _componentHydrators[id]?.(hydrateReferences(JSON.parse(JSON.stringify(raw))));
     if (!draft) throw new Error(`Component '${id}' is read-only`);
     const serialize = () => JSON.parse(JSON.stringify(draft));
     const before = serialize();

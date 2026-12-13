@@ -170,7 +170,7 @@ A live entity in the scene. Returned by `Scene.createEntity`, `Scene.listEntitie
 - `entity.exists`, `entity.name`
 - `entity.hasComponent(kind)` → `boolean`
 - `entity.getActive()` → `boolean`
-- `entity.editComponent(kind, callback)` → `this`
+- `entity.editComponent(kind, callback)` → `this` (synchronous draft with entity references)
 - `entity.setEulerDegrees(x, y, z)` → `this`
 - `entity.destroy()` — destroy the hierarchy immediately
 - `entity.setComponent(component)` → `this` — registered native/custom class instances only
@@ -335,6 +335,7 @@ Native Rapier 3D; see the [full physics reference](../docs/PHYSICS.md).
 - `body.teleport(position, options?)`, `.setKinematicTarget(position, rotation?)`, `.sleep()`, `.wake()`
 - `body.state()` → `Physics.BodyState`
 - `Physics.world(entityOrId?)` → `WorldHandle`; `world.castRay(origin, direction, options)` → `Physics.RayHit | null`
+- `world.nonFixedBodies()` → `readonly Entity[]`
 - `world.intersectShape(position, shape, options?)` → `Physics.ShapeHit | null`
 - `Physics.onEvent(handler)`; `Physics.QueryFilterFlag`, `Physics.CollisionType`, `Physics.TriMeshFlag`
 - Read-only ECS views: `core:rigid_body_state` / `Physics.BodyState`, `core:physics_status` / `Physics.Status`
