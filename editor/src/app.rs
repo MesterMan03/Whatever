@@ -52,6 +52,8 @@ mod hierarchy;
 mod inspector;
 #[path = "libraries.rs"]
 mod libraries;
+#[path = "lighting.rs"]
+mod lighting;
 #[path = "live.rs"]
 mod live;
 #[path = "menus.rs"]
@@ -167,6 +169,7 @@ struct Resource {
 }
 enum JobEvent {
     Line(String),
+    Lighting(Result<lighting::Finished, String>),
     Checked(Result<Vec<String>, String>),
     Built(Result<PathBuf, String>),
     Player(ScriptVm, Result<PathBuf, String>),
@@ -214,6 +217,7 @@ struct Editor {
     status: String,
     logs: Vec<String>,
     job: Option<mpsc::Receiver<JobEvent>>,
+    light_bake: Option<Arc<engine::lighting::BakeControl>>,
     job_label: String,
     player: Option<Child>,
     player_messages: Option<mpsc::Receiver<String>>,
@@ -286,6 +290,7 @@ impl Editor {
             status: String::new(),
             logs: Vec::new(),
             job: None,
+            light_bake: None,
             job_label: String::new(),
             player: None,
             player_messages: None,
@@ -360,6 +365,14 @@ impl Editor {
         }
         for event in events {
             match event {
+                JobEvent::Lighting(result) => {
+                    self.job = None;
+                    self.light_bake = None;
+                    let result = result
+                        .map_err(anyhow::Error::msg)
+                        .and_then(|bake| self.finish_lighting(bake));
+                    self.report(result);
+                }
                 JobEvent::Line(line) => {
                     self.job_label = line.clone();
                     self.logs.push(line);
@@ -434,6 +447,7 @@ impl Editor {
         }
         if disconnected && self.job.is_some() {
             self.job = None;
+            self.light_bake = None;
             let error = "Background operation stopped unexpectedly. Try the operation again.";
             if self.mod_draft.is_some() {
                 self.finish_mod_validation(Err(error.into()));

@@ -132,6 +132,17 @@ validation also run in background jobs with status-bar progress. A host self-che
 times out after 10 seconds, and an individual mod's source inspection times out
 after 30 seconds, terminating and reaping a stalled host.
 
+Use **Lighting** in the viewport to fit a light volume, preview a bake or bake
+the current scene at final quality. Select the volume to see its bounds and a
+subset of its probes. **Light density** visualizes the live lights considered
+by participating shaders. See [Lighting](LIGHTING.md) for mode selection,
+static shadow casters, saved output and the matching command line workflow.
+
+For dynamic shadows, enable **Live shadows** on a real-time or mixed point
+or spot light. Check **Cast live shadows** on the opaque mesh renderers that
+can block the beam. A door can cast live shadows with **Cast baked shadows**
+off. Use a clustered receiver such as the starter lit material.
+
 The viewport supports mesh-surface picking and Move/Rotate/Scale handles (Q/W/E/R).
 All three tools follow the selected object's world rotation, including parents. Rotate uses three rings perpendicular to the local axes and applies signed, snapped rotation. Cameras show their oriented frustums; Look through camera previews a selected camera without changing the game's active camera. Every overlay is clipped to the scene rectangle.
 Right-drag or Alt-left-drag orbits, and middle-drag pans. Drag colored handles to

@@ -32,6 +32,7 @@ pub(super) enum Action {
     AmbientLight,
     DirectionalLight,
     PointLight,
+    SpotLight,
     Frame,
     NewMod,
     AddMod,
@@ -46,6 +47,7 @@ pub(super) const PRESETS: &[(&str, Action)] = &[
     ("Ambient Light", Action::AmbientLight),
     ("Directional Light", Action::DirectionalLight),
     ("Point Light", Action::PointLight),
+    ("Spot Light", Action::SpotLight),
 ];
 
 type MenuEntry = (&'static str, &'static str, Action);
@@ -92,6 +94,7 @@ pub(super) const GROUPS: &[(&str, &[MenuEntry])] = &[
             ("ambient", "Ambient Light", Action::AmbientLight),
             ("directional", "Directional Light", Action::DirectionalLight),
             ("point", "Point Light", Action::PointLight),
+            ("spot", "Spot Light", Action::SpotLight),
             ("frame", "Frame Selected", Action::Frame),
         ],
     ),

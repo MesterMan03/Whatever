@@ -634,6 +634,18 @@ impl Editor {
                     self.view = live::View::Scene;
                 }
             }
+            self.lighting_menu(ui);
+            if let Some(renderer)=self.renderer.as_mut() {
+                let stats=renderer.timings.lighting;
+                ui.toggle_value(&mut renderer.debug_lights,"Light density")
+                    .on_hover_text("Clustered shaders show nearby light counts. Dark is empty, green is light, red is dense.");
+                if renderer.debug_lights {
+                    ui.weak(format!("{}/{} lights · {} max/tile · {:.2} ms",stats.visible,stats.active,stats.max_tile_lights,stats.prepare_ms));
+                }
+                if stats.overflow>0 {
+                    ui.colored_label(egui::Color32::from_rgb(255,154,84),format!("{} lights over budget",stats.overflow));
+                }
+            }
             if self.preview_camera.is_some() {
                 if ui.button("Exit camera view").clicked() {
                     self.preview_camera = None;

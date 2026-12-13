@@ -57,6 +57,8 @@ pub(super) const COMPONENTS: &[(&str, &str)] = &[
     ("core:ambient_light", "Ambient Light"),
     ("core:directional_light", "Directional Light"),
     ("core:point_light", "Point Light"),
+    ("core:spot_light", "Spot Light"),
+    ("core:light_volume", "Light Volume"),
     ("core:physics_world", "Physics World"),
     ("core:rigid_body", "Rigid Body"),
     ("core:collider", "Collider"),
@@ -73,6 +75,12 @@ pub(super) fn default_component(kind: &str) -> Value {
         }
         "core:ambient_light" => json!({"color":[1,1,1],"intensity":0.2}),
         "core:directional_light" => json!({"color":[1,1,1],"intensity":1,"direction":[0.4,1,0.6]}),
+        "core:spot_light" => {
+            json!({"color":[1,1,1],"intensity":1,"range":10,"innerDegrees":18,"outerDegrees":28})
+        }
+        "core:light_volume" => {
+            json!({"asset":"","size":[16,8,16],"spacing":0.5,"gain":1,"indirect":0.35})
+        }
         "core:point_light" => json!({"color":[1,1,1],"intensity":1,"range":10}),
         "core:physics_world" => json!({"gravity":[0,-9.81,0],"substeps":1,"timeScale":1}),
         "core:rigid_body" => json!({"type":"dynamic","world":null,"gravityScale":1,"ccd":false}),
@@ -114,7 +122,13 @@ fn boolean(ui: &mut egui::Ui, data: &mut Value, key: &str, label: &str, default:
     }
     changed
 }
-fn vector(ui: &mut egui::Ui, data: &mut Value, key: &str, label: &str, default: [f64; 3]) -> bool {
+fn vector<const N: usize>(
+    ui: &mut egui::Ui,
+    data: &mut Value,
+    key: &str,
+    label: &str,
+    default: [f64; N],
+) -> bool {
     let mut values = default;
     for (i, value) in values.iter_mut().enumerate() {
         *value = data
@@ -139,8 +153,8 @@ fn vector(ui: &mut egui::Ui, data: &mut Value, key: &str, label: &str, default: 
             .halign(egui::Align::Min),
         )
         .on_hover_text(label);
-        let width = (ui.available_width() / 3. - 19.).max(26.);
-        for i in 0..3 {
+        let width = (ui.available_width() / N as f32 - 19.).max(26.);
+        for i in 0..N {
             let color = [
                 egui::Color32::from_rgb(220, 106, 117),
                 egui::Color32::from_rgb(125, 198, 142),
@@ -158,7 +172,7 @@ fn vector(ui: &mut egui::Ui, data: &mut Value, key: &str, label: &str, default: 
         }
     });
     if changed {
-        data[key] = json!(values);
+        data[key] = json!(&values[..]);
     }
     changed
 }
@@ -194,17 +208,26 @@ fn enumeration(
     }
 }
 fn color(ui: &mut egui::Ui, data: &mut Value, key: &str, alpha: bool) -> bool {
-    let mut value = [1_f32; 4];
+    color_field(ui, data, key, "Color", alpha, [1.; 4])
+}
+fn color_field(
+    ui: &mut egui::Ui,
+    data: &mut Value,
+    key: &str,
+    label: &str,
+    alpha: bool,
+    mut value: [f32; 4],
+) -> bool {
     for (i, v) in value.iter_mut().enumerate() {
         *v = data
             .get(key)
             .and_then(|v| v.get(i))
             .and_then(Value::as_f64)
-            .unwrap_or(1.0) as f32;
+            .unwrap_or(*v as f64) as f32;
     }
     let changed = ui
         .horizontal(|ui| {
-            ui.label("Color");
+            ui.label(label);
             if alpha {
                 ui.color_edit_button_rgba_unmultiplied(&mut value).changed()
             } else {
@@ -461,6 +484,13 @@ impl Editor {
                 changed |= number(ui, data, "fovy_degrees", "Field of view", 45.0, 1.0..=179.0);
                 changed |= number(ui, data, "znear", "Near clip", 0.1, 0.001..=1000.0);
                 changed |= number(ui, data, "zfar", "Far clip", 1000.0, 0.01..=1000000.0);
+                let mut aa = data["msaa"] == 4;
+                if ui.checkbox(&mut aa, "4× multisampling").changed() {
+                    data["msaa"] = json!(if aa { 4 } else { 1 });
+                    changed = true;
+                }
+                changed |=
+                    self.resource_field(ui, data, "post_shader", "Camera shader", &["wgsl"], true);
             }
             "core:mesh_renderer" => {
                 changed |= self.resource_field(
@@ -492,6 +522,36 @@ impl Editor {
                 }
                 changed |= self.resource_field(ui, data, "shader", "Shader", &["wgsl"], false);
                 changed |= self.resource_field(ui, data, "texture", "Texture", &["png"], true);
+                changed |= boolean(ui, data, "bakeOccluder", "Cast baked shadows", false);
+                changed |= boolean(ui, data, "castShadows", "Cast live shadows", false);
+            }
+            "core:light_volume" => {
+                ui.weak("World-aligned box centred on the entity. Bake from the viewport Lighting menu.");
+                changed |= self.resource_field(ui, data, "asset", "Light field", &["wlight"], true);
+                changed |= vector(ui, data, "size", "Size", [16., 8., 16.]);
+                changed |= number(ui, data, "spacing", "Probe spacing", 0.5, 0.01..=10000.);
+                changed |= number(ui, data, "indirect", "Diffuse reflectance", 0.35, 0.0..=1.);
+                changed |= number(ui, data, "gain", "Gain", 1., 0.0..=100.);
+                let mut settings = data.clone();
+                if settings["asset"].is_null() {
+                    settings["asset"] = json!("");
+                    data["asset"] = json!("");
+                }
+                if let Ok(volume) = serde_json::from_value::<engine::ecs::LightVolume>(settings) {
+                    match engine::lighting::Grid::new(Vec3::ZERO, &volume) {
+                        Ok(grid) => {
+                            ui.weak(format!(
+                                "{:?} · {} probes · {:.2} MiB",
+                                grid.dims,
+                                grid.count(),
+                                grid.count() as f64 * 24. / 1048576.
+                            ));
+                        }
+                        Err(error) => {
+                            ui.colored_label(egui::Color32::LIGHT_RED, error.to_string());
+                        }
+                    }
+                }
             }
             "core:sprite_renderer" => {
                 changed |= self.resource_field(ui, data, "texture", "Texture", &["png"], false);
@@ -516,7 +576,10 @@ impl Editor {
                 changed |= number(ui, data, "font_size", "Font size", 24.0, 1.0..=1000.0);
                 changed |= color(ui, data, "color", true);
             }
-            "core:ambient_light" | "core:directional_light" | "core:point_light" => {
+            "core:ambient_light"
+            | "core:directional_light"
+            | "core:point_light"
+            | "core:spot_light" => {
                 changed |= color(ui, data, "color", false);
                 changed |= number(
                     ui,
@@ -533,8 +596,45 @@ impl Editor {
                 if kind == "core:directional_light" {
                     changed |= vector(ui, data, "direction", "Direction", [0.0, 1.0, 0.0]);
                 }
-                if kind == "core:point_light" {
+                if matches!(kind, "core:point_light" | "core:spot_light") {
                     changed |= number(ui, data, "range", "Range", 10.0, 0.01..=100000.0);
+                    changed |= enumeration(
+                        ui,
+                        data,
+                        "mode",
+                        "Lighting",
+                        "realtime",
+                        &["realtime", "mixed", "baked"],
+                    );
+                    if data.get("mode").and_then(|v| v.as_str()) != Some("baked") {
+                        changed |= boolean(ui, data, "shadows", "Live shadows", false);
+                        if data.get("shadows").and_then(|v| v.as_bool()) == Some(true) {
+                            ui.weak(if kind == "core:spot_light" {
+                                "Uses one shadow face. Mark opaque meshes as live casters."
+                            } else {
+                                "Uses six shadow faces. Mark opaque meshes as live casters."
+                            });
+                        }
+                    }
+                }
+                if kind == "core:spot_light" {
+                    ui.weak("Cone half angles in degrees, along local −Z");
+                    changed |= number(ui, data, "outerDegrees", "Outer angle", 28., 0.1..=89.9);
+                    let outer = data["outerDegrees"]
+                        .as_f64()
+                        .unwrap_or(28.)
+                        .clamp(0.1, 89.9);
+                    changed |= number(
+                        ui,
+                        data,
+                        "innerDegrees",
+                        "Inner angle",
+                        18.0_f64.min(outer),
+                        0.0..=outer,
+                    );
+                    if changed && data["innerDegrees"].as_f64().is_some_and(|v| v > outer) {
+                        data["innerDegrees"] = json!(outer);
+                    }
                 }
             }
             "core:physics_world" => {
