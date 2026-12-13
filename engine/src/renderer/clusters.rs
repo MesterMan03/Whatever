@@ -11,7 +11,7 @@ const COLS: usize = 32;
 const ROWS: usize = 18;
 const SLICES: usize = 64;
 const CELL_COUNT: usize = COLS * ROWS + SLICES;
-const HEADER: usize = 8;
+const HEADER: usize = 12;
 pub(super) const MASK_BYTES: u64 =
     ((HEADER + CELL_COUNT * (1 + LIGHT_LIMIT / 32)) * size_of::<u32>()) as u64;
 pub(super) const LIGHT_BYTES: u64 = (LIGHT_LIMIT * size_of::<LocalLight>()) as u64;
@@ -279,6 +279,10 @@ impl Clusters {
         self.mask.extend(rect.map(|x| (x as f32).to_bits()));
         self.mask
             .extend([COLS as u32, ROWS as u32, stride as u32, debug as u32]);
+        // Reconstruct reciprocal clip W from NDC on every backend. Invert once
+        // in double precision to avoid cancellation with translated cameras.
+        let row = vp.as_dmat4().inverse().row(3).as_vec4();
+        self.mask.extend(row.to_array().map(f32::to_bits));
         self.mask.resize(HEADER + CELL_COUNT * stride, 0);
         let mut globals = sources.global;
         let mut tile_counts = [0u32; COLS * ROWS];
