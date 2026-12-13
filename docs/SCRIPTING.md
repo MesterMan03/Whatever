@@ -1377,6 +1377,42 @@ linear output. The function returns zero outside the grid. `weHasBake()`
 reports whether an asset is resident. The frame profiler reports `lighting.probes`
 and `lighting.baked` alongside the live light counts. See [Lighting](LIGHTING.md).
 
+#### `BuiltInComponents.ScreenPanel`
+
+`Scene.addScreenPanel(options?)` creates a `core:screen_panel` entity. Like
+other native components it supports live edits, snapshots, cloning and
+activation through the scene hierarchy. No camera or transform is required.
+Studio and the players draw panels after camera effects, before diagnostics.
+Panels are passive and leave input, focus and cursor capture to the game.
+
+```ts
+const bar = Scene.addScreenPanel({
+  anchor: [0.5, 1], offset: [0, -32], size: [360, 48],
+  background: [0.01, 0.01, 0.02, 0.9], padding: 10, text: "West wing",
+});
+const counter = Scene.addScreenPanel({
+  size: [96, 48], anchor: [1, 0], align: "right", monospace: true,
+}).setParent(bar);
+const panel = counter.getComponent(BuiltInComponents.ScreenPanel);
+if (panel) panel.text = "02 / 08";
+```
+
+Coordinates increase to the right and down. The viewport is 720 virtual
+units high, with width determined by its aspect ratio. A direct panel parent
+supplies local bounds and clips its descendants. Other entities only affect
+activation. The anchor selects the same relative point on the child and its
+container, then adds the offset. A half anchor centers that axis.
+
+| ScreenPanelOptions | Default | Meaning |
+|---|---|---|
+| `anchor`, `offset` | `[0,0]`, `[0,0]` | Normalized pair clamped to 0–1, then displacement in virtual units |
+| `size` | `[240,44]` | Outer width and height. Nonpositive dimensions hide the subtree |
+| `text`, `fontSize`, `monospace` | empty, 18, false | Top-aligned, word-wrapped plain text. The painter handles up to 8192 characters and 512 rows |
+| `align` | `"left"` | Horizontal alignment of each line, also `"center"` or `"right"` |
+| `color`, `background`, `border` | white, transparent, white | Linear RGBA arrays in 0–1 with unpremultiplied alpha |
+| `borderWidth`, `padding` | 0, 8 | Inside border and additional text inset. Children use the full outer rectangle |
+| `order` | 0 | Signed 32-bit integer. Higher values draw later among siblings, ties use entity index. All children draw above their parent inside its group |
+
 #### `BuiltInComponents.SpotLight`
 
 `Scene.addSpotLight(position, options?)` creates a transform and a `core:spot_light`.

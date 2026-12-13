@@ -88,6 +88,7 @@ fn kinds(world: &World) -> BTreeSet<String> {
         "core:point_light",
         "core:spot_light",
         "core:light_volume",
+        "core:screen_panel",
         "core:rigid_body_state",
     ]
     .into_iter()

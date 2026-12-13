@@ -282,6 +282,7 @@ pub fn editor_scene(world: &World) -> SceneDocument {
         "core:point_light",
         "core:spot_light",
         "core:light_volume",
+        "core:screen_panel",
     ];
     kinds.extend(
         world

@@ -5,6 +5,7 @@ use super::components::{
     DirectionalLight, LightVolume, MeshRenderer, PointLight, SpotLight, SpriteRenderer,
     TextRenderer, Transform,
 };
+use super::components::{COMPONENT_SCREEN_PANEL, ScreenPanel};
 use super::entity::{EntityAllocator, EntityId};
 use glam::{Quat, Vec3};
 use std::collections::HashMap;
@@ -38,6 +39,8 @@ pub struct World {
     pub transforms: HashMap<u32, Transform>,
     pub sprite_renderers: HashMap<u32, SpriteRenderer>,
     pub text_renderers: HashMap<u32, TextRenderer>,
+    #[serde(default)]
+    pub screen_panels: HashMap<u32, ScreenPanel>,
     pub camera_components: HashMap<u32, CameraComponent>,
     pub mesh_renderers: HashMap<u32, MeshRenderer>,
     pub ambient_lights: HashMap<u32, AmbientLight>,
@@ -75,6 +78,7 @@ impl World {
             transforms: HashMap::new(),
             sprite_renderers: HashMap::new(),
             text_renderers: HashMap::new(),
+            screen_panels: HashMap::new(),
             camera_components: HashMap::new(),
             mesh_renderers: HashMap::new(),
             ambient_lights: HashMap::new(),
@@ -294,6 +298,7 @@ impl World {
             self.rigid_body_states.remove(&idx);
             self.sprite_renderers.remove(&idx);
             self.text_renderers.remove(&idx);
+            self.screen_panels.remove(&idx);
             self.camera_components.remove(&idx);
             self.mesh_renderers.remove(&idx);
             self.ambient_lights.remove(&idx);
@@ -440,6 +445,15 @@ impl World {
                     return false;
                 }
             },
+            COMPONENT_SCREEN_PANEL => match serde_json::from_value::<ScreenPanel>(data) {
+                Ok(panel) => {
+                    self.screen_panels.insert(idx, panel);
+                }
+                Err(e) => {
+                    tracing::warn!("invalid core:screen_panel data: {e}");
+                    return false;
+                }
+            },
             COMPONENT_LIGHT_VOLUME => match serde_json::from_value::<LightVolume>(data) {
                 Ok(l) => {
                     self.light_volumes.insert(idx, l);
@@ -488,6 +502,7 @@ impl World {
             COMPONENT_TRANSFORM => self.transforms.remove(&idx).is_some(),
             COMPONENT_SPRITE_RENDERER => self.sprite_renderers.remove(&idx).is_some(),
             COMPONENT_TEXT_RENDERER => self.text_renderers.remove(&idx).is_some(),
+            COMPONENT_SCREEN_PANEL => self.screen_panels.remove(&idx).is_some(),
             COMPONENT_CAMERA => self.camera_components.remove(&idx).is_some(),
             COMPONENT_MESH_RENDERER => self.mesh_renderers.remove(&idx).is_some(),
             COMPONENT_AMBIENT_LIGHT => self.ambient_lights.remove(&idx).is_some(),
@@ -552,6 +567,10 @@ impl World {
                 .point_lights
                 .get(&idx)
                 .and_then(|l| serde_json::to_value(l).ok()),
+            COMPONENT_SCREEN_PANEL => self
+                .screen_panels
+                .get(&idx)
+                .and_then(|v| serde_json::to_value(v).ok()),
             COMPONENT_LIGHT_VOLUME => self
                 .light_volumes
                 .get(&idx)

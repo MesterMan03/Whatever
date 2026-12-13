@@ -221,8 +221,9 @@ Entity and component management. Methods that accept a raw `entityId` string are
 - `Scene.addPointLight(position, color?, intensity?, range?)` → `Entity` — convenience
 - `Scene.addSpotLight(position, options?)` → `Entity`
 - `Scene.addLightVolume(position, options?)` → `Entity`
+- `Scene.addScreenPanel(options?)` → `Entity`
 
-Built-in component types include `core:transform`, `core:sprite_renderer`, `core:mesh_renderer`, `core:text_renderer`, `core:camera`, `core:ambient_light`, `core:directional_light`, `core:point_light`, `core:spot_light`, `core:light_volume`. `getComponent` returns live fields and class helpers. Retained handles stay live across turns. Field assignments, nested edits and component removal cleanup take effect immediately. `editComponent` batches edits to a synchronous draft.
+Built-in component types include `core:transform`, `core:sprite_renderer`, `core:mesh_renderer`, `core:text_renderer`, `core:camera`, `core:ambient_light`, `core:directional_light`, `core:point_light`, `core:spot_light`, `core:light_volume`, `core:screen_panel`. `getComponent` returns live fields and class helpers. Retained handles stay live across turns. Field assignments, nested edits and component removal cleanup take effect immediately. `editComponent` batches edits to a synchronous draft.
 
 Entity and component reads fetch only the requested data. Repeated reads within
 a turn reuse cached data until an engine write affects it.
@@ -308,6 +309,10 @@ Omnidirectional point light. Position comes from `core:transform`.
 ### `BuiltInComponents.LightVolume`
 
 - `new BuiltInComponents.LightVolume({ asset?, size?, spacing?, indirect?, gain? })`
+
+### `BuiltInComponents.ScreenPanel`
+
+- `new BuiltInComponents.ScreenPanel({ anchor?, offset?, size?, text?, color?, background?, border?, borderWidth?, padding?, fontSize?, monospace?, align?, order? })` for `core:screen_panel`
 
 ### `BuiltInComponents.SpotLight`
 

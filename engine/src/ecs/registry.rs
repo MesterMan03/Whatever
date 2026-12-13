@@ -45,6 +45,7 @@ pub fn is_native_component(id: &str) -> bool {
             | "core:point_light"
             | "core:spot_light"
             | "core:light_volume"
+            | "core:screen_panel"
             | "core:physics_world"
             | "core:rigid_body"
             | "core:rigid_body_state"

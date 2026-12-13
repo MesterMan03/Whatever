@@ -122,7 +122,7 @@ impl Player {
         Ok(())
     }
     fn overlay(&mut self) -> Result<Option<EguiOutput>> {
-        if !self.console.is_open && !self.debug_overlay {
+        if !self.console.is_open && !self.debug_overlay && self.world.screen_panels.is_empty() {
             return Ok(None);
         }
         let size = [
@@ -139,6 +139,11 @@ impl Player {
         use whatever_engine::console::ConsoleAction;
         let mut action = ConsoleAction::None;
         let output = self.ui.run(self.raw.take(), |ctx| {
+            whatever_engine::presentation::draw_screen_panels(
+                &ctx.layer_painter(egui::LayerId::background()),
+                ctx.screen_rect(),
+                &self.world,
+            );
             action = self.console.render(
                 ctx,
                 &self.registry,

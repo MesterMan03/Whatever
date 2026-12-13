@@ -606,6 +606,7 @@ pub fn dispatch(mod_id: &str, msg: ScriptMessage, ctx: EngineContext) -> Dispatc
                         | "core:point_light"
                         | "core:spot_light"
                         | "core:light_volume"
+                        | "core:screen_panel"
                         | "core:physics_world"
                         | "core:rigid_body"
                         | "core:collider"

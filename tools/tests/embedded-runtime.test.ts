@@ -70,9 +70,19 @@ async function run(source: string, files: Record<string, string> = {}, expected 
   }
 }
 
-test("native lens settings and light modes survive live edits", async () => {
+test("native screen panels, lens settings and light modes survive live edits and cloning", async () => {
   await run(`import { Engine, Scene, BuiltInComponents as C } from '@whatever-engine/api';
 Engine.on('init', () => {
+  const bar = Scene.addScreenPanel({ text: "Parent", anchor:[0.5, 1] });
+  const child = Scene.addScreenPanel({ text: "Child", borderWidth: 1, order: 2 }).setParent(bar);
+  const view = child.getComponent(C.ScreenPanel)!;
+  view.offset[0] = 17;
+  view.text = "Saved";
+  if(child.getComponent("core:screen_panel")?.offset[0] !== 17) throw Error("live panel");
+  const copy = bar.clone({recursive:true});
+  if(copy.getChildren()[0]?.getComponent(C.ScreenPanel)?.text !== "Saved") throw Error("clone panel");
+  bar.setEnabled(false);
+  if(child.getActive() || !copy.getActive()) throw Error("panel activation");
   const lamp = Scene.addSpotLight([0,2,0], {mode:"mixed",outerDegrees:22,shadows:true});
   const live = lamp.getComponent(C.SpotLight)!;
   if(!live.shadows) throw Error("missing live spot shadows");
