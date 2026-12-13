@@ -229,10 +229,13 @@ console is open, or while the editor owns input. Release also clears accumulated
 motion for busy async tick handlers; it cannot be replayed after console/editor
 interaction. Held keys retain their normal focus/console behavior.
 
-Rendering interpolates adjacent tick poses for the camera, objects and lights.
-This adds roughly one tick of visual delay; it never changes ECS queries, physics
-or tick timing. FPS caps are maximum presentation rates, not guaranteed throughput;
-vsync, display refresh, GPU load and OS scheduling can keep measured FPS below them.
+Rendering interpolates local poses for the camera, objects and lights on a shared
+fixed tick schedule. Expect roughly one tick of visual delay plus an allowance
+for producing the snapshot. An early publication lets the previous transition
+finish. During a stall the view holds the latest known pose. A tick rate change
+resets interpolation. ECS queries, physics and script timing are unchanged.
+FPS caps set a maximum presentation rate. VSync, display refresh, GPU load and
+OS scheduling can keep measured FPS below that limit.
 
 ### `Engine.setTickRate(ticksPerSecond)`
 
