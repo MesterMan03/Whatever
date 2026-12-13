@@ -59,6 +59,36 @@ fn state(world: &World, id: EntityId) -> Value {
 }
 
 #[test]
+fn non_fixed_bodies_follow_world_membership_and_type_changes() {
+    let mut world = World::new();
+    let mut physics = PhysicsRegistry::default();
+    let arena = physics.ensure_default(&mut world);
+    let other = world.create_entity();
+    set(&mut physics, &mut world, other, WORLD, json!({}));
+    let foreign = body(&mut physics, &mut world, [7., 2., 0.], "dynamic");
+    set(
+        &mut physics,
+        &mut world,
+        foreign,
+        BODY,
+        json!({"world":reference(other),"type":"dynamic"}),
+    );
+    let prop = body(&mut physics, &mut world, [0., 2., 0.], "dynamic");
+    let lift = body(&mut physics, &mut world, [3., 1., 0.], "kinematicPosition");
+    body(&mut physics, &mut world, [0., 0., 0.], "fixed");
+    let request = json!({"op":"nonFixedBodies", "world":reference(arena)});
+    assert_eq!(
+        physics.request(&mut world, request.clone()).expect("query"),
+        json!([reference(prop), reference(lift)])
+    );
+    set(&mut physics, &mut world, prop, BODY, json!({"type":"fixed"}));
+    assert_eq!(
+        physics.request(&mut world, request).expect("after change"),
+        json!([reference(lift)])
+    );
+}
+
+#[test]
 fn shape_queries_respect_geometry_filters_and_live_body_positions() {
     let mut world = World::new();
     let mut physics = PhysicsRegistry::default();

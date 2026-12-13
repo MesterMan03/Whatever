@@ -305,6 +305,10 @@ export namespace Physics {
   }
   export class WorldHandle {
     constructor(private readonly entity: EntityRef) {}
+    /** Enabled dynamic and kinematic bodies in this world, including sleeping bodies. */
+    nonFixedBodies(): readonly Entity[] {
+      return query({ op: "nonFixedBodies", world: this.entity });
+    }
     private filter(options: QueryFilter) {
       const { groups, excludeBody, excludeCollider, flags } = options;
       return {

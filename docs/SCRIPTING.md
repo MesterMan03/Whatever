@@ -1503,6 +1503,11 @@ Mutations execute immediately.
 `Physics.world(reference?)` returns a `WorldHandle` with
 `castRay(origin, direction, RayOptions): RayHit | null`. Directions normalize;
 options include distance, solidity, groups, native filter flags and body/collider exclusions.
+`nonFixedBodies(): readonly Entity[]` lists the enabled dynamic and kinematic
+bodies in this world, including sleeping bodies. Membership reflects prior
+commands. The query returns entity references in ID order without fetching
+component data for static bodies.
+
 `intersectShape(position, shape, options?): ShapeHit | null` tests the full
 shape at a world-space position and returns a single overlapping collider
 and its body (or null for a standalone collider). A clear shape returns null.
@@ -1966,7 +1971,7 @@ returns immediate replies; asynchronous network/mod events use later deliveries.
 | Message | Key fields |
 |---|---|
 | `NetworkRequest` | `request_id`, `request` (operation DTO) |
-| `PhysicsRequest` | `request_id`, `request` (`worldEntity`, `state`, `body`, `castRay`, `intersectShape` operation DTO) |
+| `PhysicsRequest` | `request_id`, `request` (`worldEntity`, `state`, `body`, `castRay`, `intersectShape`, `nonFixedBodies` operation DTO) |
 | `Subscribe` | `events` |
 | `Log` | `level`, `message` |
 | `SetWindowTitle` | `title` |
