@@ -60,9 +60,12 @@ in `core:physics_status`. Removing a world makes its dependents inactive. Invali
 configuration edits are logged and leave the previous component intact. Native body
 state and status cannot be set or removed by mods.
 
-Configuration edits preserve motion and sleeping state; moving a body to another live
+Configuration edits preserve motion and sleeping state. Moving a body to another live
 world preserves its velocity and forces. Type changes follow native body-type semantics.
-Impulse joints update in place; multibody configuration changes rebuild the affected
+The registry applies changes to gravity scale, damping, mass and attached collider
+geometry in place. A later physics query in the same tick sees the new settings.
+Changes to world membership, activation or body type still reconcile the full registry.
+Impulse joints update in place. Multibody configuration changes rebuild the affected
 articulation joint because its generalized coordinates may change.
 
 ## Bodies and motion
@@ -289,6 +292,25 @@ exclusions and the three body-type-only combinations. Hits contain `collider: En
 Queries see earlier creation, geometry and pose commands without stepping physics or
 consuming solver modification flags. A separate cached native BVH keeps queries from
 altering collision detection and joint/contact solver caches.
+
+Use `intersectShape` for clearance and placement tests. Pass a world-space
+centre, a collider shape and optional filters. Full shape dimensions and
+the identity rotation are the defaults. Supply a quaternion in `rotation`
+to orient the shape. The query creates no scene entity, collider or events.
+
+```ts
+const hit = Physics.world(arena).intersectShape(
+  [x, y + 1.2, z],
+  Physics.Shape.capsule({ height: 1.2, radius: 0.28 }),
+  { excludeBody: actor, flags: Physics.QueryFilterFlag.EXCLUDE_SENSORS },
+);
+if (hit) Engine.log("info", hit.collider.name);
+```
+
+Returns null for free space or one `{ collider, body }` overlap, where
+`body` is null for a standalone collider. The first overlap has no ordering
+guarantee. The same groups, flags and exclusions apply as for `castRay`.
+Use an inset of a few millimetres when a sliding body may touch a wall.
 
 Enable collider `events: ["collision", "contactForce"]` as needed, then subscribe with
 `Physics.onEvent(handler)` or `Engine.on("physics", ({ event }) => ...)`. A collider may

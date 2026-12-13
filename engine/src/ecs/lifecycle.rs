@@ -166,7 +166,7 @@ mod tests {
                 .entry("core:physics_status".into())
                 .or_default(),
         )
-        .insert(parent.index, json!({"body":{"active":true}}));
+        .insert(parent.index, json!({"body":{"active":true}}).into());
         let copy = world.clone_entity(parent, true, Some(true)).expect("clone");
         let copied_child = world.get_children(&copy)[0];
         assert_ne!(copy, parent);

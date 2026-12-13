@@ -43,6 +43,9 @@ export namespace Physics {
   export type Event = Options.PhysicsEventData;
   export type RayHit = Options.PhysicsRayHit;
   export type RayOptions = Options.PhysicsRayOptions;
+  export type ShapeHit = Options.PhysicsShapeHit;
+  export type ShapeQueryOptions = Options.PhysicsShapeQueryOptions;
+  export type QueryFilter = Options.PhysicsQueryFilter;
   export type Groups = Options.PhysicsGroups;
   export type MassProperties = Options.PhysicsMassProperties;
   export type Motor = Options.PhysicsMotor;
@@ -302,18 +305,39 @@ export namespace Physics {
   }
   export class WorldHandle {
     constructor(private readonly entity: EntityRef) {}
-    /** Sees all earlier commands in this tick, without advancing physics time. Direction is normalized. */
-    castRay(origin: Vec3, direction: Vec3, options: RayOptions): RayHit | null {
-      const { excludeBody, excludeCollider, ...rest } = options;
-      return query({
-        op: "castRay",
+    private filter(options: QueryFilter) {
+      const { groups, excludeBody, excludeCollider, flags } = options;
+      return {
         world: this.entity,
-        origin,
-        direction,
-        ...rest,
-        groups: hostOptions(rest.groups),
+        flags,
+        groups: hostOptions(groups),
         excludeBody: excludeBody === undefined ? undefined : ref(excludeBody),
         excludeCollider: excludeCollider === undefined ? undefined : ref(excludeCollider),
+      };
+    }
+    /** Sees all earlier commands in this tick, without advancing physics time. Direction is normalized. */
+    castRay(origin: Vec3, direction: Vec3, options: RayOptions): RayHit | null {
+      return query({
+        op: "castRay",
+        origin,
+        direction,
+        maxDistance: options.maxDistance,
+        solid: options.solid,
+        ...this.filter(options),
+      });
+    }
+    /** One overlapping collider or null. No temporary body or physics step. */
+    intersectShape(
+      position: Vec3,
+      shape: ShapeData,
+      options: ShapeQueryOptions = {},
+    ): ShapeHit | null {
+      return query({
+        op: "intersectShape",
+        position,
+        shape,
+        rotation: options.rotation,
+        ...this.filter(options),
       });
     }
   }

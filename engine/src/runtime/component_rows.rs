@@ -20,7 +20,7 @@ pub(super) struct ComponentRows {
 
 #[derive(Default)]
 struct Group {
-    data: Weak<HashMap<u32, Value>>,
+    data: Weak<HashMap<u32, Arc<Value>>>,
     members: Vec<(EntityId, Option<u64>)>,
     revision: u64,
     layout: u64,

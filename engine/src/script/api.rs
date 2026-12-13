@@ -100,9 +100,6 @@ pub fn dispatch(mod_id: &str, msg: ScriptMessage, ctx: EngineContext) -> Dispatc
             EntityId::parse(reference)
         }
     };
-    if matches!(&msg, ScriptMessage::EntitySetParent { .. }) {
-        physics.invalidate();
-    }
     let adding_tag = matches!(&msg, ScriptMessage::EntityTagAdd { .. });
     let spawning_prefab = matches!(&msg, ScriptMessage::PrefabSpawn { .. });
     match msg {
@@ -420,8 +417,11 @@ pub fn dispatch(mod_id: &str, msg: ScriptMessage, ctx: EngineContext) -> Dispatc
         // --- Entity management -----------------------------------------------
         ScriptMessage::EntitySetEnabled { entity_id, enabled } => {
             if let Some(id) = resolve_entity(&entity_id) {
+                if world.enabled(&id) == enabled {
+                    return DispatchResult::default();
+                }
                 world.set_enabled(&id, enabled);
-                physics.invalidate();
+                physics.hierarchy_changed(world, id);
                 return DispatchResult {
                     render_cmds: RenderCommand::upsert_hierarchy(world, [id]),
                     ..Default::default()
@@ -439,7 +439,7 @@ pub fn dispatch(mod_id: &str, msg: ScriptMessage, ctx: EngineContext) -> Dispatc
                 .and_then(|id| world.clone_entity(id, recursive, enabled));
             match result {
                 Ok(id) => {
-                    physics.invalidate();
+                    physics.hierarchy_changed(world, id);
                     script_host.send(
                         mod_id,
                         &EngineMessage::EntityCreated {
@@ -559,7 +559,9 @@ pub fn dispatch(mod_id: &str, msg: ScriptMessage, ctx: EngineContext) -> Dispatc
                     }
                 },
             };
-            world.set_parent(child, parent);
+            if world.set_parent(child, parent) {
+                physics.hierarchy_changed(world, child);
+            }
             let render_cmds = RenderCommand::upsert_hierarchy(world, [child]);
             if !render_cmds.is_empty() {
                 return DispatchResult {

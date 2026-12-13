@@ -1381,6 +1381,11 @@ Mutations execute immediately.
 `Physics.world(reference?)` returns a `WorldHandle` with
 `castRay(origin, direction, RayOptions): RayHit | null`. Directions normalize;
 options include distance, solidity, groups, native filter flags and body/collider exclusions.
+`intersectShape(position, shape, options?): ShapeHit | null` tests the full
+shape at a world-space position and returns a single overlapping collider
+and its body (or null for a standalone collider). A clear shape returns null.
+`ShapeQueryOptions` supports an optional quaternion `rotation` and the same
+query filters as a ray. See [physics queries](PHYSICS.md).
 Torque, reset and angular velocity commands accept `{ wake: false }` as well as a legacy boolean. Joints require `connectedBody`. Old `bodyB` inputs remain accepted.
 
 `Physics.onEvent(handler)` returns an unsubscribe function and observes collision/force events after physics. The same events
@@ -1389,7 +1394,7 @@ are available through `Engine.on("physics", ({ event }) => ...)`. Enable events 
 Public types under `Physics`: `Vec3`, `Quat`, `EntityInput`, `WorldOptions`, `BodyOptions`,
 `ColliderOptions`, `JointOptions`, `IntegrationOptions`, `BodyRapierOptions`,
 `ColliderRapierOptions`, `JointRapierOptions`, `ShapeData`, `BodyState`, `Status`, `Event`,
-`RayHit`, `RayOptions`, `Groups`, `MassProperties`, `Motor`, `Limits`, `JointAxis`,
+`RayHit`, `RayOptions`, `QueryFilter`, `ShapeHit`, `ShapeQueryOptions`, `Groups`, `MassProperties`, `Motor`, `Limits`, `JointAxis`,
 `LockedAxis`, `CombineRule`, `MotorModel`. Runtime constants include `capabilities`,
 `QueryFilterFlag`, `CollisionType`, `TriMeshFlag`, and the six component ID constants.
 
@@ -1839,7 +1844,7 @@ returns immediate replies; asynchronous network/mod events use later deliveries.
 | Message | Key fields |
 |---|---|
 | `NetworkRequest` | `request_id`, `request` (operation DTO) |
-| `PhysicsRequest` | `request_id`, `request` (`worldEntity`, `state`, `body`, `castRay` operation DTO) |
+| `PhysicsRequest` | `request_id`, `request` (`worldEntity`, `state`, `body`, `castRay`, `intersectShape` operation DTO) |
 | `Subscribe` | `events` |
 | `Log` | `level`, `message` |
 | `SetWindowTitle` | `title` |

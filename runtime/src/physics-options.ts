@@ -243,18 +243,25 @@ export type PhysicsStatusData = Readonly<
     >
   >
 >;
-export interface PhysicsRayOptions {
-  maxDistance: number;
-  solid?: boolean;
+export interface PhysicsQueryFilter {
   groups?: PhysicsGroups;
   /** Native QueryFilterFlags bitmask. */
   flags?: number;
   excludeBody?: PhysicsEntityInput;
   excludeCollider?: PhysicsEntityInput;
 }
-export interface PhysicsRayHit {
+export interface PhysicsRayOptions extends PhysicsQueryFilter {
+  maxDistance: number;
+  solid?: boolean;
+}
+export interface PhysicsShapeQueryOptions extends PhysicsQueryFilter {
+  rotation?: PhysicsQuat;
+}
+export interface PhysicsShapeHit {
   collider: Entity;
   body: Entity | null;
+}
+export interface PhysicsRayHit extends PhysicsShapeHit {
   distance: number;
   point: PhysicsVec3;
   normal: PhysicsVec3;
