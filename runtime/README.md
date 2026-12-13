@@ -170,7 +170,7 @@ A live entity in the scene. Returned by `Scene.createEntity`, `Scene.listEntitie
 - `entity.exists`, `entity.name`
 - `entity.hasComponent(kind)` → `boolean`
 - `entity.getActive()` → `boolean`
-- `entity.editComponent(kind, callback)` → `this`
+- `entity.editComponent(kind, callback)` → `this` (synchronous draft with entity references)
 - `entity.setEulerDegrees(x, y, z)` → `this`
 - `entity.destroy()` — destroy the hierarchy immediately
 - `entity.setComponent(component)` → `this` — registered native/custom class instances only
