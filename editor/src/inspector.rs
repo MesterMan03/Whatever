@@ -54,6 +54,7 @@ pub(super) const COMPONENTS: &[(&str, &str)] = &[
     ("core:mesh_renderer", "Mesh Renderer"),
     ("core:sprite_renderer", "Sprite Renderer"),
     ("core:text_renderer", "Text Renderer"),
+    ("core:screen_panel", "Screen Panel"),
     ("core:ambient_light", "Ambient Light"),
     ("core:directional_light", "Directional Light"),
     ("core:point_light", "Point Light"),
@@ -70,6 +71,11 @@ pub(super) fn default_component(kind: &str) -> Value {
         "core:camera" => json!({"fovy_degrees":60,"znear":0.05,"zfar":1000}),
         "core:mesh_renderer" => json!({"mesh":"","shader":""}),
         "core:sprite_renderer" => json!({"texture":"","shader":""}),
+        "core:screen_panel" => json!(engine::ecs::ScreenPanel {
+            text: "Sample text".into(),
+            background: [0.02, 0.02, 0.02, 0.85],
+            ..Default::default()
+        }),
         "core:text_renderer" => {
             json!({"text":"Text","font":"","shader":"","font_size":24,"color":[1,1,1,1]})
         }
@@ -556,6 +562,51 @@ impl Editor {
             "core:sprite_renderer" => {
                 changed |= self.resource_field(ui, data, "texture", "Texture", &["png"], false);
                 changed |= self.resource_field(ui, data, "shader", "Shader", &["wgsl"], false);
+            }
+            "core:screen_panel" => {
+                ui.weak("720 units per viewport height. Anchors run from 0 to 1.");
+                changed |= vector(ui, data, "anchor", "Anchor", [0.; 2]);
+                changed |= vector(ui, data, "offset", "Offset", [0.; 2]);
+                changed |= vector(ui, data, "size", "Size", [240., 44.]);
+                let mut order = data["order"].as_i64().unwrap_or_default() as i32;
+                if ui
+                    .horizontal(|ui| {
+                        ui.label("Draw order");
+                        ui.add(egui::DragValue::new(&mut order)).changed()
+                    })
+                    .inner
+                {
+                    data["order"] = json!(order);
+                    changed = true;
+                }
+                changed |= color_field(ui, data, "background", "Background", true, [0.; 4]);
+                changed |= color_field(ui, data, "border", "Border", true, [1.; 4]);
+                changed |= number(ui, data, "borderWidth", "Border width", 0., 0.0..=1024.);
+                changed |= number(ui, data, "padding", "Padding", 8., 0.0..=1024.);
+                let mut text = data["text"].as_str().unwrap_or("").to_owned();
+                ui.label("Text");
+                if ui
+                    .add(
+                        egui::TextEdit::multiline(&mut text)
+                            .desired_rows(3)
+                            .desired_width(f32::INFINITY),
+                    )
+                    .changed()
+                {
+                    data["text"] = json!(text);
+                    changed = true;
+                }
+                changed |= color_field(ui, data, "color", "Text color", true, [1.; 4]);
+                changed |= number(ui, data, "fontSize", "Font size", 18., 1.0..=160.);
+                changed |= boolean(ui, data, "monospace", "Monospace", false);
+                changed |= enumeration(
+                    ui,
+                    data,
+                    "align",
+                    "Alignment",
+                    "left",
+                    &["left", "center", "right"],
+                );
             }
             "core:text_renderer" => {
                 let mut text = data["text"].as_str().unwrap_or("").to_owned();

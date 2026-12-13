@@ -143,6 +143,14 @@ or spot light. Check **Cast live shadows** on the opaque mesh renderers that
 can block the beam. A door can cast live shadows with **Cast baked shadows**
 off. Use a clustered receiver such as the starter lit material.
 
+Create a **Screen Panel** in the hierarchy for passive text, fills and borders.
+Its inspector controls layout in a viewport 720 units high. Set both anchor
+coordinates to 0.5 for a centered panel, then drag the offset values to position
+it. Parent one panel directly to another to clip the child and position it
+relative to the parent. Panels ignore 3D transforms. Select through the hierarchy
+to edit a panel without interrupting camera controls or mesh picking.
+See the [screen panel scripting examples](SCRIPTING.md#builtincomponentsscreenpanel).
+
 Choose **Fly (F6)** on the scene toolbar, or hover over the viewport and
 press **F6**. Mouse motion turns the view in place. Move with WASD, descend
 with Q and rise with E. Scroll to adjust the speed. Hold Shift to speed up or

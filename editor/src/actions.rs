@@ -83,6 +83,7 @@ impl Editor {
                     | Action::AmbientLight
                     | Action::DirectionalLight
                     | Action::SpotLight
+                    | Action::ScreenPanel
                     | Action::PointLight
             )
         {
@@ -316,6 +317,7 @@ impl Editor {
             | Action::AmbientLight
             | Action::DirectionalLight
             | Action::SpotLight
+            | Action::ScreenPanel
             | Action::PointLight => {
                 self.commit_inspector()?;
                 if let Some(doc) = &mut self.document {
