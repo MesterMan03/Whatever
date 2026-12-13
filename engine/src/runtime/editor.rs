@@ -280,6 +280,8 @@ pub fn editor_scene(world: &World) -> SceneDocument {
         "core:ambient_light",
         "core:directional_light",
         "core:point_light",
+        "core:spot_light",
+        "core:light_volume",
     ];
     kinds.extend(
         world

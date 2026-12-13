@@ -604,6 +604,8 @@ pub fn dispatch(mod_id: &str, msg: ScriptMessage, ctx: EngineContext) -> Dispatc
                         | "core:ambient_light"
                         | "core:directional_light"
                         | "core:point_light"
+                        | "core:spot_light"
+                        | "core:light_volume"
                         | "core:physics_world"
                         | "core:rigid_body"
                         | "core:collider"

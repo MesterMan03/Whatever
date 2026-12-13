@@ -24,6 +24,18 @@ test("SDK field conversion preserves identifiers, record keys and native camelCa
   expect(hostComponent("game_tools:custom", custom)).toBe(custom);
 });
 
+test("native presentation components preserve their scene field names and own their defaults", async () => {
+  const { BuiltInComponents: C, Scene } = await import("../../runtime/dist/index.js");
+  const beam = new C.SpotLight({ outerDegrees: 34, mode: "mixed", shadows: true });
+  expect(hostComponent(beam.id, beam)).toMatchObject({ outerDegrees: 34, mode: "mixed", shadows: true });
+  expect(new C.PointLight().shadows).toBe(false);
+  const caster = new C.MeshRenderer({ mesh: "a://door.glb", shader: "a://s.wgsl", castShadows: true });
+  expect(hostComponent(caster.id, caster)).toMatchObject({ castShadows: true, bakeOccluder: false });
+  expect(new C.LightVolume().gain).toBe(1);
+  expect(hostComponent("core:camera", { postShader: "a://s.wgsl" }))
+    .toEqual({ post_shader: "a://s.wgsl" });
+});
+
 test("nested live fields support reflection when the backing page is frozen", () => {
   let page: readonly { readonly value: number }[] = Object.freeze([Object.freeze({ value: 1 })]);
   const rows = liveValue(() => page, (value) => { page = value; });

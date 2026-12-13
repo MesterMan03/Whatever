@@ -63,6 +63,8 @@ impl World {
                 "core:ambient_light",
                 "core:directional_light",
                 "core:point_light",
+                "core:spot_light",
+                "core:light_volume",
             ]
             .into_iter()
             .map(str::to_owned)

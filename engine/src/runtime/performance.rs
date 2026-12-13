@@ -18,6 +18,8 @@ pub struct FrameTimings {
     pub fps_cap: Option<f64>,
     pub adapter: String,
     pub gpu_ms: Option<f64>,
+    #[serde(default)]
+    pub lighting: crate::renderer::LightStats,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct TickTimings {

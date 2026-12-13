@@ -335,7 +335,13 @@ impl Engine {
                 self.vfs.as_ref(),
                 &mut self.rendered_poses,
             );
-            renderer.update_lighting(&collect_lights(&self.world));
+            renderer.configure_camera(
+                self.main_camera
+                    .as_ref()
+                    .filter(|_| camera_vp.is_some())
+                    .and_then(|id| self.world.camera_components.get(&id.index)),
+            );
+            renderer.update_lighting(collect_lights(&self.world));
             let sync_ms = sync.elapsed().as_secs_f64() * 1000.0;
             if let Err(e) = renderer.render_acquired(
                 frame,

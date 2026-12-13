@@ -9,7 +9,14 @@ engine can load and run it without any Rust changes.
 
 ## Standard Shader Contract
 
-Every shader loaded by the engine **must** follow this interface exactly.
+This section describes material shaders. [Camera shaders](LIGHTING.md#camera-effects)
+use a single function after scene rendering. [Clustered lighting](LIGHTING.md#custom-materials)
+adds a shared WGSL library to materials with a `// whatever:clustered` marker.
+It reserves group 2 bindings 1–3 for the grid, lights and baked field, plus
+4–6 for a depth array, comparison sampler and light matrices. For each
+local light multiply direct diffuse and specular terms by
+`weShadow(lamp, worldPosition, unitWorldNormal)`. This returns 1 for lights
+without a live map. See [live shadows](LIGHTING.md#live-shadows).
 
 ### Bind groups
 
@@ -75,6 +82,20 @@ The fragment shader must write to `@location(0)` as `vec4<f32>` (RGBA).
 Alpha blending is always enabled — the alpha channel is respected.
 
 ---
+
+## Mesh visibility
+
+Put `// whatever:frustum-cull` within the first eight lines of a mesh shader to
+reject instances entirely outside the view before drawing. Keep an instancing
+marker on line one if present. The renderer caches local mesh bounds, updates
+their world extents with the interpolated transform and keeps any box touching
+a clip plane. This works with both CPU and instanced transforms.
+
+Use the marker only if the shader projects geometry within its mesh bounds.
+Leave it off for billboards, displaced vertices and screen-space effects that
+can move beyond those bounds. The feature has no effect on simulation, physics,
+shadows in the baker, or the enabled state of the entity. Use
+`WHATEVER_DISABLE_FRUSTUM_CULLING=1` for a comparison run.
 
 ## Mesh instancing
 
@@ -292,7 +313,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
 ### Blinn-Phong lighting (mesh shader)
 
-The built-in `core://shaders/mesh_lit.wgsl` implements full Blinn-Phong lighting.
+The starter library's `mesh_lit.wgsl` implements Blinn-Phong lighting with
+clustered local lights and baked diffuse irradiance.
 Copy it as a starting point for any lit mesh shader:
 
 ```wgsl
@@ -349,21 +371,29 @@ fn vs_main(in: VertexInput) -> VertexOutput {
 - **No custom bind groups** beyond group 2. There are no per-entity uniforms, no
   time uniform, and no material parameters accessible from WGSL. Workarounds: bake
   constants into the shader source; use the texture to carry parameter data.
-- **Light limits**: max 4 directional lights and 8 point lights. Additional lights
-  beyond these limits are silently ignored.
+- The legacy uniform provides four directional and eight point lights. The
+  [clustered iterator](LIGHTING.md#custom-materials) considers up to 1,024
+  visible point and spot lights per view. Overflow is visible in the profiler.
 - **CPU mesh fallback** — changing an unmarked mesh's transform re-uploads
   its vertices. Opt into [mesh instancing](#mesh-instancing) to share geometry.
 - **Pipeline compiled on first use** — a shader is compiled when the first entity
   with that shader path is registered. This may cause a brief stall. Use the test
   mod's `spawnmesh` command to trigger compilation before gameplay starts.
-- **No hot-reload** — shader edits require an engine restart.
+- Studio refreshes WGSL in the scene preview after disk changes. Restart a running player to load new shader source.
 - **Static glTF** — transforms and base color are imported. Skin deformation, animation playback, morph weights and additional PBR texture channels are outside the static importer.
 
 ---
 
+## Live camera parameters
+
+Use `camera.postParams` to update eight floats without switching pipelines.
+A camera shader reads them as `wePost.params[0]` and `wePost.params[1]`.
+The colours passed to and returned from `camera_main` are linear. Convert
+to display codes before reducing a colour palette, then convert back before
+returning. See [camera settings](SCRIPTING.md).
+
 ## Future extensions (planned)
 
 - Time and frame-number uniforms for animated shaders
-- Shader hot-reload via VFS file watcher
+- Live shader source reload during Play
 - Multi-texture support (group 1 slots 2–N)
-- Spot lights

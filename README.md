@@ -102,7 +102,22 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
       library_archive.rs Portable ZIP pack/read validation and bounded extraction
       library_tests.rs  Archive, import, prefab and official-content integration checks
       workflow_tests.rs Project, asset, SDK and dependency regression tests
+    lighting/           Directional probe baker shared by Studio and wmod
+      asset.rs          Grid layout and versioned, checksummed .wlight files
+      bake.rs           Direct visibility and single diffuse bounce sampling
+      geometry.rs       Transformed mesh collection, BVH and ray intersection
+      tests.rs          Occlusion, encoding, mixed and cancelled bakes
     renderer/           wgpu, scene rendering, mesh instancing and GPU timestamp queries
+      clusters.rs       Frustum culling, depth slices and light selection
+      clustered.wgsl    Shared fragment iterators and baked diffuse sampling
+      cluster_tests.rs  Projection, mask and capacity regressions
+      shadows.rs        Bounded live shadows and per-face caster cache
+      shadow_depth.wgsl Opaque depth from world and instanced positions
+      shadow_tests.rs   Face scheduling, projection and shader checks
+      volume.rs         VFS light volume validation and resident GPU storage
+      visibility.rs     Conservative frustum tests for opt-in mesh materials
+      camera_pass.rs    Optional camera effects after multisample resolve
+      camera_pass.wgsl  Shared full-screen triangle and camera sampling helpers
       model.rs          Static glTF scene, geometry and base-color material import
       model_tests.rs    Binary glTF fixtures and importer regression checks
       render.rs         Renderer, pipelines and render passes

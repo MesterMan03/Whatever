@@ -1,6 +1,7 @@
 use super::instancing::Mode;
 use super::mesh::load_mesh_scene;
 use super::texture::{GpuTexture, load_from_vfs, upload_rgba};
+use super::visibility::{self, Bounds};
 use crate::ecs::{MeshRenderer, SpriteRenderer, Transform};
 use crate::vfs::{Vfs, VfsPath};
 use bytemuck::{Pod, Zeroable};
@@ -44,8 +45,22 @@ pub struct TexturedQuad {
     pub shader_path: String,
 }
 
+fn caster_stamp(casts: bool) -> u64 {
+    // Unique for this transform and mesh, including replacement scenes.
+    // A cached depth layer only stores these IDs, never old GPU buffers.
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    if casts {
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    } else {
+        0
+    }
+}
+
 pub struct MeshDrawable {
     pub(super) mode: Mode,
+    pub(super) shadow_stamp: u64,
+    pub(super) world_bounds: Option<Bounds>,
+    local_bounds: Option<Bounds>,
     pub(super) transform: Transform,
     source: Arc<Vec<Vertex>>,
     dirty: bool,
@@ -68,6 +83,7 @@ pub struct MeshBatch {
 }
 
 struct CachedMesh {
+    bounds: Option<Bounds>,
     vertices: Arc<Vec<Vertex>>,
     indices: Vec<u32>,
     index_buffers: [Option<wgpu::Buffer>; 2],
@@ -86,7 +102,8 @@ pub struct Scene {
     mesh_uploads: wgpu::util::StagingBelt,
     // Identical overrides must bind the same material to share a draw.
     overrides: HashMap<String, std::sync::Weak<wgpu::BindGroup>>,
-    modes: HashMap<String, Mode>,
+    modes: HashMap<String, (Mode, bool)>,
+    allow_culling: bool,
     allow_instancing: bool,
 }
 
@@ -116,6 +133,7 @@ impl Scene {
             mesh_cpu_cache: HashMap::new(),
             overrides: HashMap::new(),
             modes: HashMap::new(),
+            allow_culling: std::env::var_os("WHATEVER_DISABLE_FRUSTUM_CULLING").is_none(),
             allow_instancing: std::env::var_os("WHATEVER_DISABLE_INSTANCING").is_none(),
             mesh_uploads: wgpu::util::StagingBelt::new(256 * 1024),
         }
@@ -198,16 +216,20 @@ impl Scene {
             mesh_renderer,
         } = target;
 
-        let mode = if !self.allow_instancing {
-            Mode::Cpu
-        } else if let Some(mode) = self.modes.get(&mesh_renderer.shader) {
+        let (mode, culling) = if let Some(mode) = self.modes.get(&mesh_renderer.shader) {
             *mode
         } else {
             let path = VfsPath::parse(&mesh_renderer.shader)
                 .ok_or_else(|| anyhow::anyhow!("invalid shader path"))?;
-            let mode = Mode::from_source(&vfs.read(&path)?);
-            self.modes.insert(mesh_renderer.shader.clone(), mode);
-            mode
+            let src = vfs.read(&path)?;
+            let mode = if self.allow_instancing {
+                Mode::from_source(&src)
+            } else {
+                Mode::Cpu
+            };
+            let flags = (mode, self.allow_culling && visibility::enabled(&src));
+            self.modes.insert(mesh_renderer.shader.clone(), flags);
+            flags
         };
         let mirrored = transform.scale.iter().product::<f32>() < 0.0;
         if let Some(drawable) = self.entity_meshes.get_mut(&entity_idx)
@@ -216,10 +238,16 @@ impl Scene {
             && drawable.texture_path == mesh_renderer.texture
             && drawable.mirrored == mirrored
             && drawable.mode == mode
+            && drawable.shader_path == mesh_renderer.shader
         {
-            drawable.shader_path.clone_from(&mesh_renderer.shader);
+            if (drawable.shadow_stamp != 0) != mesh_renderer.cast_shadows
+                || drawable.transform != *transform
+            {
+                drawable.shadow_stamp = caster_stamp(mesh_renderer.cast_shadows);
+            }
             if drawable.transform != *transform {
                 drawable.transform.clone_from(transform);
+                drawable.world_bounds = drawable.local_bounds.and_then(|b| b.transform(transform));
                 drawable.dirty = mode == Mode::Cpu;
             }
             return Ok(());
@@ -266,6 +294,7 @@ impl Scene {
             self.mesh_cpu_cache.insert(
                 key.clone(),
                 CachedMesh {
+                    bounds: Bounds::from_vertices(&cpu.vertices),
                     vertices: Arc::new(cpu.vertices),
                     indices: cpu.indices,
                     index_buffers: [None, None],
@@ -333,6 +362,12 @@ impl Scene {
             entity_idx,
             MeshDrawable {
                 mode,
+                shadow_stamp: caster_stamp(mesh_renderer.cast_shadows),
+                local_bounds: cached.bounds.filter(|_| culling),
+                world_bounds: cached
+                    .bounds
+                    .filter(|_| culling)
+                    .and_then(|b| b.transform(transform)),
                 transform: transform.clone(),
                 source: cached.vertices.clone(),
                 dirty: false,

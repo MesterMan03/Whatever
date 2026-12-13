@@ -120,7 +120,7 @@ provides autocomplete for supported key names. Existing `.includes()` checks wor
 ### `Profiler`
 
 - `Profiler.now()` → monotonic milliseconds
-- `Profiler.latest()` → `DeepReadonly<TickTimings> | null` (frame counters include `drawCalls` and `unbatchedDrawCalls`)
+- `Profiler.latest()` → `DeepReadonly<TickTimings> | null` (frame counters include `drawCalls`, `unbatchedDrawCalls` and `lighting`)
 - `Profiler.runtime()` → previous VM tick/script timings (scene-replication fields remain zero)
 - `Profiler.memory()` → `Readonly<MemoryUsage>` — backend, linear memory or heap size and capacity
 - `SceneSnapshot.revision`, `.has(id)`, `.get(id)`, `.entities()`
@@ -219,8 +219,10 @@ Entity and component management. Methods that accept a raw `entityId` string are
 - `Scene.addAmbientLight(color?, intensity?)` → `Entity` — convenience
 - `Scene.addDirectionalLight(direction, color?, intensity?)` → `Entity` — convenience
 - `Scene.addPointLight(position, color?, intensity?, range?)` → `Entity` — convenience
+- `Scene.addSpotLight(position, options?)` → `Entity`
+- `Scene.addLightVolume(position, options?)` → `Entity`
 
-Built-in component types: `core:transform`, `core:sprite_renderer`, `core:mesh_renderer`, `core:text_renderer`, `core:camera`, `core:ambient_light`, `core:directional_light`, `core:point_light`. `getComponent` returns live fields and class helpers; retained handles stay live across turns. Field assignments, nested edits and component removal cleanup take effect immediately. `editComponent` batches edits to a synchronous draft.
+Built-in component types include `core:transform`, `core:sprite_renderer`, `core:mesh_renderer`, `core:text_renderer`, `core:camera`, `core:ambient_light`, `core:directional_light`, `core:point_light`, `core:spot_light`, `core:light_volume`. `getComponent` returns live fields and class helpers. Retained handles stay live across turns. Field assignments, nested edits and component removal cleanup take effect immediately. `editComponent` batches edits to a synchronous draft.
 
 Entity and component reads fetch only the requested data. Repeated reads within
 a turn reuse cached data until an engine write affects it.
@@ -253,6 +255,9 @@ Prefer direct field access on built-in components. Individual scalar, text and a
 
 ### `BuiltInComponents.MeshRenderer`
 
+- `bakeOccluder: boolean`
+- `castShadows: boolean`
+
 - `getMesh()`, `setMesh(path)` — VFS mesh path (`.json`, `.obj`, `.glb`, `.gltf`)
 - `getShader()`, `setShader(path)` — explicit VFS shader path (see `docs/SHADER.md`)
 - `getTexture()`, `setTexture(path | null)` — optional texture override. Clear to use the mesh materials.
@@ -266,6 +271,8 @@ Prefer direct field access on built-in components. Individual scalar, text and a
 - `getColor()`, `setColor(r, g, b, a)` — RGBA colour, each channel `[0.0, 1.0]` (default: white)
 
 ### `BuiltInComponents.Camera`
+
+- `new BuiltInComponents.Camera({ fovyDegrees?, znear?, zfar?, msaa?, postShader?, postParams? })`
 
 Makes an entity usable as a scene camera. Requires `core:transform` on the same entity. Activate with `Engine.setMainCamera(entity.id)`.
 
@@ -290,11 +297,22 @@ Infinitely distant light (sun-like). Max 4 active simultaneously.
 
 ### `BuiltInComponents.PointLight`
 
-Omnidirectional point light. Position comes from `core:transform`. Max 8 active simultaneously.
+Omnidirectional point light. Position comes from `core:transform`.
+
+- `new BuiltInComponents.PointLight({ color?, intensity?, range?, mode?, shadows? })`
 
 - `getColor()`, `setColor(r, g, b)` — RGB colour (default: white)
 - `getIntensity()`, `setIntensity(v)` — multiplier (default: `1.0`)
 - `getRange()`, `setRange(v)` — attenuation radius in world units (default: `10`)
+
+### `BuiltInComponents.LightVolume`
+
+- `new BuiltInComponents.LightVolume({ asset?, size?, spacing?, indirect?, gain? })`
+
+### `BuiltInComponents.SpotLight`
+
+- `new BuiltInComponents.SpotLight({ color?, intensity?, range?, mode?, shadows?, innerDegrees?, outerDegrees? })` for `core:spot_light`
+- `setColor(r, g, b)`
 
 ### `Physics`
 

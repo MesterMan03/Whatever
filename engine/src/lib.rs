@@ -10,6 +10,7 @@ pub mod console;
 pub mod debug;
 pub mod ecs;
 pub use whatever_platform::gamepad;
+pub mod lighting;
 pub mod logging;
 pub mod mods;
 pub mod network;

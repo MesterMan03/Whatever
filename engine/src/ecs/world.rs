@@ -1,8 +1,9 @@
 use super::components::{
     AmbientLight, COMPONENT_AMBIENT_LIGHT, COMPONENT_CAMERA, COMPONENT_DIRECTIONAL_LIGHT,
-    COMPONENT_MESH_RENDERER, COMPONENT_POINT_LIGHT, COMPONENT_SPRITE_RENDERER,
-    COMPONENT_TEXT_RENDERER, COMPONENT_TRANSFORM, CameraComponent, DirectionalLight, MeshRenderer,
-    PointLight, SpriteRenderer, TextRenderer, Transform,
+    COMPONENT_LIGHT_VOLUME, COMPONENT_MESH_RENDERER, COMPONENT_POINT_LIGHT, COMPONENT_SPOT_LIGHT,
+    COMPONENT_SPRITE_RENDERER, COMPONENT_TEXT_RENDERER, COMPONENT_TRANSFORM, CameraComponent,
+    DirectionalLight, LightVolume, MeshRenderer, PointLight, SpotLight, SpriteRenderer,
+    TextRenderer, Transform,
 };
 use super::entity::{EntityAllocator, EntityId};
 use glam::{Quat, Vec3};
@@ -42,6 +43,10 @@ pub struct World {
     pub ambient_lights: HashMap<u32, AmbientLight>,
     pub directional_lights: HashMap<u32, DirectionalLight>,
     pub point_lights: HashMap<u32, PointLight>,
+    #[serde(default)]
+    pub spot_lights: HashMap<u32, SpotLight>,
+    #[serde(default)]
+    pub light_volumes: HashMap<u32, LightVolume>,
     /// Copy-on-write by type and row. A change to one detailed collider or
     /// scripted component must not deep-clone every row still being rendered.
     pub custom: HashMap<String, Arc<HashMap<u32, Arc<serde_json::Value>>>>,
@@ -75,6 +80,8 @@ impl World {
             ambient_lights: HashMap::new(),
             directional_lights: HashMap::new(),
             point_lights: HashMap::new(),
+            spot_lights: HashMap::new(),
+            light_volumes: HashMap::new(),
             custom: HashMap::new(),
             parents: HashMap::new(),
             children: HashMap::new(),
@@ -292,6 +299,8 @@ impl World {
             self.ambient_lights.remove(&idx);
             self.directional_lights.remove(&idx);
             self.point_lights.remove(&idx);
+            self.spot_lights.remove(&idx);
+            self.light_volumes.remove(&idx);
             for instances in self.component_instances.values_mut() {
                 instances.remove(&idx);
             }
@@ -422,6 +431,24 @@ impl World {
                     return false;
                 }
             },
+            COMPONENT_SPOT_LIGHT => match serde_json::from_value::<SpotLight>(data) {
+                Ok(l) => {
+                    self.spot_lights.insert(idx, l);
+                }
+                Err(e) => {
+                    tracing::warn!("invalid core:spot_light data: {e}");
+                    return false;
+                }
+            },
+            COMPONENT_LIGHT_VOLUME => match serde_json::from_value::<LightVolume>(data) {
+                Ok(l) => {
+                    self.light_volumes.insert(idx, l);
+                }
+                Err(e) => {
+                    tracing::warn!("invalid core:light_volume data: {e}");
+                    return false;
+                }
+            },
             _ if self.component_types.contains_key(type_id)
                 || self.allow_missing_components
                 || !type_id.starts_with("core:")
@@ -466,6 +493,8 @@ impl World {
             COMPONENT_AMBIENT_LIGHT => self.ambient_lights.remove(&idx).is_some(),
             COMPONENT_DIRECTIONAL_LIGHT => self.directional_lights.remove(&idx).is_some(),
             COMPONENT_POINT_LIGHT => self.point_lights.remove(&idx).is_some(),
+            COMPONENT_SPOT_LIGHT => self.spot_lights.remove(&idx).is_some(),
+            COMPONENT_LIGHT_VOLUME => self.light_volumes.remove(&idx).is_some(),
             _ => self
                 .custom
                 .get_mut(type_id)
@@ -521,6 +550,14 @@ impl World {
                 .and_then(|l| serde_json::to_value(l).ok()),
             COMPONENT_POINT_LIGHT => self
                 .point_lights
+                .get(&idx)
+                .and_then(|l| serde_json::to_value(l).ok()),
+            COMPONENT_LIGHT_VOLUME => self
+                .light_volumes
+                .get(&idx)
+                .and_then(|v| serde_json::to_value(v).ok()),
+            COMPONENT_SPOT_LIGHT => self
+                .spot_lights
                 .get(&idx)
                 .and_then(|l| serde_json::to_value(l).ok()),
             _ => self

@@ -213,6 +213,7 @@ mod tests {
             fovy_degrees: 68.0,
             znear: 0.3,
             zfar: 90.0,
+            ..Default::default()
         };
         let aspect = 1.6;
         let vp = engine::renderer::view_proj_from_entity(&transform, &camera, aspect);
