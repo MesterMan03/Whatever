@@ -74,6 +74,7 @@ impl RuntimeInput {
     }
 }
 pub enum RuntimeCommand {
+    Focused(bool),
     Suspended(bool, Option<mpsc::Sender<()>>),
     Editor(super::editor::EditorControl),
     ConsoleInput(String),
@@ -155,6 +156,9 @@ impl SimulationHandle {
             commands,
             worker: Some(worker),
         })
+    }
+    pub fn set_focused(&self, focused: bool) {
+        let _ = self.commands.send(RuntimeCommand::Focused(focused));
     }
     pub fn set_suspended(&self, suspended: bool) {
         if suspended {
