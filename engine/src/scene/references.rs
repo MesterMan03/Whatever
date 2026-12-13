@@ -119,11 +119,29 @@ pub fn validate_asset(owner: &ModManifest, value: &str, vfs: &dyn Vfs) -> anyhow
     Ok(())
 }
 
+// A large scene can use the same material thousands of times. Each disk
+// lookup walks the sandboxed path. Share successful checks only within a
+// single document/owner pair, so hot reload and different mods revalidate.
+struct AssetChecks<'a> {
+    owner: &'a ModManifest,
+    vfs: &'a dyn Vfs,
+    checked: std::collections::HashSet<String>,
+}
+
+impl AssetChecks<'_> {
+    fn validate(&mut self, value: &str) -> anyhow::Result<()> {
+        if !self.checked.contains(value) {
+            validate_asset(self.owner, value, self.vfs)?;
+            self.checked.insert(value.to_owned());
+        }
+        Ok(())
+    }
+}
+
 fn schema_assets(
     schema: &Schema,
     value: &Value,
-    owner: &ModManifest,
-    vfs: &dyn Vfs,
+    assets: &mut AssetChecks<'_>,
 ) -> anyhow::Result<()> {
     match schema {
         Schema::Component { component_type } => {
@@ -131,35 +149,35 @@ fn schema_assets(
                 .split_once(':')
                 .context("invalid component reference type")?;
             ensure!(
-                allows_namespace(owner, namespace),
+                allows_namespace(assets.owner, namespace),
                 "component reference requires a direct dependency on '{namespace}'"
             );
         }
         Schema::Asset => {
             if let Some(path) = value.as_str() {
-                validate_asset(owner, path, vfs)?;
+                assets.validate(path)?;
             }
         }
         Schema::Optional { inner } | Schema::Nullable { inner } if !value.is_null() => {
-            schema_assets(inner, value, owner, vfs)?
+            schema_assets(inner, value, assets)?
         }
         Schema::Array { element, .. } => {
             if let Some(items) = value.as_array() {
                 for item in items {
-                    schema_assets(element, item, owner, vfs)?;
+                    schema_assets(element, item, assets)?;
                 }
             }
         }
         Schema::Tuple { elements } => {
             if let Some(items) = value.as_array() {
                 for (schema, item) in elements.iter().zip(items) {
-                    schema_assets(schema, item, owner, vfs)?;
+                    schema_assets(schema, item, assets)?;
                 }
             }
         }
         Schema::Struct { fields } => {
             for field in fields {
-                schema_assets(&field.schema, &value[&field.name], owner, vfs)
+                schema_assets(&field.schema, &value[&field.name], assets)
                     .with_context(|| field.name.clone())?;
             }
         }
@@ -177,7 +195,7 @@ pub fn validate_references(
     fn walk(
         entities: &[SceneEntity],
         owner: &ModManifest,
-        vfs: &dyn Vfs,
+        assets: &mut AssetChecks<'_>,
         definitions: &BTreeMap<String, ComponentDefinition>,
     ) -> anyhow::Result<()> {
         for entity in entities {
@@ -198,15 +216,15 @@ pub fn validate_references(
                             schema_assets(
                                 &field.schema,
                                 data.get(&field.name).unwrap_or(&field.default),
-                                owner,
-                                vfs,
+                                assets,
                             )?;
                         }
                     }
                     let fields = native_assets(kind);
                     for field in fields {
                         if let Some(path) = data[*field].as_str() {
-                            validate_asset(owner, path, vfs)
+                            assets
+                                .validate(path)
                                 .with_context(|| format!("field '{field}'"))?;
                         }
                     }
@@ -219,9 +237,58 @@ pub fn validate_references(
                     )
                 })?;
             }
-            walk(&entity.children, owner, vfs, definitions)?;
+            walk(&entity.children, owner, assets, definitions)?;
         }
         Ok(())
     }
-    walk(&scene.entities, owner, vfs, definitions)
+    let mut assets = AssetChecks {
+        owner,
+        vfs,
+        checked: Default::default(),
+    };
+    walk(&scene.entities, owner, &mut assets, definitions)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vfs::VfsError;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn repeated_assets_are_checked_once_per_document_and_rechecked_on_reload() -> anyhow::Result<()>
+    {
+        struct Files(AtomicUsize);
+        impl Vfs for Files {
+            fn read(&self, p: &VfsPath) -> Result<Vec<u8>, VfsError> {
+                Err(VfsError::NotFound(p.as_string()))
+            }
+            fn exists(&self, _: &VfsPath) -> bool {
+                self.0.fetch_add(1, Ordering::Relaxed) < 2
+            }
+            fn list(&self, _: &str, _: &str) -> Result<Vec<String>, VfsError> {
+                Ok(Vec::new())
+            }
+        }
+        let files = Files(AtomicUsize::new(0));
+        let owner: ModManifest = toml::from_str("[mod]\nid='art'\nname='Art'\nversion='0.1.0'\n")?;
+        let mut mesh = SceneEntity::default();
+        mesh.components.insert(
+            "core:mesh_renderer".into(),
+            serde_json::json!({
+                "mesh":"art://model.glb","shader":"art://material.wgsl"
+            }),
+        );
+        let mut group = mesh.clone();
+        group.children = vec![mesh; 256];
+        let scene = SceneDocument {
+            version: 1,
+            entities: vec![group],
+        };
+        let definitions = Default::default();
+        validate_references(&scene, &owner, &files, &definitions)?;
+        assert_eq!(files.0.load(Ordering::Relaxed), 2);
+        assert!(validate_references(&scene, &owner, &files, &definitions).is_err());
+        assert_eq!(files.0.load(Ordering::Relaxed), 3);
+        Ok(())
+    }
 }
