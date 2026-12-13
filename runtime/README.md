@@ -131,6 +131,16 @@ provides autocomplete for supported key names. Existing `.includes()` checks wor
 - `Window.setSize(width, height)` — request a new inner size in physical pixels (no-op in fullscreen modes)
 - `Window.setMode(mode)` — set display mode: `"windowed"`, `"borderless"`, or `"fullscreen"`
 
+### `Microphone`
+
+Declare `microphone = true` under `[permissions]` in the mod manifest. See the [scripting guide](../docs/SCRIPTING.md#microphone) for consent and sample handling.
+
+- `Microphone.granted` → `boolean`
+- `Microphone.devices()` → `string[]`
+- `Microphone.start(device?: string)` → `void`
+- `Microphone.read()` → `MicrophoneChunk`
+- `Microphone.stop()` → `MicrophoneChunk`
+
 ### `File`
 
 Sandboxed per-mod file I/O. Paths must not contain `..`.

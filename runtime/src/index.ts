@@ -25,6 +25,7 @@ export type { MemoryUsage } from "./profiler.ts";
 export type { WindowMode } from "./components/window.ts";
 export { Window } from "./components/window.ts";
 export { File } from "./components/file.ts";
+export { Microphone, type MicrophoneChunk } from "./components/microphone.ts";
 export {
   BuiltInComponents,
   Entity,
