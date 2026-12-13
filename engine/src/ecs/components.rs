@@ -25,6 +25,55 @@ pub const COMPONENT_TRANSFORM: &str = "core:transform";
 pub const COMPONENT_SPRITE_RENDERER: &str = "core:sprite_renderer";
 pub const COMPONENT_TEXT_RENDERER: &str = "core:text_renderer";
 pub const COMPONENT_CAMERA: &str = "core:camera";
+pub const COMPONENT_SCREEN_PANEL: &str = "core:screen_panel";
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TextAlign {
+    #[default]
+    Left,
+    Center,
+    Right,
+}
+
+/// Screen space in virtual points at 720 units per viewport height. All
+/// colours are unpremultiplied RGBA. Layout is independent of 3D transforms.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ScreenPanel {
+    pub anchor: [f32; 2],
+    pub offset: [f32; 2],
+    pub size: [f32; 2],
+    pub text: String,
+    pub color: [f32; 4],
+    pub background: [f32; 4],
+    pub border: [f32; 4],
+    pub border_width: f32,
+    pub padding: f32,
+    pub font_size: f32,
+    pub monospace: bool,
+    pub align: TextAlign,
+    pub order: i32,
+}
+impl Default for ScreenPanel {
+    fn default() -> Self {
+        Self {
+            anchor: [0., 0.],
+            offset: [0., 0.],
+            size: [240., 44.],
+            text: String::new(),
+            color: [1.; 4],
+            background: [0.; 4],
+            border: [1.; 4],
+            border_width: 0.,
+            padding: 8.,
+            font_size: 18.,
+            monospace: false,
+            align: TextAlign::Left,
+            order: 0,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Transform {

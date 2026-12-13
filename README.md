@@ -131,6 +131,7 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
       tags.rs           Bounded entity tags and queries
       lifecycle.rs      Inherited enabled state and deep entity cloning
     presentation/       Frame deadlines, measured FPS and render-only pose interpolation
+      panels.rs         Viewport-local nested screen panels for players and Studio
       overlay.rs        Shared F1 performance overlay for desktop and Xbox
       frame_clock.rs    Phase-preserving FPS cap and time-weighted frame counter
       motion.rs         Fixed tick presentation, pose history and camera cuts

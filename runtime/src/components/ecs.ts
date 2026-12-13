@@ -278,6 +278,7 @@ export namespace BuiltInComponents {
   export const DIRECTIONAL_LIGHT_ID = "core:directional_light";
   export const SPOT_LIGHT_ID = "core:spot_light";
   export const LIGHT_VOLUME_ID = "core:light_volume";
+  export const SCREEN_PANEL_ID = "core:screen_panel";
   export type LightMode = "realtime" | "mixed" | "baked";
   export type LightOptions = {
     color?: [number, number, number];
@@ -658,6 +659,55 @@ export namespace BuiltInComponents {
     }
   }
 
+  export type ScreenPanelOptions = {
+    anchor?: [number, number];
+    offset?: [number, number];
+    size?: [number, number];
+    text?: string;
+    color?: [number, number, number, number];
+    background?: [number, number, number, number];
+    border?: [number, number, number, number];
+    borderWidth?: number;
+    padding?: number;
+    fontSize?: number;
+    monospace?: boolean;
+    align?: "left" | "center" | "right";
+    order?: number;
+  };
+  /** Passive 2D text and rectangles, in a 720-unit-high viewport. Parent
+   * directly to another panel for local coordinates, clipping and stacking. */
+  export class ScreenPanel implements NativeComponentData {
+    readonly id = SCREEN_PANEL_ID;
+    anchor: [number, number];
+    offset: [number, number];
+    size: [number, number];
+    text: string;
+    color: [number, number, number, number];
+    background: [number, number, number, number];
+    border: [number, number, number, number];
+    borderWidth: number;
+    padding: number;
+    fontSize: number;
+    monospace: boolean;
+    align: "left" | "center" | "right";
+    order: number;
+    constructor(init: ScreenPanelOptions = {}) {
+      this.anchor = init.anchor ?? [0, 0];
+      this.offset = init.offset ?? [0, 0];
+      this.size = init.size ?? [240, 44];
+      this.text = init.text ?? "";
+      this.color = init.color ?? [1, 1, 1, 1];
+      this.background = init.background ?? [0, 0, 0, 0];
+      this.border = init.border ?? [1, 1, 1, 1];
+      this.borderWidth = init.borderWidth ?? 0;
+      this.padding = init.padding ?? 8;
+      this.fontSize = init.fontSize ?? 18;
+      this.monospace = init.monospace ?? false;
+      this.align = init.align ?? "left";
+      this.order = Math.trunc(init.order ?? 0);
+    }
+  }
+
   export type LightVolumeOptions = {
     asset?: string;
     size?: [number, number, number];
@@ -730,6 +780,7 @@ export interface ComponentRegistry {
   [BuiltInComponents.POINT_LIGHT_ID]: BuiltInComponents.PointLight;
   [BuiltInComponents.SPOT_LIGHT_ID]: BuiltInComponents.SpotLight;
   [BuiltInComponents.LIGHT_VOLUME_ID]: BuiltInComponents.LightVolume;
+  [BuiltInComponents.SCREEN_PANEL_ID]: BuiltInComponents.ScreenPanel;
 }
 
 /** Native authoring shapes. Pass a registered instance to setComponent. */
@@ -765,6 +816,7 @@ export interface ComponentSetRegistry {
   [BuiltInComponents.POINT_LIGHT_ID]: BuiltInComponents.LightOptions;
   [BuiltInComponents.SPOT_LIGHT_ID]: BuiltInComponents.SpotLightOptions;
   [BuiltInComponents.LIGHT_VOLUME_ID]: BuiltInComponents.LightVolumeOptions;
+  [BuiltInComponents.SCREEN_PANEL_ID]: BuiltInComponents.ScreenPanelOptions;
 }
 
 // Converts raw component JSON into the appropriate class instance for built-in types.
@@ -779,6 +831,7 @@ export const _componentHydrators: Record<string, (data: any) => any> = {
   "core:directional_light": (data) => new BuiltInComponents.DirectionalLight(data),
   "core:spot_light": (data) => new BuiltInComponents.SpotLight(data),
   "core:light_volume": (data) => new BuiltInComponents.LightVolume(data),
+  "core:screen_panel": (data) => new BuiltInComponents.ScreenPanel(data),
   "core:point_light": (data) => new BuiltInComponents.PointLight(data),
 };
 
@@ -848,6 +901,7 @@ const nativeClasses = new Map<Function, string>([
   [BuiltInComponents.DirectionalLight, "core:directional_light"],
   [BuiltInComponents.SpotLight, "core:spot_light"],
   [BuiltInComponents.LightVolume, "core:light_volume"],
+  [BuiltInComponents.ScreenPanel, "core:screen_panel"],
   [BuiltInComponents.PointLight, "core:point_light"],
 ]);
 /** @internal */
@@ -1511,6 +1565,11 @@ export const Scene = {
     const entity = Scene.createEntity();
     entity.setComponent(new BuiltInComponents.DirectionalLight({ direction, color, intensity }));
     return entity;
+  },
+
+  /** Add a mod-owned screen panel without a world-space transform. */
+  addScreenPanel(options: BuiltInComponents.ScreenPanelOptions = {}): Entity {
+    return Scene.createEntity().setComponent(new BuiltInComponents.ScreenPanel(options));
   },
 
   /** Attach a precomputed light field or define a volume for authoring. */

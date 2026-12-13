@@ -247,6 +247,11 @@ impl Engine {
                     bootstrap::splash(ctx, &self.simulation.shared.startup.label(), false);
                     return;
                 }
+                whatever_engine::presentation::draw_screen_panels(
+                    &ctx.layer_painter(egui::LayerId::background()),
+                    ctx.screen_rect(),
+                    &self.world,
+                );
                 console_action = self.console.render(
                     ctx,
                     &self.registry,
