@@ -20,7 +20,9 @@ fn candidates(cluster: &Clusters, vp: Mat4, target: Vec3) -> Vec<usize> {
     let p = vp * target.extend(1.);
     let x = ((p.x / p.w * 0.5 + 0.5) * COLS as f32) as usize;
     let y = ((0.5 - p.y / p.w * 0.5) * ROWS as f32) as usize;
-    let slice = ((16. - 4. * p.w.recip().log2()).clamp(0., 63.)) as usize;
+    let row = Vec4::from_array(std::array::from_fn(|i| f32::from_bits(cluster.mask[8 + i])));
+    let inv_w = row.dot(p / p.w);
+    let slice = ((16. - 4. * inv_w.log2()).clamp(0., 63.)) as usize;
     let stride = cluster.mask[6] as usize;
     let a = HEADER + (y * COLS + x) * stride;
     let b = HEADER + (ROWS * COLS + slice) * stride;
@@ -90,6 +92,28 @@ fn rotated_camera_and_spotlight_reject_unrelated_rooms() {
     assert_eq!(legacy.point_light_count, 0);
     assert!(Vec3::from(lamp.direction).dot(Vec3::X) > 0.999);
     assert_eq!(candidates(&grid, vp, eye + Vec3::X * 17.9), [0]);
+}
+
+#[test]
+fn keep_a_receding_spotlight_in_its_depth_slice() {
+    let eye = Vec3::new(48., 1.7, 104.7);
+    let vp = camera() * Mat4::look_at_rh(eye, eye + Vec3::X, Vec3::Y);
+    let mut grid = Clusters::default();
+    for distance in [3., 12., 41., 86., 115.] {
+        let lamp = make(eye.x + distance, 0.7, 111., 74.).as_spot(
+            Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2).to_array(),
+            12.,
+            28.,
+        );
+        let src = FrameLights {
+            local: vec![(0, lamp)],
+            ..Default::default()
+        };
+        grid.prepare(&src, vp, eye, [26, 34, 1280, 720], false);
+        let road = Vec3::from(lamp.position) + Vec3::new(12., -0.7, 0.);
+        assert_eq!(candidates(&grid, vp, road), [0]);
+        assert!(candidates(&grid, vp, eye + Vec3::X).is_empty());
+    }
 }
 
 #[test]
