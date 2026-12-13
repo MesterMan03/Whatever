@@ -4,6 +4,8 @@ use std::collections::HashMap;
 #[derive(Debug, Deserialize)]
 pub struct ModManifest {
     #[serde(default)]
+    pub permissions: Permissions,
+    #[serde(default)]
     pub packing: crate::packing::Packing,
     #[serde(default)]
     pub initial_scene: Option<String>,
@@ -21,6 +23,12 @@ pub struct ModManifest {
     /// Additional VFS folders. Scenes are mounted automatically.
     #[serde(default)]
     pub mounts: std::collections::BTreeMap<String, String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct Permissions {
+    #[serde(default)]
+    pub microphone: bool,
 }
 
 #[derive(Debug, Deserialize)]
