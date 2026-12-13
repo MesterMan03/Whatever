@@ -276,6 +276,18 @@ export namespace BuiltInComponents {
   export const MESH_RENDERER_ID = "core:mesh_renderer";
   export const AMBIENT_LIGHT_ID = "core:ambient_light";
   export const DIRECTIONAL_LIGHT_ID = "core:directional_light";
+  export const SPOT_LIGHT_ID = "core:spot_light";
+  export const LIGHT_VOLUME_ID = "core:light_volume";
+  export type LightMode = "realtime" | "mixed" | "baked";
+  export type LightOptions = {
+    color?: [number, number, number];
+    intensity?: number;
+    range?: number;
+    mode?: LightMode;
+    /** Request a live shadow map for direct lighting. Defaults to false. */
+    shadows?: boolean;
+  };
+  export type SpotLightOptions = LightOptions & { innerDegrees?: number; outerDegrees?: number };
   export const POINT_LIGHT_ID = "core:point_light";
 
   /** SpriteRenderer component. Returned by `getComponent("core:sprite_renderer")` as a live handle. */
@@ -320,6 +332,10 @@ export namespace BuiltInComponents {
    */
   export class MeshRenderer implements NativeComponentData {
     readonly id = MESH_RENDERER_ID;
+    /** Mark fixed geometry as a shadow caster for offline lighting builds. */
+    bakeOccluder: boolean;
+    /** Cast opaque shadows for lights with live shadow maps. */
+    castShadows: boolean;
     /** VFS path to the mesh file. */
     mesh: string;
     /** VFS path to a WGSL shader that satisfies the engine shader contract. */
@@ -331,11 +347,15 @@ export namespace BuiltInComponents {
 
     constructor(init: {
       mesh?: string;
+      bakeOccluder?: boolean;
+      castShadows?: boolean;
       shader: string;
       texture?: string | null;
       scene?: string | null;
     }) {
       this.mesh = init.mesh ?? "";
+      this.bakeOccluder = init.bakeOccluder ?? false;
+      this.castShadows = init.castShadows ?? false;
       this.scene = init.scene ?? null;
       this.shader = init.shader;
       this.texture = init.texture ?? null;
@@ -387,6 +407,14 @@ export namespace BuiltInComponents {
    * The camera looks in the **-Z** direction of its local frame.
    * Position and orientation are derived from the entity's `core:transform`.
    */
+  export type CameraOptions = {
+    fovyDegrees?: number;
+    znear?: number;
+    zfar?: number;
+    postShader?: string | null;
+    postParams?: [number, number, number, number, number, number, number, number];
+    msaa?: 1 | 4;
+  };
   export class Camera implements NativeComponentData {
     readonly id = CAMERA_ID;
     /** Vertical field-of-view in **degrees**. Default: `45`. */
@@ -396,7 +424,16 @@ export namespace BuiltInComponents {
     /** Far clip plane distance. Default: `1000`. */
     zfar: number;
 
-    constructor(init: { fovyDegrees?: number; znear?: number; zfar?: number } = {}) {
+    /** VFS path to a camera WGSL function, or null to bypass. */
+    postShader: string | null;
+    /** Two vec4s for the camera shader. Assign the full tuple to update a live camera. */
+    postParams: NonNullable<CameraOptions["postParams"]>;
+    /** Resolve 4× MSAA before the camera shader. */
+    msaa: 1 | 4;
+    constructor(init: CameraOptions = {}) {
+      this.postShader = init.postShader ?? null;
+      this.postParams = init.postParams ?? [0, 0, 0, 0, 0, 0, 0, 0];
+      this.msaa = init.msaa ?? 1;
       this.fovyDegrees = init.fovyDegrees ?? 45;
       this.znear = init.znear ?? 0.1;
       this.zfar = init.zfar ?? 1000;
@@ -584,9 +621,11 @@ export namespace BuiltInComponents {
     /** Distance (in world units) at which the light reaches zero. Defaults to `10`. */
     range: number;
 
-    constructor(
-      init: { color?: [number, number, number]; intensity?: number; range?: number } = {},
-    ) {
+    mode: LightMode;
+    shadows: boolean;
+    constructor(init: LightOptions = {}) {
+      this.mode = init.mode ?? "realtime";
+      this.shadows = init.shadows ?? false;
       this.color = init.color ?? [1, 1, 1];
       this.intensity = init.intensity ?? 1.0;
       this.range = init.range ?? 10;
@@ -618,6 +657,56 @@ export namespace BuiltInComponents {
       return this;
     }
   }
+
+  export type LightVolumeOptions = {
+    asset?: string;
+    size?: [number, number, number];
+    spacing?: number;
+    indirect?: number;
+    gain?: number;
+  };
+  /** One world-space directional lighting grid. Only gain and the selected
+   * asset can change without running the editor or CLI baker again. */
+  export class LightVolume implements NativeComponentData {
+    readonly id = LIGHT_VOLUME_ID;
+    asset: string;
+    size: [number, number, number];
+    spacing: number;
+    indirect: number;
+    gain: number;
+    constructor(init: LightVolumeOptions = {}) {
+      this.asset = init.asset ?? "";
+      this.size = init.size ?? [16, 8, 16];
+      this.spacing = init.spacing ?? 0.5;
+      this.indirect = init.indirect ?? 0.35;
+      this.gain = init.gain ?? 1;
+    }
+  }
+
+  /** A local −Z cone. Both angles are half-angles in degrees. */
+  export class SpotLight implements NativeComponentData {
+    readonly id = SPOT_LIGHT_ID;
+    color: [number, number, number];
+    intensity: number;
+    range: number;
+    mode: LightMode;
+    shadows: boolean;
+    innerDegrees: number;
+    outerDegrees: number;
+    constructor(init: SpotLightOptions = {}) {
+      this.color = init.color ?? [1, 1, 1];
+      this.intensity = init.intensity ?? 1;
+      this.range = init.range ?? 10;
+      this.mode = init.mode ?? "realtime";
+      this.shadows = init.shadows ?? false;
+      this.outerDegrees = init.outerDegrees ?? 28;
+      this.innerDegrees = init.innerDegrees ?? Math.min(18, this.outerDegrees);
+    }
+    setColor(r: number, g: number, b: number): this {
+      this.color = [r, g, b];
+      return this;
+    }
+  }
 }
 
 export interface ComponentRegistry {
@@ -639,6 +728,8 @@ export interface ComponentRegistry {
   [BuiltInComponents.AMBIENT_LIGHT_ID]: BuiltInComponents.AmbientLight;
   [BuiltInComponents.DIRECTIONAL_LIGHT_ID]: BuiltInComponents.DirectionalLight;
   [BuiltInComponents.POINT_LIGHT_ID]: BuiltInComponents.PointLight;
+  [BuiltInComponents.SPOT_LIGHT_ID]: BuiltInComponents.SpotLight;
+  [BuiltInComponents.LIGHT_VOLUME_ID]: BuiltInComponents.LightVolume;
 }
 
 /** Native authoring shapes. Pass a registered instance to setComponent. */
@@ -656,9 +747,11 @@ export interface ComponentSetRegistry {
     fontSize?: number;
     color?: [number, number, number, number];
   };
-  [BuiltInComponents.CAMERA_ID]: { fovyDegrees?: number; znear?: number; zfar?: number };
+  [BuiltInComponents.CAMERA_ID]: BuiltInComponents.CameraOptions;
   [BuiltInComponents.MESH_RENDERER_ID]: {
     mesh: string;
+    bakeOccluder?: boolean;
+    castShadows?: boolean;
     shader: string;
     scene?: string | null;
     texture?: string | null;
@@ -669,11 +762,9 @@ export interface ComponentSetRegistry {
     color?: [number, number, number];
     intensity?: number;
   };
-  [BuiltInComponents.POINT_LIGHT_ID]: {
-    color?: [number, number, number];
-    intensity?: number;
-    range?: number;
-  };
+  [BuiltInComponents.POINT_LIGHT_ID]: BuiltInComponents.LightOptions;
+  [BuiltInComponents.SPOT_LIGHT_ID]: BuiltInComponents.SpotLightOptions;
+  [BuiltInComponents.LIGHT_VOLUME_ID]: BuiltInComponents.LightVolumeOptions;
 }
 
 // Converts raw component JSON into the appropriate class instance for built-in types.
@@ -686,6 +777,8 @@ export const _componentHydrators: Record<string, (data: any) => any> = {
   "core:mesh_renderer": (data) => new BuiltInComponents.MeshRenderer(data),
   "core:ambient_light": (data) => new BuiltInComponents.AmbientLight(data),
   "core:directional_light": (data) => new BuiltInComponents.DirectionalLight(data),
+  "core:spot_light": (data) => new BuiltInComponents.SpotLight(data),
+  "core:light_volume": (data) => new BuiltInComponents.LightVolume(data),
   "core:point_light": (data) => new BuiltInComponents.PointLight(data),
 };
 
@@ -753,6 +846,8 @@ const nativeClasses = new Map<Function, string>([
   [BuiltInComponents.TextRenderer, "core:text_renderer"],
   [BuiltInComponents.AmbientLight, "core:ambient_light"],
   [BuiltInComponents.DirectionalLight, "core:directional_light"],
+  [BuiltInComponents.SpotLight, "core:spot_light"],
+  [BuiltInComponents.LightVolume, "core:light_volume"],
   [BuiltInComponents.PointLight, "core:point_light"],
 ]);
 /** @internal */
@@ -1347,6 +1442,8 @@ export const Scene = {
     shader: string,
     position: [number, number, number],
     options: {
+      bakeOccluder?: boolean;
+      castShadows?: boolean;
       texture?: string | null;
       scene?: string | null;
       scale?: [number, number, number];
@@ -1364,6 +1461,8 @@ export const Scene = {
         new BuiltInComponents.MeshRenderer({
           mesh,
           shader,
+          bakeOccluder: options.bakeOccluder,
+          castShadows: options.castShadows,
           texture: options.texture ?? null,
           scene: options.scene ?? null,
         }),
@@ -1412,6 +1511,30 @@ export const Scene = {
     const entity = Scene.createEntity();
     entity.setComponent(new BuiltInComponents.DirectionalLight({ direction, color, intensity }));
     return entity;
+  },
+
+  /** Attach a precomputed light field or define a volume for authoring. */
+  addLightVolume(
+    position: [number, number, number],
+    options: BuiltInComponents.LightVolumeOptions = {},
+  ): Entity {
+    return Scene.createEntity()
+      .setComponent(
+        new BuiltInComponents.Transform({ position, rotation: [0, 0, 0, 1], scale: [1, 1, 1] }),
+      )
+      .setComponent(new BuiltInComponents.LightVolume(options));
+  },
+
+  /** Create a spotlight. Rotate its transform or parent to aim the beam. */
+  addSpotLight(
+    position: [number, number, number],
+    options: BuiltInComponents.SpotLightOptions = {},
+  ): Entity {
+    return Scene.createEntity()
+      .setComponent(
+        new BuiltInComponents.Transform({ position, rotation: [0, 0, 0, 1], scale: [1, 1, 1] }),
+      )
+      .setComponent(new BuiltInComponents.SpotLight(options));
   },
 
   /**

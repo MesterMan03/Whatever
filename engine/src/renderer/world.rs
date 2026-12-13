@@ -1,5 +1,5 @@
 use super::{
-    GpuDirectionalLight, GpuLightingData, GpuPointLight, MeshUpdateTarget, RenderContext, Renderer,
+    FrameLights, GpuDirectionalLight, GpuLightingData, MeshUpdateTarget, RenderContext, Renderer,
     SpriteUpdateTarget,
 };
 use crate::ecs::World;
@@ -114,7 +114,7 @@ fn apply_at_pose(
     }
 }
 
-pub fn collect_lights(world: &World) -> GpuLightingData {
+pub fn collect_lights(world: &World) -> FrameLights {
     use bytemuck::Zeroable;
 
     let mut data = GpuLightingData::zeroed();
@@ -155,36 +155,12 @@ pub fn collect_lights(world: &World) -> GpuLightingData {
     }
     data.dir_light_count = dir_count;
 
-    // Point lights (up to 8) — position comes from core:transform.
-    let mut pt_count = 0u32;
-    for (idx, pl) in world
-        .point_lights
-        .iter()
-        .filter(|(i, _)| {
-            world
-                .allocator
-                .live_id(**i)
-                .is_some_and(|id| world.is_active(&id))
-        })
-        .take(8)
-    {
-        let position = world
-            .allocator
-            .live_id(*idx)
-            .and_then(|id| world.world_transform(&id))
-            .map(|transform| transform.position)
-            .unwrap_or([0.0; 3]);
-        data.point_lights[pt_count as usize] = GpuPointLight {
-            position,
-            range: pl.range,
-            color: pl.color,
-            intensity: pl.intensity,
-        };
-        pt_count += 1;
-    }
-    data.point_light_count = pt_count;
-
-    data
+    let mut lights = FrameLights {
+        global: data,
+        ..Default::default()
+    };
+    lights.collect_local(world);
+    lights
 }
 
 /// Refresh only changed render poses using the existing mesh/texture/text caches.

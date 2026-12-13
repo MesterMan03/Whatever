@@ -19,6 +19,20 @@ export interface FrameTimings {
   fpsCap: number | null;
   adapter: string;
   gpuMs: number | null;
+  /** Local-light candidates after view culling. Tile counts precede the per-pixel depth test. */
+  lighting: {
+    active: number;
+    visible: number;
+    overflow: number;
+    maxTileLights: number;
+    probes: number;
+    baked: number;
+    shadowFaces: number;
+    shadowDraws: number;
+    shadowOverflow: number;
+    uploadBytes: number;
+    prepareMs: number;
+  };
 }
 export interface TickTimings {
   tickNumber: number;

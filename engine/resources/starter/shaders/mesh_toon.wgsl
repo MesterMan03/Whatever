@@ -1,4 +1,6 @@
 // whatever:instanced
+// whatever:clustered
+// whatever:frustum-cull
 struct CameraUniform {
     view_proj: mat4x4<f32>,
     position: vec3<f32>,
@@ -69,7 +71,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let N = normalize(in.world_normal);
     let V = normalize(camera.position - in.world_pos);
 
-    var color = lighting.ambient_color * lighting.ambient_intensity * base.rgb;
+    let irradiance = lighting.ambient_color * lighting.ambient_intensity + weBakedIrradiance(in.world_pos, N);
+    var color = irradiance * base.rgb;
 
     for (var i = 0u; i < lighting.dir_light_count; i++) {
         let L = normalize(lighting.dir_lights[i].direction);
@@ -78,12 +81,19 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         color += light * (max(dot(N, L), 0.0) * base.rgb + pow(max(dot(N, H), 0.0), 32.0) * 0.3);
     }
 
-    for (var i = 0u; i < lighting.point_light_count; i++) {
-        let to_l = lighting.point_lights[i].position - in.world_pos;
-        let atten = pow(saturate(1.0 - length(to_l) / lighting.point_lights[i].range), 2.0);
-        let L = normalize(to_l);
+    if (weDebugLights()) {return vec4f(weLightHeatmap(in.clip_position),1.);}
+    var local = weNearby(in.clip_position);
+    loop {
+        let index = weNext(&local);
+        if (index == WE_END) { break; }
+        let lamp = weLights[index];
+        let to_l = lamp.position - in.world_pos;
+        let d2 = dot(to_l, to_l);
+        if (d2 >= lamp.range * lamp.range) { continue; }
+        let L = to_l * inverseSqrt(max(d2, 1.e-8));
         let H = normalize(L + V);
-        let light = lighting.point_lights[i].color * lighting.point_lights[i].intensity * atten;
+        let fade = saturate(1.0 - sqrt(d2) / lamp.range);
+        let light = lamp.color * lamp.intensity * fade * fade * weCone(lamp, L) * weShadow(lamp, in.world_pos, N);
         color += light * (max(dot(N, L), 0.0) * base.rgb + pow(max(dot(N, H), 0.0), 32.0) * 0.3);
     }
 

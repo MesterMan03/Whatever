@@ -230,7 +230,7 @@ impl Player {
                 self.vfs.as_ref(),
                 &mut self.poses,
             );
-            self.renderer.update_lighting(&collect_lights(&self.world));
+            self.renderer.update_lighting(collect_lights(&self.world));
         }
         let started = Instant::now();
         if self.frames > 0 && !self.clock.ready(started) {
@@ -246,6 +246,7 @@ impl Player {
         else {
             return Ok(false);
         };
+        self.renderer.configure_camera(Some(cam));
         let vp = view_proj_from_entity(&pose, cam, self.renderer.aspect);
         let position = glam::Vec3::from(pose.position);
         let start = Instant::now();

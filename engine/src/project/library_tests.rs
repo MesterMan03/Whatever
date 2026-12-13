@@ -246,9 +246,9 @@ fn official_library_assets_and_every_prefab_validate_after_import() {
             image::load_from_memory(&vfs.read(&VfsPath::parse(&uri).expect("URI")).expect("read"))
                 .expect("valid PNG");
         } else if path.ends_with(".wgsl") {
-            let module = wgpu::naga::front::wgsl::parse_str(
+            let module = wgpu::naga::front::wgsl::parse_str(&crate::renderer::expand_shader(
                 std::str::from_utf8(&library.files[path]).expect("WGSL"),
-            )
+            ))
             .unwrap_or_else(|error| panic!("{path}: {error:?}"));
             wgpu::naga::valid::Validator::new(
                 wgpu::naga::valid::ValidationFlags::all(),

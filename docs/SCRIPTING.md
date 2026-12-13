@@ -554,6 +554,8 @@ retain their existing API. Mods still ship ordinary script sources.
 
 - `Profiler.now(): number` — monotonic milliseconds from the native engine clock.
 - `Profiler.latest(): DeepReadonly<TickTimings> | null` — previous completed native tick.
+- `Profiler.latest()?.frame?.lighting` reports `active` local lights, `visible` candidates in the camera budget, `overflow` beyond that budget, `maxTileLights` before depth rejection, `uploadBytes` for the light buffers and `prepareMs` for CPU selection and mask construction.
+- The same object reports `shadowFaces` for selected light views, `shadowDraws` for actual caster draws after cache reuse and `shadowOverflow` for requests outside the eight-face budget.
 - `Profiler.runtime()` — this VM's previous tick number and synchronous script work in milliseconds; scene-replication metrics remain zero.
 - `Profiler.memory()` — backend-tagged memory measurements. `wasm` reports `linearMemoryBytes`. `jsc` reports `heapUsedBytes` and `heapCapacityBytes`. Other measurements are null. Legacy `heapUsed` and `rss` are deprecated estimates. Process RSS is unavailable.
 
@@ -1172,6 +1174,17 @@ Sprites are rendered on the XZ plane; the Y axis is up. A sprite becomes visible
 
 #### `BuiltInComponents.MeshRenderer`
 
+Set `castShadows` to true for an opaque mesh that should cast live shadows.
+It defaults to false. The mesh can move or be reparented. Mark the relevant
+point or spot light with `shadows: true` and use a clustered material that
+samples `weShadow` on the receiver. Both `castShadows` and `bakeOccluder`
+are available in the options passed to `Scene.spawnMesh`.
+
+Set `bakeOccluder` on permanent geometry that should block light and receive a
+first diffuse bounce during an offline bake. The field defaults to `false`.
+Moving an occluder in a script leaves its precomputed shadows in place until the
+next bake. Any mesh using a compatible shader can sample the results as it moves.
+
 Live components and mutable drafts for `editComponent("core:mesh_renderer")`. Renders arbitrary triangle geometry from a mesh file.
 
 | Field | Type | Default | Description |
@@ -1235,6 +1248,21 @@ Engine.on("tick", ({ tickNumber }) => {
 ```
 
 #### `BuiltInComponents.Camera`
+
+Set `msaa` to `4` to multisample geometry or `1` for the default. Set
+`postShader` to a mod asset path such as `core://shaders/grade.wgsl` or to
+`null` to disable the pass. In a scene the field is `post_shader`. The engine
+resolves multisampling before running the camera shader and draws UI afterwards.
+Supply `fn camera_main(uv: vec2f, color: vec3f) -> vec3f`. Coordinates run from
+the top left to the bottom right of the active viewport. The colour is linear RGB.
+`weSample(uv)` samples the scene, clipped to that viewport. `wePixel()` gives
+one pixel in viewport UVs.
+
+Assign `camera.postParams = [1, 0, 0, 0, 0, 0, 0, 0]` to pass eight floats
+to the current shader. The first four appear in WGSL as `wePost.params[0]`
+and the last four as `wePost.params[1]`, both `vec4f`. They default to zero.
+Assign the whole tuple to update it without recompiling the shader. The
+scene field is `post_params`. The shader defines the meaning of each value.
 
 Live components and mutable drafts for `editComponent("core:camera")`.  Makes the entity usable as a scene
 camera.  Combine with `core:transform` to control position and orientation, then
@@ -1317,15 +1345,67 @@ Live components and mutable drafts for `editComponent("core:directional_light")`
 Scene.addDirectionalLight([0, -1, -0.3], [1, 0.95, 0.8], 1.2);
 ```
 
+#### `BuiltInComponents.LightVolume`
+
+`Scene.addLightVolume(position, options?)` creates a transform and a
+`core:light_volume`. A volume references a precomputed directional grid in
+world space. Author one active volume per scene with an `asset` URI such as
+`core://lighting/foyer.wlight`. The offline baker reads the saved or open
+document without executing scripts. The world position centres an axis-aligned
+box. Rotation and scale do not change the box.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `asset` | `""` | Mod-local output for baking and VFS input for rendering |
+| `size` | `[16, 8, 16]` | Full extent in world units on each axis |
+| `spacing` | `0.5` | Maximum distance between probes, with a limit of 1,048,576 probes |
+| `indirect` | `0.35` | Diffuse reflectance for one bounce, between 0 and 1 |
+| `gain` | `1` | Runtime multiplier applied to the baked contribution |
+
+Use Studio's Lighting menu or run
+`wmod project bake-lighting . core://foyer --quality final`. Rebuild after
+changing static transforms, source settings or volume bounds. A realtime source
+is evaluated each frame. A baked source contributes shadowed diffuse light and
+a bounce to the file. A mixed source retains live direct light and bakes only
+its bounce. A missing or invalid volume falls back to live lighting. If multiple
+volumes are loaded at runtime, the first active nonempty asset by entity index
+wins. Unload the previous level when switching volumes.
+
+Shaders with `// whatever:clustered` can add
+`weBakedIrradiance(worldPosition, unitWorldNormal) * baseColor` to their
+linear output. The function returns zero outside the grid. `weHasBake()`
+reports whether an asset is resident. The frame profiler reports `lighting.probes`
+and `lighting.baked` alongside the live light counts. See [Lighting](LIGHTING.md).
+
+#### `BuiltInComponents.SpotLight`
+
+`Scene.addSpotLight(position, options?)` creates a transform and a `core:spot_light`.
+Set `shadows: true` in the options to request a single live shadow face.
+The beam follows the entity's local negative Z axis, including rotations of its parents.
+Supply `color`, `intensity`, `range` and `mode` as for point lights. Both angles are
+measured in degrees from the centre of the beam. The inner cone has full strength
+and falls off smoothly to the outer cone. Set `innerDegrees` (default 18) between
+zero and `outerDegrees` (default 28, below 90). Scale does not affect range.
+
+```ts
+const beam = Scene.addSpotLight([0, 3, 0], { range: 24, innerDegrees: 12, outerDegrees: 22 });
+beam.getComponent("core:spot_light")!.setColor(1, 0.8, 0.6);
+```
+
 #### `BuiltInComponents.PointLight`
 
-Live components and mutable drafts for `editComponent("core:point_light")`. Emits light in all directions from the entity's `core:transform` position. Attenuation is quadratic — falls off to zero at `range` units. Up to **8** point lights are active simultaneously; extras are silently ignored.
+Edit a live component or use a mutable draft with `editComponent("core:point_light")`.
+Light spreads in all directions from the entity's world position. Clustered shaders
+share a per-view budget of 1,024 visible point and spot lights. Older shaders
+continue to see up to eight point lights through the original uniform.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `color` | `[r, g, b]` | `[1, 1, 1]` | RGB colour, each channel in `[0.0, 1.0]` |
 | `intensity` | `number` | `1.0` | Multiplier for the colour |
 | `range` | `number` | `10` | Distance (world units) at which the light reaches zero |
+| `mode` | `"realtime" \| "mixed" \| "baked"` | `"realtime"` | How the light contributes to a lighting build |
+| `shadows` | `boolean` | `false` | Request six live shadow faces for a point light. Only applies to live direct lighting. |
 
 | Method | Returns | Description |
 |---|---|---|

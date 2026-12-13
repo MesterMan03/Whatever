@@ -64,6 +64,12 @@ pub const COMPONENT_MESH_RENDERER: &str = "core:mesh_renderer";
 pub struct MeshRenderer {
     /// VFS path to the mesh file.
     pub mesh: String,
+    /// Opt in immovable shadow casters for offline light volumes.
+    #[serde(default, rename = "bakeOccluder")]
+    pub bake_occluder: bool,
+    /// Opaque caster in the live local-light depth passes.
+    #[serde(default, rename = "castShadows")]
+    pub cast_shadows: bool,
     /// VFS path to a WGSL shader that satisfies the engine shader contract.
     pub shader: String,
     /// Optional glTF scene name. The default scene is used when omitted.
@@ -72,6 +78,31 @@ pub struct MeshRenderer {
     /// Optional texture override for every primitive. Otherwise use its imported base color.
     #[serde(default)]
     pub texture: Option<String>,
+}
+
+pub const COMPONENT_LIGHT_VOLUME: &str = "core:light_volume";
+
+/// Axis-aligned volume centred on the world transform. Dimensions are
+/// expressed in world units. Gain is a runtime control, the others bake.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct LightVolume {
+    pub asset: String,
+    pub size: [f32; 3],
+    pub spacing: f32,
+    pub gain: f32,
+    pub indirect: f32,
+}
+impl Default for LightVolume {
+    fn default() -> Self {
+        Self {
+            asset: String::new(),
+            size: [16., 8., 16.],
+            spacing: 0.5,
+            gain: 1.,
+            indirect: 0.35,
+        }
+    }
 }
 
 pub const COMPONENT_AMBIENT_LIGHT: &str = "core:ambient_light";
@@ -109,6 +140,37 @@ pub struct DirectionalLight {
     pub intensity: f32,
 }
 
+/// Realtime by default, preserving projects that have never built lighting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LightMode {
+    #[default]
+    Realtime,
+    Baked,
+    Mixed,
+}
+
+pub const COMPONENT_SPOT_LIGHT: &str = "core:spot_light";
+
+/// Spotlights point along the transform's local -Z axis. Both angles are
+/// measured from that axis, in degrees. Scale never changes range.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpotLight {
+    #[serde(flatten)]
+    pub light: PointLight,
+    #[serde(default = "default_inner_degrees")]
+    pub inner_degrees: f32,
+    #[serde(default = "default_outer_degrees")]
+    pub outer_degrees: f32,
+}
+fn default_inner_degrees() -> f32 {
+    18.0
+}
+fn default_outer_degrees() -> f32 {
+    28.0
+}
+
 pub const COMPONENT_POINT_LIGHT: &str = "core:point_light";
 
 /// Omnidirectional point light.  Position is read from the entity's `core:transform`.
@@ -123,6 +185,11 @@ pub struct PointLight {
     /// Maximum illumination radius in world units.
     #[serde(default = "default_point_light_range")]
     pub range: f32,
+    #[serde(default)]
+    pub mode: LightMode,
+    /// Request shadow maps for the live direct component of this light.
+    #[serde(default)]
+    pub shadows: bool,
 }
 
 fn default_light_color() -> [f32; 3] {
@@ -163,6 +230,18 @@ pub struct CameraComponent {
     pub znear: f32,
     #[serde(default = "default_zfar")]
     pub zfar: f32,
+    /// Optional fullscreen camera shader, resolved from the owning mod's VFS.
+    #[serde(default)]
+    pub post_shader: Option<String>,
+    /// Two shader-defined vec4 values, independent of the pipeline cache key.
+    #[serde(default)]
+    pub post_params: [f32; 8],
+    /// 1 (default) or 4 samples per pixel. The UI always renders at one sample.
+    #[serde(default = "one_sample")]
+    pub msaa: u32,
+}
+fn one_sample() -> u32 {
+    1
 }
 
 impl Default for CameraComponent {
@@ -171,6 +250,9 @@ impl Default for CameraComponent {
             fovy_degrees: default_fovy_degrees(),
             znear: default_znear(),
             zfar: default_zfar(),
+            post_shader: None,
+            post_params: [0.; 8],
+            msaa: 1,
         }
     }
 }

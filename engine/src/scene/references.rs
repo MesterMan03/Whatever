@@ -16,6 +16,8 @@ pub fn allows_namespace(owner: &ModManifest, target: &str) -> bool {
 
 fn native_assets(kind: &str) -> &'static [&'static str] {
     match kind {
+        "core:light_volume" => &["asset"],
+        "core:camera" => &["post_shader"],
         "core:mesh_renderer" => &["mesh", "shader", "texture"],
         "core:sprite_renderer" => &["texture", "shader"],
         "core:text_renderer" => &["font", "shader"],

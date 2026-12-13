@@ -582,10 +582,11 @@ impl Editor {
             .map(|(pose, _)| Vec3::from(pose.position))
             .unwrap_or_else(|| self.camera_position());
         let renderer = self.renderer.as_mut().context("renderer")?;
+        renderer.configure_camera(game_camera.as_ref().map(|(_, cam)| cam));
         // Avoid two synchronized swapchains blocking the parent and child input queues.
         renderer.ctx.set_vsync(self.player_host.is_none());
         if !covered {
-            renderer.update_lighting(&engine::renderer::collect_lights(&self.world));
+            renderer.update_lighting(engine::renderer::collect_lights(&self.world));
         }
         let ppp = output.pixels_per_point;
         let viewport = viewport::physical_viewport(

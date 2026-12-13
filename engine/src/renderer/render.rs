@@ -1,3 +1,4 @@
+use super::clusters::{Clusters, FrameLights, LIGHT_BYTES, MASK_BYTES};
 use super::instancing::{Instance, InstanceStream, Mode};
 use super::{AcquiredFrame, GlyphonText, GpuLightingData, Scene, Vertex, WgpuContext, scene};
 use crate::vfs::{Vfs, VfsPath};
@@ -15,7 +16,12 @@ fn clipped_viewport(rect: [u32; 4], surface: [u32; 2]) -> Option<[u32; 4]> {
     (width > 0 && height > 0).then_some([x, y, width, height])
 }
 
-fn create_depth_view(device: &wgpu::Device, width: u32, height: u32) -> wgpu::TextureView {
+fn create_depth_view(
+    device: &wgpu::Device,
+    width: u32,
+    height: u32,
+    samples: u32,
+) -> wgpu::TextureView {
     device
         .create_texture(&wgpu::TextureDescriptor {
             label: Some("depth_texture"),
@@ -25,7 +31,7 @@ fn create_depth_view(device: &wgpu::Device, width: u32, height: u32) -> wgpu::Te
                 depth_or_array_layers: 1,
             },
             mip_level_count: 1,
-            sample_count: 1,
+            sample_count: samples,
             dimension: wgpu::TextureDimension::D2,
             format: DEPTH_FORMAT,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -54,10 +60,12 @@ pub struct Renderer {
     pub texture_bind_group_layout: wgpu::BindGroupLayout,
     /// Depth texture view — recreated on resize.
     depth_view: wgpu::TextureView,
-    /// Cache of compiled render pipelines keyed by (shader VFS path, back_cull, instanced).
-    pipeline_cache: HashMap<(String, bool, bool), wgpu::RenderPipeline>,
+    samples: u32,
+    post: super::camera_pass::CameraPass,
+    /// Cache of compiled render pipelines keyed by (shader VFS path, back_cull, instanced, samples).
+    pipeline_cache: HashMap<(String, bool, bool, u32), wgpu::RenderPipeline>,
     /// Keys that failed to compile — errors are logged once and then suppressed.
-    pipeline_errors: HashSet<(String, bool, bool)>,
+    pipeline_errors: HashSet<(String, bool, bool, u32)>,
     /// Camera uniform buffer — 80 bytes: 64 bytes view_proj + 16 bytes position+pad.
     camera_buffer: wgpu::Buffer,
     camera_bind_group: wgpu::BindGroup,
@@ -65,6 +73,13 @@ pub struct Renderer {
     camera_bind_group_layout: wgpu::BindGroupLayout,
     /// Lighting uniform buffer (group 2, binding 0).
     lighting_buffer: wgpu::Buffer,
+    light_masks: wgpu::Buffer,
+    local_lights: wgpu::Buffer,
+    sources: FrameLights,
+    volume: super::volume::VolumeBuffer,
+    shadows: super::shadows::ShadowMaps,
+    clusters: Clusters,
+    pub debug_lights: bool,
     lighting_bind_group: wgpu::BindGroup,
     lighting_bind_group_layout: wgpu::BindGroupLayout,
     egui_renderer: egui_wgpu::Renderer,
@@ -130,20 +145,49 @@ impl Renderer {
                 ],
             });
 
+        let storage_layout = |binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Storage { read_only: true },
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        };
+        let light_storage = |label, size| {
+            ctx.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
+        let light_masks = light_storage("cluster_masks", MASK_BYTES);
+        let local_lights = light_storage("cluster_lights", LIGHT_BYTES);
+        let [shadow_depth, shadow_sampler, shadow_views] = super::shadows::layout();
         let lighting_bgl = ctx
             .device
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("lighting_bgl"),
-                entries: &[wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::VERTEX,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::VERTEX,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
                     },
-                    count: None,
-                }],
+                    storage_layout(1),
+                    storage_layout(2),
+                    storage_layout(3),
+                    shadow_depth,
+                    shadow_sampler,
+                    shadow_views,
+                ],
             });
 
         let lighting_buffer = ctx.device.create_buffer(&wgpu::BufferDescriptor {
@@ -153,18 +197,21 @@ impl Renderer {
             mapped_at_creation: false,
         });
 
-        let lighting_bind_group = ctx.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("lighting_bg"),
-            layout: &lighting_bgl,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: lighting_buffer.as_entire_binding(),
-            }],
-        });
+        let volume = super::volume::VolumeBuffer::new(&ctx);
+        let shadows = super::shadows::ShadowMaps::new(&ctx.device);
+        let lighting_bind_group = super::volume::group(
+            &ctx.device,
+            &lighting_bgl,
+            &lighting_buffer,
+            &light_masks,
+            &local_lights,
+            &volume,
+            &shadows,
+        );
 
         let scene = Scene::new();
         let aspect = ctx.config.width as f32 / ctx.config.height.max(1) as f32;
-        let depth_view = create_depth_view(&ctx.device, ctx.config.width, ctx.config.height);
+        let depth_view = create_depth_view(&ctx.device, ctx.config.width, ctx.config.height, 1);
         let egui_renderer =
             egui_wgpu::Renderer::new(&ctx.device, ctx.config.format, None, 1, false);
         let text = GlyphonText::new();
@@ -178,12 +225,21 @@ impl Renderer {
             scene,
             texture_bind_group_layout: texture_bgl,
             depth_view,
+            samples: 1,
+            post: super::camera_pass::CameraPass::new(&ctx),
             pipeline_cache: HashMap::new(),
             pipeline_errors: HashSet::new(),
             camera_buffer,
             camera_bind_group,
             camera_bind_group_layout: camera_bgl,
             lighting_buffer,
+            light_masks,
+            local_lights,
+            volume,
+            shadows,
+            sources: FrameLights::default(),
+            clusters: Clusters::default(),
+            debug_lights: false,
             lighting_bind_group,
             lighting_bind_group_layout: lighting_bgl,
             egui_renderer,
@@ -214,7 +270,7 @@ impl Renderer {
         back_cull: bool,
         instanced: bool,
     ) -> Option<&wgpu::RenderPipeline> {
-        let key = (shader_path.to_owned(), back_cull, instanced);
+        let key = (shader_path.to_owned(), back_cull, instanced, self.samples);
         if self.pipeline_errors.contains(&key) {
             return None;
         }
@@ -243,7 +299,8 @@ impl Renderer {
         let vfs_path = VfsPath::parse(shader_path)
             .ok_or_else(|| anyhow!("invalid VFS path for shader '{shader_path}'"))?;
         let src = vfs.read(&vfs_path).context("read shader source")?;
-        let mut src = String::from_utf8(src).context("shader source is not valid UTF-8")?;
+        let original = String::from_utf8(src).context("shader source is not valid UTF-8")?;
+        let mut src = super::expand_shader(&original).into_owned();
         let mut layouts = vec![Vertex::desc()];
         if instanced {
             src.push('\n');
@@ -310,7 +367,10 @@ impl Renderer {
                     stencil: wgpu::StencilState::default(),
                     bias: wgpu::DepthBiasState::default(),
                 }),
-                multisample: wgpu::MultisampleState::default(),
+                multisample: wgpu::MultisampleState {
+                    count: self.samples,
+                    ..Default::default()
+                },
                 multiview: None,
                 cache: None,
             });
@@ -372,6 +432,54 @@ impl Renderer {
             .queue
             .write_buffer(&self.camera_buffer, 0, &cam_data);
 
+        let extents = [self.ctx.config.width, self.ctx.config.height];
+        if camera_vp.is_some()
+            && let Some(rect) =
+                clipped_viewport(viewport.unwrap_or([0, 0, extents[0], extents[1]]), extents)
+        {
+            let volume_changed = self
+                .volume
+                .sync(&self.ctx, vfs, self.sources.volume.as_ref());
+            let n = self.sources.local.len();
+            if self.volume.count == 0 {
+                self.sources.local.extend_from_slice(&self.sources.baked);
+            }
+            let legacy = self
+                .clusters
+                .prepare(&self.sources, vp, pos, rect, self.debug_lights);
+            self.sources.local.truncate(n);
+            let shadows_changed = self.shadows.prepare(
+                &self.ctx.device,
+                &mut self.clusters.lights,
+                &mut self.clusters.stats,
+                self.debug_lights,
+            );
+            if volume_changed || shadows_changed {
+                self.lighting_bind_group = super::volume::group(
+                    &self.ctx.device,
+                    &self.lighting_bind_group_layout,
+                    &self.lighting_buffer,
+                    &self.light_masks,
+                    &self.local_lights,
+                    &self.volume,
+                    &self.shadows,
+                );
+            }
+            self.clusters.stats.probes = self.volume.count;
+            self.clusters.stats.baked = if self.volume.count > 0 {
+                self.sources.baked.len() as u32
+            } else {
+                0
+            };
+            let queue = &self.ctx.queue;
+            queue.write_buffer(&self.lighting_buffer, 0, bytemuck::bytes_of(&legacy));
+            queue.write_buffer(&self.light_masks, 0, cast_slice(&self.clusters.mask));
+            if !self.clusters.lights.is_empty() {
+                queue.write_buffer(&self.local_lights, 0, cast_slice(&self.clusters.lights));
+            }
+        } else {
+            self.clusters.stats = Default::default();
+        }
         let AcquiredFrame { output, acquire_ms } = frame;
         let encode_start = std::time::Instant::now();
         let view = output.texture.create_view(&Default::default());
@@ -384,6 +492,14 @@ impl Renderer {
         let upload = std::time::Instant::now();
         self.scene.upload_meshes(&mut encoder, &self.ctx.device);
         self.mesh_upload_ms = upload.elapsed().as_secs_f64() * 1000.0;
+        if self.clusters.stats.shadow_faces > 0 {
+            self.shadows.render(
+                &self.ctx,
+                &mut encoder,
+                &self.scene,
+                &mut self.clusters.stats,
+            )?;
+        }
 
         // Upload egui texture deltas before any render pass.
         let egui_staging = if let Some(egui) = egui_output {
@@ -425,6 +541,12 @@ impl Renderer {
             }
         };
 
+        let clip = clipped_viewport(viewport.unwrap_or([0, 0, extents[0], extents[1]]), extents);
+        self.post.prepare(
+            &self.ctx,
+            vfs,
+            clip.filter(|_| camera_vp.is_some() && !self.debug_lights),
+        );
         // Pre-warm any pipelines that are not yet compiled.  This must happen
         // outside the render pass (pipelines cannot be built mid-pass).
         // Collect (path, back_cull) pairs for every drawable that needs a pipeline.
@@ -456,8 +578,12 @@ impl Renderer {
 
         let meshes = if camera_vp.is_some() {
             let prepare = std::time::Instant::now();
+            let frustum = super::visibility::Frustum::new(vp);
             let meshes = self.instances.prepare(
-                self.scene.entity_meshes.values(),
+                self.scene
+                    .entity_meshes
+                    .values()
+                    .filter(|mesh| frustum.contains(mesh.world_bounds)),
                 &self.ctx.device,
                 &self.ctx.queue,
             )?;
@@ -469,14 +595,20 @@ impl Renderer {
 
         // Main scene pass — sprites, meshes, and text share the same pass.
         {
+            let output_view = self.post.target(&view);
+            let msaa = self.post.msaa.as_ref();
             let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("main_pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
-                    resolve_target: None,
+                    view: msaa.unwrap_or(output_view),
+                    resolve_target: msaa.map(|_| output_view),
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(clear_color),
-                        store: wgpu::StoreOp::Store,
+                        store: if msaa.is_some() {
+                            wgpu::StoreOp::Discard
+                        } else {
+                            wgpu::StoreOp::Store
+                        },
                     },
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
@@ -487,7 +619,16 @@ impl Renderer {
                     }),
                     stencil_ops: None,
                 }),
-                timestamp_writes: self.timestamps.as_ref().and_then(|timer| timer.writes()),
+                timestamp_writes: self
+                    .timestamps
+                    .as_ref()
+                    .and_then(|timer| timer.writes())
+                    .map(|mut writes| {
+                        if self.post.active() {
+                            writes.end_of_pass_write_index = None;
+                        }
+                        writes
+                    }),
                 occlusion_query_set: None,
             });
 
@@ -515,7 +656,12 @@ impl Renderer {
                 let mut current_shader: Option<&str> = None;
                 for (shader, idx) in &sprite_by_shader {
                     if current_shader != Some(shader) {
-                        match self.pipeline_cache.get(&(shader.to_string(), false, false)) {
+                        match self.pipeline_cache.get(&(
+                            shader.to_string(),
+                            false,
+                            false,
+                            self.samples,
+                        )) {
                             Some(pipeline) => {
                                 rpass.set_pipeline(pipeline);
                                 current_shader = Some(shader);
@@ -557,9 +703,12 @@ impl Renderer {
                         drawable.mode != Mode::Cpu,
                     );
                     if active_pipeline != Some(key) {
-                        let Some(pipeline) =
-                            self.pipeline_cache.get(&(key.0.to_owned(), key.1, key.2))
-                        else {
+                        let Some(pipeline) = self.pipeline_cache.get(&(
+                            key.0.to_owned(),
+                            key.1,
+                            key.2,
+                            self.samples,
+                        )) else {
                             continue;
                         };
                         rpass.set_pipeline(pipeline);
@@ -594,7 +743,12 @@ impl Renderer {
                 let mut current_text_shader: Option<&str> = None;
                 for (shader, quad) in &text_by_shader {
                     if current_text_shader != Some(shader) {
-                        match self.pipeline_cache.get(&(shader.to_string(), false, false)) {
+                        match self.pipeline_cache.get(&(
+                            shader.to_string(),
+                            false,
+                            false,
+                            self.samples,
+                        )) {
                             Some(pipeline) => {
                                 rpass.set_pipeline(pipeline);
                                 current_text_shader = Some(shader);
@@ -617,6 +771,18 @@ impl Renderer {
             }
         }
 
+        if self.post.active() {
+            let writes = self
+                .timestamps
+                .as_ref()
+                .and_then(|timer| timer.writes())
+                .map(|mut item| {
+                    item.beginning_of_pass_write_index = None;
+                    item
+                });
+            self.post.draw(&mut encoder, &view, clear_color, writes);
+            draws += 1;
+        }
         let readback = self
             .timestamps
             .as_mut()
@@ -681,6 +847,7 @@ impl Renderer {
             cpu_ms: frame_start.elapsed().as_secs_f64() * 1000.0,
             draw_calls: draws,
             unbatched_draw_calls: draws + saved_draws,
+            lighting: self.clusters.stats,
             width: self.ctx.config.width,
             height: self.ctx.config.height,
             adapter: self.ctx.adapter_name.clone(),
@@ -689,10 +856,42 @@ impl Renderer {
         Ok(())
     }
 
-    pub fn update_lighting(&mut self, data: &GpuLightingData) {
-        self.ctx
-            .queue
-            .write_buffer(&self.lighting_buffer, 0, bytemuck::bytes_of(data));
+    /// Invalidate a resident bake after an editor rebuild.
+    pub fn reload_light_volume(&mut self) {
+        self.volume.dirty = true;
+    }
+
+    /// Studio reloads modified shader assets at a frame boundary.
+    pub fn reload_shaders(&mut self) {
+        self.pipeline_cache.clear();
+        self.pipeline_errors.clear();
+        self.post.invalidate();
+    }
+
+    pub fn update_lighting(&mut self, data: FrameLights) {
+        self.sources = data;
+    }
+
+    pub fn configure_camera(&mut self, camera: Option<&crate::ecs::CameraComponent>) {
+        let samples = if camera.is_some_and(|cam| cam.msaa == 4) {
+            4
+        } else {
+            1
+        };
+        if samples != self.samples {
+            self.samples = samples;
+            self.depth_view = create_depth_view(
+                &self.ctx.device,
+                self.ctx.config.width,
+                self.ctx.config.height,
+                samples,
+            );
+            self.post.resize(&self.ctx, samples);
+        }
+        self.post.configure(
+            camera.and_then(|cam| cam.post_shader.as_deref()),
+            camera.map_or([0.; 8], |cam| cam.post_params),
+        );
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
@@ -701,7 +900,8 @@ impl Renderer {
         }
         self.ctx.resize(width, height);
         self.aspect = width as f32 / height.max(1) as f32;
-        self.depth_view = create_depth_view(&self.ctx.device, width, height);
+        self.depth_view = create_depth_view(&self.ctx.device, width, height, self.samples);
+        self.post.resize(&self.ctx, self.samples);
     }
 }
 

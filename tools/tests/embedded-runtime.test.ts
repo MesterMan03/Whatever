@@ -70,6 +70,32 @@ async function run(source: string, files: Record<string, string> = {}, expected 
   }
 }
 
+test("native lens settings and light modes survive live edits", async () => {
+  await run(`import { Engine, Scene, BuiltInComponents as C } from '@whatever-engine/api';
+Engine.on('init', () => {
+  const lamp = Scene.addSpotLight([0,2,0], {mode:"mixed",outerDegrees:22,shadows:true});
+  const live = lamp.getComponent(C.SpotLight)!;
+  if(!live.shadows) throw Error("missing live spot shadows");
+  lamp.setComponent(new C.SpotLight({mode:"realtime"}));
+  if(live.mode !== "realtime" || live.shadows) throw Error("stale light mode");
+  const point=Scene.addPointLight([0,2,1]).getComponent(C.PointLight)!;
+  if(point.shadows) throw Error("shadows must default off");
+  point.shadows=true;
+  if(!point.shadows) throw Error("missing live point shadows");
+  const camera = Scene.createEntity().setComponent(new C.Camera({msaa:4,postShader:"core://lens.wgsl"}));
+  const lens = camera.getComponent(C.Camera)!;
+  if(lens.postParams.length !== 8 || lens.postParams.some(v=>v!==0)) throw Error("camera defaults");
+  lens.postParams=[1,2,3,4,5,6,7,-0.5];
+  if(camera.getComponent(C.Camera)?.postParams[7] !== -0.5) throw Error("camera params");
+  lens.msaa = 1;
+  lens.postShader = null;
+  if(lens.msaa !== 1 || lens.postShader !== null) throw Error("stale camera");
+  const volume=Scene.addLightVolume([0,1,2],{spacing:0.25});
+  if(volume.getComponent(C.LightVolume)?.spacing !== 0.25) throw Error("volume");
+  Engine.log("info","PORTABLE_OK");
+});`);
+});
+
 test("a relocated player compiles raw TypeScript, local ESM and JSON with an empty PATH", async () => {
   const source = `import {Component,Engine,Scene,BuiltInComponents as C,Physics} from '@whatever-engine/api';
 import {answer} from './answer.ts';

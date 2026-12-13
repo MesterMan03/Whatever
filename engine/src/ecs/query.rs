@@ -81,6 +81,8 @@ impl World {
             COMPONENT_AMBIENT_LIGHT => &self.ambient_lights,
             COMPONENT_DIRECTIONAL_LIGHT => &self.directional_lights,
             COMPONENT_POINT_LIGHT => &self.point_lights,
+            COMPONENT_SPOT_LIGHT => &self.spot_lights,
+            COMPONENT_LIGHT_VOLUME => &self.light_volumes,
             _ => self.custom.get(kind)?.as_ref(),
         })
     }
