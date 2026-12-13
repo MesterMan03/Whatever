@@ -1044,6 +1044,24 @@ impl PhysicsRegistry {
                 );
                 Ok(reference(id))
             }
+            Request::NonFixedBodies { world: target } => {
+                let id = entity(&target)?;
+                let arena = self
+                    .worlds
+                    .get(&id)
+                    .context("entity has no active physics world")?;
+                let mut result = Vec::new();
+                for (key, entry) in &self.bodies {
+                    if entry.world == id
+                        && let Some(body) = arena.native.bodies.get(entry.handle)
+                        && body.is_enabled()
+                        && !body.is_fixed()
+                    {
+                        result.push(reference(*key));
+                    }
+                }
+                Ok(Value::Array(result))
+            }
             Request::State { entity: target } => {
                 Ok(serde_json::to_value(self.body_state(entity(&target)?)?)?)
             }
@@ -1365,6 +1383,9 @@ enum SpatialQuery {
 #[serde(tag = "op", rename_all = "camelCase", deny_unknown_fields)]
 enum Request {
     WorldEntity {
+        world: Value,
+    },
+    NonFixedBodies {
         world: Value,
     },
     State {

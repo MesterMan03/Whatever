@@ -143,6 +143,7 @@ Engine.on('init',()=>{
   if(Physics.world().intersectShape([2.76,1,1],probe))throw Error('stale overlap');
   const world = Physics.defaultWorld.resolve();
   const prop = Scene.createEntity().move([1,2,3]).setComponent(Physics.RigidBody.dynamic({world}));
+  if(!Physics.world(world).nonFixedBodies().some(e=>e.id===prop.id)) throw Error("missing movable body");
   prop.editComponent("core:rigid_body", draft => {
     if(draft.world?.id !== world.id) throw Error("missing physics world in draft");
     draft.type = "fixed";

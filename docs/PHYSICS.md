@@ -293,6 +293,10 @@ Queries see earlier creation, geometry and pose commands without stepping physic
 consuming solver modification flags. A separate cached native BVH keeps queries from
 altering collision detection and joint/contact solver caches.
 
+Use `Physics.world(arena).nonFixedBodies()` for a snapshot of the enabled
+dynamic and kinematic entities in one world. Sleeping bodies are included.
+The query avoids transferring fixed-body component data to scripts.
+
 Use `intersectShape` for clearance and placement tests. Pass a world-space
 centre, a collider shape and optional filters. Full shape dimensions and
 the identity rotation are the defaults. Supply a quaternion in `rotation`

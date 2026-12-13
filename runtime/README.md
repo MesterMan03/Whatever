@@ -330,6 +330,7 @@ Native Rapier 3D; see the [full physics reference](../docs/PHYSICS.md).
 - `body.teleport(position, options?)`, `.setKinematicTarget(position, rotation?)`, `.sleep()`, `.wake()`
 - `body.state()` → `Physics.BodyState`
 - `Physics.world(entityOrId?)` → `WorldHandle`; `world.castRay(origin, direction, options)` → `Physics.RayHit | null`
+- `world.nonFixedBodies()` → `readonly Entity[]`
 - `world.intersectShape(position, shape, options?)` → `Physics.ShapeHit | null`
 - `Physics.onEvent(handler)`; `Physics.QueryFilterFlag`, `Physics.CollisionType`, `Physics.TriMeshFlag`
 - Read-only ECS views: `core:rigid_body_state` / `Physics.BodyState`, `core:physics_status` / `Physics.Status`
