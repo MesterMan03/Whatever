@@ -225,17 +225,21 @@ impl Editor {
         let project = |point: Vec3| self.screen_point(point);
         self.draw_cameras(ui);
         self.draw_light_volume(ui);
-        if let Some(doc) = &self.document {
-            let mut paths = Vec::new();
-            hierarchy::entity_paths(&doc.scene.entities, &mut Vec::new(), &mut paths);
-            for (index, id) in self.world.allocator.alive_entity_ids().enumerate() {
+        if self.document.is_some() {
+            let origins = self.origins_visible();
+            let selected_id = self
+                .document
+                .as_ref()
+                .filter(|d| !d.selected.is_empty())
+                .and_then(|_| self.selected_id());
+            for id in self.world.allocator.alive_entity_ids() {
+                let selected = Some(id) == selected_id;
+                if !selected && !origins {
+                    continue;
+                }
                 if let Some(transform) = self.world.world_transform(&id)
                     && let Some(point) = project(Vec3::from(transform.position))
                 {
-                    let selected = paths.get(index) == Some(&doc.selected);
-                    if !selected && self.studio.root.is_some() {
-                        continue;
-                    }
                     let color = if selected {
                         egui::Color32::from_rgb(255, 184, 95)
                     } else {

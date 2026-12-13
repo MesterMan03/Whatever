@@ -945,6 +945,38 @@ impl Editor {
                 .get(radii.len() * 3 / 4)
                 .map(|r| (r * 3.36).clamp(8., 500.))
                 .unwrap_or(12.);
+            if radii.is_empty() && doc.scene.entities.iter().any(|e| !e.children.is_empty()) {
+                let mut paths = Vec::new();
+                super::hierarchy::entity_paths(&doc.scene.entities, &mut Vec::new(), &mut paths);
+                let mut points = paths
+                    .iter()
+                    .filter_map(|path| {
+                        let e = entity_at(&doc.scene.entities, path)?;
+                        if !e.components.contains_key("core:mesh_renderer") {
+                            return None;
+                        }
+                        let p = Vec3::from(
+                            crate::document::world_transform(&doc.scene, path)
+                                .ok()?
+                                .position,
+                        );
+                        (p.is_finite() && p.length_squared() > 0.01).then_some(p)
+                    })
+                    .collect::<Vec<_>>();
+                // Trim the most distant props such as offstage scenery.
+                if points.len() > 8 {
+                    let mut lo = Vec3::ZERO;
+                    let mut hi = Vec3::ZERO;
+                    let trim = points.len() / 40;
+                    for i in 0..3 {
+                        points.sort_by(|a, b| a[i].total_cmp(&b[i]));
+                        lo[i] = points[trim][i];
+                        hi[i] = points[points.len() - 1 - trim][i];
+                    }
+                    self.target = (lo + hi) * 0.5;
+                    self.distance = (lo.distance(hi) * 1.1).clamp(8., 10000.);
+                }
+            }
         }
 
         self.sync_selection();

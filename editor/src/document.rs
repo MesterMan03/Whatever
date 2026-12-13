@@ -14,6 +14,7 @@ pub struct Document {
     pub selected: Vec<usize>,
     pub dirty: bool,
     pub transient: bool,
+    disk: Option<Vec<u8>>,
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
 }
@@ -85,6 +86,7 @@ impl Document {
             selected: Vec::new(),
             dirty: false,
             transient: true,
+            disk: None,
             undo: Vec::new(),
             redo: Vec::new(),
         }
@@ -164,8 +166,10 @@ impl Document {
         Ok(())
     }
     pub fn open(path: &Path) -> anyhow::Result<Self> {
+        let bytes = std::fs::read(path)?;
         Ok(Self {
-            scene: SceneDocument::parse(&std::fs::read(path)?)?,
+            scene: SceneDocument::parse(&bytes)?,
+            disk: Some(bytes),
             path: path.to_path_buf(),
             selected: Vec::new(),
             dirty: false,
@@ -331,12 +335,25 @@ impl Document {
         self.selected.push(index);
         Ok(())
     }
+    pub fn matches_disk(&self, bytes: &[u8]) -> bool {
+        self.disk.as_deref() == Some(bytes)
+    }
+
     pub fn save(&mut self) -> anyhow::Result<()> {
+        self.save_checked(false)
+    }
+    pub fn save_checked(&mut self, different_path: bool) -> anyhow::Result<()> {
         ensure!(
             !self.transient,
             "running-game changes cannot be saved as a scene"
         );
         self.scene.validate()?;
+        if !different_path && let Some(original) = &self.disk {
+            ensure!(
+                std::fs::read(&self.path).is_ok_and(|bytes| &bytes == original),
+                "Scene changed or disappeared on disk. Save As to a separate file or reopen the scene."
+            );
+        }
         let parent = self.path.parent().context("scene directory")?;
         std::fs::create_dir_all(parent)?;
         let temporary = self.path.with_extension("wscene.saving");
@@ -350,11 +367,13 @@ impl Document {
             .create_new(true)
             .open(&temporary)?;
         use std::io::Write;
-        file.write_all(&serde_json::to_vec_pretty(&self.scene)?)?;
-        file.write_all(b"\n")?;
+        let mut bytes = serde_json::to_vec_pretty(&self.scene)?;
+        bytes.push(b'\n');
+        file.write_all(&bytes)?;
         file.sync_all()?;
         drop(file);
         std::fs::rename(&temporary, &self.path).context("replace saved scene")?;
+        self.disk = Some(bytes);
         self.dirty = false;
         Ok(())
     }
@@ -400,6 +419,7 @@ mod tests {
         Document {
             scene: serde_json::from_value(value).expect("scene"),
             path: PathBuf::from("test.wscene"),
+            disk: None,
             selected: Vec::new(),
             dirty: false,
             transient: false,

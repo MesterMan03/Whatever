@@ -47,6 +47,12 @@ mod tests {
         assert!(tabs.items[0].save().is_err());
         assert_eq!(fs::read_to_string(&path)?, "// external");
         assert!(tabs.dirty());
+        assert_eq!(
+            editor.reload_changed_tabs(&[path.clone()].into_iter().collect()),
+            vec!["test.ts".to_owned()]
+        );
+        let tabs = &mut editor.studio.tabs;
+        assert!(tabs.dirty());
         tabs.remove(0);
         assert_eq!(tabs.text(), Some("// readonly"));
         tabs.remove(0);
@@ -821,6 +827,40 @@ impl Editor {
             self.studio.invalidate_assets();
         }
         Ok(())
+    }
+    pub(super) fn reload_changed_tabs(
+        &mut self,
+        paths: &std::collections::BTreeSet<PathBuf>,
+    ) -> Vec<String> {
+        let mut skipped = Vec::new();
+        let tabs = &mut self.studio.tabs;
+        for item in &mut tabs.items {
+            let Origin::Local(root, name) = &item.origin else {
+                continue;
+            };
+            let file = root.join(name);
+            if !paths.contains(&file) {
+                continue;
+            }
+            if item.dirty() || !file.is_file() {
+                skipped.push(name.clone());
+                continue;
+            }
+            if item.saved.as_ref().is_some_and(|s| {
+                read(root, name).is_ok_and(|bytes| s.as_bytes() == bytes.as_slice())
+            }) {
+                continue;
+            }
+            match FileTab::local(&self.ctx, root, name) {
+                Ok(mut replacement) => {
+                    tabs.serial += 1;
+                    replacement.id = tabs.serial;
+                    *item = replacement;
+                }
+                Err(_) => skipped.push(name.clone()),
+            }
+        }
+        skipped
     }
     pub(super) fn files_ui(&mut self, ui: &mut Ui) -> bool {
         if self.player.is_some() || self.live.is_some() || self.studio.tabs.is_empty() {
