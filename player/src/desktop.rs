@@ -140,6 +140,7 @@ impl Engine {
         self.window = Some(window.clone());
         self.set_cursor_captured(false);
         self.focused = window.has_focus();
+        self.simulation.set_focused(self.focused);
         self.debug.window("player ready");
         window.request_redraw();
         Ok(())
@@ -735,6 +736,7 @@ impl ApplicationHandler for Engine {
             }
             self.suspended = false;
             self.simulation.set_suspended(false);
+            self.simulation.set_focused(self.focused);
             if let Some(window) = &self.window {
                 window.request_redraw();
             }
@@ -847,11 +849,15 @@ impl ApplicationHandler for Engine {
                     return;
                 }
                 self.focused = false;
+                self.simulation.set_focused(false);
                 self.set_cursor_captured(false);
                 self.input.keys_pressed.clear();
                 self.input.mouse_delta = (0.0, 0.0);
             }
-            WindowEvent::Focused(true) => self.focused = true,
+            WindowEvent::Focused(true) => {
+                self.focused = true;
+                self.simulation.set_focused(true);
+            }
             WindowEvent::CloseRequested => {
                 self.debug.window("window close requested");
                 if let Err(error) = self.simulation.shutdown() {

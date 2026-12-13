@@ -1,4 +1,6 @@
 mod columns;
+mod consent;
+mod microphone;
 mod typed;
 use super::{
     LoadedGame, RuntimeMode,
@@ -38,6 +40,7 @@ pub struct Simulation {
     vfs: VfsHandle,
     debug: DebugLogger,
     script_host: ScriptHost,
+    microphone: microphone::Microphone,
     network: crate::network::NetworkRegistry,
     console: crate::console::DevConsole,
     fatal_error: Option<String>,
@@ -113,6 +116,7 @@ impl Simulation {
             active.label()
         );
         let _ = shared.script_vm.set(active);
+        let mut microphone = microphone::Microphone::default();
         for loaded_mod in registry.iter() {
             let Some(ref script_cfg) = loaded_mod.manifest.script else {
                 continue;
@@ -123,6 +127,24 @@ impl Simulation {
             let mod_id = &loaded_mod.manifest.meta.id;
             shared.startup.set(format!("Loading scripts · {mod_id}"));
             let package = crate::script::compile_with_packs(&registry, mod_id, system)?;
+            if mode == RuntimeMode::Client && loaded_mod.manifest.permissions.microphone {
+                shared
+                    .startup
+                    .set(format!("Microphone permission · {mod_id}"));
+                match consent::authorize(
+                    &registry,
+                    &meta.game.id,
+                    mod_id,
+                    script_entry,
+                    &package.modules,
+                ) {
+                    Ok(true) => {
+                        microphone.grants.insert(mod_id.clone());
+                    }
+                    Ok(false) => {}
+                    Err(error) => tracing::warn!(%mod_id,%error,"microphone access unavailable"),
+                }
+            }
             script_host.register(mod_id, package, script_entry, mode)?;
         }
         let mut world = World::new();
@@ -163,6 +185,7 @@ impl Simulation {
             vfs,
             debug,
             script_host,
+            microphone,
             network: crate::network::NetworkRegistry::new(network),
             console: crate::console::DevConsole::new(),
             fatal_error: None,
@@ -207,9 +230,16 @@ impl Simulation {
         self.fatal_error.is_some() || self.shared.stop.load(Ordering::Relaxed)
     }
     fn controls(&mut self) {
+        self.microphone.expire();
         while let Ok(command) = self.commands.try_recv() {
             match command {
+                RuntimeCommand::Focused(focused) => {
+                    self.microphone.focus(focused && !self.suspended)
+                }
                 RuntimeCommand::Suspended(value, ack) => {
+                    if value {
+                        self.microphone.focus(false);
+                    }
                     if self.suspended == value {
                         if let Some(done) = ack {
                             let _ = done.send(());
@@ -285,6 +315,7 @@ impl Simulation {
                 std::thread::sleep(wait);
             }
         }
+        self.microphone.focus(false);
         self.network.shutdown();
         self.network_events();
         let order = self
@@ -542,6 +573,7 @@ impl Simulation {
         self.physics.begin_tick(self.tick_number);
         let tick_delta = self.clock.interval.as_secs_f64();
         for id in self.script_host.reap_exited() {
+            self.microphone.remove(&id);
             self.network.remove_mod(&id);
         }
         for command in std::mem::take(&mut self.pending_controls) {
@@ -554,7 +586,9 @@ impl Simulation {
                     self.script_host.send(&mod_id, &message, &mut self.debug);
                 }
                 RuntimeCommand::Editor(edit) => self.editor_edits.push(edit),
-                RuntimeCommand::Ready | RuntimeCommand::Suspended(..) => {}
+                RuntimeCommand::Ready
+                | RuntimeCommand::Focused(_)
+                | RuntimeCommand::Suspended(..) => {}
             }
         }
         self.network_events();
@@ -664,6 +698,9 @@ impl Simulation {
             let HostRequest::Json(mut request) = operation else {
                 return self.typed_call(id, operation).map(HostReply::Bytes);
             };
+            if request["op"] == "microphone" {
+                return self.microphone.call(id, &request).map(HostReply::Json);
+            }
             if request["op"] == "command" {
                 let message: ScriptMessage = serde_json::from_value(request["message"].take())?;
                 // Only removal calls need the exact set of affected lifecycle bindings.
