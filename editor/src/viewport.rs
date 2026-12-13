@@ -96,6 +96,67 @@ fn line_distance(point: egui::Pos2, a: egui::Pos2, b: egui::Pos2) -> f32 {
     point.distance(a + d * fraction)
 }
 impl Editor {
+    pub(super) fn origins_visible(&self) -> bool {
+        self.studio.root.is_none()
+            && self
+                .show_origins
+                .unwrap_or(self.world.allocator.len() <= 96)
+    }
+    /// Transform-only groups often have a zero pivot. Frame their visible
+    /// descendants instead of sending the user to the world origin.
+    pub(super) fn frame_group(&mut self) -> bool {
+        let Some(doc) = &self.document else {
+            return false;
+        };
+        let Some(group) = entity_at(&doc.scene.entities, &doc.selected) else {
+            return false;
+        };
+        if group.children.is_empty()
+            || group.components.contains_key("core:mesh_renderer")
+            || self.live.is_some()
+        {
+            return false;
+        }
+        let mut paths = Vec::new();
+        hierarchy::entity_paths(&doc.scene.entities, &mut Vec::new(), &mut paths);
+        let mut lo = Vec3::splat(f32::INFINITY);
+        let mut hi = -lo;
+        for (path, id) in paths.iter().zip(self.world.allocator.alive_entity_ids()) {
+            if !path.starts_with(&doc.selected) || !self.world.is_active(&id) {
+                continue;
+            }
+            let Some(mesh) = self.world.mesh_renderers.get(&id.index) else {
+                continue;
+            };
+            let Some(transform) = self.world.world_transform(&id) else {
+                continue;
+            };
+            let key = (mesh.mesh.clone(), mesh.scene.clone());
+            if !self.mesh_cache.contains_key(&key)
+                && let Ok(data) =
+                    engine::renderer::load_mesh_scene(&self.vfs, &mesh.mesh, mesh.scene.as_deref())
+            {
+                self.mesh_cache.insert(key.clone(), data);
+            }
+            if let Some(model) = self.mesh_cache.get(&key) {
+                let world = matrix(&transform);
+                for v in &model.vertices {
+                    let p = world.transform_point3(Vec3::from(v.position));
+                    lo = lo.min(p);
+                    hi = hi.max(p);
+                }
+            }
+        }
+        if !lo.is_finite() || !hi.is_finite() {
+            return false;
+        }
+        self.preview_camera = None;
+        self.target = (lo + hi) * 0.5;
+        let aspect = self.viewport.width() / self.viewport.height().max(1.);
+        self.distance = (1.48 * lo.distance(hi) / aspect.clamp(0.25, 1.)).clamp(0.5, 10000.);
+        true
+    }
+
     pub(super) fn view_projection(&self) -> Mat4 {
         if let Some((pose, camera)) = self.scene_camera() {
             return engine::renderer::view_proj_from_entity(
@@ -257,10 +318,13 @@ impl Editor {
                         )
                     })
                     .min_by(f32::total_cmp)
-            } else {
+            } else if self.origins_visible() || self.world.camera_components.contains_key(&id.index)
+            {
                 self.screen_point(Vec3::from(transform.position))
                     .filter(|screen| screen.distance(point) < 11.0)
                     .map(|_| near.distance(Vec3::from(transform.position)))
+            } else {
+                None
             };
             if let Some(distance) = distance
                 && nearest.as_ref().is_none_or(|(old, _)| distance < *old)
@@ -619,6 +683,7 @@ impl Editor {
         if self.has_dialog() {
             ui.disable();
         }
+        let mut start_flight = false;
         ui.horizontal(|ui| {
             ui.add_space(7.0);
             if self.studio.tabs.is_empty() || self.player.is_some() || self.live.is_some() {
@@ -632,6 +697,15 @@ impl Editor {
                     .unwrap_or("Scene");
                 if studio::tab(ui, name, self.view == live::View::Scene) {
                     self.view = live::View::Scene;
+                }
+            }
+            if self.view==live::View::Scene {
+                start_flight=ui.selectable_label(self.flight.active(),"Fly (F6)").on_hover_text("Capture mouse and fly with WASD. Q/E down/up, wheel speed, Shift fast, Ctrl slow, Esc exit.").clicked();
+            }
+            if self.view==live::View::Scene && self.studio.root.is_none(){
+                let mut visible=self.origins_visible();
+                if ui.toggle_value(&mut visible,"Origins").on_hover_text("Show entity pivots and pick empty objects. Hidden by default in large scenes.").changed(){
+                    self.show_origins=Some(visible);
                 }
             }
             self.lighting_menu(ui);
@@ -717,6 +791,21 @@ impl Editor {
                 egui::FontId::proportional(15.),
                 studio::DIM,
             );
+            return;
+        }
+        if !self.flight.active()
+            && !self.input_blocked()
+            && !self.live_waiting()
+            && (start_flight
+                || (response.hovered()
+                    && !ui.ctx().wants_keyboard_input()
+                    && ui.input(|i| i.key_pressed(egui::Key::F6))))
+        {
+            let result = self.begin_flight();
+            self.report(result);
+        }
+        if self.flight.active() {
+            self.flight_overlay(ui);
             return;
         }
         self.viewport_tools(ui);

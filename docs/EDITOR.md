@@ -112,7 +112,7 @@ The Inspector provides forms for Transform (including Euler rotation), cameras,
 mesh/sprite/text rendering, all lights, physics worlds, rigid bodies, colliders
 and joints. Asset fields offer VFS choices and a Browse dialog; selecting an asset
 outside the collection imports it into the scene-owning mod. Adding a rigid body uses
-an authored physics world, creating one if necessary. Exported custom Component classes appear in Add Component with schema-generated fields, class defaults, ranges, enum choices and entity/asset selectors. Metadata refreshes when the editor regains focus or through Reload component types; restart Play after source changes. The editor inspects sources without evaluating mod code. Each entity has an editable set of up to 32 tags, including live edits and undo/redo. Missing component data is preserved for repair; unknown or invalid components block saving and execution. Advanced native fields retain explicit JSON editing.
+an authored physics world, creating one if necessary. Exported custom Component classes appear in Add Component with schema-generated fields, class defaults, ranges, enum choices and entity/asset selectors. Metadata refreshes when scripts change on disk or through Reload component types. Restart Play after source changes. The editor inspects sources without evaluating mod code. Each entity has an editable set of up to 32 tags, including live edits and undo/redo. Missing component data is preserved for repair; unknown or invalid components block saving and execution. Advanced native fields retain explicit JSON editing.
 
 Scene drafts validate before applying. Invalid drafts stay editable and block
 saving. Saves replace the scene through a temporary file; leaving an unsaved scene
@@ -142,6 +142,33 @@ For dynamic shadows, enable **Live shadows** on a real-time or mixed point
 or spot light. Check **Cast live shadows** on the opaque mesh renderers that
 can block the beam. A door can cast live shadows with **Cast baked shadows**
 off. Use a clustered receiver such as the starter lit material.
+
+Choose **Fly (F6)** on the scene toolbar, or hover over the viewport and
+press **F6**. Mouse motion turns the view in place. Move with WASD, descend
+with Q and rise with E. Scroll to adjust the speed. Hold Shift to speed up or
+Ctrl for fine movement. Esc, F6 and focus loss release the pointer. The
+editor keeps the new viewpoint. Authored camera transforms stay unchanged.
+
+Scenes over 96 entities start collapsed. Picking an object reveals its path.
+Use **F** on a group to frame the meshes inside it. Open a specific scene
+with `whatever-editor path/to/whatever.wproject --scene mymod://main`.
+Add `--view-at 0 2 10 0 0` for an initial eye position followed by yaw
+and pitch in degrees. Zero faces down the negative Z axis. Positive angles
+turn right and up. The **Origins** toggle shows every entity pivot. In
+large scenes only the selected pivot is visible by default.
+
+Studio monitors the open game's mod folders and project file, or the open
+mod workspace. A worker checks file times and lengths about every 650 ms.
+Studio applies a batch after a quiet scan. It refreshes the browser and
+open clean files, rebuilds changed scene previews and invalidates affected
+render caches. Changes queue during Play, dialogs and drag operations.
+On a scene reload, selection follows the entity's script ID when available.
+
+If you have pending inspector or scene edits, Studio keeps them and reports
+the conflict. Save As to a separate file to retain your version, or reopen
+the original to take the external version. A malformed or missing scene
+leaves the last loaded copy open. Source edits in the running player still
+require restarting Play.
 
 The viewport supports mesh-surface picking and Move/Rotate/Scale handles (Q/W/E/R).
 All three tools follow the selected object's world rotation, including parents. Rotate uses three rings perpendicular to the local axes and applies signed, snapped rotation. Cameras show their oriented frustums; Look through camera previews a selected camera without changing the game's active camera. Every overlay is clipped to the scene rectangle.

@@ -1,5 +1,19 @@
 use super::*;
 
+// Keep small projects expanded. Stop counting as soon as the threshold is hit.
+fn has_many(items: &[SceneEntity], budget: &mut usize) -> bool {
+    for entity in items {
+        if *budget == 0 {
+            return true;
+        }
+        *budget -= 1;
+        if has_many(&entity.children, budget) {
+            return true;
+        }
+    }
+    false
+}
+
 pub(super) fn entity_paths(
     items: &[SceneEntity],
     prefix: &mut Vec<usize>,
@@ -104,16 +118,26 @@ fn rows(
     for (index, entity) in items.iter().enumerate() {
         let mut path = prefix.to_vec();
         path.push(index);
-        let id = ui.make_persistent_id((&path, "node"));
-        let mut expanded = ui
-            .ctx()
-            .data_mut(|data| data.get_temp::<bool>(id).unwrap_or(true));
+        let state = ui.make_persistent_id("scene_tree");
+        let (id, mut expanded, reveal) = ui.ctx().data_mut(|data| {
+            let (scope, compact, reveal) = data
+                .get_temp::<(egui::Id, bool, bool)>(state)
+                .unwrap_or((state, false, false));
+            let id = scope.with((&path, &entity.script_id));
+            (id, data.get_temp::<bool>(id).unwrap_or(!compact), reveal)
+        });
+        if reveal && selected.starts_with(&path) && selected.len() > path.len() {
+            expanded = true;
+        }
         let (rect, response) = ui.allocate_exact_size(
             egui::vec2(ui.available_width(), 26.0),
             egui::Sense::click_and_drag(),
         );
         hits.push((rect.intersect(ui.clip_rect()), path.clone()));
         if path == selected {
+            if reveal {
+                ui.scroll_to_rect(rect, None);
+            }
             ui.painter()
                 .rect_filled(rect, 3.0, egui::Color32::from_rgb(49, 72, 104));
         } else if response.hovered() {
@@ -324,6 +348,16 @@ impl Editor {
         let mut events = Vec::new();
         let mut hits = Vec::new();
         if let Some(doc) = &self.document {
+            let state = ui.make_persistent_id("scene_tree");
+            let scope = state.with(&doc.path);
+            ui.ctx().data_mut(|data| {
+                let changed = data.get_temp::<Vec<usize>>(scope).as_ref() != Some(&doc.selected);
+                data.insert_temp(scope, doc.selected.clone());
+                data.insert_temp(
+                    state,
+                    (scope, has_many(&doc.scene.entities, &mut 96), changed),
+                );
+            });
             rows(
                 ui,
                 &doc.scene.entities,

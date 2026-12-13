@@ -277,7 +277,7 @@ impl Editor {
                     let doc = self.document.as_mut().context("open a scene")?;
                     let old = doc.path.clone();
                     doc.path = path;
-                    if let Err(error) = doc.save() {
+                    if let Err(error) = doc.save_checked(doc.path != old) {
                         doc.path = old;
                         return Err(error);
                     }
@@ -651,6 +651,9 @@ impl Editor {
         Ok(())
     }
     pub(super) fn frame_selected(&mut self) {
+        if self.component_handle.is_none() && self.frame_group() {
+            return;
+        }
         if self.component_handle.is_some()
             && let Some(pose) = self.edit_pose()
         {

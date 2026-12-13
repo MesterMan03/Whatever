@@ -205,6 +205,8 @@ editor/                 Separate native editor application (own Cargo.toml)
   src/browser.rs        Folder navigation and typed asset tiles
   src/asset_actions.rs  Create folder, move, rename and recoverable delete dialogs
   src/viewport.rs       Surface picking and transform handles
+  src/freecam.rs        Captured mouse flight in the scene viewport
+  src/disk.rs           Background project change detection and safe refresh
   src/viewport_geometry.rs Clipped overlays, rotated rings and camera frustums
   src/player.rs         Embedded player window hosting
   src/live.rs           Runtime hierarchy, live edits and temporary undo history

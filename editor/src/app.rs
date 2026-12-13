@@ -38,12 +38,16 @@ mod component_fields;
 mod component_handles;
 #[path = "component_reload.rs"]
 mod component_reload;
+#[path = "disk.rs"]
+mod disk;
 #[path = "entity_picker.rs"]
 mod entity_picker;
 #[path = "fields.rs"]
 mod fields;
 #[path = "files.rs"]
 mod files;
+#[path = "freecam.rs"]
+mod freecam;
 #[path = "guide.rs"]
 mod guide;
 #[path = "hierarchy.rs"]
@@ -150,6 +154,25 @@ pub fn run() -> anyhow::Result<()> {
     if let Some(path) = mod_file {
         let result = editor.open_workspace(path);
         editor.report(result);
+    } else if let Some(i) = args.iter().position(|v| v == "--scene") {
+        let uri =
+            engine::scene::scene_path(args.get(i + 1).context("--scene requires a scene URI")?)?
+                .as_string();
+        let path = editor
+            .resources
+            .iter()
+            .find(|r| r.scene && r.uri == uri)
+            .with_context(|| format!("Scene not found in project: {uri}"))?
+            .path
+            .clone();
+        editor.open_scene(&path)?;
+        editor.initial_view();
+    }
+    if let Some(i) = args.iter().position(|v| v == "--view-at") {
+        let coords = args
+            .get(i + 1..i + 6)
+            .context("--view-at needs x y z yaw pitch")?;
+        editor.set_view_at(coords)?;
     }
     event_loop.run_app(&mut editor)?;
     if let Some(error) = &editor.fatal {
@@ -198,6 +221,9 @@ struct Editor {
     component_handle: Option<component_handles::ComponentHandle>,
     component_reload: component_reload::ComponentReload,
     snap: viewport::Snap,
+    flight: freecam::Flight,
+    show_origins: Option<bool>,
+    disk: disk::Changes,
     project: Option<Project>,
     document: Option<Document>,
     vfs: LayeredVfs,
@@ -271,6 +297,9 @@ impl Editor {
             component_handle: None,
             component_reload: component_reload::ComponentReload::default(),
             snap: viewport::Snap::default(),
+            flight: Default::default(),
+            show_origins: None,
+            disk: Default::default(),
             project: None,
             document: None,
             vfs: LayeredVfs::new(),
@@ -459,8 +488,10 @@ impl Editor {
         }
     }
     fn redraw(&mut self) -> anyhow::Result<()> {
+        self.tick_flight();
         self.poll_jobs();
         self.poll_component_types();
+        self.poll_disk();
         if let Some(child) = &mut self.player
             && let Some(status) = child.try_wait()?
         {
@@ -474,7 +505,7 @@ impl Editor {
         #[cfg(any(windows, target_os = "macos"))]
         if let Some(menus) = &self.menus {
             menus.shortcuts.store(
-                !self.input_blocked() && !self.ctx.wants_keyboard_input(),
+                !self.flight.active() && !self.input_blocked() && !self.ctx.wants_keyboard_input(),
                 std::sync::atomic::Ordering::Relaxed,
             );
         }
@@ -523,6 +554,11 @@ impl Editor {
                 self.window.as_ref().context("window")?,
                 output.platform_output,
             );
+        if self.flight.active()
+            && let Some(window) = &self.window
+        {
+            window.set_cursor_visible(false);
+        }
         if self.preview_dirty && self.live.is_none() {
             let mut world = World::new();
             world.component_types = self.world.component_types.clone();
@@ -708,7 +744,25 @@ impl ApplicationHandler for Editor {
             event_loop.exit();
         }
     }
+    fn device_event(
+        &mut self,
+        _: &ActiveEventLoop,
+        _: winit::event::DeviceId,
+        event: winit::event::DeviceEvent,
+    ) {
+        if let winit::event::DeviceEvent::MouseMotion { delta } = event {
+            self.flight.look(delta);
+        }
+    }
+
+    fn suspended(&mut self, _: &ActiveEventLoop) {
+        self.end_flight();
+    }
+
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        if self.flight_event(&event) {
+            return;
+        }
         #[cfg(windows)]
         if matches!(
             event,
@@ -724,16 +778,6 @@ impl ApplicationHandler for Editor {
             let _ = state.on_window_event(window, &event);
         }
         match event {
-            WindowEvent::Focused(true)
-                if self.project.is_some()
-                    && self.live.is_none()
-                    && self.player.is_none()
-                    && self.job.is_none()
-                    && !self.has_dialog() =>
-            {
-                let result = self.refresh_resources();
-                self.report(result);
-            }
             WindowEvent::CloseRequested => {
                 let result = self.action(Action::Quit);
                 self.report(result);
@@ -775,6 +819,7 @@ impl ApplicationHandler for Editor {
 }
 impl Drop for Editor {
     fn drop(&mut self) {
+        self.end_flight();
         self.stop();
     }
 }
