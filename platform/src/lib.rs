@@ -1,5 +1,7 @@
 //! Compile-time native services. Hosts create a presentation surface and drive the engine.
+mod consent;
 pub mod gamepad;
+pub use consent::microphone_consent;
 mod password;
 pub mod paths;
 mod services;
