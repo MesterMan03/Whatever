@@ -93,6 +93,7 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
     packing/            WPAK routing, archives, build catalogs and VFS mounts
       user.rs           User mod workspaces, compatibility and WMOD packaging
     project/            Mod collections, scaffolding and managed game builds
+      bake.rs           Editable scene lighting jobs and checked atomic asset writes
       installation.rs   Distribution paths and private native-library manifests
       branding.rs       Game icon selection and launcher branding
       files.rs          Contained file operations, reference updates and local trash
@@ -176,6 +177,7 @@ player/                 Whatever executable; depends on shared engine crate
 editor/                 Separate native editor application (own Cargo.toml)
   windows/editor.ico    Windows executable and installer icon
   src/app.rs            Window, renderer, input and background build jobs
+  src/lighting.rs       Light volume fitting, viewport preview and bake progress
   src/studio.rs         Mod workspaces, Game Assets and update review
   src/server_preview.rs Windowless server sessions and interactive Studio console
   src/workspace.rs      Game selection, workspace setup and package review

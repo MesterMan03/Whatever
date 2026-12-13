@@ -15,6 +15,7 @@ Usage:\n\
   wmod mod build <directory> --output <filename.wmod>\n\
   wmod mod create <directory> --id <id> [--name <name>] [--project <project>] [--no-scripts]\n\
   wmod project create <directory> --id <id> [--name <name>] [--core <core-mod>]\n\
+  wmod project bake-lighting <project-or-directory> <mod_id://scene> [--quality preview|final]\n\
   wmod project check <project-or-directory>\n\
   wmod project bind-sdk <project-or-directory>\n\
   wmod project add <project-or-directory> <mod-directory>\n\
@@ -227,6 +228,35 @@ fn main() -> anyhow::Result<()> {
                 Project::open(path)?.bind_sdks()?;
             }
             tracing::info!("SDK binding updated");
+        }
+        ("project", "bake-lighting") => {
+            use whatever_engine::{
+                lighting::{BakeControl, BakeQuality},
+                runtime::RuntimeMode,
+                scene::{SceneDocument, scene_path},
+                vfs::Vfs,
+            };
+            let args = Arguments::parse(tail, &["quality"])?;
+            args.count(2)?;
+            let project = Project::open(Path::new(args.at(0, "project")?))?;
+            let scene = scene_path(args.at(1, "scene")?)?;
+            let quality = match args.options.get("quality").map(String::as_str) {
+                Some("preview") => BakeQuality::Preview,
+                None | Some("final") => BakeQuality::Final,
+                _ => bail!("--quality must be preview or final"),
+            };
+            let (_, vfs) = project.registry(RuntimeMode::Client)?;
+            let doc = SceneDocument::parse(&vfs.read(&scene)?)?;
+            let control = BakeControl::default();
+            let report = project.bake_lighting(&scene.mod_id, &doc, quality, &control)?;
+            tracing::info!(
+                "{} probes, {} triangles, {} baked and {} mixed sources → {}",
+                report.volume.grid.count(),
+                report.triangles,
+                report.baked,
+                report.mixed,
+                report.asset
+            );
         }
         ("project", "check") => {
             let args = Arguments::parse(tail, &["password-stdin"])?;

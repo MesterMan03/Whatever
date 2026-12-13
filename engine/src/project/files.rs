@@ -49,7 +49,7 @@ pub fn resource_uri(manifest: &ModManifest, relative: &str) -> Option<String> {
     result.map(|path| format!("{}://{path}", manifest.meta.id))
 }
 
-fn checked(root: &Path, relative: &str) -> anyhow::Result<PathBuf> {
+pub(super) fn checked(root: &Path, relative: &str) -> anyhow::Result<PathBuf> {
     let path = crate::sandbox::resolve_contained(root, relative)?;
     let mut current = root.to_path_buf();
     for part in Path::new(relative).components() {
@@ -101,7 +101,7 @@ fn replace_prefix(value: &str, old: &str, new: &str) -> String {
         .unwrap_or_else(|| value.into())
 }
 
-fn replace_file(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+pub(super) fn replace_file(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
     use std::io::Write;
     let temporary = path.with_file_name(format!(
         ".whatever-file-{}-{}.tmp",

@@ -224,6 +224,7 @@ impl Editor {
         let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
         let project = |point: Vec3| self.screen_point(point);
         self.draw_cameras(ui);
+        self.draw_light_volume(ui);
         if let Some(doc) = &self.document {
             let mut paths = Vec::new();
             hierarchy::entity_paths(&doc.scene.entities, &mut Vec::new(), &mut paths);

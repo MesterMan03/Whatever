@@ -82,6 +82,7 @@ impl Editor {
                     | Action::Camera
                     | Action::AmbientLight
                     | Action::DirectionalLight
+                    | Action::SpotLight
                     | Action::PointLight
             )
         {
@@ -314,6 +315,7 @@ impl Editor {
             | Action::Camera
             | Action::AmbientLight
             | Action::DirectionalLight
+            | Action::SpotLight
             | Action::PointLight => {
                 self.commit_inspector()?;
                 if let Some(doc) = &mut self.document {

@@ -301,3 +301,69 @@ fn nested_typed_assets_require_direct_dependencies_and_moves_preserve_plain_stri
         "missing assets are rejected"
     );
 }
+
+#[test]
+fn lighting_is_an_editable_mod_asset_and_abort_preserves_the_previous_bake() {
+    use crate::{
+        lighting::{BakeControl, BakeQuality, BakedVolume},
+        vfs::{Vfs, VfsPath},
+    };
+    let fixture = Fixture::new();
+    let project = fixture.project();
+    let root = project.roots().expect("roots")[0].clone();
+    let uri = "core://lighting/house.wlight";
+    let path = root.join("assets/lighting/house.wlight");
+    let mut scene: SceneDocument = serde_json::from_value(json!({
+        "version":1,"entities":[
+            {"components":{"core:light_volume":{"size":[2.,2.,2.],"spacing":1.,"asset":uri}}},
+            {"components":{"core:point_light":{"range":5.,"mode":"baked","intensity":2.}}}
+        ]
+    }))
+    .expect("scene");
+    let bake = |scene: &SceneDocument, control: &BakeControl| {
+        project.bake_lighting("core", scene, BakeQuality::Preview, control)
+    };
+    let result = bake(&scene, &BakeControl::default()).expect("first bake");
+    assert_eq!(result.volume.grid.count(), 27);
+    assert_eq!(result.asset, uri);
+    let bytes = std::fs::read(&path).expect("baked asset");
+    assert!(BakedVolume::payload(&bytes).is_ok());
+    let (_, vfs) = project.registry(RuntimeMode::Client).expect("registry");
+    assert_eq!(
+        vfs.read(&VfsPath::parse(uri).expect("uri"))
+            .expect("mounted"),
+        bytes
+    );
+    crate::scene::validate_references(
+        &scene,
+        &project.manifests().expect("mods")[0].1,
+        &vfs,
+        &Default::default(),
+    )
+    .expect("scene valid");
+    scene.entities[1]
+        .components
+        .get_mut("core:point_light")
+        .expect("light")["intensity"] = json!(0.75);
+    let cancel = BakeControl::default();
+    cancel.cancel();
+    assert!(bake(&scene, &cancel).is_err());
+    assert_eq!(std::fs::read(&path).expect("old lighting"), bytes);
+    bake(&scene, &BakeControl::default()).expect("rebake");
+    assert_ne!(std::fs::read(&path).expect("new lighting"), bytes);
+    std::fs::write(&path, b"user data").expect("edit");
+    assert!(bake(&scene, &BakeControl::default()).is_err());
+    assert_eq!(std::fs::read(&path).expect("preserved"), b"user data");
+    for invalid in [
+        "other://lighting/secret.wlight",
+        "core://../file.wlight",
+        "core://lighting/house.wscene",
+        "core://.whatever/file.wlight",
+    ] {
+        scene.entities[0]
+            .components
+            .get_mut("core:light_volume")
+            .expect("volume")["asset"] = json!(invalid);
+        assert!(bake(&scene, &BakeControl::default()).is_err(), "{invalid}");
+    }
+}
