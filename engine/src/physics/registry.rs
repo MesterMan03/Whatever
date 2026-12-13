@@ -110,6 +110,13 @@ struct JointEntry {
     data: Value,
 }
 
+/// Apply body settings before resizing any attached shapes in the same batch.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum LocalEdit {
+    Body(EntityId),
+    Collider(EntityId),
+}
+
 /// Native solver state is deliberately outside the cloneable presentation/ECS snapshot.
 #[derive(Default)]
 pub struct PhysicsRegistry {
@@ -119,6 +126,7 @@ pub struct PhysicsRegistry {
     joints: BTreeMap<EntityId, JointEntry>,
     default_world: Option<EntityId>,
     dirty: bool,
+    local_edits: BTreeSet<LocalEdit>,
     tick: u64,
     pending_events: Vec<Value>,
     moved: BTreeSet<EntityId>,
@@ -142,7 +150,7 @@ fn component_data(world: &World, kind: &str) -> BTreeMap<EntityId, Value> {
                 .allocator
                 .live_id(index)
                 .filter(|id| world.is_active(id))
-                .map(|id| (id, data.clone()))
+                .map(|id| (id, (**data).clone()))
         })
         .collect()
 }
@@ -160,6 +168,17 @@ impl PhysicsRegistry {
         self.dirty = true;
     }
     pub fn component_changed(&mut self, world: &World, id: EntityId, kind: &str) {
+        if kind == BODY && !self.dirty && self.bodies.contains_key(&id) {
+            self.local_edits.insert(LocalEdit::Body(id));
+            return;
+        }
+        if kind == COLLIDER
+            && !self.dirty
+            && self.colliders.get(&id).is_some_and(|c| c.body.is_some())
+        {
+            self.local_edits.insert(LocalEdit::Collider(id));
+            return;
+        }
         if matches!(kind, WORLD | BODY | COLLIDER | JOINT)
             || kind == "core:transform"
                 && (self.dirty
@@ -178,6 +197,14 @@ impl PhysicsRegistry {
         }
     }
     pub fn entity_destroyed(&mut self, world: &World, id: EntityId) {
+        self.hierarchy_changed(world, id);
+    }
+    /// Check authored components, including disabled descendants that are
+    /// absent from the live registry. A light-only edit cannot affect physics.
+    pub fn hierarchy_changed(&mut self, world: &World, id: EntityId) {
+        if self.dirty {
+            return;
+        }
         if self.pose_dependencies.contains(&id)
             || world.hierarchy([id]).into_iter().any(|id| {
                 [WORLD, BODY, COLLIDER, JOINT].iter().any(|kind| {
@@ -318,10 +345,133 @@ impl PhysicsRegistry {
             }
         }
     }
+    /// Settings such as gravity and damping can change frequently. Keep the
+    /// native body, its contacts, pending forces and world pose intact. World
+    /// migration, activation, removal and type changes require reconciliation.
+    fn try_body_edit(&mut self, world: &mut World, id: EntityId) -> anyhow::Result<bool> {
+        let Some(entry) = self.bodies.get_mut(&id) else {
+            return Ok(false);
+        };
+        let Some(data) = world
+            .custom
+            .get(BODY)
+            .and_then(|rows| rows.get(&id.index))
+            .filter(|_| world.is_active(&id))
+        else {
+            return Ok(false);
+        };
+        let data = data.as_ref();
+        if entry.data == *data {
+            return Ok(true);
+        }
+        let config: BodyConfig = serde_json::from_value(data.clone())?;
+        if referenced_entity(&config.world) != Some(entry.world) {
+            return Ok(false);
+        }
+        let Some(native) = self.worlds.get_mut(&entry.world) else {
+            return Ok(false);
+        };
+        let Some(body) = native.native.bodies.get_mut(entry.handle) else {
+            return Ok(false);
+        };
+        if config.kind()? != body.body_type() || config.enabled != body.is_enabled() {
+            return Ok(false);
+        }
+        config.apply(body)?;
+        body.recompute_mass_properties_from_colliders(&native.native.colliders);
+        entry.data = data.clone();
+        world
+            .rigid_body_states
+            .insert(id.index, self.body_state(id)?);
+        world.mark_component(id, STATE);
+        Ok(true)
+    }
+
+    /// Editing the geometry or material of an existing attached collider does
+    /// not change membership, pose dependencies, joint topology or status.
+    /// Keep its Rapier handle and refresh just its parent's mass and query
+    /// data. All structural changes still go through full reconciliation.
+    fn try_attached_edit(&mut self, world: &mut World, id: EntityId) -> anyhow::Result<bool> {
+        let Some(entry) = self.colliders.get_mut(&id) else {
+            return Ok(false);
+        };
+        let Some(parent) = entry.body else {
+            return Ok(false);
+        };
+        let Some(data) = world
+            .custom
+            .get(COLLIDER)
+            .and_then(|rows| rows.get(&id.index))
+            .filter(|_| world.is_active(&id))
+        else {
+            return Ok(false);
+        };
+        let data = data.as_ref();
+        if entry.data == *data {
+            return Ok(true);
+        }
+        let config: ColliderConfig = serde_json::from_value(data.clone())?;
+        if referenced_entity(&config.body) != Some(parent)
+            || config
+                .world
+                .as_ref()
+                .is_some_and(|target| referenced_entity(target) != Some(entry.world))
+        {
+            return Ok(false);
+        }
+        let Some(native) = self.worlds.get_mut(&entry.world) else {
+            return Ok(false);
+        };
+        let Some(body) = self.bodies.get(&parent).filter(|b| b.world == entry.world) else {
+            return Ok(false);
+        };
+        let Some(collider) = native
+            .native
+            .colliders
+            .get_mut(entry.handle)
+            .filter(|c| c.parent() == Some(body.handle))
+        else {
+            return Ok(false);
+        };
+        let local = pose(config.position, config.rotation)?;
+        let replacement = config.builder()?.build();
+        collider.copy_from(&replacement);
+        collider.set_position_wrt_parent(local);
+        entry.data = data.clone();
+        let body = native
+            .native
+            .bodies
+            .get_mut(body.handle)
+            .context("registered parent")?;
+        body.recompute_mass_properties_from_colliders(&native.native.colliders);
+        native.queries_dirty = true;
+        world
+            .rigid_body_states
+            .insert(parent.index, self.body_state(parent)?);
+        world.mark_component(parent, STATE);
+        Ok(true)
+    }
     pub fn synchronize(&mut self, world: &mut World) -> anyhow::Result<()> {
+        if !self.dirty && !self.local_edits.is_empty() {
+            // On a structural edit, or any error, leave the registry dirty.
+            self.dirty = true;
+            let mut all_applied = true;
+            for edit in std::mem::take(&mut self.local_edits) {
+                let applied = match edit {
+                    LocalEdit::Body(id) => self.try_body_edit(world, id)?,
+                    LocalEdit::Collider(id) => self.try_attached_edit(world, id)?,
+                };
+                if !applied {
+                    all_applied = false;
+                    break;
+                }
+            }
+            self.dirty = !all_applied;
+        }
         if !self.dirty {
             return Ok(());
         }
+        self.local_edits.clear();
         let settings = component_data(world, WORLD);
         let bodies = component_data(world, BODY);
         let colliders = component_data(world, COLLIDER);
@@ -701,7 +851,7 @@ impl PhysicsRegistry {
             STATUS.into(),
             statuses
                 .into_iter()
-                .map(|(id, data)| (id.index, data))
+                .map(|(id, data)| (id.index, std::sync::Arc::new(data)))
                 .collect::<std::collections::HashMap<_, _>>()
                 .into(),
         );
@@ -1022,117 +1172,193 @@ impl PhysicsRegistry {
                     "maxDistance must be nonnegative and finite"
                 );
                 let origin = vec3(origin)?;
-                let exclude_body = exclude_body
-                    .as_ref()
-                    .map(|reference| {
-                        let entry = self
-                            .bodies
-                            .get(&entity(reference)?)
-                            .context("excluded body is inactive")?;
-                        ensure!(
-                            entry.world == id,
-                            "excluded body belongs to a different world"
-                        );
-                        Ok::<_, anyhow::Error>(entry.handle)
-                    })
-                    .transpose()?;
-                let exclude_collider = exclude_collider
-                    .as_ref()
-                    .map(|reference| {
-                        let entry = self
-                            .colliders
-                            .get(&entity(reference)?)
-                            .context("excluded collider is inactive")?;
-                        ensure!(
-                            entry.world == id,
-                            "excluded collider belongs to a different world"
-                        );
-                        Ok::<_, anyhow::Error>(entry.handle)
-                    })
-                    .transpose()?;
-                let native = self
-                    .worlds
-                    .get_mut(&id)
-                    .context("entity has no active physics world")?;
-                // Scene queries have their own BVH. CollisionPipeline::step consumes body
-                // modification flags without registering new solver islands in Rapier 0.36.1.
-                // Keeping queries read-only with respect to those flags also avoids altering
-                // contact/joint caches merely because a mod requested a ray cast.
-                if native.queries_dirty {
-                    let poses: Vec<_> = native
-                        .native
-                        .colliders
-                        .iter()
-                        .filter_map(|(handle, collider)| {
-                            let body = native.native.bodies.get(collider.parent()?)?;
-                            let pose = *body.position() * (*collider.position_wrt_parent()?);
-                            (pose != *collider.position()).then_some((handle, pose))
-                        })
-                        .collect();
-                    for (handle, pose) in poses {
-                        if let Some(collider) = native.native.colliders.get_mut(handle) {
-                            collider.set_position(pose);
-                        }
-                    }
-                    let leaves = native
-                        .native
-                        .colliders
-                        .iter()
-                        .filter(|(handle, collider)| {
-                            native
-                                .collider_ids
-                                .get(handle)
-                                .and_then(|id| self.colliders.get(id))
-                                .is_some_and(|entry| entry.data["enabled"] == true)
-                                && collider.parent().is_none_or(|handle| {
-                                    native
-                                        .native
-                                        .bodies
-                                        .get(handle)
-                                        .is_some_and(|body| body.is_enabled())
-                                })
-                        })
-                        .map(|(handle, collider)| {
-                            (handle.into_raw_parts().0 as usize, collider.compute_aabb())
-                        });
-                    native.query_bvh = Bvh::from_iter(BvhBuildStrategy::default(), leaves);
-                    native.queries_dirty = false;
-                }
-                let filter = QueryFilter {
-                    flags: QueryFilterFlags::from_bits(flags)
-                        .context("invalid query filter flags")?,
-                    groups: groups.map(|g| g.native()),
-                    exclude_rigid_body: exclude_body,
-                    exclude_collider,
-                    predicate: None,
-                };
                 let ray = Ray::new(origin, direction.normalize());
-                let pipeline = QueryPipeline {
-                    dispatcher: native.native.narrow_phase.query_dispatcher(),
-                    bvh: &native.query_bvh,
-                    bodies: &native.native.bodies,
-                    colliders: &native.native.colliders,
-                    filter,
-                };
-                let hit = pipeline.cast_ray_and_get_normal(&ray, max_distance, solid);
-                Ok(match hit {
-                    Some((handle, hit)) => {
-                        let collider = *native
-                            .collider_ids
-                            .get(&handle)
-                            .context("unmapped native collider")?;
-                        let body = self
-                            .colliders
-                            .get(&collider)
-                            .and_then(|entry| entry.body)
-                            .map(reference);
-                        json!({"collider":reference(collider),"body":body,"distance":hit.time_of_impact,"point":ray.point_at(hit.time_of_impact).to_array(),"normal":hit.normal.to_array()})
-                    }
-                    None => Value::Null,
-                })
+                self.spatial_query(
+                    id,
+                    groups,
+                    flags,
+                    exclude_body,
+                    exclude_collider,
+                    SpatialQuery::Ray {
+                        ray,
+                        max_distance,
+                        solid,
+                    },
+                )
+            }
+            Request::IntersectShape {
+                world: target,
+                position,
+                rotation,
+                shape,
+                groups,
+                flags,
+                exclude_body,
+                exclude_collider,
+            } => {
+                let position = pose(position, rotation.unwrap_or([0., 0., 0., 1.]))?;
+                let shape = shape.native()?;
+                self.spatial_query(
+                    entity(&target)?,
+                    groups,
+                    flags,
+                    exclude_body,
+                    exclude_collider,
+                    SpatialQuery::Overlap { position, shape },
+                )
             }
         }
     }
+
+    fn spatial_query(
+        &mut self,
+        id: EntityId,
+        groups: Option<Groups>,
+        flags: u32,
+        exclude_body: Option<Value>,
+        exclude_collider: Option<Value>,
+        query: SpatialQuery,
+    ) -> anyhow::Result<Value> {
+        let exclude_body = exclude_body
+            .as_ref()
+            .map(|reference| {
+                let entry = self
+                    .bodies
+                    .get(&entity(reference)?)
+                    .context("excluded body is inactive")?;
+                ensure!(
+                    entry.world == id,
+                    "excluded body belongs to a different world"
+                );
+                Ok::<_, anyhow::Error>(entry.handle)
+            })
+            .transpose()?;
+        let exclude_collider = exclude_collider
+            .as_ref()
+            .map(|reference| {
+                let entry = self
+                    .colliders
+                    .get(&entity(reference)?)
+                    .context("excluded collider is inactive")?;
+                ensure!(
+                    entry.world == id,
+                    "excluded collider belongs to a different world"
+                );
+                Ok::<_, anyhow::Error>(entry.handle)
+            })
+            .transpose()?;
+        let native = self
+            .worlds
+            .get_mut(&id)
+            .context("entity has no active physics world")?;
+        // Scene queries have their own BVH. CollisionPipeline::step consumes body
+        // modification flags without registering new solver islands in Rapier 0.36.1.
+        // Keeping queries read-only with respect to those flags also avoids altering
+        // contact/joint caches merely for a scene query.
+        if native.queries_dirty {
+            let poses: Vec<_> = native
+                .native
+                .colliders
+                .iter()
+                .filter_map(|(handle, collider)| {
+                    let body = native.native.bodies.get(collider.parent()?)?;
+                    let pose = *body.position() * (*collider.position_wrt_parent()?);
+                    (pose != *collider.position()).then_some((handle, pose))
+                })
+                .collect();
+            for (handle, pose) in poses {
+                if let Some(collider) = native.native.colliders.get_mut(handle) {
+                    collider.set_position(pose);
+                }
+            }
+            let leaves = native
+                .native
+                .colliders
+                .iter()
+                .filter(|(handle, collider)| {
+                    native
+                        .collider_ids
+                        .get(handle)
+                        .and_then(|id| self.colliders.get(id))
+                        .is_some_and(|entry| entry.data["enabled"] == true)
+                        && collider.parent().is_none_or(|handle| {
+                            native
+                                .native
+                                .bodies
+                                .get(handle)
+                                .is_some_and(|body| body.is_enabled())
+                        })
+                })
+                .map(|(handle, collider)| {
+                    (handle.into_raw_parts().0 as usize, collider.compute_aabb())
+                });
+            native.query_bvh = Bvh::from_iter(BvhBuildStrategy::default(), leaves);
+            native.queries_dirty = false;
+        }
+        let filter = QueryFilter {
+            flags: QueryFilterFlags::from_bits(flags).context("invalid query filter flags")?,
+            groups: groups.map(|g| g.native()),
+            exclude_rigid_body: exclude_body,
+            exclude_collider,
+            predicate: None,
+        };
+        let pipeline = QueryPipeline {
+            dispatcher: native.native.narrow_phase.query_dispatcher(),
+            bvh: &native.query_bvh,
+            bodies: &native.native.bodies,
+            colliders: &native.native.colliders,
+            filter,
+        };
+        let result = match query {
+            SpatialQuery::Ray {
+                ray,
+                max_distance,
+                solid,
+            } => pipeline
+                .cast_ray_and_get_normal(&ray, max_distance, solid)
+                .map(|(handle, hit)| {
+                    (
+                        handle,
+                        json!({
+                            "distance":hit.time_of_impact,
+                            "point":ray.point_at(hit.time_of_impact).to_array(),
+                            "normal":hit.normal.to_array()
+                        }),
+                    )
+                }),
+            SpatialQuery::Overlap { position, shape } => pipeline
+                .intersect_shape(position, shape.as_ref())
+                .next()
+                .map(|(handle, _)| (handle, json!({}))),
+        };
+        let Some((handle, mut result)) = result else {
+            return Ok(Value::Null);
+        };
+        let collider = *native
+            .collider_ids
+            .get(&handle)
+            .context("unmapped native collider")?;
+        result["collider"] = reference(collider);
+        result["body"] = self
+            .colliders
+            .get(&collider)
+            .and_then(|entry| entry.body)
+            .map(reference)
+            .unwrap_or(Value::Null);
+        Ok(result)
+    }
+}
+
+enum SpatialQuery {
+    Ray {
+        ray: Ray,
+        max_distance: f32,
+        solid: bool,
+    },
+    Overlap {
+        position: Pose,
+        shape: SharedShape,
+    },
 }
 
 #[derive(Deserialize)]
@@ -1157,6 +1383,21 @@ enum Request {
         wake: bool,
         #[serde(default)]
         axes: Option<Vec<String>>,
+    },
+    IntersectShape {
+        world: Value,
+        position: [f32; 3],
+        #[serde(default)]
+        rotation: Option<[f32; 4]>,
+        shape: super::config::Shape,
+        #[serde(default)]
+        groups: Option<Groups>,
+        #[serde(default)]
+        flags: u32,
+        #[serde(default, rename = "excludeBody")]
+        exclude_body: Option<Value>,
+        #[serde(default, rename = "excludeCollider")]
+        exclude_collider: Option<Value>,
     },
     CastRay {
         world: Value,

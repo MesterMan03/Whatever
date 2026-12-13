@@ -42,8 +42,9 @@ pub struct World {
     pub ambient_lights: HashMap<u32, AmbientLight>,
     pub directional_lights: HashMap<u32, DirectionalLight>,
     pub point_lights: HashMap<u32, PointLight>,
-    /// `type_id` → (`entity_index` → JSON blob)
-    pub custom: HashMap<String, Arc<HashMap<u32, serde_json::Value>>>,
+    /// Copy-on-write by type and row. A change to one detailed collider or
+    /// scripted component must not deep-clone every row still being rendered.
+    pub custom: HashMap<String, Arc<HashMap<u32, Arc<serde_json::Value>>>>,
     /// child index → parent `EntityId`
     pub parents: HashMap<u32, EntityId>,
     /// parent index → child indices
@@ -433,7 +434,8 @@ impl World {
                         | "core:physics_status"
                 ) =>
             {
-                Arc::make_mut(self.custom.entry(type_id.to_owned()).or_default()).insert(idx, data);
+                Arc::make_mut(self.custom.entry(type_id.to_owned()).or_default())
+                    .insert(idx, Arc::new(data));
             }
             _ => return false,
         }
@@ -521,7 +523,11 @@ impl World {
                 .point_lights
                 .get(&idx)
                 .and_then(|l| serde_json::to_value(l).ok()),
-            _ => self.custom.get(type_id)?.get(&idx).cloned(),
+            _ => self
+                .custom
+                .get(type_id)?
+                .get(&idx)
+                .map(|value| (**value).clone()),
         }
     }
 

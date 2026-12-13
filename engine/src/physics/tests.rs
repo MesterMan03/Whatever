@@ -59,6 +59,90 @@ fn state(world: &World, id: EntityId) -> Value {
 }
 
 #[test]
+fn shape_queries_respect_geometry_filters_and_live_body_positions() {
+    let mut world = World::new();
+    let mut physics = PhysicsRegistry::default();
+    let cube = body(&mut physics, &mut world, [0.0, 0.0, 0.0], "dynamic");
+    let arena = physics.ensure_default(&mut world);
+    let count = world.allocator.len();
+    let request = json!({
+        "op":"intersectShape", "world":reference(arena),
+        "position":[0.7,0,0.7], "shape":{"type":"sphere","radius":0.23}
+    });
+    let mut cast = request.clone();
+    // The AABBs meet but the sphere is clear of the actual corner.
+    assert_eq!(
+        physics
+            .request(&mut world, cast.clone())
+            .expect("clear corner"),
+        Value::Null
+    );
+    cast["position"] = json!([0.66, 0, 0.66]);
+    let hit = json!({"collider":reference(cube),"body":reference(cube)});
+    assert_eq!(
+        physics.request(&mut world, cast.clone()).expect("corner"),
+        hit
+    );
+    for (field, value) in [
+        ("excludeBody", reference(cube)),
+        ("excludeCollider", reference(cube)),
+        (
+            "flags",
+            json!(rapier3d::prelude::QueryFilterFlags::EXCLUDE_DYNAMIC.bits()),
+        ),
+        ("groups", json!({"memberships":0,"filter":0})),
+    ] {
+        let mut filtered = cast.clone();
+        filtered[field] = value;
+        assert_eq!(
+            physics
+                .request(&mut world, filtered)
+                .expect("filtered shape"),
+            Value::Null
+        );
+    }
+    let mut bar = request.clone();
+    bar["shape"] = json!({"type":"box","size":[2,0.1,0.1]});
+    bar["position"] = json!([0, 0, 1.0]);
+    assert_eq!(
+        physics.request(&mut world, bar.clone()).expect("unrotated"),
+        Value::Null
+    );
+    bar["rotation"] = json!([0, 0.7071068, 0, 0.7071068]);
+    assert_eq!(
+        physics.request(&mut world, bar.clone()).expect("rotated"),
+        hit
+    );
+    bar["rotation"] = json!([0, 0, 0, 0]);
+    assert!(physics.request(&mut world, bar).is_err());
+    let mut invalid = request;
+    invalid["shape"]["radius"] = json!(-0.2);
+    assert!(physics.request(&mut world, invalid).is_err());
+    command(&mut physics, &mut world, cube, "teleport", [4., 0., 0.]);
+    assert_eq!(
+        physics
+            .request(&mut world, cast.clone())
+            .expect("same tick old pose"),
+        Value::Null
+    );
+    cast["position"] = json!([4, 0, 0]);
+    assert_eq!(
+        physics
+            .request(&mut world, cast)
+            .expect("same tick new pose"),
+        hit
+    );
+    assert_eq!(world.allocator.len(), count);
+    steps(&mut physics, &mut world, 10);
+    assert!(
+        state(&world, cube)["position"][1]
+            .as_f64()
+            .expect("falling body")
+            < -0.02
+    );
+}
+
+#[test]
 fn gravity_contacts_and_queries_use_full_box_dimensions() {
     let mut world = World::new();
     let mut physics = PhysicsRegistry::default();
@@ -706,4 +790,180 @@ fn disabled_hierarchies_stop_physics_and_reenable_from_the_preserved_pose() {
         state(&world, cube)["position"][1].as_f64().expect("y")
             < pose["position"][1].as_f64().expect("saved y")
     );
+}
+
+#[test]
+fn light_only_hierarchy_changes_keep_solver_registry_but_disabled_bodies_reactivate() {
+    let mut world = World::new();
+    let mut physics = PhysicsRegistry::default();
+    let group = world.create_entity();
+    let lamp = world.create_entity();
+    world.set_component(&lamp, "core:point_light", json!({}));
+    world.set_parent(lamp, Some(group));
+    let player = body(&mut physics, &mut world, [1., 1., 0.], "dynamic");
+    physics.synchronize(&mut world).expect("sync");
+    let status = world.custom[STATUS].clone();
+    for enabled in [false, true] {
+        world.set_enabled(&group, enabled);
+        physics.hierarchy_changed(&world, group);
+        physics.synchronize(&mut world).expect("visual only");
+        assert!(std::sync::Arc::ptr_eq(&status, &world.custom[STATUS]));
+    }
+    world.set_parent(player, Some(group));
+    physics.hierarchy_changed(&world, player);
+    physics.synchronize(&mut world).expect("parent");
+    for enabled in [false, true] {
+        world.set_enabled(&group, enabled);
+        physics.hierarchy_changed(&world, group);
+        physics.synchronize(&mut world).expect("synchronize body");
+        assert_eq!(world.get_component(&player, STATE).is_some(), enabled);
+    }
+}
+
+#[test]
+fn attached_resize_preserves_velocity_updates_raycast_and_mass_without_full_sync() {
+    let mut world = World::new();
+    let mut physics = PhysicsRegistry::default();
+    let player = body(&mut physics, &mut world, [3., 2., 0.], "dynamic");
+    let arena = physics.ensure_default(&mut world);
+    command(
+        &mut physics,
+        &mut world,
+        player,
+        "setLinearVelocity",
+        [1., 0., -2.],
+    );
+    let status = world.custom[STATUS].clone();
+    for (height, mass) in [(1.79, 75.), (1.16, 63.), (1.79, 75.)] {
+        let config=physics.normalize_component(&mut world,player,COLLIDER,
+            json!({"position":[0.,height/2.,0.],"shape":{"type":"capsule","height":height,"radius":0.28},"mass":mass})).expect("capsule");
+        physics.component_changed(&world, player, COLLIDER);
+        assert!(world.set_component(&player, COLLIDER, config));
+        let hit=physics.request(&mut world,json!({"op":"castRay","world":reference(arena),"origin":[3,6,0],"direction":[0,-1,0],"maxDistance":10})).expect("cast");
+        assert_eq!(hit["collider"], reference(player));
+        assert!(
+            (hit["distance"].as_f64().expect("distance") - (4. - height)).abs() < 0.001,
+            "{hit}"
+        );
+        let player_state = state(&world, player);
+        assert!((player_state["mass"].as_f64().expect("mass") - mass).abs() < 0.001);
+        assert_eq!(player_state["linearVelocity"], json!([1., 0., -2.]));
+        assert!(std::sync::Arc::ptr_eq(&status, &world.custom[STATUS]));
+    }
+    physics.component_changed(&world, player, COLLIDER);
+    assert!(world.remove_component(&player, COLLIDER));
+    physics.synchronize(&mut world).expect("structural change");
+    assert!(!std::sync::Arc::ptr_eq(&status, &world.custom[STATUS]));
+}
+
+fn edit(physics: &mut PhysicsRegistry, world: &mut World, id: EntityId, kind: &str, data: Value) {
+    let data = physics
+        .normalize_component(world, id, kind, data)
+        .expect("valid edit");
+    physics.component_changed(world, id, kind);
+    assert!(world.set_component(&id, kind, data));
+}
+
+#[test]
+fn body_and_attached_shape_edits_keep_forces_and_update_only_their_own_state() {
+    let mut world = World::new();
+    let mut physics = PhysicsRegistry::default();
+    let actor = body(&mut physics, &mut world, [0., 4., 0.], "dynamic");
+    let other = body(&mut physics, &mut world, [20., 4., 0.], "dynamic");
+    command(
+        &mut physics,
+        &mut world,
+        actor,
+        "setLinearVelocity",
+        [0., 0., -2.],
+    );
+    command(&mut physics, &mut world, actor, "addForce", [4., 0., 0.]);
+    let status = world.custom[STATUS].clone();
+    let initial = state(&world, other);
+    edit(
+        &mut physics,
+        &mut world,
+        actor,
+        COLLIDER,
+        json!({"shape":{"type":"sphere","radius":0.5},"mass":3}),
+    );
+    edit(
+        &mut physics,
+        &mut world,
+        actor,
+        BODY,
+        json!({"gravityScale":0.5,"linearDamping":0.1}),
+    );
+    edit(
+        &mut physics,
+        &mut world,
+        actor,
+        BODY,
+        json!({"gravityScale":0,"ccd":true,"rapier":{"additional_mass":1}}),
+    );
+    let result = physics
+        .request(&mut world, json!({"op":"state","entity":reference(actor)}))
+        .expect("state after edits");
+    assert_eq!(result["mass"], json!(4.0));
+    assert_eq!(result["linearVelocity"], json!([0., 0., -2.]));
+    assert_eq!(initial, state(&world, other));
+    assert!(std::sync::Arc::ptr_eq(&status, &world.custom[STATUS]));
+    steps(&mut physics, &mut world, 4);
+    let velocity = state(&world, actor)["linearVelocity"].clone();
+    assert!(velocity[0].as_f64().expect("force") > 0.05);
+    assert_eq!(velocity[1], json!(0.0));
+    assert!(
+        state(&world, other)["linearVelocity"][1]
+            .as_f64()
+            .expect("gravity")
+            < -0.5
+    );
+    edit(
+        &mut physics,
+        &mut world,
+        actor,
+        BODY,
+        json!({"gravityScale":1}),
+    );
+    steps(&mut physics, &mut world, 1);
+    assert_eq!(state(&world, actor)["mass"], json!(3.0));
+    assert!(
+        state(&world, actor)["linearVelocity"][1]
+            .as_f64()
+            .expect("restored gravity")
+            < -0.1
+    );
+    assert!(std::sync::Arc::ptr_eq(&status, &world.custom[STATUS]));
+}
+
+#[test]
+fn body_membership_changes_fall_back_to_world_reconciliation() {
+    let mut world = World::new();
+    let mut physics = PhysicsRegistry::default();
+    let actor = body(&mut physics, &mut world, [0., 4., 0.], "dynamic");
+    let second = world.create_entity();
+    set(
+        &mut physics,
+        &mut world,
+        second,
+        WORLD,
+        json!({"gravity":[0.,0.,0.]}),
+    );
+    physics.synchronize(&mut world).expect("initial");
+    for data in [
+        json!({"world":reference(second)}),
+        json!({"world":reference(second),"enabled":false}),
+        json!({"world":reference(second),"enabled":true}),
+        json!({"world":reference(second),"type":"fixed"}),
+    ] {
+        let status = world.custom[STATUS].clone();
+        edit(&mut physics, &mut world, actor, BODY, data);
+        physics.synchronize(&mut world).expect("structural change");
+        assert_eq!(state(&world, actor)["world"], reference(second));
+        assert!(!std::sync::Arc::ptr_eq(&status, &world.custom[STATUS]));
+    }
+    physics.component_changed(&world, actor, BODY);
+    assert!(world.remove_component(&actor, BODY));
+    physics.synchronize(&mut world).expect("remove");
+    assert!(world.get_component(&actor, STATE).is_none());
 }

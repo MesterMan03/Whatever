@@ -106,6 +106,15 @@ Engine.on('init',()=>{
   let rejected=false;try{stale[0]=3;}catch{rejected=true;}
   if(!rejected)throw Error('stale handle');
   if(Physics.world().castRay([0,10,0],[0,-1,0],{maxDistance:20})!==null)throw Error('synchronous raycast');
+  const rail = Scene.createEntity().move([3,1,1]).setComponent(
+    new Physics.Collider({body:null,shape:Physics.Shape.box({size:[.06,1,1]})})
+  );
+  const probe = Physics.Shape.sphere(.3);
+  const overlap = Physics.world().intersectShape([2.76,1,1],probe);
+  if(overlap?.collider.id!==rail.id || overlap.body!==null)throw Error('shape overlap');
+  if(Physics.world().intersectShape([2.76,1,1],probe,{excludeCollider:rail}))throw Error('excluded rail');
+  rail.destroy();
+  if(Physics.world().intersectShape([2.76,1,1],probe))throw Error('stale overlap');
   a.destroy();
   if(destroyed!==1)throw Error('component cleanup was delayed');
   Scene.createEntity().setComponent(new SelfRemoving());

@@ -166,7 +166,7 @@ pub(super) fn assign_scalar(
         .context("component unavailable")?;
     let slot = Arc::make_mut(bucket)
         .get_mut(&id.index)
-        .and_then(|row| row.get_mut(name))
+        .and_then(|row| Arc::make_mut(row).get_mut(name))
         .context("missing component field")?;
     *slot = value;
     world.mark_component(id, kind);
@@ -286,7 +286,7 @@ mod tests {
         patch("mod", 1, 0.).expect("set bool");
         assert_eq!(before.custom[kind][&entity.index]["hp"], 2);
         assert_eq!(
-            world.custom[kind][&entity.index],
+            *world.custom[kind][&entity.index],
             json!({"hp":4,"enabled":false,"label":"a"})
         );
         assert!(world.remove_component(&entity, kind));
