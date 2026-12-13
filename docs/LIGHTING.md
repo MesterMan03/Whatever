@@ -163,7 +163,9 @@ eight lines. Keep the existing instancing marker first if present.
 The engine supplies the following helpers and reserves group 2 bindings
 1–6. Binding 0 retains the 416-byte ambient, directional and eight-point
 compatibility uniform. Count direct light once per source. Skip the old
-point-light loop when using the iterator.
+point-light loop when using the iterator. Pass the unmodified fragment
+`@builtin(position)` to `weNearby`. The grid reconstructs reciprocal clip W
+from viewport coordinates and depth so native backends agree on distant lights.
 
 ```wgsl
 // whatever:clustered

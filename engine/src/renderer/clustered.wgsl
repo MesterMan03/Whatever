@@ -12,6 +12,7 @@ struct WeLocalLight {
 struct WeGrid {
     viewport: vec4f, // physical origin and size, including a docked Studio view
     dimensions: vec4u, // columns, rows, word stride, diagnostics
+    invW: vec4f, // last row of inverse view-projection
     masks: array<u32>,
 }
 @group(2) @binding(1) var<storage, read> weGrid: WeGrid;
@@ -63,8 +64,11 @@ fn weNearby(fragment: vec4f) -> WeIterator {
     let uv = (fragment.xy - weGrid.viewport.xy) / weGrid.viewport.zw;
     let dims = weGrid.dimensions.xy;
     let tile = min(vec2u(max(uv,vec2f(0.)) * vec2f(dims)), dims-vec2u(1));
-    // @builtin(position).w in fragment space is 1 / clip.w.
-    let z = u32(clamp(16. - 4. * log2(max(fragment.w, 1.e-10)), 0., 63.));
+    // Some native shader paths expose clip W here instead of its reciprocal.
+    // NDC depth is consistent on both. Reconstruct the same W the CPU sliced.
+    let ndc = vec4f(uv * vec2f(2., -2.) + vec2f(-1., 1.), fragment.z, 1.);
+    let invW = max(dot(ndc, weGrid.invW), 1.e-10);
+    let z = u32(clamp(16. - 4. * log2(invW), 0., 63.));
     let stride = weGrid.dimensions.z;
     let a = (tile.y*dims.x+tile.x)*stride;
     let b = (dims.x*dims.y+z)*stride;
