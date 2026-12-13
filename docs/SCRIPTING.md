@@ -536,7 +536,10 @@ const transform = entity.getComponent("core:transform");
 if (transform) transform.position[0] += 1;
 ```
 
-`editComponent` gives the callback a synchronous detached draft. It patches only the changed fields. `core:entity`, `core:world_transform` and derived
+`editComponent` gives the callback a synchronous detached draft. It patches only the changed fields.
+Native drafts keep linked entities as references. For example, changing a rigid body's
+type preserves its physics world and the callback can read `draft.world?.id`.
+`core:entity`, `core:world_transform` and derived
 physics state remain read-only. `Scene.snapshot()` explicitly copies an immutable
 retained view with `revision`, `has(id)`, `get(id)` and `entities()`. Ordinary live
 handles change with the world; explicit snapshots retain old values/generations.

@@ -151,6 +151,15 @@ Engine.on('init',()=>{
   if(Physics.world().intersectShape([2.76,1,1],probe,{excludeCollider:rail}))throw Error('excluded rail');
   rail.destroy();
   if(Physics.world().intersectShape([2.76,1,1],probe))throw Error('stale overlap');
+  const world = Physics.defaultWorld.resolve();
+  const prop = Scene.createEntity().move([1,2,3]).setComponent(Physics.RigidBody.dynamic({world}));
+  prop.editComponent("core:rigid_body", draft => {
+    if(draft.world?.id !== world.id) throw Error("missing physics world in draft");
+    draft.type = "fixed";
+  });
+  if(prop.getComponent("core:rigid_body")?.type !== "fixed" ||
+     Physics.body(prop).state().world.id !== world.id) throw Error("lost physics world");
+  prop.destroy();
   a.destroy();
   if(destroyed!==1)throw Error('component cleanup was delayed');
   Scene.createEntity().setComponent(new SelfRemoving());
