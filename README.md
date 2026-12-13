@@ -84,6 +84,8 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
       studio_client_tests.rs  Windowless player input and HUD verification
       simulation/columns.rs  Bulk field selection and validated commits
       simulation/typed.rs  Validated scalar and transform operations on the live world
+      simulation/consent.rs  Per-game and per-mod microphone decisions
+      simulation/microphone.rs  Foreground audio capture and PCM buffers
       editor.rs         Atomic runtime edits and hierarchy projection
       editor_transport.rs  Private authenticated editor/player connection
       performance.rs    Native CPU phase and frame timings
@@ -164,6 +166,7 @@ script-vm/              Shared script runtime and compiler with an embedded Quic
   src/xbox_config.rs    Wasmtime configuration shared by the Xbox player and PC VM baker
   src/tests.rs          JavaScript/Wasm isolation and live-call regression tests
 platform/               Native surfaces, storage paths, controllers, audio output and OS services
+  src/consent.rs        Desktop microphone permission prompts
   src/services.rs       Platform interface implemented by windows.rs, linux.rs, macos.rs and xbox.rs
 project-build/          Desktop and Xbox game exporters used by the editor and wmod
   src/build.rs          Runtime kit discovery and desktop export
@@ -242,6 +245,7 @@ runtime/                @whatever-engine/api TypeScript package
   embedded/             SDK entry for engine deliveries and class registration
   src/                  Public namespaces, direct calls and entity references
     host-fields.ts      Conversion between SDK and native field names
+    components/microphone.ts  Mod-scoped microphone API
     dispatch.ts         Engine delivery and component/tick scheduling
     mixins.ts           Public hook markers and context types
     live.ts             Checked nested component field handles
