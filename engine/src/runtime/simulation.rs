@@ -1014,19 +1014,36 @@ impl Simulation {
             });
         }
         let now = Instant::now();
-        self.motion.capture(&self.world, self.main_camera, now);
+        static ARRIVAL_TIMES: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+            std::env::var_os("WHATEVER_DISABLE_FIXED_PRESENTATION").is_some()
+        });
+        // Account for the snapshot itself. On a large scene this can take
+        // longer than either scripting or physics, even on a quiet tick.
+        let world = self.world.clone();
+        let render_cmds = self
+            .render_cmds
+            .drain(..)
+            .map(|command| (command.key(), command))
+            .collect();
+        if *ARRIVAL_TIMES {
+            self.motion.capture(&self.world, self.main_camera, now);
+        } else {
+            self.motion.capture_fixed(
+                &self.world,
+                self.main_camera,
+                self.clock.next,
+                self.clock.interval,
+                Instant::now(),
+            );
+        }
         let update = Presentation {
             tick_number: self.tick_number,
             motion: self.motion.clone(),
-            world: self.world.clone(),
+            world,
             main_camera: self.main_camera,
             ticks_per_second: self.tick_meter.record(now),
             editor_sequence: self.editor_sequence,
-            render_cmds: self
-                .render_cmds
-                .drain(..)
-                .map(|command| (command.key(), command))
-                .collect(),
+            render_cmds,
             events: std::mem::take(&mut self.events),
             client_commands: std::mem::take(&mut self.client_commands),
         };

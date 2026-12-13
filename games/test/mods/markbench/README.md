@@ -69,6 +69,15 @@ CSV rows are `frame,number,tick,ms,acquire,receive,motion,sync,encode,submit,pre
 or `gpu,number,ms`. Zero cap means uncapped. The runner sets this variable for
 the child only. Timestamps use a bounded pool of asynchronous readback buffers.
 
+With an active trace, setting `WHATEVER_TRACE_CAMERA=1` also emits
+`view,number,sample_ms,x,y,z` for frames with an active camera. This records
+the rendered eye position and monotonic sample time. It captures no images.
+Use it to compare distance travelled against elapsed time during steady motion.
+For an A/B run, `WHATEVER_DISABLE_FIXED_PRESENTATION=1` selects interpolation
+using publication arrival times. By default the player samples on the fixed
+simulation schedule with a small allowance for callback and publication time.
+The simulation, networking and authoritative pose queries are unchanged.
+
 ## Manual and headless runs
 
 Use F2 or server stdin with `markbench run standard` or `markbench run quick`.

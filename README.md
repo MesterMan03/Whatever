@@ -117,7 +117,7 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
     presentation/       Frame deadlines, measured FPS and render-only pose interpolation
       overlay.rs        Shared F1 performance overlay for desktop and Xbox
       frame_clock.rs    Phase-preserving FPS cap and time-weighted frame counter
-      motion.rs         Adjacent tick poses, hierarchy interpolation and camera cuts
+      motion.rs         Fixed tick presentation, pose history and camera cuts
     physics/            Native Rapier configuration, state and lifecycle
     network/            QUIC, schemas/codecs, TLS and per-client data
     script/             Source compiler, native capabilities and synchronous dispatch
@@ -344,9 +344,15 @@ Set `default_mode = "client"` or `"server"` in the `[game]` section of core's `m
 
 The simulation owns ECS and mod VMs on a worker with independent tick deadlines. It samples input/events, executes synchronous mod callbacks in dependency order, applies editor commands, advances native physics, then publishes presentation/editor state. Later calls and mods see preceding writes immediately. Async hooks do not overlap their own pending invocation. See [tick semantics](docs/SCRIPTING.md#tick-order-and-direct-calls).
 
-Rendering runs on the window thread and consumes the latest world snapshot and adjacent pose samples. Camera, geometry and moving lights interpolate local transforms between ticks for smooth presentation (roughly one tick of visual delay), without changing simulation/query/editor state. Reparenting, entity replacement and camera cuts snap to the new state. FPS caps use fixed deadlines, skip missed slots and do not accumulate wake-up delay. A slow tick does not block rendering; FPS caps, vsync and missing redraws do not schedule ticks. The simulation catches up after short overruns with fixed-size steps and drops excess backlog after a long stall. Published snapshots currently copy the world; pending GPU updates coalesce by entity and renderer type while frames are paused.
+Rendering runs on the window thread. Camera, geometry and lights interpolate local transforms on the fixed tick schedule. The last three samples let an early update arrive while the previous transition finishes. A small allowance for publishing the snapshot changes gradually as the workload varies. Reparenting, entity replacement and camera cuts snap to the new state. A stall holds the latest available pose. Interpolation only affects the rendered view. Physics, script queries and the editor still see the current simulation state.
+
+FPS caps use fixed deadlines and skip missed slots. The simulation runs independently of the display. It catches up after short overruns with fixed steps and drops excess backlog after a long stall. Published snapshots currently copy the world. Pending GPU updates coalesce by entity and renderer type while frames are paused.
 
 The player's F1 overlay shows presented frames and completed simulation ticks per second, both measured against wall time. With VSync on, the player requests a one-frame presentation queue and waits for the next buffer on a worker. The window thread keeps processing input and uses the latest simulation snapshot once the buffer is ready.
+
+On systems that miss refreshes while waiting for the next buffer, compare a run with `WHATEVER_VSYNC_QUEUE_FRAMES=2`. This asks the backend to allow an extra queued frame. That can smooth uneven workloads at the cost of more input delay. The request is a hint to the backend. The default is one frame with VSync and two without.
+
+To profile a desktop run, set `WHATEVER_FRAME_TRACE` to a new CSV file path. Frame rows include the frame and tick numbers plus CPU stage timings. GPU rows associate asynchronously resolved timings with frame numbers on supported adapters. Add `WHATEVER_TRACE_CAMERA=1` to record `view,frame,sample_ms,x,y,z` in the same file. The timestamp is the local time of the interpolation sample in milliseconds since trace setup. Compare distance moved per sample interval on a straight path at steady speed. For a comparison run with the previous arrival-time interpolation, set `WHATEVER_DISABLE_FIXED_PRESENTATION=1`. Remove the variables for normal play.
 
 Server mode creates no window, graphics context, egui context or audio output device. It uses the same simulation worker with empty input. Enter built-in or mod console commands on stdin (`help`, `help dev`, `netdemo codec`). Stop it with Ctrl+C, SIGTERM on Unix, or `quit` / `stop`. The executable still links desktop libraries; a smaller server-only build is separate future work.
 

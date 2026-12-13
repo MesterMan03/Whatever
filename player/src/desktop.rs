@@ -30,6 +30,7 @@ use winit::{
 };
 pub struct Engine {
     trace: Option<File>,
+    trace_camera: Option<Instant>,
     presented_tick: u64,
     debug: DebugLogger,
     debug_mirror: Arc<std::sync::Mutex<Vec<String>>>,
@@ -87,6 +88,7 @@ impl Engine {
             .transpose()?;
         Ok(Self {
             trace,
+            trace_camera: std::env::var_os("WHATEVER_TRACE_CAMERA").map(|_| Instant::now()),
             presented_tick: 0,
             editor_link,
             debug,
@@ -321,7 +323,7 @@ impl Engine {
         // Only the client render pass sees these poses. Console, simulation and editor snapshots
         // keep authoritative tick values; all visible objects and the camera share one render time.
         let motion = Instant::now();
-        let transforms = self.motion.sample(&self.world, Instant::now());
+        let transforms = self.motion.sample(&self.world, motion);
         let authoritative = std::mem::replace(&mut self.world.transforms, transforms);
         let (camera_vp, camera_pos) = self.compute_camera_info();
         if let Some(renderer) = self.renderer.as_mut() {
@@ -379,6 +381,17 @@ impl Engine {
                             renderer.mesh_upload_ms,
                             t.unbatched_draw_calls
                         )?;
+                        if let (Some(start), Some(eye)) = (self.trace_camera, camera_pos) {
+                            writeln!(
+                                file,
+                                "view,{},{},{},{},{}",
+                                t.frame_number,
+                                motion.saturating_duration_since(start).as_secs_f64() * 1000.,
+                                eye.x,
+                                eye.y,
+                                eye.z
+                            )?;
+                        }
                         for (number, ms) in &renderer.scene_gpu_samples {
                             writeln!(file, "gpu,{number},{ms}")?;
                         }

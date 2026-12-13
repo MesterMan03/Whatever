@@ -16,6 +16,24 @@ pub struct AcquiredFrame {
 
 type Acquisition = Result<AcquiredFrame, wgpu::SurfaceError>;
 
+fn desired_latency(mode: wgpu::PresentMode) -> u32 {
+    // Keep an extra frame available for unsynchronised rendering. With
+    // VSync the tradeoff between latency and missed refreshes is sensitive
+    // to the backend and desktop compositor, so allow a profiling override.
+    static QUEUE: std::sync::LazyLock<u32> = std::sync::LazyLock::new(|| {
+        match std::env::var("WHATEVER_VSYNC_QUEUE_FRAMES").as_deref() {
+            Ok("2") => 2,
+            _ => 1,
+        }
+    });
+    match mode {
+        wgpu::PresentMode::AutoVsync | wgpu::PresentMode::Fifo | wgpu::PresentMode::FifoRelaxed => {
+            *QUEUE
+        }
+        _ => 2,
+    }
+}
+
 impl AcquiredFrame {
     pub fn acquire(surface: &wgpu::Surface<'_>) -> Acquisition {
         let start = Instant::now();
@@ -76,7 +94,7 @@ impl WgpuContext {
             present_mode: wgpu::PresentMode::Fifo,
             alpha_mode: caps.alpha_modes[0],
             view_formats: vec![],
-            desired_maximum_frame_latency: 1,
+            desired_maximum_frame_latency: desired_latency(wgpu::PresentMode::Fifo),
         };
         surface.configure(&device, &config);
 
@@ -134,12 +152,7 @@ impl WgpuContext {
     }
 
     pub fn set_present_mode(&mut self, mode: wgpu::PresentMode) {
-        let latency = match mode {
-            wgpu::PresentMode::AutoVsync
-            | wgpu::PresentMode::Fifo
-            | wgpu::PresentMode::FifoRelaxed => 1,
-            _ => 2,
-        };
+        let latency = desired_latency(mode);
         if self.config.present_mode == mode && self.config.desired_maximum_frame_latency == latency
         {
             return;
