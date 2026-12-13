@@ -8,6 +8,7 @@ impl Editor {
             Action::AmbientLight => ("Ambient Light", Some("core:ambient_light")),
             Action::DirectionalLight => ("Directional Light", Some("core:directional_light")),
             Action::SpotLight => ("Spot Light", Some("core:spot_light")),
+            Action::ScreenPanel => ("Screen Panel", Some("core:screen_panel")),
             Action::PointLight => ("Point Light", Some("core:point_light")),
             _ => ("Entity", None),
         };
