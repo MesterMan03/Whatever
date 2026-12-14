@@ -163,57 +163,116 @@ pub fn collect_lights(world: &World) -> FrameLights {
     lights
 }
 
-/// Refresh only changed render poses using the existing mesh/texture/text caches.
-pub fn sync_render_transforms(
-    renderer: &mut Renderer,
-    world: &World,
-    vfs: &dyn Vfs,
-    cache: &mut std::collections::HashMap<u32, (crate::ecs::EntityId, crate::ecs::Transform)>,
-) {
-    let indices: std::collections::HashSet<_> = world
+/// Render commands already include children of an edited parent. Revisit
+/// those rows through the last interpolated sample, including their first
+/// settled frame. Static scenery does not need another hierarchy traversal.
+#[derive(Default)]
+pub struct RenderPoses {
+    poses: PoseMap,
+    dirty: std::collections::HashMap<u32, Option<std::time::Instant>>,
+    initialized: bool,
+}
+type PoseMap = std::collections::HashMap<u32, (crate::ecs::EntityId, crate::ecs::Transform)>;
+impl RenderPoses {
+    pub fn invalidate(&mut self, index: u32, history: &crate::presentation::MotionHistory) {
+        self.poses.remove(&index);
+        self.dirty.insert(index, history.settled_at());
+    }
+    pub fn sync(
+        &mut self,
+        renderer: &mut Renderer,
+        world: &World,
+        vfs: &dyn Vfs,
+        now: std::time::Instant,
+    ) {
+        if !self.initialized {
+            // The loading worker may have prepared just the meshes. Also
+            // cover initial worlds supplied without an explicit change list.
+            self.initialized = true;
+            for index in render_indices(world) {
+                self.dirty.entry(index).or_insert(None);
+            }
+        }
+        let poses = &mut self.poses;
+        self.dirty.retain(|&index, until| {
+            sync_pose(index, renderer, world, vfs, poses);
+            until.is_some_and(|end| now < end)
+        });
+        // Joint rows may move even if their owning mesh did not.
+        renderer.scene.sync_skins(world);
+        renderer.sync_panels(world, vfs);
+    }
+}
+fn render_indices(world: &World) -> impl Iterator<Item = u32> + '_ {
+    world
         .mesh_renderers
         .keys()
         .chain(world.sprite_renderers.keys())
         .chain(world.text_renderers.keys())
         .copied()
-        .collect();
-    cache.retain(|index, (id, _)| indices.contains(index) && world.is_alive(id));
-    for index in indices {
-        let Some(id) = world
-            .allocator
-            .live_id(index)
-            .filter(|id| world.is_active(id))
-        else {
-            continue;
-        };
-        let Some(pose) = world.world_transform(&id) else {
-            continue;
-        };
-        if cache
-            .get(&index)
-            .is_some_and(|(last_id, last)| *last_id == id && *last == pose)
-        {
-            continue;
-        }
-        for command in [
-            world
-                .mesh_renderers
-                .contains_key(&index)
-                .then_some(RenderCommand::UpsertMesh { entity_idx: index }),
-            world
-                .sprite_renderers
-                .contains_key(&index)
-                .then_some(RenderCommand::UpsertSprite { entity_idx: index }),
-            world
-                .text_renderers
-                .contains_key(&index)
-                .then_some(RenderCommand::UpsertText { entity_idx: index }),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            apply_at_pose(&command, renderer, world, vfs, Some(&pose));
-        }
-        cache.insert(index, (id, pose));
+}
+
+/// Full scan for clients without the simulation's render command stream.
+pub fn sync_render_transforms(
+    renderer: &mut Renderer,
+    world: &World,
+    vfs: &dyn Vfs,
+    cache: &mut PoseMap,
+) {
+    cache.retain(|index, (id, _)| {
+        world.is_alive(id)
+            && (world.mesh_renderers.contains_key(index)
+                || world.sprite_renderers.contains_key(index)
+                || world.text_renderers.contains_key(index))
+    });
+    for index in render_indices(world) {
+        sync_pose(index, renderer, world, vfs, cache);
     }
+    renderer.scene.sync_skins(world);
+    renderer.sync_panels(world, vfs);
+}
+
+fn sync_pose(
+    index: u32,
+    renderer: &mut Renderer,
+    world: &World,
+    vfs: &dyn Vfs,
+    cache: &mut PoseMap,
+) {
+    let Some(id) = world
+        .allocator
+        .live_id(index)
+        .filter(|id| world.is_active(id))
+    else {
+        return;
+    };
+    let Some(pose) = world.world_transform(&id) else {
+        return;
+    };
+    if cache
+        .get(&index)
+        .is_some_and(|(last_id, last)| *last_id == id && *last == pose)
+    {
+        return;
+    }
+    for command in [
+        world
+            .mesh_renderers
+            .contains_key(&index)
+            .then_some(RenderCommand::UpsertMesh { entity_idx: index }),
+        world
+            .sprite_renderers
+            .contains_key(&index)
+            .then_some(RenderCommand::UpsertSprite { entity_idx: index }),
+        world
+            .text_renderers
+            .contains_key(&index)
+            .then_some(RenderCommand::UpsertText { entity_idx: index }),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        apply_at_pose(&command, renderer, world, vfs, Some(&pose));
+    }
+    cache.insert(index, (id, pose));
 }

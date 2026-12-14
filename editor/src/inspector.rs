@@ -564,9 +564,21 @@ impl Editor {
                 changed |= self.resource_field(ui, data, "shader", "Shader", &["wgsl"], false);
             }
             "core:screen_panel" => {
-                ui.weak("720 units per viewport height. Anchors run from 0 to 1.");
-                changed |= vector(ui, data, "anchor", "Anchor", [0.; 2]);
-                changed |= vector(ui, data, "offset", "Offset", [0.; 2]);
+                changed |= number(
+                    ui,
+                    data,
+                    "surfaceScale",
+                    "Surface pixels per unit",
+                    0.,
+                    0.0..=16.,
+                );
+                if data["surfaceScale"].as_f64().unwrap_or_default() > 0. {
+                    ui.weak("Draw this layer on the same entity's mesh or sprite. Its shader must sample a texture.");
+                } else {
+                    ui.weak("Anchor to the screen or a parent panel. Set surface pixels above zero to start a texture.");
+                    changed |= vector(ui, data, "anchor", "Anchor", [0.; 2]);
+                    changed |= vector(ui, data, "offset", "Offset", [0.; 2]);
+                }
                 changed |= vector(ui, data, "size", "Size", [240., 44.]);
                 let mut order = data["order"].as_i64().unwrap_or_default() as i32;
                 if ui
@@ -597,7 +609,16 @@ impl Editor {
                     changed = true;
                 }
                 changed |= color_field(ui, data, "color", "Text color", true, [1.; 4]);
-                changed |= number(ui, data, "fontSize", "Font size", 18., 1.0..=160.);
+                changed |= self.resource_field(ui, data, "font", "Font", &["ttf", "otf"], true);
+                changed |= number(ui, data, "fontSize", "Font size", 18., 1.0..=512.);
+                changed |= number(
+                    ui,
+                    data,
+                    "letterSpacing",
+                    "Letter spacing",
+                    0.,
+                    -128.0..=512.,
+                );
                 changed |= boolean(ui, data, "monospace", "Monospace", false);
                 changed |= enumeration(
                     ui,

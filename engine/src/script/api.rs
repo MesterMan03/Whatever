@@ -211,7 +211,11 @@ pub fn dispatch(mod_id: &str, msg: ScriptMessage, ctx: EngineContext) -> Dispatc
 
         // --- Window ----------------------------------------------------------
         command @ (ScriptMessage::Rumble { .. }
+        | ScriptMessage::SetInputMode { .. }
+        | ScriptMessage::CloseWindow
         | ScriptMessage::SetWindowTitle { .. }
+        | ScriptMessage::SetPresentation { .. }
+        | ScriptMessage::ResetPresentation
         | ScriptMessage::SetWindowSize { .. }
         | ScriptMessage::SetWindowMode { .. }) => {
             if mode == crate::runtime::RuntimeMode::Server {
@@ -272,6 +276,22 @@ pub fn dispatch(mod_id: &str, msg: ScriptMessage, ctx: EngineContext) -> Dispatc
                 let full_path = resolve_mod_data_path(game_id, mod_id, &path)?;
                 let bytes = std::fs::read(&full_path)?;
                 Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
+            })();
+            script_host.send(
+                mod_id,
+                &EngineMessage::FileResponse {
+                    request_id,
+                    data_base64: result.as_ref().ok().cloned(),
+                    error: result.err().map(|e| e.to_string()),
+                },
+                debug,
+            );
+        }
+        ScriptMessage::FileList { request_id, path } => {
+            let result = (|| -> anyhow::Result<String> {
+                let folder = resolve_mod_data_path(game_id, mod_id, &path)?;
+                let names = list_regular_files(&folder)?;
+                Ok(base64::engine::general_purpose::STANDARD.encode(serde_json::to_vec(&names)?))
             })();
             script_host.send(
                 mod_id,
@@ -997,6 +1017,27 @@ fn audio_state_error(request_id: String, audio_id: String, error: String) -> Eng
         is_looping: false,
         error: Some(error),
     }
+}
+
+/// The directory has already gone through the same containment check as reads.
+fn list_regular_files(folder: &std::path::Path) -> anyhow::Result<Vec<String>> {
+    let dir = match std::fs::read_dir(folder) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e.into()),
+    };
+    let mut files = Vec::new();
+    for entry in dir {
+        let entry = entry?;
+        if entry.file_type()?.is_file()
+            && let Ok(name) = entry.file_name().into_string()
+            && !name.contains(['\\', ':'])
+        {
+            files.push(name);
+        }
+    }
+    files.sort_unstable();
+    Ok(files)
 }
 
 /// Returns the root of a mod's persistent data directory.

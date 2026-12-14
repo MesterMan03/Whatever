@@ -69,11 +69,12 @@ pub(super) struct Draw<'a> {
 impl Draw<'_> {
     pub fn material(&self) -> &wgpu::BindGroup {
         self.mesh
-            .texture_override
-            .as_deref()
+            .panel_material
+            .as_ref()
+            .or(self.mesh.texture_override.as_deref())
             .unwrap_or(&self.mesh.materials[self.batch.material])
     }
-    fn pipeline(&self) -> (&str, bool, bool) {
+    pub(super) fn pipeline(&self) -> (&str, bool, bool) {
         (
             &self.mesh.shader_path,
             self.batch.back_cull,

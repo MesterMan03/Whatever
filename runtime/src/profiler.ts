@@ -2,7 +2,15 @@ import { scriptFields, type HostFields } from "./host-fields.ts";
 import { _now, _memory } from "./transport.ts";
 import { immutable, type DeepReadonly } from "./scene-store.ts";
 export interface FrameTimings {
+  /** Counts rendered world frames, regardless of inserted frames. */
   frameNumber: number;
+  /** Successful surface presents, including generated frames. */
+  presentedFrames: number;
+  /** Successful presentations of interpolated frames only. */
+  generatedFrames: number;
+  /** 3D resolution before reconstruction and native-size UI. */
+  renderWidth: number;
+  renderHeight: number;
   frameMs: number;
   cpuMs: number;
   acquireMs: number;

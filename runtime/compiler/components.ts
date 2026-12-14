@@ -13,6 +13,8 @@ export function inspectComponents(
   owner: string,
   declarations?: Record<string, string>,
   published?: string,
+  report?: (stage: string) => void,
+  inspectModule?: (name: string, source: ts.SourceFile) => void,
 ): ComponentDefinition[] {
   const root = realpathSync(directory);
   const apiPath = resolve(root, "__whatever_api__.d.ts");
@@ -101,6 +103,7 @@ export function inspectComponents(
       }
       return undefined;
     });
+  report?.("Parsing TypeScript and declarations");
   const program = ts.createProgram([...sources.keys()], options, host);
   if (declarations) {
     program.emit(
@@ -115,6 +118,7 @@ export function inspectComponents(
     );
     return [];
   }
+  report?.("Binding types");
   const checker = program.getTypeChecker();
   const fail = (node: ts.Node, message: string): never => {
     const file = node.getSourceFile();
@@ -361,8 +365,10 @@ export function inspectComponents(
   }
   const result: ComponentDefinition[] = [];
   const ids = new Set<string>();
+  report?.("Inspecting component definitions");
   for (const source of program.getSourceFiles()) {
     const local = relative(root, source.fileName).split(sep).join("/");
+    if (!source.isDeclarationFile) inspectModule?.(local, source);
     if (source.isDeclarationFile || sdkName(local) || local === published) continue;
     for (const node of source.statements) {
       if (

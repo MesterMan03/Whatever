@@ -6,8 +6,12 @@ mod instancing;
 mod lighting;
 mod mesh;
 mod model;
+mod opening;
+mod reconstruction;
 mod scene;
 mod shadows;
+mod skinning;
+mod surfaces;
 mod text;
 mod texture;
 mod timestamps;
@@ -15,7 +19,7 @@ mod visibility;
 mod volume;
 mod world;
 
-pub use world::{apply_render_command, collect_lights, sync_render_transforms};
+pub use world::{RenderPoses, apply_render_command, collect_lights, sync_render_transforms};
 
 pub use camera::view_proj_from_entity;
 pub(crate) use clusters::for_local_lights;
@@ -26,8 +30,18 @@ pub use lighting::{GpuDirectionalLight, GpuLightingData, GpuPointLight, expand_s
 pub use mesh::{
     CpuMesh, MeshMaterial, MeshPrimitive, ModelNode, load_mesh_from_vfs, load_mesh_scene,
 };
+pub use opening::OpeningScene;
+pub use reconstruction::PresentationSettings;
 pub use scene::{MeshUpdateTarget, RenderContext, Scene, SpriteUpdateTarget, Vertex};
 pub use text::GlyphonText;
+pub use timestamps::GpuTimes;
+
+#[cfg(all(windows, not(target_vendor = "uwp")))]
+mod fxc_archive;
+#[cfg(all(windows, not(target_vendor = "uwp")))]
+mod xbox_shaders;
+#[cfg(all(windows, not(target_vendor = "uwp")))]
+pub use xbox_shaders::precompile_xbox_shaders;
 
 mod render;
 pub use render::{EguiOutput, Renderer};

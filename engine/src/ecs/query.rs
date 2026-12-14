@@ -77,7 +77,7 @@ impl World {
             COMPONENT_SPRITE_RENDERER => &self.sprite_renderers,
             COMPONENT_TEXT_RENDERER => &self.text_renderers,
             COMPONENT_CAMERA => &self.camera_components,
-            COMPONENT_MESH_RENDERER => &self.mesh_renderers,
+            COMPONENT_MESH_RENDERER => &*self.mesh_renderers,
             COMPONENT_AMBIENT_LIGHT => &self.ambient_lights,
             COMPONENT_DIRECTIONAL_LIGHT => &self.directional_lights,
             COMPONENT_POINT_LIGHT => &self.point_lights,

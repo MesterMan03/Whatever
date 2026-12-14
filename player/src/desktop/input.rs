@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use whatever_engine::script::ipc::{InputMode, PointerInput};
 use winit::event::MouseButton;
 use winit::keyboard::KeyCode;
 
@@ -6,6 +7,8 @@ pub struct InputState {
     pub keys_pressed: HashSet<KeyCode>,
     pub mouse_delta: (f32, f32),
     pub mouse_captured: bool,
+    pub mode: InputMode,
+    pub pointer: PointerInput,
     pub mouse_buttons: HashSet<MouseButton>,
     pub mouse_buttons_pressed: HashSet<MouseButton>,
     pub mouse_buttons_released: HashSet<MouseButton>,
@@ -17,10 +20,48 @@ impl InputState {
             keys_pressed: HashSet::new(),
             mouse_delta: (0.0, 0.0),
             mouse_captured: false,
+            mode: InputMode::Default,
+            pointer: PointerInput::default(),
             mouse_buttons: HashSet::new(),
             mouse_buttons_pressed: HashSet::new(),
             mouse_buttons_released: HashSet::new(),
         }
+    }
+
+    pub fn pointing(&self) -> bool {
+        matches!(self.mode, InputMode::Pointer | InputMode::Text)
+    }
+
+    pub fn sync_pointer(
+        &mut self,
+        sink: &mut Option<PointerInput>,
+        width: u32,
+        height: u32,
+        enabled: bool,
+    ) {
+        let s = &mut self.pointer;
+        if !enabled || height == 0 || !matches!(self.mode, InputMode::Pointer | InputMode::Text) {
+            *sink = None;
+            s.down = false;
+        } else {
+            let p = sink.get_or_insert_with(Default::default);
+            let scale = 720. / height as f32;
+            p.x = s.x * scale;
+            p.y = s.y * scale;
+            p.width = width as f32 * scale;
+            p.inside = s.inside;
+            p.down = s.down;
+            p.pressed |= s.pressed;
+            p.released |= s.released;
+            p.scroll += s.scroll;
+            if p.text.len() + s.text.len() <= 4096 {
+                p.text.push_str(&s.text);
+            }
+        }
+        s.pressed = false;
+        s.released = false;
+        s.scroll = 0.;
+        s.text.clear();
     }
 
     pub fn press(&mut self, key: KeyCode) {
@@ -32,6 +73,12 @@ impl InputState {
     }
 
     pub fn mouse_button(&mut self, button: MouseButton, pressed: bool) {
+        if self.pointing() && button == MouseButton::Left {
+            self.pointer.pressed |= pressed && !self.pointer.down;
+            self.pointer.released |= !pressed && self.pointer.down;
+            self.pointer.down = pressed;
+            return;
+        }
         if pressed && self.mouse_captured {
             if self.mouse_buttons.insert(button) {
                 self.mouse_buttons_pressed.insert(button);

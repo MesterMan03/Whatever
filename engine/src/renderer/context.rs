@@ -22,7 +22,11 @@ fn desired_latency(mode: wgpu::PresentMode) -> u32 {
     // to the backend and desktop compositor, so allow a profiling override.
     static QUEUE: std::sync::LazyLock<u32> = std::sync::LazyLock::new(|| {
         match std::env::var("WHATEVER_VSYNC_QUEUE_FRAMES").as_deref() {
+            Ok("1") => 1,
             Ok("2") => 2,
+            Ok("3") => 3,
+            Ok("4") => 4,
+            _ if cfg!(target_os = "windows") => 2,
             _ => 1,
         }
     });
@@ -46,6 +50,15 @@ impl AcquiredFrame {
 }
 impl WgpuContext {
     pub async fn new(target: whatever_platform::PresentationSurface) -> anyhow::Result<Self> {
+        Self::with_timestamps(target, std::env::var_os("WHATEVER_FRAME_TRACE").is_some()).await
+    }
+
+    /// Request hardware timing only for a profiling session. Unsupported
+    /// adapters keep rendering without the additional readback buffers.
+    pub async fn with_timestamps(
+        target: whatever_platform::PresentationSurface,
+        enabled: bool,
+    ) -> anyhow::Result<Self> {
         let whatever_platform::PresentationSurface {
             instance,
             surface,
@@ -66,7 +79,7 @@ impl WgpuContext {
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("Whatever device"),
-                required_features: if std::env::var_os("WHATEVER_FRAME_TRACE").is_some() {
+                required_features: if enabled {
                     adapter.features() & wgpu::Features::TIMESTAMP_QUERY
                 } else {
                     wgpu::Features::empty()
@@ -87,7 +100,14 @@ impl WgpuContext {
             .unwrap_or(caps.formats[0]);
 
         let config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | (if cfg!(target_os = "windows")
+                    && std::env::var_os("WHATEVER_DIRECT_PRESENT").is_none()
+                {
+                    caps.usages & wgpu::TextureUsages::COPY_DST
+                } else {
+                    wgpu::TextureUsages::empty()
+                }),
             format,
             width: width.max(1),
             height: height.max(1),

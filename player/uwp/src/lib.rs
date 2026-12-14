@@ -3,7 +3,6 @@
 //! reading. Game code, asset resolution and authoritative simulation stay in the engine.
 use anyhow::{Context, Result, ensure};
 use std::{
-    collections::HashMap,
     ffi::{CStr, c_char, c_void},
     path::Path,
     ptr,
@@ -11,7 +10,7 @@ use std::{
     time::Instant,
 };
 use whatever_engine::{
-    ecs::{EntityId, Transform, World},
+    ecs::{EntityId, World},
     logging::LogMirror,
     renderer::*,
     runtime::*,
@@ -21,6 +20,10 @@ use whatever_platform::{
     NativePlatform, Platform,
     xbox::{SwapChainPanel, set_roots},
 };
+
+// UWP games do not inherit an interactive process environment. Opt in
+// when building a profiling kit. Regular exports have no GPU readbacks.
+const TRACE_FRAMES: bool = option_env!("WHATEVER_XBOX_TRACE").is_some();
 
 struct Player {
     registry: Arc<whatever_engine::mods::ModRegistry>,
@@ -32,17 +35,22 @@ struct Player {
     clock: whatever_engine::presentation::FrameClock,
     quit: bool,
     renderer: Renderer,
+    panel_size: [u32; 2],
     sim: SimulationHandle,
     vfs: VfsHandle,
     world: World,
     camera: Option<EntityId>,
-    poses: HashMap<u32, (EntityId, Transform)>,
+    motion: whatever_engine::presentation::MotionHistory,
+    poses: RenderPoses,
     mirror: LogMirror,
     frames: u64,
     ticks: f32,
     rate: whatever_engine::presentation::RateMeter,
     fps: f32,
+    display_rate: whatever_engine::presentation::RateMeter,
+    display_fps: f32,
     progress: StartupProgress,
+    opening: OpeningScene,
 }
 impl Player {
     unsafe fn open(
@@ -79,14 +87,19 @@ impl Player {
             password,
             &progress,
         )?;
+        let shaders = egui_wgpu::wgpu::hal::dx12::xbox_cache::install(root);
+        tracing::info!(shaders, "installed Xbox shader bytecode");
         let registry = game.registry.clone();
         let switches = game.debug.shared_switches();
         let vfs = Arc::clone(&game.vfs);
         let rt = tokio::runtime::Builder::new_current_thread().build()?;
         let context = rt
-            .block_on(WgpuContext::new(NativePlatform::create_surface(unsafe {
-                SwapChainPanel::new(panel, width, height)
-            })?))
+            .block_on(WgpuContext::with_timestamps(
+                NativePlatform::create_surface(unsafe {
+                    SwapChainPanel::new(panel, width, height)
+                })?,
+                TRACE_FRAMES,
+            ))
             .context("initialize Xbox swap chain")?;
         let renderer = rt
             .block_on(Renderer::new(context))
@@ -103,18 +116,37 @@ impl Player {
             clock: Default::default(),
             quit: false,
             renderer,
+            panel_size: [width, height],
             sim,
             vfs,
             world: World::new(),
             camera: None,
+            motion: Default::default(),
             poses: Default::default(),
             mirror,
             frames: 0,
             ticks: 0.,
             rate: Default::default(),
             fps: 0.,
+            display_rate: Default::default(),
+            display_fps: 0.,
             progress,
+            opening: Default::default(),
         })
+    }
+    // A smaller swap chain can leave a black border on a SwapChainPanel.
+    // Fit only the internal scene. The panel and HUD stay native.
+    fn request_size(&mut self, width: u32, height: u32) {
+        if width == 0 || height == 0 {
+            return;
+        }
+        let [w, h] = self.panel_size;
+        let render_scale = (width as f32 / w as f32).min(height as f32 / h as f32);
+        self.renderer
+            .set_presentation(whatever_engine::renderer::PresentationSettings {
+                render_scale,
+                ..self.renderer.presentation()
+            });
     }
     fn set_cap(&mut self, cap: Option<f64>) -> Result<()> {
         self.clock.set_cap(cap, Instant::now())?;
@@ -138,11 +170,15 @@ impl Player {
         self.console.fps = self.fps;
         use whatever_engine::console::ConsoleAction;
         let mut action = ConsoleAction::None;
+        let panels = whatever_engine::presentation::ScreenPanels::prepare(
+            &self.ui,
+            &self.world,
+            self.vfs.as_ref(),
+        );
         let output = self.ui.run(self.raw.take(), |ctx| {
-            whatever_engine::presentation::draw_screen_panels(
+            panels.draw(
                 &ctx.layer_painter(egui::LayerId::background()),
                 ctx.screen_rect(),
-                &self.world,
             );
             action = self.console.render(
                 ctx,
@@ -168,7 +204,7 @@ impl Player {
             ConsoleAction::SetFpsCap(cap) => self.set_cap(cap)?,
             ConsoleAction::SetVsync(enabled) => self.console.vsync = enabled,
             ConsoleAction::LoadScene { path, request_id } => self.sim.load_scene(path, request_id),
-            ConsoleAction::SendIpc { mod_id, message } => self.sim.send(mod_id, message),
+            ConsoleAction::SendIpc { mod_id, message } => self.sim.send(mod_id, *message),
             ConsoleAction::None => {}
         }
         Ok(Some(EguiOutput {
@@ -208,7 +244,22 @@ impl Player {
                 self.console.push_log_line(&level, msg);
             }
         }
-        if let Some(update) = self.sim.take_presentation() {
+        if self.renderer.follow_up_pending() {
+            if self.clock.ready(Instant::now()) {
+                if let Some(frame) = self.renderer.ctx.acquire_frame()? {
+                    self.renderer.present_follow_up(frame)?;
+                    self.display_fps = self.display_rate.record(Instant::now());
+                } else {
+                    self.renderer.reset_presentation();
+                }
+                self.clock.clear_endpoint();
+            }
+            return Ok(true);
+        }
+        let sync_start = Instant::now();
+        let mut sync = self.opening.loading();
+        if !sync && let Some(update) = self.sim.take_presentation() {
+            sync = true;
             for (owner, msg) in &update.events {
                 self.console
                     .receive_event(owner, msg)
@@ -218,44 +269,103 @@ impl Player {
                 use whatever_engine::script::ipc::ScriptMessage;
                 match cmd {
                     ScriptMessage::SetVsync { enabled } => self.console.vsync = enabled,
+                    ScriptMessage::CloseWindow => self.quit = true,
+                    ScriptMessage::SetWindowSize { width, height } => {
+                        self.request_size(width, height)
+                    }
+                    ScriptMessage::SetPresentation {
+                        render_scale,
+                        sharpness,
+                        frame_generation,
+                    } => {
+                        self.renderer.set_presentation(
+                            whatever_engine::renderer::PresentationSettings {
+                                render_scale,
+                                sharpness,
+                                frame_generation,
+                            },
+                        );
+                    }
+                    ScriptMessage::ResetPresentation => self.renderer.reset_presentation(),
                     ScriptMessage::SetFpsCap { fps } => self.set_cap(fps)?,
                     _ => {}
                 }
             }
+            if self.camera != update.main_camera {
+                self.renderer.reset_presentation();
+            }
             self.world = update.world;
+            self.motion = update.motion;
             self.camera = update.main_camera;
             self.ticks = update.ticks_per_second;
             for cmd in update.render_cmds.into_values() {
-                self.poses.remove(&cmd.key().1);
+                let index = cmd.key().1;
+                self.poses.invalidate(index, &self.motion);
+                // Active upserts are resolved together below. Updating them
+                // here would synchronously load each mesh on the XAML thread.
+                if matches!(
+                    cmd,
+                    whatever_engine::script::RenderCommand::UpsertMesh { .. }
+                        | whatever_engine::script::RenderCommand::UpsertSprite { .. }
+                        | whatever_engine::script::RenderCommand::UpsertText { .. }
+                ) && self
+                    .world
+                    .allocator
+                    .live_id(index)
+                    .is_some_and(|id| self.world.is_active(&id))
+                {
+                    continue;
+                }
                 apply_render_command(&cmd, &mut self.renderer, &self.world, self.vfs.as_ref());
             }
-            sync_render_transforms(
-                &mut self.renderer,
+        }
+        if sync {
+            let camera = self
+                .camera
+                .as_ref()
+                .and_then(|id| self.world.camera_components.get(&id.index));
+            if self.opening.poll(
                 &self.world,
-                self.vfs.as_ref(),
-                &mut self.poses,
-            );
-            self.renderer.update_lighting(collect_lights(&self.world));
+                camera,
+                &mut self.renderer,
+                &self.vfs,
+                &self.progress,
+            ) && self.opening.loading()
+            {
+                return Ok(false);
+            }
         }
         let started = Instant::now();
         if self.frames > 0 && !self.clock.ready(started) {
             return Ok(true);
         }
         let Some(camera) = self.camera.as_ref() else {
+            self.renderer.reset_presentation();
             return Ok(false);
         };
-        let Some((pose, cam)) = self
-            .world
-            .world_transform(camera)
-            .zip(self.world.camera_components.get(&camera.index))
-        else {
+        if !self.world.is_active(camera) {
+            self.renderer.reset_presentation();
+            return Ok(false);
+        }
+        let Some(cam) = self.world.camera_components.get(&camera.index) else {
             return Ok(false);
         };
+        // As on desktop, sample camera, lights, rigid props and bones at
+        // the same display time. Keep UI queries on the simulation pose.
+        let poses = self.motion.sample(&self.world, started);
+        let authoritative = std::mem::replace(&mut self.world.transforms, poses);
+        self.poses
+            .sync(&mut self.renderer, &self.world, self.vfs.as_ref(), started);
+        self.renderer.update_lighting(collect_lights(&self.world));
+        let pose = self.world.world_transform(camera);
+        self.world.transforms = authoritative;
+        let Some(pose) = pose else { return Ok(false) };
         self.renderer.configure_camera(Some(cam));
         let vp = view_proj_from_entity(&pose, cam, self.renderer.aspect);
         let position = glam::Vec3::from(pose.position);
         let start = Instant::now();
         let Some(frame) = self.renderer.ctx.acquire_frame()? else {
+            self.renderer.reset_presentation();
             return Ok(self.frames > 0);
         };
         let gui = self.overlay()?;
@@ -275,10 +385,48 @@ impl Player {
                 self.renderer.ctx.config.present_mode == egui_wgpu::wgpu::PresentMode::Fifo;
             *sample = Some(timings);
         }
+        if TRACE_FRAMES {
+            // Sparse logs avoid synchronous per-frame formatting on the player thread.
+            let f = &self.renderer.timings;
+            if f.frame_number.is_multiple_of(9) {
+                tracing::info!(
+                    "CPU_FRAME,{},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{:.4},{}",
+                    f.frame_number,
+                    f.frame_ms,
+                    (start - sync_start).as_secs_f64() * 1000.,
+                    f.acquire_ms,
+                    f.lighting.prepare_ms,
+                    f.encode_ms,
+                    f.submit_ms,
+                    f.present_ms,
+                    f.draw_calls
+                );
+            }
+            for sample in self.renderer.gpu_passes() {
+                if sample.frame.is_multiple_of(9) {
+                    tracing::info!(
+                        "GPU_FRAME,{},{:.4},{:.4},{:.4}",
+                        sample.frame,
+                        sample.scene_ms,
+                        sample.camera_ms,
+                        sample.reconstruction_ms
+                    );
+                }
+            }
+        }
         self.clock.complete(started);
+        if self.renderer.follow_up_pending() {
+            self.clock
+                .insert_endpoint(started, self.renderer.timings.frame_ms, self.console.vsync);
+        }
         self.renderer.ctx.set_vsync(self.console.vsync);
         self.frames += 1;
+        if matches!(self.frames, 1 | 120 | 1800) {
+            let (hits, misses, compute_misses) = egui_wgpu::wgpu::hal::dx12::xbox_cache::counts();
+            tracing::info!(hits, misses, compute_misses, "Xbox shader bytecode");
+        }
         self.fps = self.rate.record(Instant::now());
+        self.display_fps = self.display_rate.record(Instant::now());
         Ok(true)
     }
 }
@@ -360,17 +508,26 @@ unsafe extern "C" fn whatever_frame(
     }) else {
         return -1;
     };
-    let before = p.frames;
+    let before = p.renderer.timings.presented_frames;
     match p.frame(r) {
         Ok(false) => {
-            unsafe { report(out, len, &p.progress.label()) };
+            let view = p.progress.snapshot();
+            let mut label = view.label;
+            if !view.detail.is_empty() {
+                label.push_str("   ·   ");
+                label.push_str(&view.detail);
+            }
+            if let Some((i, n)) = view.item {
+                label.push_str(&format!("   {i} / {n}"));
+            }
+            unsafe { report(out, len, &label) };
             0
         }
         Ok(true) => {
             if p.quit {
                 return 2;
             }
-            if p.frames == before {
+            if p.renderer.timings.presented_frames == before {
                 // Host.cpp uses 3 for a generic retry. A larger value encodes
                 // the remaining cap delay in microseconds, plus that base.
                 // Recheck long waits so input and cap changes stay responsive.
@@ -383,19 +540,23 @@ unsafe extern "C" fn whatever_frame(
                     _ => RETRY,
                 };
             }
-            if p.frames == 1 || p.frames.is_multiple_of(90) {
+            if p.frames == 1 || p.renderer.timings.presented_frames.is_multiple_of(90) {
                 unsafe {
                     report(
                         out,
                         len,
                         &format!(
-                            "{} | {}x{} | {} entities | {:.1} ticks/s | {:.1} FPS | frame {}",
+                            "{} | {}x{} | scene {}x{} | {} entities | {:.1} ticks/s | {:.1} FPS rendered | {:.1} FPS presented | {} generated | frame {}",
                             p.renderer.ctx.adapter_name,
                             p.renderer.ctx.config.width,
                             p.renderer.ctx.config.height,
+                            p.renderer.timings.render_width,
+                            p.renderer.timings.render_height,
                             p.world.allocator.alive_entity_ids().count(),
                             p.ticks,
                             p.fps,
+                            p.display_fps,
+                            p.renderer.timings.generated_frames,
                             p.frames
                         ),
                     )
@@ -414,6 +575,8 @@ unsafe extern "C" fn whatever_suspend(handle: *mut c_void, suspend: i32) {
     if let Some(p) = unsafe { handle.cast::<Player>().as_mut() } {
         if suspend != 0 {
             p.clear_keys();
+            p.renderer.reset_presentation();
+            p.clock.clear_endpoint();
         }
         if suspend != 0
             && let Ok(mut input) = p.sim.shared.input.lock()

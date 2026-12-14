@@ -84,6 +84,7 @@ for (const name of [
   "LICENSE",
   "RUNTIME-LICENSES.md",
   "Microsoft.VCLibs.x64.14.00.appx",
+  "egui.wgsl",
 ]) {
   copyFileSync(join(standard, name), join(kit, name));
 }
@@ -110,6 +111,7 @@ writeFileSync(
   JSON.stringify({
     format: 2,
     script_vm: "xbox-jsc-trusted",
+    fxc_archive: 1,
     engine_version: metadata.engine_version,
     vclibs_min_version: metadata.vclibs_min_version,
   }),

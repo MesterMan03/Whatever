@@ -660,6 +660,9 @@ export namespace BuiltInComponents {
   }
 
   export type ScreenPanelOptions = {
+    /** Positive pixels per local unit draw this subtree into the mesh or
+     * sprite on the same entity. Zero keeps ordinary screen layout. */
+    surfaceScale?: number;
     anchor?: [number, number];
     offset?: [number, number];
     size?: [number, number];
@@ -670,6 +673,11 @@ export namespace BuiltInComponents {
     borderWidth?: number;
     padding?: number;
     fontSize?: number;
+    /** VFS path to a TTF or OTF. Defaults to the host typeface. */
+    font?: string;
+    letterSpacing?: number;
+    /** Optional right edge colour for a horizontal gradient. */
+    backgroundEnd?: [number, number, number, number];
     monospace?: boolean;
     align?: "left" | "center" | "right";
     order?: number;
@@ -678,6 +686,7 @@ export namespace BuiltInComponents {
    * directly to another panel for local coordinates, clipping and stacking. */
   export class ScreenPanel implements NativeComponentData {
     readonly id = SCREEN_PANEL_ID;
+    surfaceScale: number;
     anchor: [number, number];
     offset: [number, number];
     size: [number, number];
@@ -688,10 +697,14 @@ export namespace BuiltInComponents {
     borderWidth: number;
     padding: number;
     fontSize: number;
+    font: string;
+    letterSpacing: number;
+    backgroundEnd?: [number, number, number, number];
     monospace: boolean;
     align: "left" | "center" | "right";
     order: number;
     constructor(init: ScreenPanelOptions = {}) {
+      this.surfaceScale = init.surfaceScale ?? 0;
       this.anchor = init.anchor ?? [0, 0];
       this.offset = init.offset ?? [0, 0];
       this.size = init.size ?? [240, 44];
@@ -702,6 +715,9 @@ export namespace BuiltInComponents {
       this.borderWidth = init.borderWidth ?? 0;
       this.padding = init.padding ?? 8;
       this.fontSize = init.fontSize ?? 18;
+      this.font = init.font ?? "";
+      this.letterSpacing = init.letterSpacing ?? 0;
+      if (init.backgroundEnd) this.backgroundEnd = init.backgroundEnd;
       this.monospace = init.monospace ?? false;
       this.align = init.align ?? "left";
       this.order = Math.trunc(init.order ?? 0);

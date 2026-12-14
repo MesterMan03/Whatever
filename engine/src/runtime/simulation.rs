@@ -1,5 +1,6 @@
 mod columns;
 mod consent;
+mod input_steps;
 mod microphone;
 mod typed;
 use super::{
@@ -54,6 +55,7 @@ pub struct Simulation {
     physics: crate::physics::PhysicsRegistry,
     audio: AudioManager,
     clock: TickClock,
+    scripted_input: Option<super::bridge::RuntimeInput>,
     tick_meter: crate::presentation::RateMeter,
     tick_number: u64,
     scripts_initialized: bool,
@@ -125,8 +127,12 @@ impl Simulation {
                 continue;
             };
             let mod_id = &loaded_mod.manifest.meta.id;
-            shared.startup.set(format!("Loading scripts · {mod_id}"));
-            let package = crate::script::compile_with_packs(&registry, mod_id, system)?;
+            let package = crate::script::compile_with_packs(
+                &registry,
+                mod_id,
+                system,
+                (mode == RuntimeMode::Client).then_some(&shared.startup),
+            )?;
             if mode == RuntimeMode::Client && loaded_mod.manifest.permissions.microphone {
                 shared
                     .startup
@@ -145,8 +151,14 @@ impl Simulation {
                     Err(error) => tracing::warn!(%mod_id,%error,"microphone access unavailable"),
                 }
             }
+            shared.startup.task(
+                "Registering script modules",
+                format!("{mod_id} · {} modules", package.modules.len()),
+                None,
+            );
             script_host.register(mod_id, package, script_entry, mode)?;
         }
+        shared.startup.set("Registering components");
         let mut world = World::new();
         // Live script reads and full editor snapshots have no ScenePublisher consumer.
         world.skip_scene_journal = true;
@@ -170,6 +182,7 @@ impl Simulation {
         } else {
             None
         };
+        shared.startup.set("Collecting the opening scene");
         let render_cmds =
             RenderCommand::upsert_hierarchy(&world, world.allocator.alive_entity_ids());
         let main_camera = world
@@ -199,6 +212,7 @@ impl Simulation {
             physics,
             audio,
             clock,
+            scripted_input: None,
             tick_meter: Default::default(),
             tick_number: 0,
             scripts_initialized: false,
@@ -297,8 +311,32 @@ impl Simulation {
         }
     }
     pub fn run(mut self) -> anyhow::Result<()> {
+        let mut steps = if input_steps::enabled(self.mode) {
+            self.scripted_input = Some(Default::default());
+            tracing::info!("STEP_RATE {}", 1.0 / self.clock.interval.as_secs_f64());
+            Some(input_steps::Steps::listen()?)
+        } else {
+            None
+        };
         while !self.stopped() {
             self.controls();
+            if self.ready
+                && !self.suspended
+                && let (Some(steps), Some(input)) = (&mut steps, &mut self.scripted_input)
+            {
+                match steps.advance(input)? {
+                    input_steps::Advance::Tick => {
+                        self.clock.next = Instant::now();
+                        self.tick();
+                    }
+                    input_steps::Advance::Idle => {}
+                    input_steps::Advance::Closed => {
+                        self.shared.stop.store(true, Ordering::Relaxed);
+                        break;
+                    }
+                }
+                continue;
+            }
             if self.ready && !self.suspended && Instant::now() >= self.clock.next {
                 self.tick();
                 self.clock.complete(Instant::now());
@@ -526,7 +564,9 @@ impl Simulation {
             platform: format!("{}-{}", NativePlatform::NAME, std::env::consts::ARCH),
             ..Default::default()
         };
+        self.watchdog.phase("commands", "");
         self.finish_tick(tick_delta);
+        self.watchdog.phase("timings", "");
         self.timings.total_ms = super::performance::elapsed(start);
         self.timings.entities = self.world.allocator.alive_entity_ids().count();
         self.timings.frame = self
@@ -591,7 +631,9 @@ impl Simulation {
                 | RuntimeCommand::Suspended(..) => {}
             }
         }
+        self.watchdog.phase("network", "");
         self.network_events();
+        self.watchdog.phase("audio", "");
         for (mod_id, audio_id) in self.audio.poll_finished() {
             self.script_host.send(
                 &mod_id,
@@ -607,7 +649,12 @@ impl Simulation {
             mouse_buttons_pressed,
             controllers,
             mouse_buttons_released,
-        ) = if let Ok(mut input) = self.shared.input.lock() {
+            pointer,
+            unfocused,
+            console_open,
+        ) = if let Some(input) = &mut self.scripted_input {
+            input.take_tick()
+        } else if let Ok(mut input) = self.shared.input.lock() {
             input.take_tick()
         } else {
             Default::default()
@@ -618,10 +665,13 @@ impl Simulation {
             keys_pressed,
             mouse_delta: [mouse_delta.0, mouse_delta.1],
             mouse_captured,
+            focused: !unfocused,
+            console_open,
             mouse_buttons: mouse_buttons.into_boxed_slice(),
             mouse_buttons_pressed: mouse_buttons_pressed.into_boxed_slice(),
             controllers,
             mouse_buttons_released: mouse_buttons_released.into_boxed_slice(),
+            pointer,
         };
         // The registry supplies dependency/load order.
         let order: Vec<String> = self
@@ -631,6 +681,7 @@ impl Simulation {
             .filter(|id| self.script_host.is_ready(id))
             .collect();
         for id in &order {
+            self.watchdog.phase("script", id);
             self.script_host.send(id, &tick, &mut self.debug);
             if let Err(error) = self.run_script(id, false) {
                 tracing::error!(mod_id=%id,error=%format!("{error:#}"),"mod execution failed");
@@ -653,19 +704,25 @@ impl Simulation {
             if !self.script_host.contains_mod(&id) {
                 continue;
             }
-            self.shared.startup.set(format!("Initializing mod · {id}"));
+            self.shared
+                .startup
+                .task("Starting the mod", id.as_str(), None);
             let result = self.run_script(&id, true);
             if let Err(error) = result {
                 tracing::error!(mod_id=%id,%error,"mod initialization failed");
                 self.script_host.terminate(&id);
                 continue;
             }
+            self.shared
+                .startup
+                .task("Running initializers", id.as_str(), None);
             self.script_host.send(
                 &id,
                 &EngineMessage::Init {
                     initial_scene: self.initial_scene.clone(),
                     mod_id: id.clone(),
                     engine_version: env!("CARGO_PKG_VERSION").into(),
+                    game_version: self.registry.game.as_ref().map(|(_, v)| v.clone()),
                     mode: self.mode,
                 },
                 &mut self.debug,
@@ -998,6 +1055,7 @@ impl Simulation {
             let _ = edit.reply.try_send(reply);
         }
         self.timings.commands_ms = super::performance::elapsed(command_start);
+        self.watchdog.phase("physics", "");
         let physics_start = Instant::now();
         // Input/events -> synchronous scripts and editor commands -> physics -> presentation.
         // Rendering never advances this clock.
@@ -1024,6 +1082,7 @@ impl Simulation {
         }
         self.timings.physics_ms = super::performance::elapsed(physics_start);
         self.changed = true;
+        self.watchdog.phase("publish", "");
         let presentation_start = Instant::now();
         self.publish();
         self.timings.presentation_ms = super::performance::elapsed(presentation_start);

@@ -110,7 +110,7 @@ impl Geometry {
             points.iter().all(|v| v.is_finite()),
             "non-finite mesh positions"
         );
-        for tri in mesh.indices.chunks_exact(3) {
+        for tri in mesh.indices.as_chunks::<3>().0 {
             let point = |i: u32| {
                 points
                     .get(i as usize)

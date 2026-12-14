@@ -41,6 +41,9 @@ pub enum TextAlign {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ScreenPanel {
+    /// Positive values render the panel tree to this entity's mesh or sprite
+    /// at the requested pixels per local unit, independent of camera motion.
+    pub surface_scale: f32,
     pub anchor: [f32; 2],
     pub offset: [f32; 2],
     pub size: [f32; 2],
@@ -51,6 +54,11 @@ pub struct ScreenPanel {
     pub border_width: f32,
     pub padding: f32,
     pub font_size: f32,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub font: String,
+    pub letter_spacing: f32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background_end: Option<[f32; 4]>,
     pub monospace: bool,
     pub align: TextAlign,
     pub order: i32,
@@ -58,6 +66,7 @@ pub struct ScreenPanel {
 impl Default for ScreenPanel {
     fn default() -> Self {
         Self {
+            surface_scale: 0.,
             anchor: [0., 0.],
             offset: [0., 0.],
             size: [240., 44.],
@@ -68,6 +77,9 @@ impl Default for ScreenPanel {
             border_width: 0.,
             padding: 8.,
             font_size: 18.,
+            font: String::new(),
+            letter_spacing: 0.,
+            background_end: None,
             monospace: false,
             align: TextAlign::Left,
             order: 0,

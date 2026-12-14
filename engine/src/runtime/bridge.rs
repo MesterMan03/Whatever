@@ -3,7 +3,7 @@ use crate::{
     ecs::{EntityId, World},
     script::{
         RenderCommand,
-        ipc::{EngineMessage, ScriptMessage},
+        ipc::{EngineMessage, PointerInput, ScriptMessage},
     },
 };
 use std::sync::{
@@ -18,6 +18,9 @@ pub struct RuntimeInput {
     pub controllers: crate::gamepad::ControllerInput,
     pub mouse: (f32, f32),
     pub mouse_captured: bool,
+    pub unfocused: bool,
+    pub console_open: bool,
+    pub pointer: Option<PointerInput>,
     pub mouse_buttons: Vec<String>,
     pub mouse_buttons_pressed: Vec<String>,
     pub mouse_buttons_released: Vec<String>,
@@ -30,6 +33,9 @@ type TickInput = (
     Vec<String>,
     crate::gamepad::ControllerInput,
     Vec<String>,
+    Option<PointerInput>,
+    bool,
+    bool,
 );
 impl RuntimeInput {
     pub fn update_keys(&mut self, mut keys: Vec<String>) {
@@ -47,6 +53,13 @@ impl RuntimeInput {
         self.keys = keys;
     }
     pub fn take_tick(&mut self) -> TickInput {
+        let pointer = self.pointer.clone();
+        if let Some(p) = &mut self.pointer {
+            p.pressed = false;
+            p.released = false;
+            p.scroll = 0.;
+            p.text.clear();
+        }
         let mouse = std::mem::take(&mut self.mouse);
         let released = std::mem::take(&mut self.mouse_buttons_released);
         let pressed = std::mem::take(&mut self.mouse_buttons_pressed);
@@ -70,6 +83,9 @@ impl RuntimeInput {
             } else {
                 vec![]
             },
+            pointer,
+            self.unfocused,
+            self.console_open,
         )
     }
 }

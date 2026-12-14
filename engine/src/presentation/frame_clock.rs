@@ -8,6 +8,7 @@ pub struct FrameClock {
     cap: Option<f64>,
     interval: Option<Duration>,
     next: Instant,
+    endpoint: Option<Instant>,
 }
 impl Default for FrameClock {
     fn default() -> Self {
@@ -15,6 +16,7 @@ impl Default for FrameClock {
             cap: None,
             interval: None,
             next: Instant::now(),
+            endpoint: None,
         }
     }
 }
@@ -41,15 +43,38 @@ impl FrameClock {
         self.cap = cap;
         self.interval = interval;
         self.next = now;
+        self.endpoint = None;
         Ok(())
     }
     pub fn ready(&self, now: Instant) -> bool {
-        self.interval.is_none() || now >= self.next
+        self.deadline().is_none_or(|t| now >= t)
     }
     pub fn deadline(&self) -> Option<Instant> {
-        self.interval.map(|_| self.next)
+        self.endpoint.or_else(|| self.interval.map(|_| self.next))
+    }
+    /// Insert a display slot halfway through a real frame period. Under
+    /// uncapped VSync the swap chain supplies that clock. Without VSync
+    /// estimate the period from the previous rendered pair, so the two
+    /// images are not submitted in an immediate burst.
+    pub fn insert_endpoint(&mut self, start: Instant, frame_ms: f64, vsync: bool) {
+        self.endpoint = match self.interval {
+            Some(period) => self.next.checked_sub(period / 2).map(|t| t.max(start)),
+            None if vsync => Some(start),
+            None => {
+                let half_ms = if frame_ms.is_finite() {
+                    (frame_ms * 0.5).clamp(0.5, 24.)
+                } else {
+                    0.5
+                };
+                Some(start + Duration::from_secs_f64(half_ms * 0.001))
+            }
+        };
+    }
+    pub fn clear_endpoint(&mut self) {
+        self.endpoint = None;
     }
     pub fn complete(&mut self, start: Instant) {
+        self.endpoint = None;
         let Some(interval) = self.interval else {
             return;
         };
@@ -91,6 +116,25 @@ impl RateMeter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn midpoint_respects_render_limit_without_changing_its_phase() {
+        let start = Instant::now();
+        let mut clock = FrameClock::default();
+        clock.set_cap(Some(30.), start).expect("cap");
+        clock.complete(start);
+        let next = clock.deadline().expect("frame time");
+        clock.insert_endpoint(start, 33., true);
+        assert!(!clock.ready(start + Duration::from_millis(16)));
+        assert!(clock.ready(start + Duration::from_millis(17)));
+        clock.clear_endpoint();
+        assert_eq!(clock.deadline(), Some(next));
+        clock.set_cap(None, start).expect("unlimited");
+        clock.insert_endpoint(start, 20., false);
+        assert_eq!(clock.deadline(), Some(start + Duration::from_millis(10)));
+        clock.clear_endpoint();
+        assert!(clock.ready(start));
+    }
+
     #[test]
     fn lateness_does_not_accumulate_and_missed_frames_do_not_burst() {
         let start = Instant::now();

@@ -11,6 +11,36 @@ use glam::{Quat, Vec3};
 use std::collections::HashMap;
 use std::sync::Arc;
 
+/// These rows contain paths, labels or lists that rarely change between
+/// ticks. Share the table across published worlds until a writer edits it.
+/// The wire format remains a map, and mutable access never aliases a reader.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
+pub struct SharedRows<T>(Arc<HashMap<u32, T>>);
+impl<T> Default for SharedRows<T> {
+    fn default() -> Self {
+        Self(Arc::default())
+    }
+}
+impl<T> std::ops::Deref for SharedRows<T> {
+    type Target = HashMap<u32, T>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl<T: Clone> std::ops::DerefMut for SharedRows<T> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        Arc::make_mut(&mut self.0)
+    }
+}
+impl<'a, T> IntoIterator for &'a SharedRows<T> {
+    type Item = (&'a u32, &'a T);
+    type IntoIter = std::collections::hash_map::Iter<'a, u32, T>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct World {
     #[serde(skip)]
@@ -20,9 +50,9 @@ pub struct World {
     #[serde(skip)]
     pub(crate) skip_scene_journal: bool,
     #[serde(default)]
-    pub names: HashMap<u32, String>,
+    pub names: SharedRows<String>,
     #[serde(default)]
-    pub tags: HashMap<u32, Vec<String>>,
+    pub tags: SharedRows<Vec<String>>,
     #[serde(default)]
     pub component_types: std::collections::BTreeMap<String, super::ComponentDefinition>,
     #[serde(default)]
@@ -42,7 +72,7 @@ pub struct World {
     #[serde(default)]
     pub screen_panels: HashMap<u32, ScreenPanel>,
     pub camera_components: HashMap<u32, CameraComponent>,
-    pub mesh_renderers: HashMap<u32, MeshRenderer>,
+    pub mesh_renderers: SharedRows<MeshRenderer>,
     pub ambient_lights: HashMap<u32, AmbientLight>,
     pub directional_lights: HashMap<u32, DirectionalLight>,
     pub point_lights: HashMap<u32, PointLight>,
@@ -56,7 +86,7 @@ pub struct World {
     /// child index → parent `EntityId`
     pub parents: HashMap<u32, EntityId>,
     /// parent index → child indices
-    pub children: HashMap<u32, Vec<u32>>,
+    pub children: SharedRows<Vec<u32>>,
 }
 
 impl World {
@@ -65,8 +95,8 @@ impl World {
             script_state: Default::default(),
             scene_changes: Default::default(),
             skip_scene_journal: false,
-            names: HashMap::new(),
-            tags: HashMap::new(),
+            names: SharedRows::default(),
+            tags: SharedRows::default(),
             component_types: Default::default(),
             component_instances: Default::default(),
             next_component_instance: 0,
@@ -80,7 +110,7 @@ impl World {
             text_renderers: HashMap::new(),
             screen_panels: HashMap::new(),
             camera_components: HashMap::new(),
-            mesh_renderers: HashMap::new(),
+            mesh_renderers: SharedRows::default(),
             ambient_lights: HashMap::new(),
             directional_lights: HashMap::new(),
             point_lights: HashMap::new(),
@@ -88,7 +118,7 @@ impl World {
             light_volumes: HashMap::new(),
             custom: HashMap::new(),
             parents: HashMap::new(),
-            children: HashMap::new(),
+            children: SharedRows::default(),
         }
     }
 
@@ -211,12 +241,20 @@ impl World {
             return None;
         }
 
-        // Collect the ancestor chain (child-most first).
-        let mut chain: Vec<u32> = Vec::new();
+        // Most render poses have only a handful of ancestors. Keep the
+        // common path on the stack, preserving full depth and TRS order.
+        let mut chain = [0u32; 12];
+        let mut len = 0;
+        let mut overflow = Vec::new();
         let mut cursor = id.index;
         // Guard against degenerate cycles that somehow slipped through.
         for _ in 0..=self.allocator.len() {
-            chain.push(cursor);
+            if len < chain.len() {
+                chain[len] = cursor;
+                len += 1;
+            } else {
+                overflow.push(cursor);
+            }
             match self.parents.get(&cursor) {
                 Some(parent) => cursor = parent.index,
                 None => break,
@@ -228,7 +266,7 @@ impl World {
         let mut world_rot = Quat::IDENTITY;
         let mut world_scale = Vec3::ONE;
 
-        for &idx in chain.iter().rev() {
+        for &idx in overflow.iter().rev().chain(chain[..len].iter().rev()) {
             let Some(t) = self.transforms.get(&idx) else {
                 // A parent without a Transform is treated as identity.
                 continue;
@@ -611,5 +649,75 @@ impl World {
 impl Default for World {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod presentation_tests {
+    use super::*;
+    #[test]
+    fn published_tables_share_storage_until_a_write() -> anyhow::Result<()> {
+        let mut world = World::new();
+        let root = world.create_entity();
+        let id = world.create_entity();
+        assert!(world.set_parent(id, Some(root)));
+        world.names.insert(id.index, "Door".into());
+        world.tags.insert(id.index, vec!["open".into()]);
+        world.mesh_renderers.insert(
+            id.index,
+            MeshRenderer {
+                mesh: "demo://door.glb".into(),
+                shader: "demo://door.wgsl".into(),
+                texture: None,
+                scene: None,
+                bake_occluder: false,
+                cast_shadows: true,
+            },
+        );
+        let shown = world.clone();
+        assert!(Arc::ptr_eq(&shown.names.0, &world.names.0));
+        assert!(Arc::ptr_eq(&shown.tags.0, &world.tags.0));
+        assert!(Arc::ptr_eq(&shown.children.0, &world.children.0));
+        assert!(Arc::ptr_eq(
+            &shown.mesh_renderers.0,
+            &world.mesh_renderers.0
+        ));
+        world.names.insert(id.index, "Window".into());
+        world.tags.get_mut(&id.index).expect("tag").clear();
+        world.mesh_renderers.get_mut(&id.index).expect("mesh").mesh = "demo://window.glb".into();
+        assert!(world.set_parent(id, None));
+        assert!(world.destroy_entity(id));
+        assert_eq!(shown.names[&id.index], "Door");
+        assert_eq!(shown.tags[&id.index], ["open"]);
+        assert_eq!(shown.mesh_renderers[&id.index].mesh, "demo://door.glb");
+        assert_eq!(shown.get_children(&root), [id]);
+        let value = serde_json::to_value(&shown)?;
+        assert_eq!(value["names"][id.index.to_string()], "Door");
+        let restored: World = serde_json::from_value(value)?;
+        assert_eq!(restored.get_children(&root), [id]);
+        assert_eq!(restored.tags[&id.index], ["open"]);
+        Ok(())
+    }
+    #[test]
+    fn parent_chains_beyond_inline_storage_still_compose_root_first() {
+        let mut world = World::new();
+        let mut parent = None;
+        for i in 0..28 {
+            let id = world.create_entity();
+            assert!(world.set_parent(id, parent));
+            world.transforms.insert(
+                id.index,
+                Transform {
+                    position: [1., 0., 0.],
+                    scale: if i == 0 { [2., 1., 1.] } else { [1.; 3] },
+                    ..Default::default()
+                },
+            );
+            assert_eq!(
+                world.world_transform(&id).expect("pose").position[0],
+                1. + 2. * i as f32
+            );
+            parent = Some(id);
+        }
     }
 }

@@ -21,8 +21,8 @@ Native queries and scene mutations execute synchronously inside the engine.
 ```ts
 import { Engine, Input, Time, Window, File, Scene, Entity, Physics, Mods, Message, Console, Audio } from "@whatever-engine/api";
 
-Engine.on("init", ({ modId }) => {
-  Engine.log("info", `loaded as ${modId}`);
+Engine.on("init", ({ modId, gameVersion, engineVersion }) => {
+  Engine.log("info", `${modId} on game ${gameVersion ?? "dev"}, engine ${engineVersion}`);
 });
 
 Engine.on("tick", () => {
@@ -56,6 +56,7 @@ Prefab JSON and library imports: [`docs/ASSETS.md`](../docs/ASSETS.md).
 
 - `Engine.mode` — read-only `"client" | "server"`, available before top-level evaluation
 - `Engine.on(event, handler)` → `() => void` — subscribe to an engine event (`init`, `exit`, `suspending`, `resumed`, `tick`, `modMessage`, `physics`)
+- `Engine.on("init", ({ modId, mode, engineVersion, gameVersion }) => { ... })` — `gameVersion` is optional for loose mods
 - `Engine.log(level, message)` — log through the engine logger (`"info"`, `"warn"`, `"error"`)
 - `Engine.setTickRate(ticksPerSecond)` — override the game tick rate at runtime
 - `Engine.setFpsCap(fps | null)` — set FPS cap; `null` = uncapped
@@ -128,6 +129,8 @@ provides autocomplete for supported key names. Existing `.includes()` checks wor
 ### `Window`
 
 - `Window.setTitle(title)` — change the window title
+- `Window.setPresentation(options?: PresentationOptions)`
+- `Window.resetPresentation()`
 - `Window.setSize(width, height)` — request a new inner size in physical pixels (no-op in fullscreen modes)
 - `Window.setMode(mode)` — set display mode: `"windowed"`, `"borderless"`, or `"fullscreen"`
 
@@ -148,6 +151,7 @@ Sandboxed per-mod file I/O. Paths must not contain `..`.
 - `File.write(path, data)` → `Promise<void>`
 - `File.writeAtomic(path, data)` → `Promise<void>`
 - `File.read(path)` → `Promise<string>`
+- `File.list(directory)` → `Promise<string[]>` returns sorted filenames directly inside a sandboxed directory. A missing directory gives an empty array.
 - `File.delete(path)` → `Promise<void>`
 
 ### Synchronous access
@@ -322,7 +326,7 @@ Omnidirectional point light. Position comes from `core:transform`.
 
 ### `BuiltInComponents.ScreenPanel`
 
-- `new BuiltInComponents.ScreenPanel({ anchor?, offset?, size?, text?, color?, background?, border?, borderWidth?, padding?, fontSize?, monospace?, align?, order? })` for `core:screen_panel`
+- `new BuiltInComponents.ScreenPanel({ surfaceScale?, anchor?, offset?, size?, text?, color?, background?, border?, borderWidth?, padding?, fontSize?, monospace?, align?, order? })` for `core:screen_panel`
 
 ### `BuiltInComponents.SpotLight`
 
@@ -457,3 +461,15 @@ Tick failures and budget traps stop the affected VM. Healthy mods and engine shu
 - `Physics.Joint.generic({ connectedBody, ...options }): Physics.Joint`
 
 - `Entity.getComponent("core:world_transform"): readonly transform data | null` — read-only inherited transform
+
+## Animation, window input and panel typography
+
+- `new Skeleton(joints)`, `rig.pose(source?)`, `rig.evaluate(pose, world?)`, `rig.socket(pose, name, world?)`
+- `rig.aim(pose, name, localAxis, target, weight?, maxDegrees?)`, `rig.twoBone(pose, end, goal)`
+- `PoseMath.euler(x, y, z)`, `PoseMath.slerp(a, b, weight)`, `PoseMath.compose(parent, local)`
+- `new AnimationController(rig, clips)`, `controller.play(name, options?)`, `controller.update(seconds)`
+- `controller.status(layer?)`, `controller.seek(seconds, layer?)`, `controller.stop(layer?, fade?)`, `controller.reset()`, `controller.markers`
+- `Window.setInputMode(mode)`, `Input.pointer`, `Input.focused`, `Input.consoleOpen`, `Window.close()`
+- `Scene.addScreenPanel({ font, letterSpacing, backgroundEnd })`
+
+See [animation, pointer input and fonts](../docs/SCRIPTING.md#animation-and-pose-constraints).

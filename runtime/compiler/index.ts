@@ -5,13 +5,12 @@ import { setSources } from "./environment.ts";
 import { inspectComponents } from "./components.ts";
 import { sdkBindings, sdkName, checkImport } from "./sdks.ts";
 
+type Adapter = ((output: string) => string) | null;
 function commonJs(
-  text: string,
+  source: ts.SourceFile,
   name: string,
-  output: string,
   bindings: ReturnType<typeof sdkBindings>,
-): string {
-  const source = ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true);
+): Adapter {
   const dependencies = new Set<string>();
   const exports = new Set<string>();
   let usesCommonJs = /\.[cm]?[jt]s$/.test(name) && /\.(cjs|cts)$/.test(name);
@@ -48,7 +47,7 @@ function commonJs(
     ts.forEachChild(node, visit);
   }
   visit(source);
-  if (!usesCommonJs) return output;
+  if (!usesCommonJs) return null;
   const imports = [...dependencies]
     .map(
       (specifier, index) => `import * as __dependency${index} from ${JSON.stringify(specifier)};`,
@@ -61,21 +60,22 @@ function commonJs(
     )
     .join("");
   const prelude = `const module={exports:{}};let exports=module.exports;const require=name=>{switch(name){${cases}default:throw Error('Module is not a declared local dependency');}};\n`;
-  if (ts.isExternalModule(source)) return imports + "\n" + prelude + output;
+  if (ts.isExternalModule(source)) return (output: string) => imports + "\n" + prelude + output;
   const named = [...exports]
     .filter((value) => value !== "default" && /^[A-Za-z_$][\w$]*$/.test(value))
     .map((value) => `export const ${value}=module.exports[${JSON.stringify(value)}];`)
     .join("\n");
-  return (
+  return (output: string) =>
     imports +
     "\n" +
     prelude +
     "(function(module,exports,require){\n" +
     output +
     "\n})(module,exports,require);\nexport default module.exports;\n" +
-    named
-  );
+    named;
 }
+
+declare const __engineCall: (request: string) => string;
 
 export function compileSources(
   files: Record<string, string>,
@@ -83,12 +83,18 @@ export function compileSources(
   system = false,
   typesOnly = false,
   inspectTargets = false,
+  progress = false,
 ) {
   if (inspectTargets) {
     const inputs = Object.entries(files);
     if (inputs.length !== 1) throw Error("Choose one mixin target script");
     return mixinTargets(inputs[0]![0], inputs[0]![1]);
   }
+  const report = (stage: string, file = "", index = 0, count = 0) => {
+    if (progress)
+      __engineCall(JSON.stringify({ op: "compileProgress", stage, file, index, count }));
+  };
+  report("Resolving script imports");
   const hooks = new Map<string, string>();
   files = weave(files, hooks);
   const bindings = sdkBindings(files, owner, hooks);
@@ -98,19 +104,57 @@ export function compileSources(
     inspectComponents("/mod", owner, files, bindings.published);
     return files;
   }
-  const definitions = inspectComponents("/mod", owner, undefined, bindings.published);
+  // Reuse the component inspector's source tree for CommonJS and SDK
+  // checks. Keep only the small adapter closures across the emit loop.
+  const wrappers = new Map<string, Adapter>();
+  const definitions = inspectComponents(
+    "/mod",
+    owner,
+    undefined,
+    bindings.published,
+    report,
+    (name, source) => {
+      if (files[name] === source.text)
+        wrappers.set(name, commonJs(source, sdkName(name) ?? name, bindings));
+    },
+  );
   const modules: Record<string, string> = Object.create(null);
+  const sourceCount = Object.keys(files).length;
+  const adapters: string[] = [];
+  let index = 0;
   for (const [name, text] of Object.entries(files)) {
+    report(
+      name.endsWith(".json") ? "Compiling JSON" : "Compiling scripts",
+      name,
+      ++index,
+      sourceCount,
+    );
     if (name.endsWith(".json")) {
-      modules[name] = "export default " + JSON.stringify(JSON.parse(text));
+      // Preserve own keys such as "__proto__" and avoid parsing a geometry
+      // or animation table as a large TypeScript syntax tree.
+      const data = "JSON.parse(" + JSON.stringify(JSON.stringify(JSON.parse(text))) + ")";
+      modules[name] = system
+        ? 'System.register([], function (publish) { return { setters: [], execute: function () { publish("default", ' +
+          data +
+          "); } }; });"
+        : "export default " + data + ";";
       continue;
     }
+    const key = sdkName(name) ?? name;
+    const adapter = wrappers.has(name)
+      ? wrappers.get(name)
+      : commonJs(ts.createSourceFile(key, text, ts.ScriptTarget.Latest, true), key, bindings);
+    // Native JSC uses System.register. Lower ordinary TS/ES modules directly
+    // while types and imports are still available to the first transform.
+    // Only CommonJS wrappers generate fresh ESM that needs a second pass.
+    const direct = system && !adapter;
     const result = ts.transpileModule(text, {
       fileName: name,
       reportDiagnostics: true,
       compilerOptions: {
         target: ts.ScriptTarget.ES2022,
-        module: ts.ModuleKind.ESNext,
+        module: direct ? ts.ModuleKind.System : ts.ModuleKind.ESNext,
+        ...(direct ? { moduleDetection: ts.ModuleDetectionKind.Force } : {}),
         jsx: ts.JsxEmit.ReactJSX,
         esModuleInterop: true,
         useDefineForClassFields: true,
@@ -124,14 +168,20 @@ export function compileSources(
           ": " +
           failures.map((d) => ts.flattenDiagnosticMessageText(d.messageText, "\n")).join("\n"),
       );
-    const key = sdkName(name) ?? name;
     modules[key] =
-      commonJs(text, key, result.outputText, bindings) + "\n//# sourceURL=" + owner + "://" + key;
+      (adapter ? adapter(result.outputText) : result.outputText) +
+      "\n//# sourceURL=" +
+      owner +
+      "://" +
+      key;
+    if (system && adapter) adapters.push(key);
   }
-  if (system) {
-    // The JSC C API has no public module loader. Lower the normalized ESM
-    // (including JSON and CommonJS adapters) into explicit dependency records.
-    for (const [name, source] of Object.entries(modules)) {
+  if (adapters.length) {
+    const moduleCount = adapters.length;
+    index = 0;
+    for (const name of adapters) {
+      const source = modules[name]!;
+      report("Linking JavaScript modules", name, ++index, moduleCount);
       modules[name] = ts.transpileModule(source, {
         fileName: "module.ts",
         compilerOptions: {
@@ -145,6 +195,7 @@ export function compileSources(
   }
   // Compiled component metadata retains the native scene schema. Only descriptor
   // keys change spelling. Authored field names and default values are opaque.
+  report("Encoding script metadata");
   const nativeDefinitions = definitions.map((definition) => ({
     ...definition,
     fields: definition.fields.map((field) => ({ ...field, schema: hostOptions(field.schema) })),

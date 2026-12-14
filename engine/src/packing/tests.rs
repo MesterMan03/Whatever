@@ -100,6 +100,30 @@ fn test_dir() -> Result<std::path::PathBuf> {
 }
 
 #[test]
+fn packed_stage_prunes_only_empty_mod_branches() -> Result<()> {
+    let dir = test_dir()?;
+    let root = dir.join("mods");
+    let core = root.join("core");
+    let guest = root.join("guest");
+    fs::create_dir_all(core.join("assets/props/room"))?;
+    fs::create_dir_all(core.join("scripts"))?;
+    fs::create_dir_all(guest.join("assets/textures"))?;
+    fs::create_dir_all(guest.join("assets/user"))?;
+    fs::create_dir(dir.join("mods_user"))?;
+    fs::write(core.join("mod.toml"), b"keep")?;
+    fs::write(guest.join("assets/user/config.json"), b"{}")?;
+    super::catalog::prune_empty_children(&root)?;
+    assert!(!core.join("assets").exists());
+    assert!(!core.join("scripts").exists());
+    assert!(!guest.join("assets/textures").exists());
+    assert_eq!(fs::read(core.join("mod.toml"))?, b"keep");
+    assert_eq!(fs::read(guest.join("assets/user/config.json"))?, b"{}");
+    assert!(dir.join("mods_user").is_dir());
+    fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+#[test]
 fn worked_format_example_matches_the_writer() -> Result<()> {
     let dir = test_dir()?;
     let file = dir.join("source");

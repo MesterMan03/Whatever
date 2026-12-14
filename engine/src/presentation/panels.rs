@@ -1,8 +1,8 @@
-//! Mod-owned screen space. Painting never reserves input or alters a camera.
+//! Mod-owned panels for the screen and material surfaces. Painting never reserves input or alters a camera.
 use crate::ecs::{ScreenPanel, TextAlign, World};
 use egui::{Color32, FontId, Painter, Rect, Rgba, Stroke, StrokeKind, pos2, vec2};
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct Frame {
     rect: Rect,
     clip: Rect,
@@ -40,10 +40,13 @@ fn visit(
         rect: viewport,
         clip: viewport.intersect(clip),
     };
-    let mut stack: Vec<_> = world
+    let stack: Vec<_> = world
         .screen_panels
         .keys()
         .filter_map(|&idx| {
+            if world.screen_panels[&idx].surface_scale > 0. {
+                return None;
+            }
             if world
                 .parents
                 .get(&idx)
@@ -55,19 +58,36 @@ fn visit(
             world.is_active(&id).then_some((idx, root))
         })
         .collect();
+    walk(world, stack, scale, &mut paint);
+}
+
+fn walk(
+    world: &World,
+    mut stack: Vec<(u32, Frame)>,
+    scale: f32,
+    mut paint: impl FnMut(u32, &ScreenPanel, Frame, f32),
+) {
     let key = |&(idx, _): &(u32, Frame)| std::cmp::Reverse((world.screen_panels[&idx].order, idx));
     stack.sort_unstable_by_key(key);
     while let Some((idx, parent)) = stack.pop() {
         let panel = &world.screen_panels[&idx];
-        let Some(frame) = parent.child(panel, scale) else {
+        let frame = if panel.surface_scale > 0. {
+            parent
+        } else if let Some(frame) = parent.child(panel, scale) {
+            frame
+        } else {
             continue;
         };
         paint(idx, panel, frame, scale);
         if let Some(children) = world.children.get(&idx) {
             let from = stack.len();
             stack.extend(children.iter().filter_map(|&i| {
-                (world.screen_panels.contains_key(&i) && !world.disabled.contains(&i))
-                    .then_some((i, frame))
+                (world
+                    .screen_panels
+                    .get(&i)
+                    .is_some_and(|p| p.surface_scale <= 0.)
+                    && !world.disabled.contains(&i))
+                .then_some((i, frame))
             }));
             stack[from..].sort_unstable_by_key(key);
         }
@@ -84,56 +104,194 @@ fn color([r, g, b, a]: [f32; 4]) -> Color32 {
     .into()
 }
 
+/// A panel pass always resolves its mod fonts, regardless of the host.
+/// Prepare before Context::run so new fonts work on their very first frame.
+pub struct ScreenPanels<'a> {
+    world: &'a World,
+}
+
+impl<'a> ScreenPanels<'a> {
+    pub fn prepare(ctx: &egui::Context, world: &'a World, vfs: &dyn crate::vfs::Vfs) -> Self {
+        prepare_panel_fonts(ctx, world, vfs);
+        Self { world }
+    }
+
+    pub fn draw(&self, painter: &Painter, viewport: Rect) {
+        draw_screen_panels(painter, viewport, self.world);
+    }
+}
+
+/// Add each requested VFS family once per egui context. An invalid mod font
+/// must never reach egui's infallible font constructor. Limit the number and
+/// size of fonts retained across scene changes.
+fn prepare_panel_fonts(ctx: &egui::Context, world: &World, vfs: &dyn crate::vfs::Vfs) {
+    use egui::epaint::text::{FontInsert, FontPriority, InsertFontFamily};
+    if world.screen_panels.is_empty() {
+        return;
+    }
+    let id = egui::Id::new("whatever.panel.families");
+    let new = ctx.data_mut(|d| {
+        let seen = d.get_temp_mut_or_default::<std::collections::HashSet<String>>(id);
+        let mut pending = Vec::new();
+        for p in world.screen_panels.values() {
+            if seen.len() >= 24 {
+                break;
+            }
+            if !p.font.is_empty() && p.font.len() <= 512 && !seen.contains(&p.font) {
+                seen.insert(p.font.clone());
+                pending.push(p.font.clone());
+            }
+        }
+        pending
+    });
+    for path in new {
+        let Some(file) = crate::vfs::VfsPath::parse(&path) else {
+            continue;
+        };
+        let Ok(bytes) = vfs.read(&file) else {
+            tracing::warn!("missing panel font {path}");
+            continue;
+        };
+        if bytes.len() > 8 * 1024 * 1024 || ab_glyph::FontRef::try_from_slice(&bytes).is_err() {
+            tracing::warn!("invalid panel font {path}");
+            continue;
+        }
+        ctx.add_font(FontInsert {
+            name: path.clone(),
+            data: egui::FontData::from_owned(bytes),
+            families: vec![InsertFontFamily {
+                family: egui::FontFamily::Name(path.into()),
+                priority: FontPriority::Highest,
+            }],
+        });
+    }
+}
+
 /// Render at 720 virtual units per viewport height, after camera effects
 /// and before the host's developer overlays. Coordinates increase right/down.
-pub fn draw_screen_panels(painter: &Painter, viewport: Rect, world: &World) {
+fn draw_screen_panels(painter: &Painter, viewport: Rect, world: &World) {
+    if world.screen_panels.is_empty() {
+        return;
+    }
+    let families = painter.ctx().fonts(|fonts| fonts.families());
     visit(
         world,
         viewport,
         painter.clip_rect(),
         |_, panel, frame, scale| {
-            let painter = painter.with_clip_rect(frame.clip);
-            let rect = frame.rect;
-            if panel.background[3] > 0. {
-                painter.rect_filled(rect, 0., color(panel.background));
-            }
-            let half = rect.width().min(rect.height()) * 0.5;
-            let border = (panel.border_width * scale).clamp(0., half);
-            if border > 0. && panel.border[3] > 0. {
-                painter.rect_stroke(
-                    rect,
-                    0.,
-                    Stroke::new(border, color(panel.border)),
-                    StrokeKind::Inside,
-                );
-            }
-            let inner = rect.shrink(border + (panel.padding * scale).max(0.));
-            let visible = inner.intersect(frame.clip);
-            if panel.text.is_empty() || panel.color[3] <= 0. || !visible.is_positive() {
-                return;
-            }
-            let font_size = (panel.font_size * scale).clamp(1., 160.);
-            let font = if panel.monospace {
-                FontId::monospace(font_size)
-            } else {
-                FontId::proportional(font_size)
-            };
-            let ink = color(panel.color);
-            let text: String = panel.text.chars().take(8192).collect();
-            let mut job = egui::text::LayoutJob::simple(text, font, ink, inner.width());
-            job.wrap.max_rows = ((inner.height() / font_size).ceil() as usize).clamp(1, 512);
-            job.wrap.overflow_character = None;
-            let (x, align) = match panel.align {
-                TextAlign::Left => (inner.left(), egui::Align::Min),
-                TextAlign::Center => (inner.center().x, egui::Align::Center),
-                TextAlign::Right => (inner.right(), egui::Align::Max),
-            };
-            job.halign = align;
-            let galley = painter.layout_job(job);
-            let origin = pos2(x, inner.top());
-            painter.with_clip_rect(visible).galley(origin, galley, ink);
+            paint_panel(painter, &families, panel, frame, scale);
         },
     );
+}
+
+fn paint_panel(
+    painter: &Painter,
+    families: &[egui::FontFamily],
+    panel: &ScreenPanel,
+    frame: Frame,
+    scale: f32,
+) {
+    let painter = painter.with_clip_rect(frame.clip);
+    let rect = frame.rect;
+    if let Some(end) = panel.background_end {
+        let mut m = egui::Mesh::default();
+        m.colored_vertex(rect.left_top(), color(panel.background));
+        m.colored_vertex(rect.right_top(), color(end));
+        m.colored_vertex(rect.right_bottom(), color(end));
+        m.colored_vertex(rect.left_bottom(), color(panel.background));
+        m.add_triangle(0, 1, 2);
+        m.add_triangle(0, 2, 3);
+        painter.add(m);
+    } else if panel.background[3] > 0. {
+        painter.rect_filled(rect, 0., color(panel.background));
+    }
+    let half = rect.width().min(rect.height()) * 0.5;
+    let border = (panel.border_width * scale).clamp(0., half);
+    if border > 0. && panel.border[3] > 0. {
+        painter.rect_stroke(
+            rect,
+            0.,
+            Stroke::new(border, color(panel.border)),
+            StrokeKind::Inside,
+        );
+    }
+    let inner = rect.shrink(border + (panel.padding * scale).max(0.));
+    let visible = inner.intersect(frame.clip);
+    if panel.text.is_empty() || panel.color[3] <= 0. || !visible.is_positive() {
+        return;
+    }
+    let font_size = (panel.font_size * scale).clamp(1., 512.);
+    let font = if let Some(family) = families
+        .iter()
+        .find(|f| matches!(f,egui::FontFamily::Name(n) if n.as_ref()==panel.font.as_str()))
+    {
+        FontId::new(font_size, family.clone())
+    } else if panel.monospace {
+        FontId::monospace(font_size)
+    } else {
+        FontId::proportional(font_size)
+    };
+    let ink = color(panel.color);
+    let text: String = panel.text.chars().take(8192).collect();
+    let mut job = egui::text::LayoutJob::simple(text, font, ink, inner.width());
+    for section in &mut job.sections {
+        section.format.extra_letter_spacing =
+            (panel.letter_spacing * scale).clamp(-font_size * 0.25, font_size);
+    }
+    job.wrap.max_rows = ((inner.height() / font_size).ceil() as usize).clamp(1, 512);
+    job.wrap.overflow_character = None;
+    let (x, align) = match panel.align {
+        TextAlign::Left => (inner.left(), egui::Align::Min),
+        TextAlign::Center => (inner.center().x, egui::Align::Center),
+        TextAlign::Right => (inner.right(), egui::Align::Max),
+    };
+    job.halign = align;
+    let galley = painter.layout_job(job);
+    let origin = pos2(x, inner.top());
+    painter.with_clip_rect(visible).galley(origin, galley, ink);
+}
+
+/// A render target retains just its visible paint list. Transforms, camera
+/// movement, unrelated UI and hidden child edits never invalidate its ink.
+#[derive(Default)]
+pub(crate) struct SurfaceLayer {
+    rows: Vec<(ScreenPanel, Frame)>,
+    scale: f32,
+}
+impl SurfaceLayer {
+    pub fn refresh(&mut self, world: &World, index: u32, viewport: Rect, scale: f32) -> bool {
+        let mut len = 0;
+        let mut dirty = self.scale != scale;
+        self.scale = scale;
+        let root = Frame {
+            rect: viewport,
+            clip: viewport,
+        };
+        walk(world, vec![(index, root)], scale, |_, panel, frame, _| {
+            match self.rows.get_mut(len) {
+                Some((last, was)) if last == panel && *was == frame => (),
+                Some((last, was)) => {
+                    last.clone_from(panel);
+                    *was = frame;
+                    dirty = true;
+                }
+                None => {
+                    self.rows.push((panel.clone(), frame));
+                    dirty = true;
+                }
+            }
+            len += 1;
+        });
+        dirty |= len != self.rows.len();
+        self.rows.truncate(len);
+        dirty
+    }
+    pub fn draw(&self, painter: &Painter) {
+        let families = painter.ctx().fonts(|fonts| fonts.families());
+        for (panel, frame) in &self.rows {
+            paint_panel(painter, &families, panel, *frame, self.scale);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -146,6 +304,46 @@ mod tests {
         let id = world.create_entity();
         assert!(world.set_component(&id, COMPONENT_SCREEN_PANEL, value));
         id
+    }
+
+    #[test]
+    fn surface_is_an_independent_clipped_layer_with_retained_paint() {
+        let mut world = World::new();
+        let hud = add(&mut world, json!({"order":2}));
+        let page = add(
+            &mut world,
+            json!({"surfaceScale":2,"size":[240,120],"offset":[2000,0]}),
+        );
+        let child = add(
+            &mut world,
+            json!({"anchor":[1,1],"offset":[10,0],"size":[96,30],"text":"Chapter I"}),
+        );
+        let back = add(&mut world, json!({"surfaceScale":1,"size":[100,48]}));
+        assert!(world.set_parent(page, Some(hud)));
+        assert!(world.set_parent(child, Some(page)));
+        assert!(world.set_parent(back, Some(page)));
+        let v = Rect::from_min_size(pos2(0., 0.), vec2(480., 240.));
+        let mut screen = Vec::new();
+        visit(&world, v, v, |idx, _, _, _| screen.push(idx));
+        assert_eq!(screen, [hud.index]);
+        let mut layer = SurfaceLayer::default();
+        assert!(layer.refresh(&world, page.index, v, 2.));
+        assert_eq!(layer.rows.len(), 2);
+        assert_eq!(layer.rows[0].1.rect, v);
+        assert_eq!(layer.rows[1].1.clip.width(), 172.);
+        assert!(!layer.refresh(&world, page.index, v, 2.));
+        assert!(world.set_component(&child, COMPONENT_SCREEN_PANEL, json!({"text":"Chapter II"})));
+        assert!(layer.refresh(&world, page.index, v, 2.));
+        world.set_enabled(&child, false);
+        assert!(layer.refresh(&world, page.index, v, 2.));
+        assert_eq!(layer.rows.len(), 1);
+        assert!(world.destroy_entity(child));
+        assert!(!layer.refresh(&world, page.index, v, 2.));
+        let snapshot = entity_snapshot(&world, page).expect("live");
+        assert_eq!(
+            snapshot.components[COMPONENT_SCREEN_PANEL]["surfaceScale"],
+            2.
+        );
     }
 
     #[test]
@@ -198,6 +396,47 @@ mod tests {
         assert!(world.destroy_entity(id));
         assert!(world.screen_panels.is_empty());
         Ok(())
+    }
+
+    #[test]
+    fn players_resolve_mod_fonts_on_first_frame_at_native_and_scaled_output() {
+        use crate::vfs::LayeredVfs;
+        let mut world = World::new();
+        let path = "test://fonts/buttons.ttf";
+        add(
+            &mut world,
+            json!({"text":"A","font":path,"fontSize":18,"size":[100,40]}),
+        );
+        let mut vfs = LayeredVfs::new();
+        let defs = egui::FontDefinitions::default();
+        let face = &defs.families[&egui::FontFamily::Proportional][0];
+        vfs.set_modified(path.into(), defs.font_data[face].font.to_vec());
+        let view = Rect::from_min_size(pos2(0., 0.), vec2(1280., 720.));
+        for scale in [1., 3.] {
+            let ctx = egui::Context::default();
+            ctx.set_pixels_per_point(scale);
+            let panels = ScreenPanels::prepare(&ctx, &world, &vfs);
+            let output = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(view),
+                    ..Default::default()
+                },
+                |ctx| panels.draw(&ctx.layer_painter(egui::LayerId::background()), view),
+            );
+            let text = output
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) => Some(t),
+                    _ => None,
+                })
+                .expect("custom font panel was painted");
+            assert_eq!(output.pixels_per_point, scale);
+            assert_eq!(
+                text.galley.job.sections[0].format.font_id.family,
+                egui::FontFamily::Name(path.into())
+            );
+        }
     }
 
     #[test]

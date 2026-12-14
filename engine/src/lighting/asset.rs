@@ -2,7 +2,7 @@
 //! Each sample uses 24 bytes. Files include a version and payload digest.
 //! VFS inputs are validated before using counts or uploading to the GPU.
 use crate::ecs::LightVolume;
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use glam::Vec3;
 use sha2::{Digest, Sha256};
 
@@ -134,9 +134,8 @@ impl BakedVolume {
         );
         let payload = &bytes[META..];
         let mut words = [0; 12];
-        for (i, d) in payload[..HEADER].chunks_exact(4).enumerate() {
-            words[i] =
-                u32::from_le_bytes(d.try_into().context("missing light volume header field")?);
+        for (i, d) in payload[..HEADER].as_chunks::<4>().0.iter().enumerate() {
+            words[i] = u32::from_le_bytes(*d);
         }
         let v = words.map(f32::from_bits);
         let grid = Grid {

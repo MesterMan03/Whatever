@@ -1,0 +1,667 @@
+//! Scene-only reconstruction. A generated picture is presented first. The
+//! second display slot reads the unmodified current scene, without repeating
+//! world updates, transforms, camera effects or simulation.
+use glam::{Mat4, Vec3};
+use std::time::{Duration, Instant};
+use wgpu::{BindingResource, Device, RenderPipeline, TextureFormat, TextureView};
+
+const SHADER: &str = include_str!("reconstruction.wgsl");
+const FLOW_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PresentationSettings {
+    pub render_scale: f32,
+    pub sharpness: f32,
+    pub frame_generation: bool,
+}
+impl Default for PresentationSettings {
+    fn default() -> Self {
+        Self {
+            render_scale: 1.,
+            sharpness: 0.35,
+            frame_generation: false,
+        }
+    }
+}
+impl PresentationSettings {
+    pub(super) fn bounded(mut self) -> Self {
+        if !self.render_scale.is_finite() || !self.sharpness.is_finite() {
+            return Self::default();
+        }
+        self.render_scale = self.render_scale.clamp(0.5, 1.);
+        self.sharpness = self.sharpness.clamp(0., 1.);
+        self
+    }
+    pub(super) fn size(self, output: [u32; 2]) -> [u32; 2] {
+        output.map(|n| ((n as f32 * self.render_scale).round() as u32).max(1))
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Sample {
+    pub vp: Mat4,
+    pub eye: Vec3,
+    pub at: Instant,
+}
+impl Sample {
+    fn reproject_previous(self, previous: Self) -> Option<Mat4> {
+        // Do not interpolate a loading stall, teleport, change of projection
+        // or hard camera turn. A script can explicitly mark smaller cuts.
+        if self.at.saturating_duration_since(previous.at) > Duration::from_millis(110)
+            || self.eye.distance_squared(previous.eye) > 2.25
+        {
+            return None;
+        }
+        let transform = previous.vp * self.vp.inverse();
+        if !transform.is_finite() {
+            return None;
+        }
+        for xy in [[0., 0.], [-0.72, 0.72], [0.72, -0.72]] {
+            let at = Vec3::new(xy[0], xy[1], 0.99999);
+            let projected = transform * at.extend(1.);
+            if projected.w <= 0.
+                || (projected.truncate() / projected.w - at)
+                    .truncate()
+                    .length_squared()
+                    > 0.36
+            {
+                return None;
+            }
+        }
+        Some(transform)
+    }
+}
+
+struct Motion {
+    analyse: RenderPipeline,
+    estimate: RenderPipeline,
+    interpolate: RenderPipeline,
+    multisampled: bool,
+}
+
+struct History {
+    previous: TextureView,
+    analysis: TextureView,
+    motion: TextureView,
+}
+
+struct Images {
+    current: TextureView,
+    history: Option<History>,
+}
+
+struct Filters {
+    sampler: wgpu::Sampler,
+    params: wgpu::Buffer,
+    spatial: RenderPipeline,
+    temporal: Option<Motion>,
+}
+
+#[derive(Default)]
+pub(super) struct Reconstruction {
+    filters: Option<Filters>,
+    images: Option<Images>,
+    last: Option<Sample>,
+    pub settings: PresentationSettings,
+    pub size: [u32; 2],
+    pub pending: bool,
+}
+
+fn image(
+    device: &Device,
+    name: &str,
+    format: TextureFormat,
+    [width, height]: [u32; 2],
+) -> TextureView {
+    device
+        .create_texture(&wgpu::TextureDescriptor {
+            label: Some(name),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            mip_level_count: 1,
+            sample_count: 1,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        })
+        .create_view(&Default::default())
+}
+
+fn pipeline(
+    device: &Device,
+    module: &wgpu::ShaderModule,
+    entry: &str,
+    format: TextureFormat,
+) -> RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some(entry),
+        layout: None,
+        vertex: wgpu::VertexState {
+            module,
+            entry_point: Some("triangle"),
+            buffers: &[],
+            compilation_options: Default::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module,
+            entry_point: Some(entry),
+            targets: &[Some(wgpu::ColorTargetState {
+                format,
+                blend: None,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+            compilation_options: Default::default(),
+        }),
+        primitive: Default::default(),
+        depth_stencil: None,
+        multisample: Default::default(),
+        multiview: None,
+        cache: None,
+    })
+}
+
+pub(super) fn source(multisampled: bool) -> std::borrow::Cow<'static, str> {
+    if multisampled {
+        SHADER
+            .replace("texture_depth_2d", "texture_depth_multisampled_2d")
+            .into()
+    } else {
+        SHADER.into()
+    }
+}
+
+fn module(device: &Device, multisampled: bool) -> wgpu::ShaderModule {
+    let source = source(multisampled);
+    device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("scene reconstruction"),
+        source: wgpu::ShaderSource::Wgsl(source),
+    })
+}
+
+fn draw<const N: usize>(
+    device: &Device,
+    encoder: &mut wgpu::CommandEncoder,
+    pipe: &RenderPipeline,
+    output: &TextureView,
+    bindings: [(u32, BindingResource<'_>); N],
+    timestamp_writes: Option<wgpu::RenderPassTimestampWrites<'_>>,
+) {
+    let entries = bindings.map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource });
+    let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("scene reconstruction"),
+        layout: &pipe.get_bind_group_layout(0),
+        entries: &entries,
+    });
+    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("scene reconstruction"),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view: output,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                store: wgpu::StoreOp::Store,
+            },
+        })],
+        depth_stencil_attachment: None,
+        timestamp_writes,
+        occlusion_query_set: None,
+    });
+    pass.set_pipeline(pipe);
+    pass.set_bind_group(0, &bind, &[]);
+    pass.draw(0..3, 0..1);
+}
+
+impl Reconstruction {
+    pub fn new(size: [u32; 2]) -> Self {
+        Self {
+            size,
+            ..Self::default()
+        }
+    }
+    pub fn reset(&mut self) {
+        self.last = None;
+        self.pending = false;
+    }
+    pub fn active(&self) -> bool {
+        self.images.is_some()
+    }
+
+    pub fn configure(
+        &mut self,
+        device: &Device,
+        format: TextureFormat,
+        output: [u32; 2],
+        samples: u32,
+        settings: PresentationSettings,
+    ) {
+        let settings = settings.bounded();
+        let size = settings.size(output);
+        let temporal = settings.frame_generation;
+        let active = temporal || size != output;
+        let realloc = size != self.size
+            || active != self.active()
+            || temporal != self.settings.frame_generation;
+        self.size = size;
+        self.settings = settings;
+        if !active {
+            self.reset();
+            self.images = None;
+            return;
+        }
+        let filters = self.filters.get_or_insert_with(|| Filters {
+            sampler: device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some("scene interpolation"),
+                mag_filter: wgpu::FilterMode::Linear,
+                min_filter: wgpu::FilterMode::Linear,
+                ..Default::default()
+            }),
+            params: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("reconstruction constants"),
+                size: 80,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
+            spatial: pipeline(device, &module(device, false), "reconstruct", format),
+            temporal: None,
+        });
+        if temporal
+            && filters
+                .temporal
+                .as_ref()
+                .is_none_or(|m| m.multisampled != (samples > 1))
+        {
+            let shader = module(device, samples > 1);
+            filters.temporal = Some(Motion {
+                analyse: pipeline(device, &shader, "analyse", FLOW_FORMAT),
+                estimate: pipeline(device, &shader, "estimate", FLOW_FORMAT),
+                interpolate: pipeline(device, &shader, "interpolate", format),
+                multisampled: samples > 1,
+            });
+            self.last = None;
+        }
+        if realloc {
+            self.reset();
+            self.images = None;
+            self.images = Some(Images {
+                current: image(device, "current scene", format, size),
+                history: temporal.then(|| History {
+                    previous: image(device, "previous scene", format, size),
+                    analysis: image(
+                        device,
+                        "paired luminance and camera motion",
+                        FLOW_FORMAT,
+                        size.map(|n| n.div_ceil(4)),
+                    ),
+                    motion: image(
+                        device,
+                        "bidirectional flow",
+                        FLOW_FORMAT,
+                        size.map(|n| n.div_ceil(8)),
+                    ),
+                }),
+            });
+        }
+    }
+
+    pub fn begin(&mut self, output: &TextureView) -> TextureView {
+        self.pending = false;
+        let Some(images) = &mut self.images else {
+            return output.clone();
+        };
+        if let Some(history) = &mut images.history {
+            std::mem::swap(&mut images.current, &mut history.previous);
+        }
+        images.current.clone()
+    }
+
+    pub fn spatial(
+        &self,
+        device: &Device,
+        encoder: &mut wgpu::CommandEncoder,
+        output: &TextureView,
+        writes: Option<wgpu::RenderPassTimestampWrites<'_>>,
+    ) {
+        let (Some(filters), Some(images)) = (&self.filters, &self.images) else {
+            return;
+        };
+        draw(
+            device,
+            encoder,
+            &filters.spatial,
+            output,
+            [
+                (0, BindingResource::TextureView(&images.current)),
+                (1, BindingResource::Sampler(&filters.sampler)),
+                (2, filters.params.as_entire_binding()),
+            ],
+            writes,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn resolve(
+        &mut self,
+        device: &Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        depth: &TextureView,
+        output: &TextureView,
+        sample: Option<Sample>,
+        writes: Option<wgpu::RenderPassTimestampWrites<'_>>,
+    ) -> u32 {
+        let (Some(filters), Some(images)) = (&self.filters, &self.images) else {
+            return 0;
+        };
+        let transform = if self.settings.frame_generation {
+            let previous = std::mem::replace(&mut self.last, sample);
+            sample
+                .zip(previous)
+                .and_then(|(now, before)| now.reproject_previous(before))
+        } else {
+            None
+        };
+        let mut constants = [0f32; 20];
+        constants[..16].copy_from_slice(&transform.unwrap_or(Mat4::IDENTITY).to_cols_array());
+        constants[16..].copy_from_slice(&[
+            1. / self.size[0] as f32,
+            1. / self.size[1] as f32,
+            self.settings.sharpness,
+            self.settings.render_scale,
+        ]);
+        queue.write_buffer(&filters.params, 0, bytemuck::cast_slice(&constants));
+        let (Some(_), Some(pipes), Some(history)) = (transform, &filters.temporal, &images.history)
+        else {
+            self.spatial(device, encoder, output, writes);
+            return 1;
+        };
+        use wgpu::BindingResource::TextureView as Texture;
+        let sampler = || (1, BindingResource::Sampler(&filters.sampler));
+        let params = || (2, filters.params.as_entire_binding());
+        let current = || (0, Texture(&images.current));
+        let previous = || (3, Texture(&history.previous));
+        draw(
+            device,
+            encoder,
+            &pipes.analyse,
+            &history.analysis,
+            [
+                current(),
+                sampler(),
+                params(),
+                previous(),
+                (4, Texture(depth)),
+            ],
+            None,
+        );
+        draw(
+            device,
+            encoder,
+            &pipes.estimate,
+            &history.motion,
+            [sampler(), params(), (5, Texture(&history.analysis))],
+            None,
+        );
+        draw(
+            device,
+            encoder,
+            &pipes.interpolate,
+            output,
+            [
+                current(),
+                sampler(),
+                params(),
+                previous(),
+                (5, Texture(&history.analysis)),
+                (6, Texture(&history.motion)),
+            ],
+            writes,
+        );
+        self.pending = true;
+        3
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    // Tests the real pipelines and readback. Run explicitly on a GPU host
+    // because headless build agents need not provide an adapter.
+    #[test]
+    #[ignore = "requires a wgpu adapter"]
+    fn intermediate_position_and_full_size_endpoint() -> anyhow::Result<()> {
+        let rt = tokio::runtime::Builder::new_current_thread().build()?;
+        let instance = wgpu::Instance::default();
+        let adapter =
+            rt.block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
+        let (device, queue) =
+            rt.block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))?;
+        const W: u32 = 256;
+        const H: u32 = 128;
+        let format = TextureFormat::Rgba8Unorm;
+        let size = wgpu::Extent3d {
+            width: W,
+            height: H,
+            depth_or_array_layers: 1,
+        };
+        let create = |format, size, usage, sample_count| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("reconstruction fixture"),
+                size,
+                format,
+                usage,
+                sample_count,
+                mip_level_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                view_formats: &[],
+            })
+        };
+        let result = create(
+            format,
+            size,
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            1,
+        );
+        let output = result.create_view(&Default::default());
+        let read = || -> anyhow::Result<Vec<u8>> {
+            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("reconstruction readback"),
+                size: (W * H * 4).into(),
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            let mut encoder = device.create_command_encoder(&Default::default());
+            encoder.copy_texture_to_buffer(
+                result.as_image_copy(),
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &buffer,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(4 * W),
+                        rows_per_image: None,
+                    },
+                },
+                size,
+            );
+            queue.submit([encoder.finish()]);
+            let (send, recv) = std::sync::mpsc::channel();
+            buffer.slice(..).map_async(wgpu::MapMode::Read, move |r| {
+                let _ = send.send(r);
+            });
+            device.poll(wgpu::PollType::Wait)?;
+            recv.recv()??;
+            let data = buffer.slice(..).get_mapped_range().to_vec();
+            buffer.unmap();
+            Ok(data)
+        };
+        let mut r = Reconstruction::default();
+        let now = Instant::now();
+        for (samples, scale, pan) in [
+            (1, 1., false),
+            (4, 1., true),
+            (4, 0.5, false),
+            (1, 0.5, true),
+        ] {
+            r.configure(
+                &device,
+                format,
+                [W, H],
+                samples,
+                PresentationSettings {
+                    render_scale: scale,
+                    frame_generation: true,
+                    ..Default::default()
+                },
+            );
+            r.reset();
+            let [w, h] = r.size;
+            let src_size = wgpu::Extent3d {
+                width: w,
+                height: h,
+                ..size
+            };
+            let depth = create(
+                TextureFormat::Depth32Float,
+                src_size,
+                wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
+                samples,
+            )
+            .create_view(&Default::default());
+            let movement = if pan { 6 } else { 8 };
+            for i in 0..2 {
+                let _ = r.begin(&output);
+                let texture = create(
+                    format,
+                    src_size,
+                    wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                    1,
+                );
+                let mut pixels = vec![0u8; (w * h * 4) as usize];
+                let left = 32 + i * movement;
+                for y in 8..h - 8 {
+                    for x in left..left + 32 {
+                        pixels[((y * w + x) * 4) as usize..((y * w + x + 1) * 4) as usize]
+                            .fill(255);
+                    }
+                }
+                queue.write_texture(
+                    texture.as_image_copy(),
+                    &pixels,
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(w * 4),
+                        rows_per_image: None,
+                    },
+                    src_size,
+                );
+                r.images.as_mut().expect("scene target").current =
+                    texture.create_view(&Default::default());
+                let mut encoder = device.create_command_encoder(&Default::default());
+                let dx = if pan {
+                    2. * (i * movement) as f32 / w as f32
+                } else {
+                    0.
+                };
+                let vp = Mat4::from_translation(Vec3::new(dx, 0., 0.));
+                let sample = Sample {
+                    vp,
+                    eye: Vec3::ZERO,
+                    at: now + Duration::from_millis(i as u64 * 16),
+                };
+                r.resolve(
+                    &device,
+                    &queue,
+                    &mut encoder,
+                    &depth,
+                    &output,
+                    Some(sample),
+                    None,
+                );
+                queue.submit([encoder.finish()]);
+                assert_eq!(r.pending, i == 1);
+                let verify = |expected: f32| -> anyhow::Result<()> {
+                    let data = read()?;
+                    let mid = (W * 4 * (H / 2)) as usize;
+                    let pixel = |x: usize| data[mid + 4 * x] as f32 / 255.;
+                    let lo = (expected / scale).round() as usize;
+                    let hi = ((expected + 32.) / scale).round() as usize;
+                    for x in 0..W as usize {
+                        if x.abs_diff(lo) < 2 || x.abs_diff(hi) < 2 {
+                            continue;
+                        }
+                        let value = pixel(x);
+                        assert!(
+                            if (lo..hi).contains(&x) {
+                                value > 0.95
+                            } else {
+                                value < 0.05
+                            },
+                            "scale {scale} MSAA {samples} pan {pan} expected {lo}..{hi} x {x} value {value}"
+                        );
+                    }
+                    Ok(())
+                };
+                verify(32. + (i * movement) as f32 * 0.5)?;
+                if r.pending {
+                    let mut encoder = device.create_command_encoder(&Default::default());
+                    r.spatial(&device, &mut encoder, &output, None);
+                    queue.submit([encoder.finish()]);
+                    verify(left as f32)?;
+                }
+            }
+        }
+        Ok(())
+    }
+    #[test]
+    fn native_and_odd_sizes_are_bounded() {
+        let mut s = PresentationSettings::default();
+        assert_eq!(s.size([1921, 1081]), [1921, 1081]);
+        s.render_scale = 2. / 3.;
+        assert_eq!(s.size([3840, 2160]), [2560, 1440]);
+        assert_eq!(s.size([1, 1]), [1, 1]);
+        s.render_scale = f32::NAN;
+        assert_eq!(s.bounded(), PresentationSettings::default());
+        s.render_scale = 0.1;
+        assert_eq!(s.bounded().size([1921, 1081]), [961, 541]);
+    }
+    #[test]
+    fn history_rejects_jumps_stalls_and_singular_cameras() {
+        let first = Sample {
+            vp: Mat4::IDENTITY,
+            eye: Vec3::ZERO,
+            at: Instant::now(),
+        };
+        let mut next = Sample {
+            at: first.at + Duration::from_millis(16),
+            ..first
+        };
+        assert!(next.reproject_previous(first).is_some());
+        next.vp = Mat4::from_rotation_y(1.);
+        assert!(next.reproject_previous(first).is_none());
+        next.vp = Mat4::ZERO;
+        assert!(next.reproject_previous(first).is_none());
+        next = first;
+        next.eye.x = 3.;
+        assert!(next.reproject_previous(first).is_none());
+        next = first;
+        next.at += Duration::from_millis(130);
+        assert!(next.reproject_previous(first).is_none());
+    }
+    #[test]
+    fn validate_reconstruction_shaders() {
+        use naga::valid::{Capabilities, ValidationFlags, Validator};
+        use wgpu::naga;
+        for src in [
+            SHADER.to_owned(),
+            SHADER.replace("texture_depth_2d", "texture_depth_multisampled_2d"),
+        ] {
+            let shader = naga::front::wgsl::parse_str(&src).expect("parse reconstruction");
+            Validator::new(ValidationFlags::all(), Capabilities::empty())
+                .validate(&shader)
+                .expect("valid reconstruction");
+        }
+    }
+}

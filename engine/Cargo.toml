@@ -43,6 +43,8 @@ thiserror      = "1"
 rodio          = { version = "0.20", default-features = false, features = ["wav", "vorbis", "mp3"] }
 base64         = "0.22"
 egui           = "0.32"
+# Validate untrusted VFS font bytes with the same parser already linked by egui.
+ab_glyph       = "0.2"
 egui-wgpu = { version = "0.32", default-features = false }
 chrono         = "0.4.44"
 flate2         = "1"
@@ -51,3 +53,7 @@ zip            = { version = "6", default-features = false, features = ["deflate
 cosmic-text = "0.12"
 tobj           = "4"
 gltf           = { version = "1", default-features = false, features = ["utils", "import", "names"] }
+
+# Use the same Windows SDK compiler and bindings as the pinned DX12 backend.
+[target.'cfg(all(windows, not(target_vendor = "uwp")))'.dependencies]
+windows = { version = "0.58", default-features = false, features = ["Win32_Graphics_Direct3D_Fxc"] }

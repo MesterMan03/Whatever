@@ -5,7 +5,7 @@ use crate::vfs::{Vfs, VfsPath};
 use anyhow::{Context, ensure};
 use std::collections::HashMap;
 
-fn source(effect: &str) -> anyhow::Result<String> {
+pub(super) fn source(effect: &str) -> anyhow::Result<String> {
     use wgpu::naga::{
         front::wgsl,
         valid::{Capabilities, ValidationFlags, Validator},
@@ -32,7 +32,7 @@ fn source(effect: &str) -> anyhow::Result<String> {
     Ok(src)
 }
 
-fn color_target(ctx: &WgpuContext, samples: u32) -> wgpu::TextureView {
+fn color_target(ctx: &WgpuContext, samples: u32, [width, height]: [u32; 2]) -> wgpu::TextureView {
     let mut usage = wgpu::TextureUsages::RENDER_ATTACHMENT;
     if samples == 1 {
         usage |= wgpu::TextureUsages::TEXTURE_BINDING;
@@ -41,8 +41,8 @@ fn color_target(ctx: &WgpuContext, samples: u32) -> wgpu::TextureView {
         .create_texture(&wgpu::TextureDescriptor {
             label: Some("camera_color"),
             size: wgpu::Extent3d {
-                width: ctx.config.width,
-                height: ctx.config.height,
+                width,
+                height,
                 depth_or_array_layers: 1,
             },
             dimension: wgpu::TextureDimension::D2,
@@ -57,13 +57,14 @@ fn color_target(ctx: &WgpuContext, samples: u32) -> wgpu::TextureView {
 
 pub(super) struct CameraPass {
     pub msaa: Option<wgpu::TextureView>,
+    size: [u32; 2],
     color: Option<(wgpu::TextureView, wgpu::BindGroup)>,
-    layout: wgpu::BindGroupLayout,
+    pub(super) layout: wgpu::BindGroupLayout,
     uniform: wgpu::Buffer,
     sampler: wgpu::Sampler,
-    effects: HashMap<String, Option<wgpu::RenderPipeline>>,
+    pub(super) effects: HashMap<String, Option<wgpu::RenderPipeline>>,
     current: Option<String>,
-    params: [f32; 8],
+    pub(super) params: [f32; 8],
     rect: Option<[u32; 4]>,
 }
 
@@ -115,6 +116,7 @@ impl CameraPass {
         });
         Self {
             msaa: None,
+            size: [ctx.config.width, ctx.config.height],
             color: None,
             layout,
             uniform,
@@ -135,27 +137,29 @@ impl CameraPass {
             }
         }
     }
-    pub fn resize(&mut self, ctx: &WgpuContext, count: u32) {
-        self.msaa = (count > 1).then(|| color_target(ctx, count));
+    pub fn resize(&mut self, ctx: &WgpuContext, count: u32, size: [u32; 2]) {
+        self.size = size;
+        self.msaa = None;
+        self.msaa = (count > 1).then(|| color_target(ctx, count, size));
         self.color = None;
     }
-    fn compile(
-        &self,
-        ctx: &WgpuContext,
+    pub(super) fn compile(
+        binding: &wgpu::BindGroupLayout,
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
         vfs: &dyn Vfs,
         path: &str,
     ) -> anyhow::Result<wgpu::RenderPipeline> {
         let uri = VfsPath::parse(path).context("invalid camera shader URI")?;
         let text = String::from_utf8(vfs.read(&uri)?).context("camera shader UTF-8")?;
         let code = source(&text)?;
-        let device = &ctx.device;
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some(path),
             source: wgpu::ShaderSource::Wgsl(code.into()),
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("camera_post_pipeline"),
-            bind_group_layouts: &[&self.layout],
+            bind_group_layouts: &[binding],
             push_constant_ranges: &[],
         });
         Ok(
@@ -172,7 +176,7 @@ impl CameraPass {
                     module: &module,
                     entry_point: Some("weCameraFragment"),
                     targets: &[Some(wgpu::ColorTargetState {
-                        format: ctx.config.format,
+                        format,
                         blend: None,
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
@@ -192,20 +196,21 @@ impl CameraPass {
             return;
         };
         if !self.effects.contains_key(path) {
-            let pipeline = match self.compile(ctx, vfs, path) {
-                Ok(p) => Some(p),
-                Err(e) => {
-                    tracing::error!(shader = path, "camera shader disabled: {e:#}");
-                    None
-                }
-            };
+            let pipeline =
+                match Self::compile(&self.layout, &ctx.device, ctx.config.format, vfs, path) {
+                    Ok(p) => Some(p),
+                    Err(e) => {
+                        tracing::error!(shader = path, "camera shader disabled: {e:#}");
+                        None
+                    }
+                };
             self.effects.insert(path.to_owned(), pipeline);
         }
         if self.effects[path].is_none() {
             return;
         }
         if self.color.is_none() {
-            let view = color_target(ctx, 1);
+            let view = color_target(ctx, 1, self.size);
             let group = ctx.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("camera_post_group"),
                 layout: &self.layout,
@@ -233,8 +238,8 @@ impl CameraPass {
             y,
             w,
             h,
-            1. / ctx.config.width as f32,
-            1. / ctx.config.height as f32,
+            1. / self.size[0] as f32,
+            1. / self.size[1] as f32,
             0.,
             0.,
         ]);

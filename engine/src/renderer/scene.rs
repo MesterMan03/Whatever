@@ -63,12 +63,14 @@ pub struct MeshDrawable {
     local_bounds: Option<Bounds>,
     pub(super) transform: Transform,
     source: Arc<Vec<Vertex>>,
+    skin: Option<super::skinning::Binding>,
     dirty: bool,
     pub vertex_buffer: wgpu::Buffer,
     pub index_buffer: wgpu::Buffer,
     pub batches: Arc<[MeshBatch]>,
     pub materials: Arc<[wgpu::BindGroup]>,
     pub texture_override: Option<Arc<wgpu::BindGroup>>,
+    pub(super) panel_material: Option<wgpu::BindGroup>,
     mirrored: bool,
     pub texture_path: Option<String>,
     pub mesh_path: String,
@@ -83,6 +85,7 @@ pub struct MeshBatch {
 }
 
 struct CachedMesh {
+    skins: Arc<[super::skinning::Skin]>,
     bounds: Option<Bounds>,
     vertices: Arc<Vec<Vertex>>,
     indices: Vec<u32>,
@@ -163,7 +166,7 @@ impl Scene {
             queue.write_buffer(&quad.vertex_buffer, 0, bytemuck::cast_slice(&verts));
             if quad.texture_path != sprite.texture {
                 let tex = load_texture(device, queue, vfs, &sprite.texture)?;
-                quad.bind_group = make_bind_group(device, bgl, &tex);
+                quad.bind_group = tex.bind_group(device, bgl);
                 quad.texture_path = sprite.texture.clone();
             }
             quad.shader_path = sprite.shader.clone();
@@ -187,7 +190,7 @@ impl Scene {
             TexturedQuad {
                 vertex_buffer,
                 index_buffer,
-                bind_group: make_bind_group(device, bgl, &tex),
+                bind_group: tex.bind_group(device, bgl),
                 texture_path: sprite.texture.clone(),
                 shader_path: sprite.shader.clone(),
             },
@@ -280,7 +283,7 @@ impl Scene {
                     m.wrap,
                     wgpu::FilterMode::Linear,
                 );
-                materials.push(make_bind_group(device, bgl, &texture));
+                materials.push(texture.bind_group(device, bgl));
             }
             let batches = cpu
                 .primitives
@@ -296,6 +299,7 @@ impl Scene {
                 CachedMesh {
                     bounds: Bounds::from_vertices(&cpu.vertices),
                     vertices: Arc::new(cpu.vertices),
+                    skins: cpu.skins.into(),
                     indices: cpu.indices,
                     index_buffers: [None, None],
                     local_buffer: None,
@@ -350,7 +354,7 @@ impl Scene {
                 Some(binding)
             } else {
                 let texture = load_texture(device, queue, vfs, path)?;
-                let binding = Arc::new(make_bind_group(device, bgl, &texture));
+                let binding = Arc::new(texture.bind_group(device, bgl));
                 self.overrides
                     .insert(path.clone(), Arc::downgrade(&binding));
                 Some(binding)
@@ -370,12 +374,18 @@ impl Scene {
                     .and_then(|b| b.transform(transform)),
                 transform: transform.clone(),
                 source: cached.vertices.clone(),
+                skin: if mode == Mode::Cpu {
+                    super::skinning::Binding::new(&cached.skins)
+                } else {
+                    None
+                },
                 dirty: false,
                 vertex_buffer,
                 index_buffer,
                 batches: cached.batches.clone(),
                 materials: cached.materials.clone(),
                 texture_override,
+                panel_material: None,
                 mirrored,
                 texture_path: mesh_renderer.texture.clone(),
                 mesh_path: mesh_renderer.mesh.clone(),
@@ -390,11 +400,28 @@ impl Scene {
         self.entity_meshes.remove(&entity_idx);
     }
 
+    pub(super) fn sync_skins(&mut self, world: &crate::ecs::World) {
+        for (&idx, mesh) in &mut self.entity_meshes {
+            if let Some(skin) = &mut mesh.skin {
+                if skin.update(world, idx) {
+                    mesh.dirty = true;
+                    mesh.shadow_stamp = caster_stamp(mesh.shadow_stamp != 0);
+                }
+                if mesh.dirty {
+                    mesh.world_bounds = mesh
+                        .local_bounds
+                        .and_then(|bounds| bounds.include_poses(&mesh.transform, skin.poses()));
+                }
+            }
+        }
+    }
+
     /// Stage moving meshes together; only the last pose before this draw reaches the GPU.
     pub(super) fn upload_meshes(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         device: &wgpu::Device,
+        camera: &visibility::Frustum,
     ) {
         if self.overrides.len() > self.entity_meshes.len() {
             self.overrides
@@ -402,6 +429,12 @@ impl Scene {
         }
         self.mesh_uploads.recall();
         for mesh in self.entity_meshes.values_mut() {
+            // Defer CPU skinning and staging until the current pose can
+            // contribute. Keep the dirty bit even if the actor stops moving.
+            // Off-screen casters may still be visible in a shadow camera.
+            if mesh.dirty && mesh.shadow_stamp == 0 && !camera.contains(mesh.world_bounds) {
+                continue;
+            }
             if std::mem::take(&mut mesh.dirty) {
                 let vertices = &mesh.source;
                 let bytes = std::mem::size_of_val(vertices.as_slice()) as u64;
@@ -413,11 +446,12 @@ impl Scene {
                         size,
                         device,
                     );
-                    bake(
-                        vertices,
-                        &mesh.transform,
-                        bytemuck::cast_slice_mut(&mut view),
-                    );
+                    let out = bytemuck::cast_slice_mut(&mut view);
+                    if let Some(skin) = &mesh.skin {
+                        skin.bake(vertices, &mesh.transform, out);
+                    } else {
+                        bake(vertices, &mesh.transform, out);
+                    }
                 }
             }
         }
@@ -476,7 +510,7 @@ fn build_vertices(transform: &Transform) -> [Vertex; 4] {
 }
 
 /// Precompute the linear and inverse-transpose parts once per changed pose.
-fn bake(source: &[Vertex], transform: &Transform, out: &mut [Vertex]) {
+pub(super) fn bake(source: &[Vertex], transform: &Transform, out: &mut [Vertex]) {
     let origin = Vec3A::from_array(transform.position);
     let scale = Vec3A::from_array(transform.scale);
     let rotation = Mat3A::from_quat(Quat::from_array(transform.rotation));
@@ -506,27 +540,6 @@ fn load_texture(
     let vfs_path = VfsPath::parse(texture_path)
         .ok_or_else(|| anyhow::anyhow!("invalid VFS texture path: {texture_path}"))?;
     load_from_vfs(device, queue, vfs, &vfs_path)
-}
-
-fn make_bind_group(
-    device: &wgpu::Device,
-    bgl: &wgpu::BindGroupLayout,
-    texture: &GpuTexture,
-) -> wgpu::BindGroup {
-    device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("texture_bg"),
-        layout: bgl,
-        entries: &[
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(&texture.view),
-            },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: wgpu::BindingResource::Sampler(&texture.sampler),
-            },
-        ],
-    })
 }
 
 impl Default for Scene {

@@ -32,6 +32,30 @@ impl Bounds {
         let radius = (max - min) * 0.5;
         (center.is_finite() && radius.is_finite()).then_some(Self { center, radius })
     }
+    /// A weighted skin lies within the union of its transformed source
+    /// boxes. Include the ordinary model transform for unbound primitives.
+    pub fn include_poses(
+        self,
+        root: &Transform,
+        poses: impl Iterator<Item = glam::Affine3A>,
+    ) -> Option<Self> {
+        let base = self.transform(root)?;
+        let mut min = base.center - base.radius;
+        let mut max = base.center + base.radius;
+        for pose in poses {
+            let center = pose.transform_point3a(self.center);
+            let radius = pose.matrix3.abs() * self.radius;
+            if !(center.is_finite() && radius.is_finite()) {
+                return None;
+            }
+            min = min.min(center - radius);
+            max = max.max(center + radius);
+        }
+        let center = (max + min) * 0.5;
+        let radius = (max - min) * 0.5;
+        (center.is_finite() && radius.is_finite()).then_some(Self { center, radius })
+    }
+
     pub fn transform(self, pose: &Transform) -> Option<Self> {
         let q = Quat::from_array(pose.rotation);
         if !q.is_normalized() {

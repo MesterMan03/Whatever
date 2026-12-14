@@ -1,7 +1,7 @@
 mod bridge;
 mod component_rows;
 mod startup;
-pub use startup::StartupProgress;
+pub use startup::{StartupProgress, StartupView};
 mod config;
 mod mode;
 mod scheduler;
