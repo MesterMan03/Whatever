@@ -60,7 +60,19 @@ function commonJs(
     )
     .join("");
   const prelude = `const module={exports:{}};let exports=module.exports;const require=name=>{switch(name){${cases}default:throw Error('Module is not a declared local dependency');}};\n`;
-  if (ts.isExternalModule(source)) return (output: string) => imports + "\n" + prelude + output;
+  // The program can mark a .cjs/.cts file as external from its extension.
+  // Only an explicit ES module should supply its own exports. A plain
+  // module.exports assignment still needs the generated default export.
+  const explicitModule = source.statements.some(
+    (node) =>
+      ts.isImportDeclaration(node) ||
+      ts.isImportEqualsDeclaration(node) ||
+      ts.isExportDeclaration(node) ||
+      ts.isExportAssignment(node) ||
+      (ts.canHaveModifiers(node) &&
+        ts.getModifiers(node)?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)),
+  );
+  if (explicitModule) return (output: string) => imports + "\n" + prelude + output;
   const named = [...exports]
     .filter((value) => value !== "default" && /^[A-Za-z_$][\w$]*$/.test(value))
     .map((value) => `export const ${value}=module.exports[${JSON.stringify(value)}];`)

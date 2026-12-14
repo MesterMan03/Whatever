@@ -184,6 +184,19 @@ Engine.on('init',()=>{
   expect(output).not.toContain("removed component ticked");
 });
 
+test("CommonJS helpers expose default and named values alongside ESM with local require", async () => {
+  await run(`import {Engine} from "@whatever-engine/api";
+    import config, {answer} from "./settings.cjs";
+    import {twice} from "./mixed.ts";
+    Engine.on("init", () => {
+      if (answer !== 21 || config.answer !== answer || twice !== 42) throw Error("module interop");
+      Engine.log("info", "PORTABLE_OK");
+    });`, {
+    "scripts/settings.cjs": "module.exports = {answer:21};",
+    "scripts/mixed.ts": "export const twice:number = require('./settings.cjs').answer * 2;",
+  });
+});
+
 test("source changes compile on the destination machine and do not reuse stale transforms", async () => {
   for (const answer of [13, 29]) {
     const output = await run(`import {Engine} from '@whatever-engine/api';import {value} from './value.ts';
