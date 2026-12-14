@@ -1,0 +1,9 @@
+[mod]
+id="core"
+name="Relay Station"
+version="0.1.0"
+description="Local PR 13 demonstration"
+[script]
+client="scripts/client.ts"
+[assets]
+root="assets"

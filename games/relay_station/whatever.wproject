@@ -1,0 +1,7 @@
+version = 1
+name = "Whatever Engine   /   Relay Station   /   0.13.2"
+id = "relay_station_pr13"
+mods = ["mods/core"]
+[build]
+version = "0.1.0"
+exclude_mods = []
