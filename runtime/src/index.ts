@@ -19,10 +19,10 @@ export { Engine } from "./components/engine.ts";
 export type { PadButton, GamepadSnapshot } from "./controllers.ts";
 export type { BindingPrompt } from "./actions.ts";
 export { Input, PressedKeys } from "./input.ts";
-export type { KeyCode, MouseButtonCode } from "./input.ts";
+export type { KeyCode, MouseButtonCode, PointerInput } from "./input.ts";
 export { Time } from "./time.ts";
 export type { MemoryUsage } from "./profiler.ts";
-export type { WindowMode } from "./components/window.ts";
+export type { WindowMode, InputMode, PresentationOptions } from "./components/window.ts";
 export { Window } from "./components/window.ts";
 export { File } from "./components/file.ts";
 export { Microphone, type MicrophoneChunk } from "./components/microphone.ts";
@@ -56,3 +56,15 @@ export type { ComponentSnapshot, DeepReadonly } from "./scene-store.ts";
 
 export { Profiler } from "./profiler.ts";
 export type { TickTimings, FrameTimings } from "./profiler.ts";
+export { Skeleton, PoseMath } from "./pose.ts";
+export type {
+  AnimationPose,
+  JointPose,
+  Point3,
+  Rotation4,
+  RigJoint,
+  ChainTarget,
+  ChainResult,
+} from "./pose.ts";
+export { AnimationController } from "./animation.ts";
+export type { AnimationClip, AnimationKey, AnimationMarker, PlayOptions } from "./animation.ts";

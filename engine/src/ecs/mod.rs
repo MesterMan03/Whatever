@@ -23,7 +23,7 @@ pub use components::{COMPONENT_SCREEN_PANEL, ScreenPanel, TextAlign};
 pub use entity::EntityId;
 pub(crate) use snapshot::entity_metadata;
 pub use snapshot::entity_snapshot;
-pub use world::World;
+pub use world::{SharedRows, World};
 
 #[cfg(test)]
 pub(crate) use registry::register_test_component;

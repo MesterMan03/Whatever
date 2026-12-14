@@ -5471,6 +5471,7 @@ dependencies = [
 name = "whatever-engine"
 version = "0.13.2"
 dependencies = [
+ "ab_glyph",
  "anyhow",
  "base64 0.22.1",
  "bytemuck",
@@ -5506,6 +5507,7 @@ dependencies = [
  "whatever-platform",
  "whatever-render-deps",
  "whatever-script-vm",
+ "windows 0.58.0",
  "zeroize",
  "zip",
 ]

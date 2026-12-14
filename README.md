@@ -83,6 +83,7 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
       component_rows.rs Active script membership, packed fields and revision deltas
       studio_client_tests.rs  Windowless player input and HUD verification
       simulation/columns.rs  Bulk field selection and validated commits
+      simulation/input_steps.rs  Opt-in background test playback from the parent process
       simulation/typed.rs  Validated scalar and transform operations on the live world
       simulation/consent.rs  Per-game and per-mod microphone decisions
       simulation/microphone.rs  Foreground audio capture and PCM buffers
@@ -110,7 +111,12 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
       bake.rs           Direct visibility and single diffuse bounce sampling
       geometry.rs       Transformed mesh collection, BVH and ray intersection
       tests.rs          Occlusion, encoding, mixed and cancelled bakes
-    renderer/           wgpu, scene rendering, mesh instancing and GPU timestamp queries
+    renderer/           wgpu, scene rendering, mesh instancing, panel surfaces and GPU timestamp queries
+      reconstruction.rs Scene scaling, frame interpolation and presentation history
+      reconstruction.wgsl  Bounded cubic filtering, depth reprojection and optical flow
+      opening.rs        First scene worker, model and shader loading progress
+      xbox_shaders.rs   Windows export of Direct3D shader stages for Xbox
+      fxc_archive.rs    Shader stage keys and checksummed archive encoding
       clusters.rs       Frustum culling, depth slices and light selection
       clustered.wgsl    Shared fragment iterators and baked diffuse sampling
       cluster_tests.rs  Projection, mask and capacity regressions
@@ -121,7 +127,9 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
       visibility.rs     Conservative frustum tests for opt-in mesh materials
       camera_pass.rs    Optional camera effects after multisample resolve
       camera_pass.wgsl  Shared full-screen triangle and camera sampling helpers
-      model.rs          Static glTF scene, geometry and base-color material import
+      model.rs          glTF geometry, skin and base-color material import
+      skinning.rs       Joint binding and deformation of skinned meshes
+      surfaces.rs       Cached render targets for panels mapped onto mesh and sprite UVs
       model_tests.rs    Binary glTF fixtures and importer regression checks
       render.rs         Renderer, pipelines and render passes
       world.rs          Shared ECS-to-render updates for player and editor
@@ -244,6 +252,8 @@ runtime/                @whatever-engine/api TypeScript package
     environment.ts      Contained virtual source filesystem
   embedded/             SDK entry for engine deliveries and class registration
   src/                  Public namespaces, direct calls and entity references
+    animation.ts        Layered clips, joint masks, fades, sockets and constraints
+    pose.ts             Pose transforms, quaternion math and inverse kinematics
     host-fields.ts      Conversion between SDK and native field names
     components/microphone.ts  Mod-scoped microphone API
     dispatch.ts         Engine delivery and component/tick scheduling
@@ -269,6 +279,8 @@ tools/                  VM builds, generated assets and integration tests
   setup-jsc.ps1         Verify and stage Windows JavaScriptCore libraries
   build-native.ts       Shared native build, loader setup and standalone game launcher
   xbox-player/          Xbox player kit, VM image and optional trusted JavaScriptCore builds
+    shaders.ts          Stage the matching DX12 renderer and UI shader sources
+    shader-cache.rs     Look up packaged shader bytecode with a runtime fallback
   native-libraries.ts   Native dependency closure, deduplication and relative loader paths
   check-versions.ts     Shared release version and lockfile audit
   package-editor.ts     Portable editor assembly, dependency bundling and relocation smoke
@@ -376,7 +388,13 @@ The player's F1 overlay shows presented frames and completed simulation ticks pe
 
 On systems that miss refreshes while waiting for the next buffer, compare a run with `WHATEVER_VSYNC_QUEUE_FRAMES=2`. This asks the backend to allow an extra queued frame. That can smooth uneven workloads at the cost of more input delay. The request is a hint to the backend. The default is one frame with VSync and two without.
 
-To profile a desktop run, set `WHATEVER_FRAME_TRACE` to a new CSV file path. Frame rows include the frame and tick numbers plus CPU stage timings. GPU rows associate asynchronously resolved timings with frame numbers on supported adapters. Add `WHATEVER_TRACE_CAMERA=1` to record `view,frame,sample_ms,x,y,z` in the same file. The timestamp is the local time of the interpolation sample in milliseconds since trace setup. Compare distance moved per sample interval on a straight path at steady speed. For a comparison run with the previous arrival-time interpolation, set `WHATEVER_DISABLE_FIXED_PRESENTATION=1`. Remove the variables for normal play.
+To profile a desktop run, set `WHATEVER_FRAME_TRACE` to a new CSV file path. Frame rows include the frame and tick numbers plus CPU stage timings. GPU rows associate asynchronously resolved timings with frame numbers on supported adapters. The companion `passes,frame,scene_ms,camera_ms,reconstruction_ms` rows divide that interval at the ends of the scene, camera effects and reconstruction passes. A skipped pass takes zero. These counters exclude the HUD, swap chain wait, any later real endpoint and display latency. Add `WHATEVER_TRACE_CAMERA=1` to record `view,frame,sample_ms,x,y,z` in the same file. The timestamp is the local time of the interpolation sample in milliseconds since trace setup. Compare distance moved per sample interval on a straight path at steady speed. For a comparison run with the previous arrival-time interpolation, set `WHATEVER_DISABLE_FIXED_PRESENTATION=1`. Remove the variables for normal play.
+
+To profile an Xbox development build, set `WHATEVER_XBOX_TRACE=1` when compiling the kit. The host samples every ninth frame into the game log. `CPU_FRAME` records the frame number, frame interval, world synchronization, acquisition, light preparation, encoding, submission, presentation and draw count. `GPU_FRAME` records the frame number and the three pass intervals above. Times are milliseconds. Remove the variable and rebuild the kit for distribution.
+
+A private test client can set `WHATEVER_BACKGROUND_TEST=1` and `WHATEVER_TEST_STORAGE` to an absolute path for local data, including mod saves. Windows Known Folders can ignore changes to `LOCALAPPDATA`. This override is inactive in normal launches.
+
+For isolated desktop integration tests, launch a private client with both `WHATEVER_BACKGROUND_TEST=1` and `WHATEVER_STEP_INPUT=1`. Its standard input accepts a JSON line per step, for example `{"ticks":3,"keys":["KeyW"],"mouse":[4,-2],"left":false,"done":17}`. Key and mouse button states are held for the specified 1–3600 ticks. Pointer movement and optional `text` apply once. The normal simulation, scripts and physics run for each tick, then wait for the next step. `STEP_RATE` reports the initial tick frequency and `STEP_FINISHED 17` acknowledges simulation completion through logging. Allow the renderer to present before capturing. Closing the pipe stops the test. The mode has no world inspection, console command or focus control interface.
 
 Server mode creates no window, graphics context, egui context or audio output device. It uses the same simulation worker with empty input. Enter built-in or mod console commands on stdin (`help`, `help dev`, `netdemo codec`). Stop it with Ctrl+C, SIGTERM on Unix, or `quit` / `stop`. The executable still links desktop libraries; a smaller server-only build is separate future work.
 

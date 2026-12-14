@@ -115,7 +115,7 @@ pub(super) fn load(bytes: &[u8], scene_name: Option<&str>) -> Result<CpuMesh> {
             .unwrap_or_else(|| format!("Node {}", node.index()));
         if let Some(mesh) = node.mesh() {
             importer
-                .geometry(mesh, world)
+                .geometry(mesh, world, node.skin())
                 .with_context(|| format!("node {name}"))?;
         }
         importer.mesh.nodes.push(ModelNode {
@@ -130,7 +130,7 @@ pub(super) fn load(bytes: &[u8], scene_name: Option<&str>) -> Result<CpuMesh> {
     // Older mesh-only documents have no scene nodes.
     if document.nodes().len() == 0 && document.scenes().len() == 0 {
         for mesh in document.meshes() {
-            importer.geometry(mesh, Mat4::IDENTITY)?;
+            importer.geometry(mesh, Mat4::IDENTITY, None)?;
         }
     }
     ensure!(
@@ -147,7 +147,7 @@ struct Importer<'a> {
 }
 
 impl Importer<'_> {
-    fn geometry(&mut self, mesh: gltf::Mesh, world: Mat4) -> Result<()> {
+    fn geometry(&mut self, mesh: gltf::Mesh, world: Mat4, skin: Option<gltf::Skin>) -> Result<()> {
         for p in mesh.primitives() {
             if !matches!(
                 p.mode(),
@@ -161,13 +161,18 @@ impl Importer<'_> {
                 );
                 continue;
             }
-            self.primitive(&p, world)
+            self.primitive(&p, world, skin.as_ref())
                 .with_context(|| format!("mesh {} primitive {}", mesh.index(), p.index()))?;
         }
         Ok(())
     }
 
-    fn primitive(&mut self, p: &gltf::Primitive, world: Mat4) -> Result<()> {
+    fn primitive(
+        &mut self,
+        p: &gltf::Primitive,
+        world: Mat4,
+        skin: Option<&gltf::Skin>,
+    ) -> Result<()> {
         let material = self.material(p.material())?;
         let reader = p.reader(|b| self.buffers.get(b.index()).map(|b| b.0.as_slice()));
         let positions: Vec<_> = reader
@@ -257,6 +262,23 @@ impl Importer<'_> {
         let end = start
             .checked_add(u32::try_from(indices.len())?)
             .context("model exceeds u32 indices")?;
+        if let Some(skin) = skin {
+            match super::skinning::Skin::read(
+                skin,
+                p,
+                self.buffers,
+                world,
+                base as usize,
+                positions.len(),
+                normals.is_none().then_some(indices.as_slice()),
+            ) {
+                Ok(data) => self.mesh.skins.push(data),
+                Err(e) => tracing::warn!(
+                    "rendering unbound primitive {} in bind pose: {e}",
+                    p.index()
+                ),
+            }
+        }
         if let Some(normals) = normals {
             base.checked_add(count)
                 .context("model exceeds u32 vertices")?;

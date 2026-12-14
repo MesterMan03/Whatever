@@ -37,6 +37,24 @@ export const File = {
     });
   },
 
+  /** Sorted file names directly under a directory in this mod's storage. */
+  list(path: string): Promise<string[]> {
+    return new Promise((resolve, reject) => {
+      const request_id = nextReqId();
+      _fileCallbacks.set(request_id, {
+        resolve: (b64) => {
+          try {
+            resolve(JSON.parse(Buffer.from(b64!, "base64").toString("utf8")));
+          } catch (error) {
+            reject(error);
+          }
+        },
+        reject,
+      });
+      _send({ type: "FileList", request_id, path });
+    });
+  },
+
   /** Delete a sandboxed file for this mod. */
   delete(path: string): Promise<void> {
     return new Promise((resolve, reject) => {

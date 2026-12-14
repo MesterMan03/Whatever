@@ -81,7 +81,13 @@ fn non_fixed_bodies_follow_world_membership_and_type_changes() {
         physics.request(&mut world, request.clone()).expect("query"),
         json!([reference(prop), reference(lift)])
     );
-    set(&mut physics, &mut world, prop, BODY, json!({"type":"fixed"}));
+    set(
+        &mut physics,
+        &mut world,
+        prop,
+        BODY,
+        json!({"type":"fixed"}),
+    );
     assert_eq!(
         physics.request(&mut world, request).expect("after change"),
         json!([reference(lift)])
@@ -138,7 +144,8 @@ fn shape_queries_respect_geometry_filters_and_live_body_positions() {
         physics.request(&mut world, bar.clone()).expect("unrotated"),
         Value::Null
     );
-    bar["rotation"] = json!([0, 0.7071068, 0, 0.7071068]);
+    let half = std::f32::consts::FRAC_1_SQRT_2;
+    bar["rotation"] = json!([0, half, 0, half]);
     assert_eq!(
         physics.request(&mut world, bar.clone()).expect("rotated"),
         hit
@@ -964,6 +971,115 @@ fn body_and_attached_shape_edits_keep_forces_and_update_only_their_own_state() {
             < -0.1
     );
     assert!(std::sync::Arc::ptr_eq(&status, &world.custom[STATUS]));
+}
+
+#[test]
+fn moving_scene_parents_updates_body_and_standalone_queries_without_rebuilding() {
+    let mut world = World::new();
+    let mut physics = PhysicsRegistry::default();
+    let arena = physics.ensure_default(&mut world);
+    let group = world.create_entity();
+    let branch = world.create_entity();
+    transform(&mut world, group, [0., 0., 0.]);
+    transform(&mut world, branch, [1., 0., 0.]);
+    world.set_parent(branch, Some(group));
+    let actor = body(&mut physics, &mut world, [2., 2., 0.], "dynamic");
+    world.set_parent(actor, Some(branch));
+    let seat = world.create_entity();
+    transform(&mut world, seat, [6., 1., 0.]);
+    world.set_parent(seat, Some(group));
+    set(
+        &mut physics,
+        &mut world,
+        seat,
+        COLLIDER,
+        json!({"body":null,"position":[1.,0.,0.],"shape":{"type":"box","size":[1,1,1]}}),
+    );
+    command(
+        &mut physics,
+        &mut world,
+        actor,
+        "setLinearVelocity",
+        [1., 0., -2.],
+    );
+    let status = world.custom[STATUS].clone();
+    let ray = |physics: &mut PhysicsRegistry, world: &mut World, x: f32| {
+        physics.request(world, json!({"op":"castRay","world":reference(arena),"origin":[x,6,0],"direction":[0,-1,0],"maxDistance":10})).expect("cast")
+    };
+    assert_eq!(
+        ray(&mut physics, &mut world, 3.)["collider"],
+        reference(actor)
+    );
+    assert_eq!(
+        ray(&mut physics, &mut world, 7.)["collider"],
+        reference(seat)
+    );
+    for (id, x) in [(group, 5.), (branch, 3.), (group, 10.)] {
+        physics.component_changed(&world, id, "core:transform");
+        transform(&mut world, id, [x, 0., 0.]);
+    }
+    assert!(ray(&mut physics, &mut world, 3.).is_null());
+    assert!(ray(&mut physics, &mut world, 7.).is_null());
+    assert_eq!(
+        ray(&mut physics, &mut world, 15.)["collider"],
+        reference(actor)
+    );
+    assert_eq!(
+        ray(&mut physics, &mut world, 17.)["collider"],
+        reference(seat)
+    );
+    assert_eq!(state(&world, actor)["position"], json!([15., 2., 0.]));
+    assert_eq!(state(&world, actor)["linearVelocity"], json!([1., 0., -2.]));
+    assert!(std::sync::Arc::ptr_eq(&status, &world.custom[STATUS]));
+
+    // A structural collider edit must also replace the cached local offset.
+    edit(
+        &mut physics,
+        &mut world,
+        seat,
+        COLLIDER,
+        json!({"body":null,"position":[-1.,0.,0.],"shape":{"type":"box","size":[1,1,1]}}),
+    );
+    physics.synchronize(&mut world).expect("offset");
+    let status = world.custom[STATUS].clone();
+    physics.component_changed(&world, seat, "core:transform");
+    transform(&mut world, seat, [12., 1., 0.]);
+    assert_eq!(
+        ray(&mut physics, &mut world, 21.)["collider"],
+        reference(seat)
+    );
+    assert!(std::sync::Arc::ptr_eq(&status, &world.custom[STATUS]));
+}
+
+#[test]
+fn invalidating_a_live_body_pose_reconciles_status_and_recreates_a_removed_transform() {
+    let mut world = World::new();
+    let mut physics = PhysicsRegistry::default();
+    let parent = world.create_entity();
+    transform(&mut world, parent, [0., 0., 0.]);
+    let child = body(&mut physics, &mut world, [0., 5., 0.], "dynamic");
+    world.set_parent(child, Some(parent));
+    physics.synchronize(&mut world).expect("sync");
+    physics.component_changed(&world, parent, "core:transform");
+    world.set_component(
+        &parent,
+        "core:transform",
+        json!({"position":[0,0,0],"rotation":[0,0,0,1],"scale":[0,0,0]}),
+    );
+    physics.synchronize(&mut world).expect("zero scale");
+    assert_eq!(
+        world.get_component(&child, STATUS).expect("status")["body"]["active"],
+        false
+    );
+    assert!(world.get_component(&child, STATE).is_none());
+    physics.component_changed(&world, parent, "core:transform");
+    transform(&mut world, parent, [2., 0., 0.]);
+    physics.synchronize(&mut world).expect("restored scale");
+    assert_eq!(state(&world, child)["position"], json!([2., 5., 0.]));
+    physics.component_changed(&world, child, "core:transform");
+    assert!(world.remove_component(&child, "core:transform"));
+    physics.synchronize(&mut world).expect("recreate transform");
+    assert_eq!(state(&world, child)["position"], json!([2., 0., 0.]));
 }
 
 #[test]

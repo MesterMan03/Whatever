@@ -4,7 +4,7 @@ A WPAK file stores distributed mod files. Packing changes their physical locatio
 
 ## Export and routing
 
-The editor’s game build and `wmod package` pack the selected mods in the export staging directory. An exported `whatever.wproject` has `packed = true` under `[build]`. The player opens the required build catalog at `packs/manifest.json`. Every mod keeps its root `mod.toml` loose. Core’s `meta.toml` also stays loose. The launcher, native libraries and branding retain their normal deployment paths. Source projects remain editable.
+The editor’s game build and `wmod package` pack the selected mods in the export staging directory. An exported `whatever.wproject` has `packed = true` under `[build]`. The player opens the required build catalog at `packs/manifest.json`. Every mod keeps its root `mod.toml` loose. Core’s `meta.toml` also stays loose. Once the packer has written the archives, it drops empty directories under the staged `mods/` tree. Loose content keeps its original path. This step leaves the source project and the separate `mods_user/` install location alone. The launcher, native libraries and branding retain their normal deployment paths. Source projects remain editable.
 
 Files with the same destination across mods share one archive. The built-in rules use the final extension, ignoring ASCII case. Empty categories produce no archive. A routing category does not add engine decoder support for its extensions.
 

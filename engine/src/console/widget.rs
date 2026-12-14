@@ -49,7 +49,7 @@ pub enum ConsoleAction {
     Quit,
     SendIpc {
         mod_id: String,
-        message: EngineMessage,
+        message: Box<EngineMessage>,
     },
     SetFpsCap(Option<f64>),
     SetVsync(bool),
@@ -535,7 +535,10 @@ impl DevConsole {
         if matches!(action, ConsoleAction::None)
             && let Some((mod_id, message)) = self.pending_suggest_ipc.take()
         {
-            return ConsoleAction::SendIpc { mod_id, message };
+            return ConsoleAction::SendIpc {
+                mod_id,
+                message: Box::new(message),
+            };
         }
         action
     }
@@ -814,11 +817,11 @@ impl DevConsole {
 
                 ConsoleAction::SendIpc {
                     mod_id: mod_id.clone(),
-                    message: EngineMessage::CommandInvoke {
+                    message: Box::new(EngineMessage::CommandInvoke {
                         request_id,
                         command_path,
                         args: args_json,
-                    },
+                    }),
                 }
             }
         }
@@ -1023,8 +1026,8 @@ mod tests {
             assert!(!console.is_shutdown_command(name));
             assert!(!console.is_shutdown_command(&format!("demo:{name}")));
             assert!(matches!(execute(&mut console, &format!("demo:{name}")),
-                ConsoleAction::SendIpc { mod_id, message: EngineMessage::CommandInvoke {command_path, ..} }
-                if mod_id == "demo" && command_path == [name]));
+                ConsoleAction::SendIpc { mod_id, message }
+                if mod_id == "demo" && matches!(message.as_ref(),EngineMessage::CommandInvoke {command_path, ..} if command_path.as_slice()==[name])));
             console.handle_command_response(vec![], None);
         }
         assert!(matches!(
@@ -1322,10 +1325,8 @@ mod argument_tests {
             game.debug.shared_switches(),
             &world,
         );
-        assert!(
-            matches!(valid, ConsoleAction::SendIpc { mod_id, message: EngineMessage::CommandInvoke {args, ..} }
-            if mod_id == "core" && args == vec![serde_json::json!("active")])
-        );
+        assert!(matches!(valid, ConsoleAction::SendIpc { mod_id, message }
+            if mod_id == "core" && matches!(message.as_ref(),EngineMessage::CommandInvoke {args,..} if args.as_slice()==[serde_json::json!("active")])));
         console.handle_command_response(vec![], None);
 
         // Both sides are qualified, while IPC keeps the mod's original handler key.
@@ -1344,10 +1345,8 @@ mod argument_tests {
             game.debug.shared_switches(),
             &world,
         );
-        assert!(
-            matches!(aliased, ConsoleAction::SendIpc {message: EngineMessage::CommandInvoke {command_path, ..}, ..}
-            if command_path == ["help"])
-        );
+        assert!(matches!(aliased, ConsoleAction::SendIpc {message, ..}
+            if matches!(message.as_ref(),EngineMessage::CommandInvoke {command_path, ..} if command_path.as_slice()==["help"])));
         let mut suggest_spec = alias_spec;
         suggest_spec.args[0].arg_type = "string".into();
         let alias = command_node_from_spec(&suggest_spec, "active");

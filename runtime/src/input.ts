@@ -286,6 +286,20 @@ let currentMouseButtonsReleased: readonly MouseButtonCode[] = Object.freeze([]);
 let currentMouseButtonsPressed: readonly MouseButtonCode[] = Object.freeze([]);
 let currentMouseDelta: readonly [number, number] = Object.freeze([0, 0]);
 let currentMouseCaptured = false;
+let windowFocused = true;
+let nativeConsoleOpen = false;
+export interface PointerInput {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly inside: boolean;
+  readonly down: boolean;
+  readonly pressed: boolean;
+  readonly released: boolean;
+  readonly scroll: number;
+  readonly text: string;
+}
+let pointer: PointerInput | null = null;
 
 /** @internal Refresh before any component lifecycle hooks or public tick handlers. */
 export function _updateInput(
@@ -296,7 +310,13 @@ export function _updateInput(
   mouseButtonsPressed: readonly MouseButtonCode[] = [],
   frame?: controllers.ControllerFrame,
   mouseButtonsReleased: readonly MouseButtonCode[] = [],
+  cursor?: PointerInput,
+  focused = true,
+  consoleOpen = false,
 ): void {
+  windowFocused = focused;
+  nativeConsoleOpen = consoleOpen;
+  pointer = cursor ? Object.freeze({ ...cursor }) : null;
   controllers.refresh(
     frame,
     mouseCaptured && (mouseButtonsPressed.length > 0 || Math.hypot(...mouseDelta) > 1),
@@ -317,6 +337,17 @@ export function _updateInput(
 
 /** Read-only input for the latest engine tick, available throughout the mod. */
 export const Input = Object.freeze({
+  /** True while the player window is focused, including use of its console. */
+  get focused(): boolean {
+    return windowFocused;
+  },
+  get consoleOpen(): boolean {
+    return nativeConsoleOpen;
+  },
+  /** Absolute pointer in 720-height screen units when a window requests pointer or text mode. */
+  get pointer(): PointerInput | null {
+    return pointer;
+  },
   ...actionBindings,
   get gamepads() {
     return controllers.pads;

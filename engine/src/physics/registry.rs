@@ -95,6 +95,7 @@ struct ColliderEntry {
     world: EntityId,
     handle: ColliderHandle,
     body: Option<EntityId>,
+    local_pose: Pose,
     data: Value,
 }
 #[derive(Clone, Copy)]
@@ -115,6 +116,8 @@ struct JointEntry {
 enum LocalEdit {
     Body(EntityId),
     Collider(EntityId),
+    BodyPose(EntityId),
+    ColliderPose(EntityId),
 }
 
 /// Native solver state is deliberately outside the cloneable presentation/ECS snapshot.
@@ -130,7 +133,8 @@ pub struct PhysicsRegistry {
     tick: u64,
     pending_events: Vec<Value>,
     moved: BTreeSet<EntityId>,
-    pose_dependencies: BTreeSet<EntityId>,
+    // An authored transformation may move several physical descendants.
+    pose_dependencies: BTreeMap<EntityId, Vec<LocalEdit>>,
     pub subscribers: BTreeSet<String>,
 }
 pub fn reference(id: EntityId) -> Value {
@@ -153,6 +157,19 @@ fn component_data(world: &World, kind: &str) -> BTreeMap<EntityId, Value> {
                 .map(|id| (id, (**data).clone()))
         })
         .collect()
+}
+fn body_pose(world: &World, id: EntityId) -> anyhow::Result<Pose> {
+    if let Some(parent) = world.get_parent(&id) {
+        let scale = world.world_transform(&parent).unwrap_or_default().scale;
+        ensure!(
+            scale
+                .iter()
+                .all(|value| value.is_finite() && value.abs() > 1.0e-8),
+            "physics parent has a zero or invalid world scale"
+        );
+    }
+    let transform = world.world_transform(&id).unwrap_or_default();
+    pose(transform.position, transform.rotation)
 }
 fn status(
     statuses: &mut BTreeMap<EntityId, Value>,
@@ -179,10 +196,16 @@ impl PhysicsRegistry {
             self.local_edits.insert(LocalEdit::Collider(id));
             return;
         }
+        if kind == "core:transform"
+            && !self.dirty
+            && let Some(edits) = self.pose_dependencies.get(&id)
+        {
+            self.local_edits.extend(edits);
+            return;
+        }
         if matches!(kind, WORLD | BODY | COLLIDER | JOINT)
             || kind == "core:transform"
                 && (self.dirty
-                    || self.pose_dependencies.contains(&id)
                     || world
                         .custom
                         .get(BODY)
@@ -205,7 +228,7 @@ impl PhysicsRegistry {
         if self.dirty {
             return;
         }
-        if self.pose_dependencies.contains(&id)
+        if self.pose_dependencies.contains_key(&id)
             || world.hierarchy([id]).into_iter().any(|id| {
                 [WORLD, BODY, COLLIDER, JOINT].iter().any(|kind| {
                     world
@@ -437,6 +460,7 @@ impl PhysicsRegistry {
         let replacement = config.builder()?.build();
         collider.copy_from(&replacement);
         collider.set_position_wrt_parent(local);
+        entry.local_pose = local;
         entry.data = data.clone();
         let body = native
             .native
@@ -451,6 +475,56 @@ impl PhysicsRegistry {
         world.mark_component(parent, STATE);
         Ok(true)
     }
+    // A transform edit preserves shape, membership, solver state and links.
+    // Fall back to the full pass if the edit changes activation or validity.
+    fn try_body_pose(&mut self, world: &mut World, id: EntityId) -> anyhow::Result<bool> {
+        let Some(entry) = self.bodies.get_mut(&id) else {
+            return Ok(false);
+        };
+        if !world.is_active(&id) || !world.transforms.contains_key(&id.index) {
+            return Ok(false);
+        }
+        let Ok(next) = body_pose(world, id) else {
+            return Ok(false);
+        };
+        if entry.last_pose != next {
+            let Some(native) = self.worlds.get_mut(&entry.world) else {
+                return Ok(false);
+            };
+            let Some(body) = native.native.bodies.get_mut(entry.handle) else {
+                return Ok(false);
+            };
+            body.set_position(next, true);
+            entry.last_pose = next;
+            native.queries_dirty = true;
+            world
+                .rigid_body_states
+                .insert(id.index, self.body_state(id)?);
+            world.mark_component(id, STATE);
+        }
+        Ok(true)
+    }
+    fn try_collider_pose(&mut self, world: &World, id: EntityId) -> anyhow::Result<bool> {
+        let Some(entry) = self.colliders.get(&id) else {
+            return Ok(false);
+        };
+        if entry.body.is_some() || !world.is_active(&id) {
+            return Ok(false);
+        }
+        let Some(native) = self.worlds.get_mut(&entry.world) else {
+            return Ok(false);
+        };
+        let Some(collider) = native.native.colliders.get_mut(entry.handle) else {
+            return Ok(false);
+        };
+        let transform = world.world_transform(&id).unwrap_or_default();
+        let next = pose(transform.position, transform.rotation)? * entry.local_pose;
+        if *collider.position() != next {
+            collider.set_position(next);
+            native.queries_dirty = true;
+        }
+        Ok(true)
+    }
     pub fn synchronize(&mut self, world: &mut World) -> anyhow::Result<()> {
         if !self.dirty && !self.local_edits.is_empty() {
             // On a structural edit, or any error, leave the registry dirty.
@@ -460,6 +534,8 @@ impl PhysicsRegistry {
                 let applied = match edit {
                     LocalEdit::Body(id) => self.try_body_edit(world, id)?,
                     LocalEdit::Collider(id) => self.try_attached_edit(world, id)?,
+                    LocalEdit::BodyPose(id) => self.try_body_pose(world, id)?,
+                    LocalEdit::ColliderPose(id) => self.try_collider_pose(world, id)?,
                 };
                 if !applied {
                     all_applied = false;
@@ -542,24 +618,7 @@ impl PhysicsRegistry {
                 world.mark_hierarchy(id);
             }
             world.transforms.entry(id.index).or_default();
-            if let Some(parent) = world.get_parent(&id) {
-                let scale = world.world_transform(&parent).unwrap_or_default().scale;
-                if scale
-                    .iter()
-                    .any(|value| !value.is_finite() || value.abs() <= 1.0e-8)
-                {
-                    self.remove_body(id);
-                    status(
-                        &mut statuses,
-                        id,
-                        "body",
-                        Some("physics parent has a zero or invalid world scale".into()),
-                    );
-                    continue;
-                }
-            }
-            let transform = world.world_transform(&id).unwrap_or_default();
-            let pose = match pose(transform.position, transform.rotation) {
+            let pose = match body_pose(world, id) {
                 Ok(pose) => pose,
                 Err(error) => {
                     self.remove_body(id);
@@ -700,6 +759,7 @@ impl PhysicsRegistry {
                     let mut replacement = config.builder()?.build();
                     replacement.set_position(collider_pose);
                     collider.copy_from(&replacement);
+                    entry.local_pose = local;
                     entry.data = data.clone();
                 }
                 if parent.is_some() {
@@ -718,6 +778,7 @@ impl PhysicsRegistry {
                         world: world_id,
                         handle,
                         body: body_id,
+                        local_pose: local,
                         data: data.clone(),
                     },
                 );
@@ -857,15 +918,19 @@ impl PhysicsRegistry {
         );
         self.refresh_states(world);
         self.pose_dependencies.clear();
-        for id in bodies.keys().copied().chain(
-            colliders
-                .iter()
-                .filter(|(_, data)| data["body"].is_null())
-                .map(|(&id, _)| id),
-        ) {
+        for (id, edit) in bodies
+            .keys()
+            .map(|&id| (id, LocalEdit::BodyPose(id)))
+            .chain(
+                colliders
+                    .iter()
+                    .filter(|(_, data)| data["body"].is_null())
+                    .map(|(&id, _)| (id, LocalEdit::ColliderPose(id))),
+            )
+        {
             let mut cursor = Some(id);
             while let Some(id) = cursor {
-                self.pose_dependencies.insert(id);
+                self.pose_dependencies.entry(id).or_default().push(edit);
                 cursor = world.get_parent(&id);
             }
         }

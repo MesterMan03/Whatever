@@ -1,5 +1,6 @@
 use super::clusters::{Clusters, FrameLights, LIGHT_BYTES, MASK_BYTES};
 use super::instancing::{Instance, InstanceStream, Mode};
+use super::reconstruction::{PresentationSettings, Reconstruction, Sample};
 use super::{AcquiredFrame, GlyphonText, GpuLightingData, Scene, Vertex, WgpuContext, scene};
 use crate::vfs::{Vfs, VfsPath};
 use anyhow::{Context, anyhow};
@@ -21,6 +22,7 @@ fn create_depth_view(
     width: u32,
     height: u32,
     samples: u32,
+    sampled: bool,
 ) -> wgpu::TextureView {
     device
         .create_texture(&wgpu::TextureDescriptor {
@@ -34,7 +36,12 @@ fn create_depth_view(
             sample_count: samples,
             dimension: wgpu::TextureDimension::D2,
             format: DEPTH_FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | if sampled {
+                    wgpu::TextureUsages::TEXTURE_BINDING
+                } else {
+                    wgpu::TextureUsages::empty()
+                },
             view_formats: &[],
         })
         .create_view(&Default::default())
@@ -46,6 +53,288 @@ pub struct EguiOutput {
     pub screen_descriptor: egui_wgpu::ScreenDescriptor,
 }
 
+// The second display slot reuses the already-uploaded native UI vertices.
+// Delay texture retirement until both pictures have been drawn.
+fn draw_overlay(
+    encoder: &mut wgpu::CommandEncoder,
+    renderer: &egui_wgpu::Renderer,
+    view: &wgpu::TextureView,
+    egui: &EguiOutput,
+) {
+    let mut rpass = encoder
+        .begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("egui_pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+        })
+        .forget_lifetime();
+    renderer.render(&mut rpass, &egui.paint_jobs, &egui.screen_descriptor);
+}
+
+type PipelineKey = (String, bool, bool, u32);
+
+struct MaterialPipelines {
+    color: wgpu::RenderPipeline,
+    depth: Option<wgpu::RenderPipeline>,
+    prewarm_msaa: bool,
+}
+
+fn uses_depth_prepass(source: &str, instanced: bool) -> bool {
+    instanced
+        && Mode::from_source(source.as_bytes()) == Mode::Opaque
+        && source
+            .lines()
+            .take(8)
+            .any(|line| line.trim() == "// whatever:depth-prepass")
+}
+pub(super) struct MaterialSource {
+    pub code: String,
+    pub read_only: bool,
+    pub prepass: bool,
+    pub prewarm_msaa: bool,
+}
+
+// The host baker and runtime must generate byte-for-byte identical WGSL.
+impl MaterialSource {
+    pub fn new(original: &str, instanced: bool) -> Self {
+        let mut code = super::expand_shader(original).into_owned();
+        let marked = |tag: &str| original.lines().take(8).any(|line| line.trim() == tag);
+        let read_only = marked("// whatever:depth-read-only");
+        let prepass = !read_only && uses_depth_prepass(original, instanced);
+        if prepass {
+            code.push_str(
+                "\n@fragment fn weDepthOnly() -> @location(0) vec4f { return vec4f(0.); }\n",
+            );
+        }
+        if instanced {
+            code.push('\n');
+            code.push_str(include_str!("instance.wgsl"));
+        }
+        Self {
+            code,
+            read_only,
+            prepass,
+            prewarm_msaa: marked("// whatever:prewarm-msaa")
+                || (!cfg!(target_vendor = "uwp") && marked("// whatever:prewarm-msaa-desktop")),
+        }
+    }
+}
+
+pub(super) struct OpeningShaders {
+    ready: HashMap<PipelineKey, MaterialPipelines>,
+    errors: HashSet<PipelineKey>,
+    camera: Option<(String, Option<wgpu::RenderPipeline>)>,
+}
+
+/// Resource handles needed to compile pipelines off the presentation
+/// thread. Does not borrow a swapchain, surface size, or mutable renderer.
+pub(super) struct MaterialCompiler {
+    device: wgpu::Device,
+    format: wgpu::TextureFormat,
+    camera_bind_group_layout: wgpu::BindGroupLayout,
+    texture_bind_group_layout: wgpu::BindGroupLayout,
+    lighting_bind_group_layout: wgpu::BindGroupLayout,
+    post_layout: wgpu::BindGroupLayout,
+    samples: u32,
+}
+
+impl MaterialCompiler {
+    pub(super) fn prepare(
+        &self,
+        scene: &Scene,
+        vfs: &dyn Vfs,
+        post: Option<String>,
+        progress: &crate::runtime::StartupProgress,
+    ) -> OpeningShaders {
+        let keys: std::collections::BTreeSet<_> = scene
+            .entity_meshes
+            .values()
+            .flat_map(|d| {
+                d.batches
+                    .iter()
+                    .map(|b| (d.shader_path.as_str(), b.back_cull, d.mode != Mode::Cpu))
+            })
+            .collect();
+        let total = keys.len();
+        let mut ready = HashMap::new();
+        let mut errors = HashSet::new();
+        for (i, (path, cull, instanced)) in keys.into_iter().enumerate() {
+            progress.task(
+                "Compiling material shaders",
+                path.rsplit('/').next().unwrap_or(path),
+                Some((i + 1, total)),
+            );
+            self.compile_variants(vfs, (path, cull, instanced), &mut ready, &mut errors);
+        }
+        let camera = post.map(|path| {
+            progress.task(
+                "Preparing camera effects",
+                path.rsplit('/').next().unwrap_or(&path),
+                None,
+            );
+            let result = super::camera_pass::CameraPass::compile(
+                &self.post_layout,
+                &self.device,
+                self.format,
+                vfs,
+                &path,
+            );
+            if let Err(e) = &result {
+                tracing::error!(shader = path, "camera shader disabled: {e:#}");
+            }
+            (path, result.ok())
+        });
+        OpeningShaders {
+            ready,
+            errors,
+            camera,
+        }
+    }
+    /// Scene meshes and materials added later by scripts must follow the
+    /// same opt-in policy. A variant failure never drops a usable pipeline.
+    fn compile_variants(
+        &self,
+        vfs: &dyn Vfs,
+        (path, cull, instanced): (&str, bool, bool),
+        ready: &mut HashMap<PipelineKey, MaterialPipelines>,
+        errors: &mut HashSet<PipelineKey>,
+    ) {
+        let alternate = if self.samples == 4 { 1 } else { 4 };
+        for samples in [self.samples, alternate] {
+            let key = (path.to_owned(), cull, instanced, samples);
+            if errors.contains(&key) || ready.contains_key(&key) {
+                continue;
+            }
+            match self.compile_pipeline(vfs, path, cull, instanced, samples) {
+                Ok(pipeline) => {
+                    let warm = pipeline.prewarm_msaa;
+                    ready.insert(key, pipeline);
+                    if !warm {
+                        break;
+                    }
+                }
+                Err(e) => {
+                    tracing::error!(shader = path, samples, "shader compile error: {e}");
+                    errors.insert(key);
+                    break;
+                }
+            }
+        }
+    }
+
+    fn compile_pipeline(
+        &self,
+        vfs: &dyn Vfs,
+        shader_path: &str,
+        back_cull: bool,
+        instanced: bool,
+        samples: u32,
+    ) -> anyhow::Result<MaterialPipelines> {
+        let vfs_path = VfsPath::parse(shader_path)
+            .ok_or_else(|| anyhow!("invalid VFS path for shader '{shader_path}'"))?;
+        let src = vfs.read(&vfs_path).context("read shader source")?;
+        let original = String::from_utf8(src).context("shader source is not valid UTF-8")?;
+        let MaterialSource {
+            code: src,
+            read_only,
+            prepass,
+            prewarm_msaa,
+        } = MaterialSource::new(&original, instanced);
+        let mut layouts = vec![Vertex::desc()];
+        if instanced {
+            layouts.push(Instance::desc());
+        }
+
+        let shader = self
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some(shader_path),
+                source: wgpu::ShaderSource::Wgsl(src.into()),
+            });
+
+        let pipeline_layout = self
+            .device
+            .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("pipeline_layout"),
+                bind_group_layouts: &[
+                    &self.camera_bind_group_layout,
+                    &self.texture_bind_group_layout,
+                    &self.lighting_bind_group_layout,
+                ],
+                push_constant_ranges: &[],
+            });
+
+        let create = |depth: bool| {
+            self.device
+                .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some(shader_path),
+                    layout: Some(&pipeline_layout),
+                    vertex: wgpu::VertexState {
+                        module: &shader,
+                        entry_point: Some(if instanced { "vs_instanced" } else { "vs_main" }),
+                        buffers: &layouts,
+                        compilation_options: Default::default(),
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: &shader,
+                        entry_point: Some(if depth { "weDepthOnly" } else { "fs_main" }),
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format: self.format,
+                            blend: (!prepass).then_some(wgpu::BlendState::ALPHA_BLENDING),
+                            write_mask: if depth {
+                                wgpu::ColorWrites::empty()
+                            } else {
+                                wgpu::ColorWrites::ALL
+                            },
+                        })],
+                        compilation_options: Default::default(),
+                    }),
+                    primitive: wgpu::PrimitiveState {
+                        topology: wgpu::PrimitiveTopology::TriangleList,
+                        cull_mode: if back_cull {
+                            Some(wgpu::Face::Back)
+                        } else {
+                            None
+                        },
+                        ..Default::default()
+                    },
+                    depth_stencil: Some(wgpu::DepthStencilState {
+                        format: DEPTH_FORMAT,
+                        depth_write_enabled: !read_only && (!prepass || depth),
+                        depth_compare: if prepass && !depth {
+                            wgpu::CompareFunction::Equal
+                        } else {
+                            wgpu::CompareFunction::Less
+                        },
+                        stencil: wgpu::StencilState::default(),
+                        bias: wgpu::DepthBiasState::default(),
+                    }),
+                    multisample: wgpu::MultisampleState {
+                        count: samples,
+                        ..Default::default()
+                    },
+                    multiview: None,
+                    cache: None,
+                })
+        };
+
+        Ok(MaterialPipelines {
+            color: create(false),
+            depth: prepass.then(|| create(true)),
+            prewarm_msaa,
+        })
+    }
+}
+
 pub struct Renderer {
     timestamps: Option<super::timestamps::Timestamps>,
     instances: InstanceStream,
@@ -54,6 +343,9 @@ pub struct Renderer {
     pub ctx: WgpuContext,
     pub timings: crate::runtime::FrameTimings,
     last_present: std::time::Instant,
+    staged_color: Option<wgpu::Texture>,
+    reconstruction: Reconstruction,
+    pending_ui: Option<EguiOutput>,
     /// Current surface aspect ratio (width / height).  Updated on resize.
     pub aspect: f32,
     pub scene: Scene,
@@ -63,10 +355,10 @@ pub struct Renderer {
     samples: u32,
     post: super::camera_pass::CameraPass,
     /// Cache of compiled render pipelines keyed by (shader VFS path, back_cull, instanced, samples).
-    pipeline_cache: HashMap<(String, bool, bool, u32), wgpu::RenderPipeline>,
+    pipeline_cache: HashMap<PipelineKey, MaterialPipelines>,
     /// Keys that failed to compile — errors are logged once and then suppressed.
-    pipeline_errors: HashSet<(String, bool, bool, u32)>,
-    /// Camera uniform buffer — 80 bytes: 64 bytes view_proj + 16 bytes position+pad.
+    pipeline_errors: HashSet<PipelineKey>,
+    /// Legacy matrix and position followed by the camera's eight custom scalars.
     camera_buffer: wgpu::Buffer,
     camera_bind_group: wgpu::BindGroup,
     /// Stored so that `get_or_build_pipeline` can construct new pipeline layouts.
@@ -83,6 +375,7 @@ pub struct Renderer {
     lighting_bind_group: wgpu::BindGroup,
     lighting_bind_group_layout: wgpu::BindGroupLayout,
     egui_renderer: egui_wgpu::Renderer,
+    pub(super) surfaces: super::surfaces::PanelSurfaces,
     pub text: GlyphonText,
 }
 
@@ -91,7 +384,7 @@ impl Renderer {
         // 80 bytes: mat4x4 (64) + vec3 position (12) + f32 pad (4).
         let camera_buffer = ctx.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("camera_buffer"),
-            size: 80,
+            size: 112,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -211,7 +504,8 @@ impl Renderer {
 
         let scene = Scene::new();
         let aspect = ctx.config.width as f32 / ctx.config.height.max(1) as f32;
-        let depth_view = create_depth_view(&ctx.device, ctx.config.width, ctx.config.height, 1);
+        let depth_view =
+            create_depth_view(&ctx.device, ctx.config.width, ctx.config.height, 1, false);
         let egui_renderer =
             egui_wgpu::Renderer::new(&ctx.device, ctx.config.format, None, 1, false);
         let text = GlyphonText::new();
@@ -243,9 +537,13 @@ impl Renderer {
             lighting_bind_group,
             lighting_bind_group_layout: lighting_bgl,
             egui_renderer,
+            surfaces: Default::default(),
             text,
             timings: Default::default(),
             last_present: std::time::Instant::now(),
+            staged_color: None,
+            reconstruction: Reconstruction::new([ctx.config.width, ctx.config.height]),
+            pending_ui: None,
             ctx,
         })
     }
@@ -275,107 +573,39 @@ impl Renderer {
             return None;
         }
         if !self.pipeline_cache.contains_key(&key) {
-            match self.compile_pipeline(vfs, shader_path, back_cull, instanced) {
-                Ok(pipeline) => {
-                    self.pipeline_cache.insert(key.clone(), pipeline);
-                }
-                Err(e) => {
-                    tracing::error!(shader = shader_path, "shader compile error: {e}");
-                    self.pipeline_errors.insert(key);
-                    return None;
-                }
-            }
+            self.material_compiler(self.samples).compile_variants(
+                vfs,
+                (shader_path, back_cull, instanced),
+                &mut self.pipeline_cache,
+                &mut self.pipeline_errors,
+            );
         }
-        self.pipeline_cache.get(&key)
+        self.pipeline_cache.get(&key).map(|p| &p.color)
     }
 
-    fn compile_pipeline(
-        &self,
-        vfs: &dyn Vfs,
-        shader_path: &str,
-        back_cull: bool,
-        instanced: bool,
-    ) -> anyhow::Result<wgpu::RenderPipeline> {
-        let vfs_path = VfsPath::parse(shader_path)
-            .ok_or_else(|| anyhow!("invalid VFS path for shader '{shader_path}'"))?;
-        let src = vfs.read(&vfs_path).context("read shader source")?;
-        let original = String::from_utf8(src).context("shader source is not valid UTF-8")?;
-        let mut src = super::expand_shader(&original).into_owned();
-        let mut layouts = vec![Vertex::desc()];
-        if instanced {
-            src.push('\n');
-            src.push_str(include_str!("instance.wgsl"));
-            layouts.push(Instance::desc());
+    pub(super) fn material_compiler(&self, samples: u32) -> MaterialCompiler {
+        MaterialCompiler {
+            device: self.ctx.device.clone(),
+            format: self.ctx.config.format,
+            camera_bind_group_layout: self.camera_bind_group_layout.clone(),
+            texture_bind_group_layout: self.texture_bind_group_layout.clone(),
+            lighting_bind_group_layout: self.lighting_bind_group_layout.clone(),
+            post_layout: self.post.layout.clone(),
+            samples: if samples == 4 { 4 } else { 1 },
         }
+    }
 
-        let shader = self
-            .ctx
-            .device
-            .create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some(shader_path),
-                source: wgpu::ShaderSource::Wgsl(src.into()),
-            });
+    pub(super) fn install_shaders(&mut self, shaders: OpeningShaders) {
+        self.pipeline_cache.extend(shaders.ready);
+        self.pipeline_errors.extend(shaders.errors);
+        if let Some((path, pipeline)) = shaders.camera {
+            self.post.effects.insert(path, pipeline);
+        }
+    }
 
-        let pipeline_layout =
-            self.ctx
-                .device
-                .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                    label: Some("pipeline_layout"),
-                    bind_group_layouts: &[
-                        &self.camera_bind_group_layout,
-                        &self.texture_bind_group_layout,
-                        &self.lighting_bind_group_layout,
-                    ],
-                    push_constant_ranges: &[],
-                });
-
-        let pipeline = self
-            .ctx
-            .device
-            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(shader_path),
-                layout: Some(&pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module: &shader,
-                    entry_point: Some(if instanced { "vs_instanced" } else { "vs_main" }),
-                    buffers: &layouts,
-                    compilation_options: Default::default(),
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &shader,
-                    entry_point: Some("fs_main"),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: self.ctx.config.format,
-                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                    compilation_options: Default::default(),
-                }),
-                primitive: wgpu::PrimitiveState {
-                    topology: wgpu::PrimitiveTopology::TriangleList,
-                    cull_mode: if back_cull {
-                        Some(wgpu::Face::Back)
-                    } else {
-                        None
-                    },
-                    ..Default::default()
-                },
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: DEPTH_FORMAT,
-                    depth_write_enabled: true,
-                    depth_compare: wgpu::CompareFunction::Less,
-                    stencil: wgpu::StencilState::default(),
-                    bias: wgpu::DepthBiasState::default(),
-                }),
-                multisample: wgpu::MultisampleState {
-                    count: self.samples,
-                    ..Default::default()
-                },
-                multiview: None,
-                cache: None,
-            });
-
-        Ok(pipeline)
+    /// Non-blocking, delayed readbacks for the frame trace. No data when disabled.
+    pub fn gpu_passes(&self) -> &[super::GpuTimes] {
+        self.timestamps.as_ref().map_or(&[], |t| &t.completed)
     }
 
     /// Render one frame.
@@ -419,20 +649,72 @@ impl Renderer {
         vfs: &dyn Vfs,
         viewport: Option<[u32; 4]>,
     ) -> anyhow::Result<()> {
+        self.draw_frame(
+            Some(frame),
+            camera_vp,
+            camera_pos,
+            egui_output,
+            vfs,
+            viewport,
+        )
+    }
+
+    pub fn can_stage_frame(&self) -> bool {
+        self.ctx
+            .config
+            .usage
+            .contains(wgpu::TextureUsages::COPY_DST)
+    }
+
+    /// Issue scene, effect and UI work before DXGI releases the next back
+    /// buffer. Only one such frame may be outstanding. A single intermediate
+    /// is sufficient because all writes and copies share the graphics queue.
+    pub fn stage_frame(
+        &mut self,
+        camera_vp: Option<Mat4>,
+        camera_pos: Option<Vec3>,
+        egui_output: Option<&EguiOutput>,
+        vfs: &dyn Vfs,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.can_stage_frame(),
+            "surface does not support a queued frame"
+        );
+        self.draw_frame(None, camera_vp, camera_pos, egui_output, vfs, None)
+    }
+
+    fn draw_frame(
+        &mut self,
+        frame: Option<AcquiredFrame>,
+        camera_vp: Option<Mat4>,
+        camera_pos: Option<Vec3>,
+        egui_output: Option<&EguiOutput>,
+        vfs: &dyn Vfs,
+        viewport: Option<[u32; 4]>,
+    ) -> anyhow::Result<()> {
         let frame_start = std::time::Instant::now();
         let mut draws = 0;
         let mut saved_draws = 0;
+        let passes = super::timestamps::Passes {
+            post: self.post.active(),
+            reconstruction: self.reconstruction.active(),
+        };
         let vp = camera_vp.unwrap_or(Mat4::IDENTITY);
         let pos = camera_pos.unwrap_or(Vec3::ZERO);
-        // 80-byte camera uniform: [view_proj (64 bytes)] + [position (12 bytes)] + [pad (4 bytes)]
-        let mut cam_data = [0u8; 80];
+        // Keep the 80-byte prefix stable for older material layouts.
+        let mut cam_data = [0u8; 112];
         cam_data[..64].copy_from_slice(cast_slice(&vp.to_cols_array()));
         cam_data[64..76].copy_from_slice(cast_slice(&pos.to_array()));
+        cam_data[80..].copy_from_slice(cast_slice(&self.post.params));
         self.ctx
             .queue
             .write_buffer(&self.camera_buffer, 0, &cam_data);
 
-        let extents = [self.ctx.config.width, self.ctx.config.height];
+        let extents = self.reconstruction.size;
+        let viewport = viewport.map(|rect| {
+            let scale = self.reconstruction.settings.render_scale;
+            rect.map(|n| (n as f32 * scale).round() as u32)
+        });
         if camera_vp.is_some()
             && let Some(rect) =
                 clipped_viewport(viewport.unwrap_or([0, 0, extents[0], extents[1]]), extents)
@@ -480,9 +762,40 @@ impl Renderer {
         } else {
             self.clusters.stats = Default::default();
         }
-        let AcquiredFrame { output, acquire_ms } = frame;
         let encode_start = std::time::Instant::now();
-        let view = output.texture.create_view(&Default::default());
+        let output = if let Some(frame) = &frame {
+            frame.output.texture.create_view(&Default::default())
+        } else {
+            let cfg = &self.ctx.config;
+            let size = wgpu::Extent3d {
+                width: cfg.width,
+                height: cfg.height,
+                depth_or_array_layers: 1,
+            };
+            if self
+                .staged_color
+                .as_ref()
+                .is_none_or(|t| t.size() != size || t.format() != cfg.format)
+            {
+                self.staged_color = None;
+            }
+            self.staged_color
+                .get_or_insert_with(|| {
+                    self.ctx.device.create_texture(&wgpu::TextureDescriptor {
+                        label: Some("queued presentation colour"),
+                        size,
+                        mip_level_count: 1,
+                        sample_count: 1,
+                        dimension: wgpu::TextureDimension::D2,
+                        format: cfg.format,
+                        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                            | wgpu::TextureUsages::COPY_SRC,
+                        view_formats: &[],
+                    })
+                })
+                .create_view(&Default::default())
+        };
+        let view = self.reconstruction.begin(&output);
         let mut encoder = self
             .ctx
             .device
@@ -490,7 +803,9 @@ impl Renderer {
                 label: Some("render_encoder"),
             });
         let upload = std::time::Instant::now();
-        self.scene.upload_meshes(&mut encoder, &self.ctx.device);
+        let frustum = super::visibility::Frustum::new(vp);
+        self.scene
+            .upload_meshes(&mut encoder, &self.ctx.device, &frustum);
         self.mesh_upload_ms = upload.elapsed().as_secs_f64() * 1000.0;
         if self.clusters.stats.shadow_faces > 0 {
             self.shadows.render(
@@ -578,7 +893,6 @@ impl Renderer {
 
         let meshes = if camera_vp.is_some() {
             let prepare = std::time::Instant::now();
-            let frustum = super::visibility::Frustum::new(vp);
             let meshes = self.instances.prepare(
                 self.scene
                     .entity_meshes
@@ -592,6 +906,28 @@ impl Renderer {
         } else {
             Vec::new()
         };
+
+        #[cfg(target_vendor = "uwp")]
+        if matches!(self.timings.frame_number, 0 | 60) {
+            let mut buckets = std::collections::BTreeMap::new();
+            for mesh in self.scene.entity_meshes.values() {
+                let bucket = buckets
+                    .entry(&mesh.shader_path)
+                    .or_insert((0usize, 0usize, 0usize));
+                bucket.0 += 1;
+                bucket.1 += usize::from(frustum.contains(mesh.world_bounds));
+            }
+            for draw in &meshes {
+                if let Some(bucket) = buckets.get_mut(&draw.mesh.shader_path) {
+                    bucket.2 += 1;
+                }
+            }
+            tracing::info!(
+                adapter = %self.ctx.adapter_name, samples = self.samples,
+                pipelines = self.pipeline_cache.len(), failed = self.pipeline_errors.len(),
+                "Scene meshes (loaded, visible, draws): {buckets:?}"
+            );
+        }
 
         // Main scene pass — sprites, meshes, and text share the same pass.
         {
@@ -619,24 +955,13 @@ impl Renderer {
                     }),
                     stencil_ops: None,
                 }),
-                timestamp_writes: self
-                    .timestamps
-                    .as_ref()
-                    .and_then(|timer| timer.writes())
-                    .map(|mut writes| {
-                        if self.post.active() {
-                            writes.end_of_pass_write_index = None;
-                        }
-                        writes
-                    }),
+                timestamp_writes: self.timestamps.as_ref().and_then(|timer| timer.writes(1)),
                 occlusion_query_set: None,
             });
 
             if camera_vp.is_some()
-                && let Some([x, y, width, height]) = clipped_viewport(
-                    viewport.unwrap_or([0, 0, self.ctx.config.width, self.ctx.config.height]),
-                    [self.ctx.config.width, self.ctx.config.height],
-                )
+                && let Some([x, y, width, height]) =
+                    clipped_viewport(viewport.unwrap_or([0, 0, extents[0], extents[1]]), extents)
             {
                 rpass.set_bind_group(0, &self.camera_bind_group, &[]);
                 rpass.set_viewport(x as f32, y as f32, width as f32, height as f32, 0.0, 1.0);
@@ -663,7 +988,7 @@ impl Renderer {
                             self.samples,
                         )) {
                             Some(pipeline) => {
-                                rpass.set_pipeline(pipeline);
+                                rpass.set_pipeline(&pipeline.color);
                                 current_shader = Some(shader);
                             }
                             None => {
@@ -676,7 +1001,8 @@ impl Renderer {
                         continue;
                     }
                     if let Some(quad) = self.scene.entity_sprites.get(idx) {
-                        rpass.set_bind_group(1, &quad.bind_group, &[]);
+                        let material = self.surfaces.material(*idx).unwrap_or(&quad.bind_group);
+                        rpass.set_bind_group(1, material, &[]);
                         rpass.set_vertex_buffer(0, quad.vertex_buffer.slice(..));
                         rpass.set_index_buffer(
                             quad.index_buffer.slice(..),
@@ -690,6 +1016,32 @@ impl Renderer {
                 // --- Meshes grouped by shader -------------------------------------
                 if let Some(buffer) = &self.instances.buffer {
                     rpass.set_vertex_buffer(1, buffer.slice(..));
+                }
+                // Solid materials can submit the same vertex stream twice
+                // inside this pass, with a colourless first draw. Both
+                // pipelines use the same positions, culling, MSAA and rect.
+                // All other materials retain their normal ordering.
+                for group in meshes.chunk_by(|a, b| a.pipeline() == b.pipeline()) {
+                    let key = group[0].pipeline();
+                    let Some(depth) = self
+                        .pipeline_cache
+                        .get(&(key.0.to_owned(), key.1, key.2, self.samples))
+                        .and_then(|p| p.depth.as_ref())
+                    else {
+                        continue;
+                    };
+                    rpass.set_pipeline(depth);
+                    for draw in group {
+                        rpass.set_bind_group(1, draw.material(), &[]);
+                        rpass.set_vertex_buffer(0, draw.mesh.vertex_buffer.slice(..));
+                        rpass.set_index_buffer(
+                            draw.mesh.index_buffer.slice(..),
+                            wgpu::IndexFormat::Uint32,
+                        );
+                        rpass.draw_indexed(draw.batch.indices.clone(), 0, draw.instances.clone());
+                        draws += 1;
+                        saved_draws += draw.instances.len() as u32 - 1;
+                    }
                 }
                 let mut active_pipeline = None;
                 let mut active_material = None;
@@ -711,7 +1063,7 @@ impl Renderer {
                         )) else {
                             continue;
                         };
-                        rpass.set_pipeline(pipeline);
+                        rpass.set_pipeline(&pipeline.color);
                         active_pipeline = Some(key);
                     }
                     let material = draw.material();
@@ -750,7 +1102,7 @@ impl Renderer {
                             self.samples,
                         )) {
                             Some(pipeline) => {
-                                rpass.set_pipeline(pipeline);
+                                rpass.set_pipeline(&pipeline.color);
                                 current_text_shader = Some(shader);
                             }
                             None => {
@@ -771,42 +1123,37 @@ impl Renderer {
             }
         }
 
-        if self.post.active() {
+        if passes.post {
+            let writes = self.timestamps.as_ref().and_then(|timer| timer.writes(2));
+            self.post.draw(&mut encoder, &view, clear_color, writes);
+            draws += 1;
+        }
+        if passes.reconstruction {
             let writes = self
                 .timestamps
                 .as_ref()
-                .and_then(|timer| timer.writes())
-                .map(|mut item| {
-                    item.beginning_of_pass_write_index = None;
-                    item
-                });
-            self.post.draw(&mut encoder, &view, clear_color, writes);
-            draws += 1;
+                .and_then(|timer| timer.writes(passes.last()));
+            let sample = camera_vp.filter(|_| viewport.is_none()).map(|vp| Sample {
+                vp,
+                eye: pos,
+                at: frame_start,
+            });
+            draws += self.reconstruction.resolve(
+                &self.ctx.device,
+                &self.ctx.queue,
+                &mut encoder,
+                &self.depth_view,
+                &output,
+                sample,
+                writes,
+            );
         }
         let readback = self
             .timestamps
             .as_mut()
-            .and_then(|timer| timer.resolve(&mut encoder));
-        // egui overlay pass.
+            .and_then(|timer| timer.resolve(&mut encoder, passes));
         if let Some(egui) = egui_output {
-            let mut rpass = encoder
-                .begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("egui_pass"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: &view,
-                        resolve_target: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Load,
-                            store: wgpu::StoreOp::Store,
-                        },
-                    })],
-                    depth_stencil_attachment: None,
-                    timestamp_writes: None,
-                    occlusion_query_set: None,
-                })
-                .forget_lifetime();
-            self.egui_renderer
-                .render(&mut rpass, &egui.paint_jobs, &egui.screen_descriptor);
+            draw_overlay(&mut encoder, &self.egui_renderer, &output, egui);
         }
 
         let main_cmd = encoder.finish();
@@ -820,30 +1167,41 @@ impl Renderer {
             timer.collect(
                 readback,
                 self.timings.frame_number + 1,
+                passes,
                 &self.ctx.queue,
                 &mut self.scene_gpu_samples,
             );
         }
         let submit_ms = submit_start.elapsed().as_secs_f64() * 1000.0;
         if let Some(egui) = egui_output {
-            for id in &egui.textures_delta.free {
-                self.egui_renderer.free_texture(id);
+            if self.reconstruction.pending {
+                self.pending_ui = Some(EguiOutput {
+                    paint_jobs: egui.paint_jobs.clone(),
+                    textures_delta: egui::TexturesDelta {
+                        set: Vec::new(),
+                        free: egui.textures_delta.free.clone(),
+                    },
+                    screen_descriptor: egui_wgpu::ScreenDescriptor {
+                        size_in_pixels: egui.screen_descriptor.size_in_pixels,
+                        pixels_per_point: egui.screen_descriptor.pixels_per_point,
+                    },
+                });
+            } else {
+                for id in &egui.textures_delta.free {
+                    self.egui_renderer.free_texture(id);
+                }
             }
         }
 
-        let present_start = std::time::Instant::now();
-        self.ctx.pre_present_notify();
-        output.present();
-        let presented = std::time::Instant::now();
-        let frame_ms = presented.duration_since(self.last_present).as_secs_f64() * 1000.0;
-        self.last_present = presented;
         self.timings = crate::runtime::FrameTimings {
             frame_number: self.timings.frame_number + 1,
-            frame_ms,
-            acquire_ms,
+            presented_frames: self.timings.presented_frames,
+            generated_frames: self.timings.generated_frames,
+            render_width: extents[0],
+            render_height: extents[1],
+
             encode_ms,
             submit_ms,
-            present_ms: present_start.elapsed().as_secs_f64() * 1000.0,
             cpu_ms: frame_start.elapsed().as_secs_f64() * 1000.0,
             draw_calls: draws,
             unbatched_draw_calls: draws + saved_draws,
@@ -853,7 +1211,129 @@ impl Renderer {
             adapter: self.ctx.adapter_name.clone(),
             ..Default::default()
         };
+        if let Some(frame) = frame {
+            self.present(frame, std::time::Instant::now());
+        }
         Ok(())
+    }
+
+    pub fn present_staged(&mut self, frame: AcquiredFrame) -> anyhow::Result<()> {
+        let begin = std::time::Instant::now();
+        let src = self
+            .staged_color
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("no staged colour"))?;
+        let dst = &frame.output.texture;
+        anyhow::ensure!(
+            src.size() == dst.size() && src.format() == dst.format(),
+            "surface changed during a queued frame"
+        );
+        let mut copy = self
+            .ctx
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("present queued colour"),
+            });
+        copy.copy_texture_to_texture(src.as_image_copy(), dst.as_image_copy(), src.size());
+        self.ctx.queue.submit([copy.finish()]);
+        self.present(frame, begin);
+        Ok(())
+    }
+
+    fn present(&mut self, frame: AcquiredFrame, begin: std::time::Instant) {
+        self.ctx.pre_present_notify();
+        frame.output.present();
+        let now = std::time::Instant::now();
+        self.timings.presented_frames += 1;
+        self.timings.generated_frames += u64::from(self.reconstruction.pending);
+        self.timings.frame_ms = now.duration_since(self.last_present).as_secs_f64() * 1000.;
+        self.timings.acquire_ms = frame.acquire_ms;
+        self.timings.present_ms = now.duration_since(begin).as_secs_f64() * 1000.;
+        self.timings.cpu_ms += self.timings.present_ms;
+        self.last_present = now;
+    }
+
+    pub fn follow_up_pending(&self) -> bool {
+        self.reconstruction.pending
+    }
+
+    fn release_overlay(&mut self) {
+        if let Some(ui) = self.pending_ui.take() {
+            for id in &ui.textures_delta.free {
+                self.egui_renderer.free_texture(id);
+            }
+        }
+    }
+
+    /// The midpoint has been presented. Send its real endpoint at the
+    /// next display opportunity. No surface image stays acquired between calls.
+    pub fn present_follow_up(&mut self, frame: AcquiredFrame) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.follow_up_pending(),
+            "no reconstruction endpoint pending"
+        );
+        let output = frame.output.texture.create_view(&Default::default());
+        let mut encoder = self
+            .ctx
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("real endpoint"),
+            });
+        self.reconstruction
+            .spatial(&self.ctx.device, &mut encoder, &output, None);
+        if let Some(ui) = &self.pending_ui {
+            draw_overlay(&mut encoder, &self.egui_renderer, &output, ui);
+        }
+        self.ctx.queue.submit([encoder.finish()]);
+        self.ctx.pre_present_notify();
+        frame.output.present();
+        self.timings.presented_frames += 1;
+        self.reconstruction.pending = false;
+        self.release_overlay();
+        Ok(())
+    }
+
+    pub fn reset_presentation(&mut self) {
+        self.reconstruction.reset();
+        self.release_overlay();
+    }
+
+    fn configure_targets(&mut self, samples: u32, settings: PresentationSettings) {
+        let settings = settings.bounded();
+        let size = [self.ctx.config.width, self.ctx.config.height];
+        let dimensions = settings.size(size);
+        if self.samples != samples
+            || self.reconstruction.size != dimensions
+            || self.reconstruction.settings.frame_generation != settings.frame_generation
+        {
+            self.reset_presentation();
+            self.samples = samples;
+            self.depth_view = create_depth_view(
+                &self.ctx.device,
+                dimensions[0],
+                dimensions[1],
+                samples,
+                settings.frame_generation,
+            );
+            self.post.resize(&self.ctx, samples, dimensions);
+        }
+        self.reconstruction.configure(
+            &self.ctx.device,
+            self.ctx.config.format,
+            size,
+            samples,
+            settings,
+        );
+    }
+
+    pub fn set_presentation(&mut self, settings: PresentationSettings) {
+        if self.reconstruction.settings != settings.bounded() {
+            self.configure_targets(self.samples, settings);
+        }
+    }
+
+    pub fn presentation(&self) -> PresentationSettings {
+        self.reconstruction.settings
     }
 
     /// Invalidate a resident bake after an editor rebuild.
@@ -879,14 +1359,7 @@ impl Renderer {
             1
         };
         if samples != self.samples {
-            self.samples = samples;
-            self.depth_view = create_depth_view(
-                &self.ctx.device,
-                self.ctx.config.width,
-                self.ctx.config.height,
-                samples,
-            );
-            self.post.resize(&self.ctx, samples);
+            self.configure_targets(samples, self.reconstruction.settings);
         }
         self.post.configure(
             camera.and_then(|cam| cam.post_shader.as_deref()),
@@ -900,14 +1373,29 @@ impl Renderer {
         }
         self.ctx.resize(width, height);
         self.aspect = width as f32 / height.max(1) as f32;
-        self.depth_view = create_depth_view(&self.ctx.device, width, height, self.samples);
-        self.post.resize(&self.ctx, self.samples);
+        self.staged_color = None;
+        self.reset_presentation();
+        self.configure_targets(self.samples, self.reconstruction.settings);
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::clipped_viewport;
+    use super::{clipped_viewport, uses_depth_prepass};
+
+    #[test]
+    fn depth_optimization_is_opt_in_and_only_opaque() {
+        let tag = "// whatever:depth-prepass";
+        let opaque = format!("// whatever:instanced-opaque\n{tag}");
+        assert!(uses_depth_prepass(&opaque, true));
+        assert!(!uses_depth_prepass(&opaque, false));
+        assert!(!uses_depth_prepass("// whatever:instanced-opaque", true));
+        assert!(!uses_depth_prepass(
+            &format!("// whatever:instanced\n{tag}"),
+            true
+        ));
+        assert!(!uses_depth_prepass(&format!("{opaque}-extra"), true));
+    }
     #[test]
     fn scene_viewports_outside_the_target_do_not_generate_gpu_commands() {
         assert_eq!(

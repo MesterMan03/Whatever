@@ -10,6 +10,7 @@ const read = (name) => readFile(path.join(root, name), "utf8").then((s) => s.rep
 const slug = (text) => text.toLowerCase().replace(/[`]/g, "").replace(/[^\p{L}\p{N}_\-\s]/gu, "").trim().replace(/\s/g, "-");
 
 // Split only real Markdown headings, never example code inside fenced blocks.
+const subheadings = new Map();
 function sections(markdown) {
   const result = new Map();
   let current = "Introduction";
@@ -26,6 +27,10 @@ function sections(markdown) {
       if (result.has(current)) throw new Error(`Duplicate reference heading: ${current}`);
       result.set(current, []);
     }
+    if (!fence && /^#{3,6} /.test(line)) {
+      const anchor = slug(line.replace(/^#+ /, ""));
+      if (!subheadings.has(anchor)) subheadings.set(anchor, slug(current));
+    }
     result.get(current).push(line);
   }
   return result;
@@ -33,14 +38,15 @@ function sections(markdown) {
 
 const scripting = sections(await read("docs/SCRIPTING.md"));
 const groups = [
-  ["overview", "Scripting overview", ["Introduction", "Upgrading to 0.12.0", "Components and runtime", "Script mixins"]],
-  ["engine", "Engine, input, and window", ["`Engine`", "`Input`", "Controllers and actions", "`Window`", "Application lifecycle and saves"]],
+  ["overview", "Scripting overview", ["Introduction", "Upgrading to 0.13.2", "Upgrading to 0.12.0", "Components and runtime", "Script mixins"]],
+  ["engine", "Engine, input, and window", ["`Engine`", "`Input`", "Controllers and actions", "`Window`", "Window pointer and text", "Application lifecycle and saves"]],
   ["timing", "Ticks and snapshots", ["`Time`", "Tick order and direct calls", "Live scene access and retained snapshots", "`Profiler`"]],
   ["components", "Schemas and custom components", ["`Type`, `Struct`, and custom `Component` classes"]],
   ["entities", "Entities and references", ["`Entity`", "Entity lifecycle and startup scenes"]],
   ["scenes", "Scenes and built-in components", ["`Scene`"]],
   ["physics", "Physics API", ["`Physics`"]],
-  ["audio", "Audio", ["`Audio`"]],
+  ["animation", "Animation and pose constraints", ["Animation and pose constraints"]],
+  ["audio", "Audio and microphone", ["`Audio`", "`Microphone`"]],
   ["files", "Persistent files", ["`File`"]],
   ["mods", "Mods and messaging", ["`Mods`", "`Message`"]],
   ["console", "Console commands", ["`Console`"]],
@@ -48,10 +54,15 @@ const groups = [
   ["sides", "Runtime sides and entries", ["Mod sides and script entries"]],
 ];
 const sectionRoutes = new Map(groups.flatMap(([route, , headings]) => headings.map((h) => [slug(h), `reference/api/${route}/`])));
+for (const [anchor, parent] of subheadings) {
+  const route = sectionRoutes.get(parent);
+  if (route && !sectionRoutes.has(anchor)) sectionRoutes.set(anchor, route);
+}
 const docRoutes = new Map([
   ["docs/ASSETS.md", "reference/assets/"],
   ["docs/EDITOR.md", "reference/editor/"],
   ["docs/PHYSICS.md", "reference/physics/"],
+  ["docs/LIGHTING.md", "reference/lighting/"],
   ["docs/SHADER.md", "reference/shaders/"],
   ["docs/SANDBOX.md", "reference/sandbox/"],
   ["docs/IPC.md", "protocol/specification/"],

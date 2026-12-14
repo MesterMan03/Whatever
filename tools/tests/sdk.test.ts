@@ -26,12 +26,13 @@ test("SDK field conversion preserves identifiers, record keys and native camelCa
 
 test("native presentation components preserve their scene field names and own their defaults", async () => {
   const { BuiltInComponents: C, Scene } = await import("../../runtime/dist/index.js");
-  const panel = new C.ScreenPanel({ text: "One", fontSize: 16, borderWidth: 3, order: 2.8 });
+  const panel = new C.ScreenPanel({ surfaceScale: 2, text: "One", fontSize: 16, borderWidth: 3, order: 2.8 });
   panel.anchor[0] = 1;
   expect(new C.ScreenPanel().anchor).toEqual([0, 0]);
+  expect(new C.ScreenPanel().surfaceScale).toBe(0);
   expect(panel.id).toBe("core:screen_panel");
   expect(panel.order).toBe(2);
-  expect(hostComponent(panel.id, panel)).toMatchObject({ fontSize: 16, borderWidth: 3 });
+  expect(hostComponent(panel.id, panel)).toMatchObject({ fontSize: 16, borderWidth: 3, surfaceScale: 2 });
   expect(typeof Scene.addScreenPanel).toBe("function");
   const beam = new C.SpotLight({ outerDegrees: 34, mode: "mixed", shadows: true });
   expect(hostComponent(beam.id, beam)).toMatchObject({ outerDegrees: 34, mode: "mixed", shadows: true });

@@ -139,7 +139,7 @@ impl GlyphonText {
         });
 
         let tex = create_from_pixels(device, queue, &pixels, bitmap_w, bitmap_h);
-        let bind_group = make_bind_group(device, bgl, &tex);
+        let bind_group = tex.bind_group(device, bgl);
 
         self.entity_texts.insert(
             entity_idx,
@@ -318,27 +318,6 @@ fn rasterize_buffer(
     }
 
     (pixels, width, height)
-}
-
-fn make_bind_group(
-    device: &wgpu::Device,
-    bgl: &wgpu::BindGroupLayout,
-    tex: &super::texture::GpuTexture,
-) -> wgpu::BindGroup {
-    device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("text_bg"),
-        layout: bgl,
-        entries: &[
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(&tex.view),
-            },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: wgpu::BindingResource::Sampler(&tex.sampler),
-            },
-        ],
-    })
 }
 
 impl Default for GlyphonText {

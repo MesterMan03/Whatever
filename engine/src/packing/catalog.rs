@@ -132,6 +132,24 @@ pub fn plan(project: &Project) -> Result<Vec<Route>> {
     result.sort_by(|a, b| (&a.owner, &a.path).cmp(&(&b.owner, &b.path)));
     Ok(result)
 }
+/// Prune the staged copy bottom up. A loose file, a manifest or an
+/// unrecognised entry keeps its ancestors. Never follow links, recurse
+/// outside the staged mod tree, or remove files to make a directory empty.
+pub(super) fn prune_empty_children(root: &Path) -> Result<()> {
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        if !entry.file_type()?.is_dir() {
+            continue;
+        }
+        let path = entry.path();
+        prune_empty_children(&path)?;
+        if fs::read_dir(&path)?.next().transpose()?.is_none() {
+            fs::remove_dir(&path)?;
+        }
+    }
+    Ok(())
+}
+
 // Called only on a fresh export staging tree, after the loose manifests are written.
 pub(crate) fn pack_stage(project: &Project) -> Result<()> {
     let root = project.path.parent().context("project root")?;
@@ -174,6 +192,7 @@ pub(crate) fn pack_stage(project: &Project) -> Result<()> {
             fs::remove_file(path)?;
         }
     }
+    prune_empty_children(&root.join("mods"))?;
     fs::write(
         dir.join("manifest.json"),
         serde_json::to_vec_pretty(&Manifest { version: 1, packs })?,

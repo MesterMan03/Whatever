@@ -12,6 +12,7 @@ pub struct CpuMesh {
     pub materials: Vec<MeshMaterial>,
     /// Preorder hierarchy of the selected scene, including empty attachment frames.
     pub nodes: Vec<ModelNode>,
+    pub(super) skins: Vec<super::skinning::Skin>,
 }
 
 pub struct ModelNode {
@@ -56,6 +57,7 @@ impl CpuMesh {
                 wrap: [wgpu::AddressMode::ClampToEdge; 2],
             }],
             nodes: Vec::new(),
+            skins: Vec::new(),
         })
     }
 }
@@ -65,7 +67,7 @@ impl CpuMesh {
 /// Supported formats:
 /// - `.json`        — `{"vertices":[[x,y,z,u,v],...], "indices":[...]}`
 /// - `.obj`         — Wavefront OBJ; materials are silently ignored
-/// - Self-contained glTF 2.0 scenes with static triangle geometry and base colors.
+/// - Self-contained glTF 2.0 scenes with triangle geometry, skin weights and base colors.
 pub fn load_mesh_from_vfs(vfs: &dyn Vfs, path: &str) -> anyhow::Result<CpuMesh> {
     load_mesh_scene(vfs, path, None)
 }

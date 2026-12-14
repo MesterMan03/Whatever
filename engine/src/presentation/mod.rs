@@ -6,4 +6,5 @@ pub use motion::MotionHistory;
 mod overlay;
 pub use overlay::render_debug_overlay;
 mod panels;
-pub use panels::draw_screen_panels;
+pub use panels::ScreenPanels;
+pub(crate) use panels::SurfaceLayer;

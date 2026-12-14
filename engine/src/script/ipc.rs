@@ -1,10 +1,36 @@
-fn default_recursive() -> bool {
+fn default_true() -> bool {
     true
 }
 
 use crate::mods::ModManifest;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+
+/// Optional viewport-relative pointer and text input. Kept separate from
+/// captured mouse motion so legacy scripts never see menu clicks as gameplay.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct PointerInput {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub inside: bool,
+    pub down: bool,
+    pub pressed: bool,
+    pub released: bool,
+    pub scroll: f32,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum InputMode {
+    #[default]
+    Default,
+    Pointer,
+    Text,
+    Game,
+}
 
 // --- Mod manifest DTO (flat shape matching the TypeScript ModManifest type) ---
 
@@ -101,6 +127,8 @@ pub enum EngineMessage {
         initial_scene: Option<crate::scene::LoadedScene>,
         mod_id: String,
         engine_version: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        game_version: Option<String>,
         mode: crate::runtime::RuntimeMode,
     },
     Frame {
@@ -117,10 +145,16 @@ pub enum EngineMessage {
         keys_pressed: Vec<String>,
         mouse_delta: [f32; 2],
         mouse_captured: bool,
+        #[serde(default = "default_true")]
+        focused: bool,
+        #[serde(default)]
+        console_open: bool,
         mouse_buttons: Box<[String]>,
         mouse_buttons_pressed: Box<[String]>,
         #[serde(default)]
         mouse_buttons_released: Box<[String]>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pointer: Option<PointerInput>,
         controllers: crate::gamepad::ControllerInput,
     },
     AssetResponse {
@@ -236,6 +270,10 @@ pub enum ScriptMessage {
         high: f32,
         duration_ms: u32,
     },
+    SetInputMode {
+        mode: InputMode,
+    },
+    CloseWindow,
     SetWindowTitle {
         title: String,
     },
@@ -247,6 +285,10 @@ pub enum ScriptMessage {
         data_base64: String,
     },
     FileRead {
+        request_id: String,
+        path: String,
+    },
+    FileList {
         request_id: String,
         path: String,
     },
@@ -293,7 +335,7 @@ pub enum ScriptMessage {
     EntityClone {
         request_id: String,
         entity_id: String,
-        #[serde(default = "default_recursive")]
+        #[serde(default = "default_true")]
         recursive: bool,
         enabled: Option<bool>,
     },
@@ -339,6 +381,12 @@ pub enum ScriptMessage {
         entity_id: String,
         component_type: String,
     },
+    SetPresentation {
+        render_scale: f32,
+        sharpness: f32,
+        frame_generation: bool,
+    },
+    ResetPresentation,
     SetWindowSize {
         width: u32,
         height: u32,

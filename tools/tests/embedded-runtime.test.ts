@@ -25,7 +25,7 @@ beforeAll(() => {
 });
 afterAll(() => rmSync(directory, { recursive: true, force: true }));
 
-async function run(source: string, files: Record<string, string> = {}, expected = "PORTABLE_OK", observer?: string) {
+async function run(source: string, files: Record<string, string> = {}, expected = "PORTABLE_OK", observer?: string, gameVersion?: string) {
   const project = mkdtempSync(join(directory, "game-"));
   const put = (name: string, value: string) => {
     const path = join(project, name);
@@ -38,7 +38,15 @@ async function run(source: string, files: Record<string, string> = {}, expected 
   put("mods/observer/mod.toml", '[mod]\nid="observer"\nname="Observer"\nversion="1.0.0"\n[dependencies]\ncore="*"\n[script]\nentry="index.ts"\n');
   put("mods/observer/index.ts", observer ?? "import {Engine} from '@whatever-engine/api';let first=true;Engine.on('tick',()=>{if(first){first=false;Engine.log('info','HEALTHY_RUNNING');}});");
   for (const [name, value] of Object.entries(files)) put("mods/core/" + name, value);
-  const active = spawnCaptured([player, "--mode", "server", "--mods", join(project, "mods")], {
+  if (gameVersion) put("whatever.wproject", `version=1
+id="portable_vm"
+name="Portable"
+mods=["mods/core","mods/observer"]
+[build]
+version="${gameVersion}"
+`);
+  const game = gameVersion ? ["--project", project] : ["--mods", join(project, "mods")];
+  const active = spawnCaptured([player, "--mode", "server", ...game], {
     cwd: directory,
     env: {
       WHATEVER_SCRIPT_VM: jsc ? "jsc-trusted" : "wasm",
@@ -73,13 +81,17 @@ async function run(source: string, files: Record<string, string> = {}, expected 
 test("native screen panels, lens settings and light modes survive live edits and cloning", async () => {
   await run(`import { Engine, Scene, BuiltInComponents as C } from '@whatever-engine/api';
 Engine.on('init', () => {
-  const bar = Scene.addScreenPanel({ text: "Parent", anchor:[0.5, 1] });
+  const bar = Scene.addScreenPanel({ text: "Parent", anchor:[0.5, 1], surfaceScale: 2 });
+  const layer = bar.getComponent(C.ScreenPanel)!;
+  if (layer.surfaceScale !== 2) throw Error("missing surface density");
+  layer.surfaceScale = 1.5;
   const child = Scene.addScreenPanel({ text: "Child", borderWidth: 1, order: 2 }).setParent(bar);
   const view = child.getComponent(C.ScreenPanel)!;
   view.offset[0] = 17;
   view.text = "Saved";
   if(child.getComponent("core:screen_panel")?.offset[0] !== 17) throw Error("live panel");
   const copy = bar.clone({recursive:true});
+  if(copy.getComponent(C.ScreenPanel)?.surfaceScale !== 1.5) throw Error("clone surface");
   if(copy.getChildren()[0]?.getComponent(C.ScreenPanel)?.text !== "Saved") throw Error("clone panel");
   bar.setEnabled(false);
   if(child.getActive() || !copy.getActive()) throw Error("panel activation");
@@ -263,7 +275,12 @@ test("an embedded mod can atomically replace a save and read empty server input"
       await File.writeAtomic("checks/atomic.txt","one");
       await File.writeAtomic("checks/atomic.txt","two");
       if(await File.read("checks/atomic.txt")!=="two" || Input.gamepads.length)throw Error("save or input");
-      await File.delete("checks/atomic.txt");Engine.log("info","PORTABLE_OK");
+      await File.writeAtomic("checks/nested/other.txt","three");
+      if(JSON.stringify(await File.list("checks")) !== '["atomic.txt"]') throw Error("non-recursive list");
+      await File.delete("checks/atomic.txt");
+      await File.delete("checks/nested/other.txt");
+      if((await File.list("checks")).length || (await File.list("absent")).length) throw Error("empty list");
+      Engine.log("info","PORTABLE_OK");
     });`);
 });
 
@@ -525,12 +542,21 @@ Message.onRequest(async({message,sourceModId,requestId})=>{
 });`);
 });
 
+test("init reports the project build version separately from the mod and engine", async () => {
+  await run(`import {Engine} from "@whatever-engine/api";
+Engine.on("init", ({gameVersion, engineVersion}) => {
+  if (gameVersion !== "12.4.0-rc.3" || !engineVersion || gameVersion === engineVersion)
+    throw Error("missing or incorrect game and engine versions");
+  Engine.log("info", "PORTABLE_OK");
+});`, {}, "PORTABLE_OK", undefined, "12.4.0-rc.3");
+});
+
 test("camelCase engine fields round trip without renaming mod data or exposing pending handles", async () => {
   await run(`import {Scene, Entity, Component, BuiltInComponents as C, Engine, Mods, Profiler} from "@whatever-engine/api";
 export class Score extends Component {player_score = 3}
 let initialized = false;
-Engine.on("init", ({modId, engineVersion}) => {
-  initialized = modId === "core" && !!engineVersion;
+Engine.on("init", ({modId, engineVersion, gameVersion}) => {
+  initialized = modId === "core" && !!engineVersion && gameVersion === undefined;
 });
 const off = Engine.on("tick", event => {
   off();

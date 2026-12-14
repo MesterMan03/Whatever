@@ -20,9 +20,9 @@ fn accelerate(payload: &[u8], dims: [u32; 3]) -> Vec<u8> {
     bytes[44..48].copy_from_slice(&2u32.to_le_bytes());
     bytes.resize(payload.len() + count.next_multiple_of(4), 0);
     let masks = &mut bytes[payload.len()..];
-    for (i, sample) in payload[48..].chunks_exact(24).enumerate() {
+    for (i, sample) in payload[48..].as_chunks::<24>().0.iter().enumerate() {
         let mut flags = 0u8;
-        for (dir, lobe) in sample.chunks_exact(4).enumerate() {
+        for (dir, lobe) in sample.as_chunks::<4>().0.iter().enumerate() {
             flags |= (u8::from((lobe[0] | lobe[1] | lobe[2]) != 0)) << dir;
             flags |= u8::from(lobe[3] != 255) << 6;
         }
@@ -179,9 +179,9 @@ mod tests {
                 for x in 0..4 {
                     let i = x + 5 * y + 15 * z;
                     let ids = [i, i + 1, i + 5, i + 6, i + 15, i + 16, i + 20, i + 21];
-                    let expected = u8::from(ids.contains(&26)) * 2
-                        | u8::from(ids.contains(&10)) * 64
-                        | u8::from(ids.contains(&59)) * 32;
+                    let expected = (u8::from(ids.contains(&26)) * 2)
+                        | (u8::from(ids.contains(&10)) * 64)
+                        | (u8::from(ids.contains(&59)) * 32);
                     assert_eq!(mask[i], expected, "cell {x},{y},{z}");
                 }
             }

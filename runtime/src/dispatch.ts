@@ -56,6 +56,7 @@ type _EngineMsg =
       } | null;
       mod_id: string;
       engine_version: string;
+      game_version?: string;
       mode: import("./types.ts").RuntimeMode;
     }
   | {
@@ -65,6 +66,9 @@ type _EngineMsg =
       keys_pressed: KeyCode[];
       mouse_delta: [number, number];
       mouse_captured: boolean;
+      focused?: boolean;
+      console_open?: boolean;
+      pointer?: import("./input.ts").PointerInput;
       mouse_buttons?: import("./input.ts").MouseButtonCode[];
       mouse_buttons_released?: import("./input.ts").MouseButtonCode[];
       controllers?: import("./controllers.ts").ControllerFrame;
@@ -166,6 +170,9 @@ export function _dispatch(msg: _EngineMsg): void {
       msg.mouse_buttons_pressed,
       msg.controllers,
       msg.mouse_buttons_released,
+      msg.pointer,
+      msg.focused,
+      msg.console_open,
     );
     const fail = (error: unknown): void => {
       _send({ type: "Log", level: "error", message: "Tick handler failed: " + String(error) });
@@ -325,7 +332,12 @@ export function _dispatch(msg: _EngineMsg): void {
   for (const [event, msgType] of Object.entries(_EVENT_SUBSCRIBE) as [EventName, string][]) {
     if (msg.type !== msgType) continue;
     if (msg.type === "Init")
-      broadcast(event, { modId: msg.mod_id, engineVersion: msg.engine_version, mode: msg.mode });
+      broadcast(event, {
+        modId: msg.mod_id,
+        engineVersion: msg.engine_version,
+        gameVersion: msg.game_version,
+        mode: msg.mode,
+      });
     else if (msg.type === "Shutdown") broadcast(event, { exitCode: msg.exit_code });
     else broadcast(event, {});
   }

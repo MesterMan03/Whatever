@@ -676,6 +676,7 @@ impl Editor {
                 pixels_per_point: ppp,
             },
         };
+        renderer.sync_panels(&self.world, &self.vfs);
         renderer.render_viewport(vp, vp.map(|_| position), Some(&egui), &self.vfs, viewport)
     }
     fn camera_position(&self) -> Vec3 {

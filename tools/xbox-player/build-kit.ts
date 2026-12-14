@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 if (process.platform !== "win32") throw Error("The Xbox player kit must be built on Windows.");
@@ -8,7 +8,7 @@ const root = resolve(import.meta.dir, "../..");
 const output = join(root, "target/xbox-player");
 const kit = join(output, "kit");
 const framework = "Microsoft.VCLibs.x64.14.00.appx";
-const files = ["XboxPlayer.exe", "whatever_engine.dll", "LICENSE", "RUNTIME-LICENSES.md", framework];
+const files = ["XboxPlayer.exe", "whatever_engine.dll", "LICENSE", "RUNTIME-LICENSES.md", framework, "egui.wgsl"];
 const inputs = [
   "Cargo.toml", "Cargo.lock", ".cargo/config.toml", "package.json", "LICENSE",
   "platform/Cargo.toml", "platform/src/**/*", "player/uwp/Cargo.toml", "player/uwp/src/**/*",
@@ -42,8 +42,19 @@ if (!minVersion || !packageVersion) throw Error("Missing package or C++ framewor
 mkdirSync(kit, {recursive:true});
 const sources = [join(output,"bin/XboxPlayer.exe"), join(output,"cargo/target/x86_64-uwp-windows-msvc/release/whatever_xbox_player.dll"),
   join(root,"LICENSE"), join(root,"engine/resources/RUNTIME-LICENSES.md"),
-  join(output, "packages", `XboxPlayer_${packageVersion}_x64_Test`, "Dependencies/x64",framework)];
+  join(output, "packages", `XboxPlayer_${packageVersion}_x64_Test`, "Dependencies/x64",framework), join(output, "cargo/egui.wgsl")];
 for (const [i, name] of files.entries()) copyFileSync(sources[i]!, join(kit, name));
+const apache = readFileSync(join(output, "cargo/wgpu-hal/LICENSE.APACHE"), "utf8");
+appendFileSync(join(kit, "RUNTIME-LICENSES.md"), `
+## Xbox renderer
+
+The kit includes the interface shader from [egui-wgpu](https://github.com/emilk/egui)
+by Nils Hasenbanck, embotech and Emil Ernerfeldt. The Xbox player uses a private
+copy of [wgpu-hal](https://github.com/gfx-rs/wgpu) with a shader-cache hook.
+Both are distributed under the Apache License, Version 2.0.
+
+${apache}
+`);
 writeFileSync(marker + ".tmp", JSON.stringify({format:1, engine_version:JSON.parse(readFileSync(join(root,"package.json"),"utf8")).version,
-  vclibs_min_version:minVersion, fingerprint}, null, 2));
+  vclibs_min_version:minVersion, fxc_archive:1, fingerprint}, null, 2));
 renameSync(marker + ".tmp", marker);

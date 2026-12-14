@@ -1,5 +1,11 @@
 # Scripting API
 
+## Upgrading to 0.13.2
+
+Upgrade directly from 0.12.0. Open the project in Studio or run `wmod project bind-sdk .` to refresh TypeScript bindings. Rebuild the game with the 0.13.2 player and matching native libraries. Rebuild any baked lighting that depends on a changed scene.
+
+Screen panels stay on the display by default. Give the root panel a positive `surfaceScale` and a mesh or sprite to move that group into the world. Enable pointer and text input only while the UI needs them. If a mod needs the microphone, declare its request and handle refusal and unsupported platforms.
+
 ## Upgrading to 0.12.0
 
 Open the workspace in Studio to refresh the SDK used by TypeScript. Rebuild the game so the player and its embedded runtime match. Existing assets, component IDs and saved data need no conversion for these API changes.
@@ -114,7 +120,7 @@ host built-ins and external URLs are denied. See [runtime policy](SANDBOX.md).
 
 ### `Engine.mode`
 
-Read-only `"client" | "server"`, available during top-level mod evaluation as well as event handlers. The VM bootstrap sets it before importing the mod. `init` includes the same `mode` alongside `modId` and `engineVersion`.
+Read-only `"client" | "server"`, available during top-level mod evaluation as well as event handlers. The VM bootstrap sets it before importing the mod. `init` includes the same `mode` alongside `modId` and `engineVersion`. When a project is loaded, `gameVersion` gives the project’s `[build].version` on desktop, server and Xbox. Loose `--mods` runs leave it undefined.
 
 Simulation ticks run on a separate engine worker. Mods execute directly in dependency order; native calls take effect before returning. The server runs this worker without a window, GPU or audio output device. FPS and vsync affect presentation only. Invalid tick rates (nonpositive, nonfinite or unrepresentable) are logged and ignored.
 
@@ -132,8 +138,8 @@ is skipped until it finishes. Its next invocation accumulates simulation time an
 mouse deltas from skipped ticks, with the latest held keys and global tick number.
 
 ```ts
-Engine.on("init", ({ modId, engineVersion, mode }) => {
-  Engine.log("info", `loaded as ${modId}, engine v${engineVersion}`);
+Engine.on("init", ({ modId, gameVersion, engineVersion, mode }) => {
+  Engine.log("info", `loaded as ${modId}, game ${gameVersion ?? "dev"}, engine v${engineVersion}`);
 });
 
 Engine.on("exit", ({ exitCode }) => {
@@ -437,11 +443,40 @@ Window.setTitle("My Game — Level 1");
 
 ### `Window.setSize(width, height)`
 
-Request a new inner window size in physical pixels. Has no effect when the window is in a fullscreen mode.
+On desktop this requests a new inner window size in physical pixels. It has no effect in a fullscreen mode.
+
+On Xbox the panel and screen UI always fill the TV at the title's output resolution. This request fits the 3D image to the supplied dimensions at the panel aspect ratio, bounded to 50–100% of each output dimension. A zero width or height leaves the current size in place. Use `Window.setPresentation` for uniform internal scaling across platforms.
 
 ```ts
 Window.setSize(1280, 720);
 ```
+
+### `Window.setPresentation(options?: PresentationOptions)`
+
+Select scene rendering and presentation independently of the size of the window or TV.
+The 3D camera, MSAA, light tiles and camera effects use the internal image size.
+Screen panels, text and the developer console are drawn at output resolution.
+Calling this method replaces the full configuration. Passing no argument restores
+native rendering. Repeating an unchanged configuration preserves history.
+
+```ts
+Window.setPresentation({ renderScale: 2 / 3, sharpness: 0.35, frameGeneration: false });
+```
+
+- `renderScale` sets the fraction of each dimension from 0.5 to 1 (default 1).
+  Bounded cubic filtering reconstructs the output image. A 3840 × 2160 panel
+  at two thirds renders the scene at 2560 × 1440.
+- `sharpness` controls detail recovery during enlargement, 0 to 1 (default 0.35).
+- `frameGeneration` optionally inserts a motion-compensated midpoint between two
+  scene frames (default false). It needs a history frame, GPU time and display
+  headroom. It adds presentation latency. Very fast object motion, transparency
+  and newly visible areas may show artifacts. The simulation rate and the
+  rendered frame limit are unchanged. VSync limits the total presentation rate.
+
+### `Window.resetPresentation()`
+
+Discard the previous view at a cut, teleport or jump in time. The next view renders
+without interpolation. A resize, lost surface or inactive camera also invalidates history.
 
 ### `Window.setMode(mode)`
 
@@ -516,6 +551,20 @@ file does not exist.
 
 ```ts
 const data = await File.read("save.json");
+```
+
+### `File.list(directory)` → `Promise<string[]>`
+
+List regular files directly under a relative directory in the mod's private storage.
+Names are sorted, omit the directory prefix and skip links, subdirectories and
+non-portable names. A missing directory gives an empty array. Invalid paths
+and other I/O errors reject the promise.
+
+```ts
+const files = await File.list("saves");
+for (const name of files) {
+  if (name.endsWith(".json")) await File.read("saves/" + name);
+}
 ```
 
 ### `File.delete(path)` → `Promise<void>`
@@ -604,7 +653,9 @@ entity and host counts, `build`, `platform`, and optional `frame`.
 `totalMs` includes scene publication/result overhead and excludes scheduled idle time
 and the telemetry message's own encoding;
 individual phases may not sum exactly to it. Initialization is excluded by benchmark warmup.
-`FrameTimings` carries `frameNumber`, `frameMs` (wall interval between successful presentations), `cpuMs`,
+`FrameTimings` carries `frameNumber` (rendered frames), `presentedFrames` (all successful presents),
+`generatedFrames` (interpolated presents), `renderWidth` and `renderHeight` (3D image),
+`frameMs` (wall interval between rendered frame submissions to the display), `cpuMs`,
 `acquireMs`, `encodeMs`, `submitMs`, `presentMs`, `drawCalls` (scene submissions after batching),
 `unbatchedDrawCalls` (scene items before batching),
 resolution, adapter/backend, vsync and FPS cap. The most recent frame may repeat
@@ -1450,6 +1501,40 @@ container, then adds the offset. A half anchor centers that axis.
 | `color`, `background`, `border` | white, transparent, white | Linear RGBA arrays in 0–1 with unpremultiplied alpha |
 | `borderWidth`, `padding` | 0, 8 | Inside border and additional text inset. Children use the full outer rectangle |
 | `order` | 0 | Signed 32-bit integer. Higher values draw later among siblings, ties use entity index. All children draw above their parent inside its group |
+| `surfaceScale` | 0 | Positive pixels per logical unit start a material surface on this entity |
+
+##### Panels on a moving surface
+
+Attach a panel to a mesh or sprite and give its root a positive
+`surfaceScale`. The whole panel subtree becomes the entity's texture at
+group 1, binding 0, with a linear sampler at binding 1. UV (0, 0) is top left.
+Use the shader's UV mapping to wrap the UI onto a curved or animated mesh.
+A mesh with several materials receives the same texture on every primitive.
+Use a separate child mesh for a page or a display inset. Sprites still require
+a valid original texture. Removing the panel restores the original material.
+
+```ts
+const page = Scene.spawnMesh("demo://page.glb", "demo://ink.wgsl", [0, 1, 0]);
+page.setComponent(new BuiltInComponents.ScreenPanel({
+  size: [400, 600], surfaceScale: 2, background: [0.9, 0.8, 0.6, 1],
+}));
+const date = Scene.addScreenPanel({
+  offset: [24, 32], size: [352, 48], text: "Monday", color: [0.1, 0.1, 0.1, 1],
+}).setParent(page);
+date.getComponent(BuiltInComponents.ScreenPanel)!.text = "Tuesday";
+```
+
+The root fills its own logical size, independent of screen dimensions and
+root offset or anchor. Child layout, clipping, fonts and sibling order work
+as on screen. Nested surface roots start their own layers. The surface only
+appears in the scene, with normal depth, camera effects and entity transforms.
+Input and picking remain game-owned. The texture is cleared to transparent,
+with egui's premultiplied gamma colour read through an sRGB view. Use an opaque
+background for printed pages. Content changes repaint the target. Moving the
+mesh reuses its existing texture. The renderer scales the longest edge to at
+most 4096 pixels and admits up to 16 active surfaces and 12 megapixels per
+scene in entity index order. Oversize or unavailable targets fall back to the
+mesh or sprite material and never leak onto the HUD.
 
 #### `BuiltInComponents.SpotLight`
 
@@ -2011,6 +2096,8 @@ returns immediate replies; asynchronous network/mod events use later deliveries.
 | `Log` | `level`, `message` |
 | `SetWindowTitle` | `title` |
 | `SetWindowSize` | `width`, `height` |
+| `SetPresentation` | `render_scale`, `sharpness`, `frame_generation` |
+| `ResetPresentation` | none |
 | `SetWindowMode` | `mode` (`"windowed"` \| `"borderless"` \| `"fullscreen"`) |
 | `SetTickRate` | `ticks_per_second` |
 | `SetFpsCap` | `fps` (`number \| null`) |
@@ -2081,3 +2168,83 @@ connected body. Legacy bodyA/bodyB descriptors remain readable for older mods.
 Component queries omit inactive entities. Direct component reads and scene-local lookups still access disabled templates.
 
 `Entity.getComponent("core:world_transform"): readonly transform data | null` reads the inherited world transform. This derived component is read-only.
+
+## Animation and pose constraints
+
+`new Skeleton(joints)` takes an ordered array of `RigJoint` records. A joint has
+a unique name, an optional parent name earlier in the list, a local position
+and optional xyzw unit rotation and scale. The bind pose is `rig.rest`.
+`rig.pose(source?)` makes independent writable local transforms. Use
+`rig.evaluate(pose, world?)` for all composed transforms or
+`rig.socket(pose, name, world?)` for a single attachment. Treat results as
+read-only. When world is omitted the result is in model coordinates.
+
+`new AnimationController(rig, clips)` takes a record of named `AnimationClip`
+values. Duration, time, fades and deltas are seconds. A clip has positive
+`duration`, optional `loop`, `tracks` mapping joint names to ordered keys
+with time and optional position, rotation and scale, optional ordered
+`markers` with name and time, and an optional `sample(pose, seconds, rig)`
+callback. Missing key channels use the bind transform. Translations and
+scales interpolate linearly. Rotations use the short arc. A procedural
+sample can edit the keyed local pose. Clip data can be shared across instances.
+
+- `play(name, { layer, mask, weight, fade, speed, start, restart }?)` selects
+  a clip on the default base layer or a named layer. Layers override in
+  creation order on the selected joint names, with weights from zero to one.
+  Re-selecting the same clip preserves its time unless restart is true.
+- `update(dt)` advances non-negative playheads and returns the composed
+  `controller.pose`. `controller.markers` contains crossings in the interval
+  (previous, current], including loop number and layer. Use times above zero.
+  Each layer is bounded to 4096 loops per call. Fading out stops markers.
+- `seek(seconds, layer?)` skips events. `update(0)` samples immediately.
+  `status(layer?)` returns the clip name, time and finished flag or null.
+  `stop(layer?, fade?)` releases a layer. `reset()` clears all state.
+- After sampling, `rig.aim(pose, name, localAxis, target, weight?, maxDegrees?)`
+  and `rig.twoBone(pose, end, {target, pole, bend?, orientation?, weight?})`
+  edit the pose. Use model coordinates for target, pole and desired end
+  rotation. The analytic solver rotates the two ancestors of the end joint
+  and reports position, residual distance and reached. Bend limits are
+  minimum and maximum degrees from straight. Unreachable goals clamp
+  without stretching the links. Use uniform chain scales for rigid links.
+- `PoseMath` exposes dot, cross, plus, minus, multiply, scale, length,
+  unit, lerp, inverse, normalize, combine, euler (degrees), rotate, between,
+  slerp, compose and mix for `Point3`, `Rotation4` and `JointPose`.
+
+For rendering, author transforms named for the glTF skin joints under the
+mesh renderer, typically as a prefab hierarchy. Copy the sampled local
+transforms onto those entities. The ordinary CPU vertex stream supports
+JOINTS_0 and WEIGHTS_0 with up to four influences, inverse bind matrices,
+normals and shadows. Matching is per drawable, stops at nested mesh roots
+and uses the displayed interpolated pose. A missing or ambiguous binding,
+an unsupported influence set or a shader requesting GPU instancing retains
+static geometry. Bind-pose bounds never cull animated vertices. The runtime
+samples mod-supplied tracks. Embedded glTF animation clips are not imported.
+
+## Window pointer and text
+
+`Window.setInputMode("pointer" | "text" | "game" | "default")` sends
+`SetInputMode { mode }` to the desktop player. Pointer and text release
+capture and keep clicks out of captured mouse input. Game requests capture
+when focused. Default restores click-to-capture. Escape and focus loss
+release capture. `Window.close()` sends `CloseWindow` for normal desktop exit.
+Window commands are client-only.
+
+Tick fields `focused` and `console_open` provide `Input.focused` and
+`Input.consoleOpen`. Focus tracks the native game window. F2 temporarily
+releases gameplay controls while focus remains with the window. Closing
+the console restores capture in game mode. Mouse capture alone cannot
+indicate whether a game should pause.
+
+Tick may carry `pointer`. `Input.pointer` is null outside active pointer
+or text input, otherwise a read-only `PointerInput`. Coordinates x, y and
+width share the 720-unit screen panel viewport. Check inside for hover.
+The primary button has down, pressed and released. Scroll uses line units.
+Text holds printable characters committed this tick in text mode. Use
+key edges separately for backspace, return and navigation. The pointer
+edges, scroll and text are consumed once per simulation tick.
+
+`ScreenPanel` accepts a VFS `font` path to TTF or OTF, `letterSpacing` in
+virtual units, and an optional RGBA `backgroundEnd` for a horizontal
+gradient from background. Each egui context attempts up to 24 different
+font paths, each at most 8 MiB. The usual proportional or monospace
+typeface draws while a font loads or when unavailable.

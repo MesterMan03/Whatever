@@ -1,3 +1,4 @@
+use whatever_engine::script::ipc::InputMode;
 mod bootstrap;
 #[cfg(windows)]
 mod cursor;
@@ -28,7 +29,18 @@ use winit::{
     keyboard::{KeyCode, PhysicalKey},
     window::{CursorGrabMode, Window, WindowId},
 };
+struct FrameReport {
+    receive_ms: f64,
+    motion_ms: f64,
+    sync_ms: f64,
+    cpu_ms: f64,
+    frame_vsync: bool,
+    motion: Instant,
+    camera_pos: Option<glam::Vec3>,
+}
+
 pub struct Engine {
+    pending_report: Option<FrameReport>,
     trace: Option<File>,
     trace_camera: Option<Instant>,
     presented_tick: u64,
@@ -37,6 +49,7 @@ pub struct Engine {
     log_mirror: LogMirror,
     game_name: String,
     has_snapshot: bool,
+    opening: whatever_engine::renderer::OpeningScene,
     vfs: VfsHandle,
     registry: Arc<ModRegistry>,
     simulation: SimulationHandle,
@@ -53,7 +66,7 @@ pub struct Engine {
     frame_acquirer: Option<FrameAcquirer>,
     pending_resize: Option<PhysicalSize<u32>>,
     motion: whatever_engine::presentation::MotionHistory,
-    rendered_poses: std::collections::HashMap<u32, (EntityId, whatever_engine::ecs::Transform)>,
+    rendered_poses: whatever_engine::renderer::RenderPoses,
     fps_cap: Option<f64>,
     vsync: bool,
     renderer: Option<Renderer>,
@@ -96,6 +109,7 @@ impl Engine {
             log_mirror,
             game_name,
             has_snapshot: false,
+            opening: Default::default(),
             vfs,
             registry,
             simulation,
@@ -110,6 +124,7 @@ impl Engine {
             frame_clock: Default::default(),
             frame_acquirer: None,
             pending_resize: None,
+            pending_report: None,
             motion: Default::default(),
             rendered_poses: Default::default(),
             fps_cap: None,
@@ -141,6 +156,7 @@ impl Engine {
         self.set_cursor_captured(false);
         self.focused = window.has_focus();
         self.simulation.set_focused(self.focused);
+        self.sync_input();
         self.debug.window("player ready");
         window.request_redraw();
         Ok(())
@@ -157,10 +173,18 @@ impl Engine {
             if let Some(size) = self.pending_resize.take() {
                 // wgpu requires all acquired textures to be released before reconfiguration.
                 drop(result);
+                self.pending_report = None;
                 renderer.resize(size.width, size.height);
+                self.frame_clock.clear_endpoint();
                 return Ok(None);
             }
-            return renderer.ctx.resolve_frame(result);
+            let ready = renderer.ctx.resolve_frame(result)?;
+            if ready.is_none() {
+                renderer.reset_presentation();
+                self.frame_clock.clear_endpoint();
+                self.pending_report = None;
+            }
+            return Ok(ready);
         }
         if self.vsync {
             Ok(None)
@@ -169,7 +193,7 @@ impl Engine {
         }
     }
 
-    fn frame(&mut self, frame: AcquiredFrame) {
+    fn frame(&mut self, frame: Option<AcquiredFrame>) {
         let frame_start = Instant::now();
         self.last_frame = frame_start;
         let frame_vsync = self.vsync;
@@ -217,7 +241,21 @@ impl Engine {
         self.console.vsync = self.vsync;
 
         let receive = Instant::now();
-        self.receive_simulation();
+        if !self.opening.loading() {
+            self.receive_simulation();
+        }
+        let loading = !self.has_snapshot
+            || self.renderer.as_mut().is_some_and(|renderer| {
+                self.opening.poll(
+                    &self.world,
+                    self.main_camera
+                        .as_ref()
+                        .and_then(|id| self.world.camera_components.get(&id.index)),
+                    renderer,
+                    &self.vfs,
+                    &self.simulation.shared.startup,
+                )
+            });
         let receive_ms = receive.elapsed().as_secs_f64() * 1000.0;
 
         // Compute camera view-projection and position for this frame.
@@ -243,15 +281,19 @@ impl Engine {
             let overlay_fps_cap = self.fps_cap;
             let overlay_vsync = self.vsync;
             let mut console_action = ConsoleAction::None;
+            let panels = whatever_engine::presentation::ScreenPanels::prepare(
+                &egui_ctx,
+                &self.world,
+                vfs.as_ref(),
+            );
             let full_output = egui_ctx.run(raw_input, |ctx| {
-                if !self.has_snapshot {
-                    bootstrap::splash(ctx, &self.simulation.shared.startup.label(), false);
+                if loading {
+                    bootstrap::splash(ctx, &self.simulation.shared.startup.snapshot(), false);
                     return;
                 }
-                whatever_engine::presentation::draw_screen_panels(
+                panels.draw(
                     &ctx.layer_painter(egui::LayerId::background()),
                     ctx.screen_rect(),
-                    &self.world,
                 );
                 console_action = self.console.render(
                     ctx,
@@ -279,7 +321,7 @@ impl Engine {
             match console_action {
                 ConsoleAction::Quit => self.should_quit = true,
                 ConsoleAction::SendIpc { mod_id, message } => {
-                    self.simulation.send(mod_id, message);
+                    self.simulation.send(mod_id, *message);
                 }
                 ConsoleAction::LoadScene { path, request_id } => {
                     self.simulation.load_scene(path, request_id);
@@ -331,94 +373,167 @@ impl Engine {
         let motion = Instant::now();
         let transforms = self.motion.sample(&self.world, motion);
         let authoritative = std::mem::replace(&mut self.world.transforms, transforms);
-        let (camera_vp, camera_pos) = self.compute_camera_info();
+        let (camera_vp, camera_pos) = if loading {
+            (None, None)
+        } else {
+            self.compute_camera_info()
+        };
         if let Some(renderer) = self.renderer.as_mut() {
             let sync = Instant::now();
             let motion_ms = sync.duration_since(motion).as_secs_f64() * 1000.0;
-            whatever_engine::renderer::sync_render_transforms(
-                renderer,
-                &self.world,
-                self.vfs.as_ref(),
-                &mut self.rendered_poses,
-            );
-            renderer.configure_camera(
-                self.main_camera
-                    .as_ref()
-                    .filter(|_| camera_vp.is_some())
-                    .and_then(|id| self.world.camera_components.get(&id.index)),
-            );
-            renderer.update_lighting(collect_lights(&self.world));
+            if !loading {
+                self.rendered_poses
+                    .sync(renderer, &self.world, self.vfs.as_ref(), motion);
+                renderer.configure_camera(
+                    self.main_camera
+                        .as_ref()
+                        .filter(|_| camera_vp.is_some())
+                        .and_then(|id| self.world.camera_components.get(&id.index)),
+                );
+                renderer.update_lighting(collect_lights(&self.world));
+            }
             let sync_ms = sync.elapsed().as_secs_f64() * 1000.0;
-            if let Err(e) = renderer.render_acquired(
-                frame,
-                camera_vp,
-                camera_pos,
-                egui_out.as_ref(),
-                self.vfs.as_ref(),
-                None,
-            ) {
-                tracing::error!("render error: {e}");
-            } else {
-                self.console.fps = self.fps_meter.record(Instant::now());
-                if let Ok(mut slot) = self.simulation.shared.frame_timings.lock() {
-                    let mut sample = renderer.timings.clone();
-                    sample.cpu_ms = frame_start.elapsed().as_secs_f64() * 1000.0;
-                    sample.vsync = frame_vsync;
-                    sample.fps_cap = self.fps_cap;
-                    *slot = Some(sample);
-                }
-                if let Some(file) = &mut self.trace {
-                    let t = &renderer.timings;
-                    // The trace joins render-thread samples to the actual published world.
-                    let result = (|| -> std::io::Result<()> {
-                        writeln!(
-                            file,
-                            "frame,{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
-                            t.frame_number,
-                            self.presented_tick,
-                            t.frame_ms,
-                            t.acquire_ms,
-                            receive_ms,
-                            motion_ms,
-                            sync_ms,
-                            t.encode_ms,
-                            t.submit_ms,
-                            t.present_ms,
-                            t.draw_calls,
-                            t.width,
-                            t.height,
-                            u8::from(frame_vsync),
-                            self.fps_cap.unwrap_or_default(),
-                            frame_start.elapsed().as_secs_f64() * 1000.0,
-                            renderer.mesh_upload_ms,
-                            t.unbatched_draw_calls
-                        )?;
-                        if let (Some(start), Some(eye)) = (self.trace_camera, camera_pos) {
-                            writeln!(
-                                file,
-                                "view,{},{},{},{},{}",
-                                t.frame_number,
-                                motion.saturating_duration_since(start).as_secs_f64() * 1000.,
-                                eye.x,
-                                eye.y,
-                                eye.z
-                            )?;
-                        }
-                        for (number, ms) in &renderer.scene_gpu_samples {
-                            writeln!(file, "gpu,{number},{ms}")?;
-                        }
-                        Ok(())
-                    })();
-                    if let Err(error) = result {
-                        tracing::error!("frame trace failed: {error}");
-                        self.trace = None;
+
+            let direct = frame.is_some();
+            let rendered = match frame {
+                Some(frame) => renderer.render_acquired(
+                    frame,
+                    camera_vp,
+                    camera_pos,
+                    egui_out.as_ref(),
+                    self.vfs.as_ref(),
+                    None,
+                ),
+                None => renderer.stage_frame(
+                    camera_vp,
+                    camera_pos,
+                    egui_out.as_ref(),
+                    self.vfs.as_ref(),
+                ),
+            };
+            match rendered {
+                Err(e) => tracing::error!("render error: {e}"),
+                Ok(()) => {
+                    self.pending_report = Some(FrameReport {
+                        receive_ms,
+                        motion_ms,
+                        sync_ms,
+                        frame_vsync,
+                        motion,
+                        camera_pos,
+                        cpu_ms: frame_start.elapsed().as_secs_f64() * 1000.,
+                    });
+                    if direct {
+                        self.finish_frame(None);
                     }
                 }
             }
-            // Script and console commands take effect once this texture has been presented.
-            renderer.ctx.set_vsync(self.vsync);
         }
         self.world.transforms = authoritative;
+    }
+
+    fn finish_frame(&mut self, texture: Option<AcquiredFrame>) {
+        let Some(FrameReport {
+            receive_ms,
+            motion_ms,
+            sync_ms,
+            frame_vsync,
+            motion,
+            camera_pos,
+            mut cpu_ms,
+        }) = self.pending_report.take()
+        else {
+            return;
+        };
+        let Some(renderer) = self.renderer.as_mut() else {
+            return;
+        };
+        if let Some(texture) = texture {
+            if let Err(e) = renderer.present_staged(texture) {
+                tracing::error!("queue presentation: {e}");
+                return;
+            }
+            cpu_ms += renderer.timings.present_ms;
+        }
+        self.console.fps = self.fps_meter.record(Instant::now());
+        if let Ok(mut slot) = self.simulation.shared.frame_timings.lock() {
+            let mut sample = renderer.timings.clone();
+            sample.cpu_ms = cpu_ms;
+            sample.vsync = frame_vsync;
+            sample.fps_cap = self.fps_cap;
+            *slot = Some(sample);
+        }
+        if let Some(file) = &mut self.trace {
+            let t = &renderer.timings;
+            // The trace joins render-thread samples to the actual published world.
+            let result = (|| -> std::io::Result<()> {
+                writeln!(
+                    file,
+                    "frame,{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+                    t.frame_number,
+                    self.presented_tick,
+                    t.frame_ms,
+                    t.acquire_ms,
+                    receive_ms,
+                    motion_ms,
+                    sync_ms,
+                    t.encode_ms,
+                    t.submit_ms,
+                    t.present_ms,
+                    t.draw_calls,
+                    t.width,
+                    t.height,
+                    u8::from(frame_vsync),
+                    self.fps_cap.unwrap_or_default(),
+                    cpu_ms,
+                    renderer.mesh_upload_ms,
+                    t.unbatched_draw_calls
+                )?;
+                if t.width != t.render_width
+                    || t.height != t.render_height
+                    || renderer.follow_up_pending()
+                {
+                    writeln!(
+                        file,
+                        "reconstruct,{},{},{},{},{},{}",
+                        t.frame_number,
+                        t.render_width,
+                        t.render_height,
+                        t.presented_frames,
+                        t.generated_frames,
+                        u8::from(renderer.follow_up_pending())
+                    )?;
+                }
+                if let (Some(start), Some(eye)) = (self.trace_camera, camera_pos) {
+                    writeln!(
+                        file,
+                        "view,{},{},{},{},{}",
+                        t.frame_number,
+                        motion.saturating_duration_since(start).as_secs_f64() * 1000.,
+                        eye.x,
+                        eye.y,
+                        eye.z
+                    )?;
+                }
+                for (number, ms) in &renderer.scene_gpu_samples {
+                    writeln!(file, "gpu,{number},{ms}")?;
+                }
+                for s in renderer.gpu_passes() {
+                    writeln!(
+                        file,
+                        "passes,{},{},{},{}",
+                        s.frame, s.scene_ms, s.camera_ms, s.reconstruction_ms
+                    )?;
+                }
+                Ok(())
+            })();
+            if let Err(error) = result {
+                tracing::error!("frame trace failed: {error}");
+                self.trace = None;
+            }
+        }
+        // Reconfiguration is legal only once this surface texture is gone.
+        renderer.ctx.set_vsync(self.vsync);
     }
 
     /// Derive a view-projection matrix and world-space camera position from the
@@ -447,6 +562,7 @@ impl Engine {
     }
 
     fn set_cursor_captured(&mut self, captured: bool) {
+        let captured = captured && std::env::var_os("WHATEVER_BACKGROUND_TEST").is_none();
         if !captured {
             self.input.clear_mouse_buttons();
         }
@@ -500,6 +616,11 @@ impl Engine {
         self.presented_tick = update.tick_number;
         self.world = update.world;
         self.motion = update.motion;
+        if self.main_camera != update.main_camera
+            && let Some(renderer) = self.renderer.as_mut()
+        {
+            renderer.reset_presentation();
+        }
         self.main_camera = update.main_camera;
         self.ticks_per_second = update.ticks_per_second;
         for (mod_id, msg) in update.events {
@@ -529,9 +650,43 @@ impl Engine {
                             .rumble(&input.controllers, &id, low, high, duration_ms);
                     }
                 }
+                ScriptMessage::CloseWindow => self.should_quit = true,
+                ScriptMessage::SetInputMode { mode } => {
+                    self.input.mode = mode;
+                    self.input.mouse_delta = (0., 0.);
+                    self.input.pointer.down = false;
+                    self.input.pointer.text.clear();
+                    self.set_cursor_captured(
+                        mode == InputMode::Game
+                            && self.focused
+                            && !self.console.is_open
+                            && !self.suspended,
+                    );
+                    self.sync_input();
+                }
                 ScriptMessage::SetWindowTitle { title } => {
                     if let Some(window) = &self.window {
                         window.set_title(&title);
+                    }
+                }
+                ScriptMessage::SetPresentation {
+                    render_scale,
+                    sharpness,
+                    frame_generation,
+                } => {
+                    if let Some(renderer) = self.renderer.as_mut() {
+                        renderer.set_presentation(
+                            whatever_engine::renderer::PresentationSettings {
+                                render_scale,
+                                sharpness,
+                                frame_generation,
+                            },
+                        );
+                    }
+                }
+                ScriptMessage::ResetPresentation => {
+                    if let Some(renderer) = self.renderer.as_mut() {
+                        renderer.reset_presentation();
                     }
                 }
                 ScriptMessage::SetWindowSize { width, height } => {
@@ -562,7 +717,7 @@ impl Engine {
         if let Some(renderer) = self.renderer.as_mut() {
             for command in update.render_cmds.into_values() {
                 let index = command.key().1;
-                self.rendered_poses.remove(&index);
+                self.rendered_poses.invalidate(index, &self.motion);
                 // Active upserts will run against the interpolated world in this same
                 // frame. Don't bake the authoritative pose just to overwrite it.
                 if matches!(
@@ -582,6 +737,18 @@ impl Engine {
             }
         }
     }
+    fn console_capture_changed(&mut self) {
+        self.input.keys_pressed.clear();
+        self.input.mouse_delta = (0., 0.);
+        self.set_cursor_captured(
+            !self.console.is_open
+                && self.focused
+                && !self.suspended
+                && self.input.mode == InputMode::Game,
+        );
+        self.sync_input();
+    }
+
     fn sync_input(&mut self) {
         if let Ok(mut input) = self.simulation.shared.input.lock() {
             let keys: Vec<String> = if self.console.is_open || self.suspended || !self.focused {
@@ -593,7 +760,18 @@ impl Engine {
                     .map(|key| format!("{key:?}"))
                     .collect()
             };
+            input.unfocused = !self.focused || self.suspended;
+            input.console_open = self.console.is_open;
             input.update_keys(keys);
+            if let Some(window) = &self.window {
+                let size = window.inner_size();
+                self.input.sync_pointer(
+                    &mut input.pointer,
+                    size.width,
+                    size.height,
+                    self.focused && !self.suspended && !self.console.is_open,
+                );
+            }
             input.mouse_captured = self.input.mouse_captured && !self.console.is_open;
             if input.mouse_captured {
                 input.mouse_buttons = self
@@ -792,11 +970,7 @@ impl ApplicationHandler for Engine {
             if code == KeyCode::F2 {
                 if event.state == ElementState::Pressed && !event.repeat {
                     self.console.toggle();
-                    if self.console.is_open {
-                        self.set_cursor_captured(false);
-                        self.input.keys_pressed.clear();
-                    }
-                    self.sync_input();
+                    self.console_capture_changed();
                 }
                 return;
             }
@@ -811,6 +985,9 @@ impl ApplicationHandler for Engine {
                 && self.console.is_open
             {
                 self.console.escape();
+                if !self.console.is_open {
+                    self.console_capture_changed();
+                }
                 return;
             }
         }
@@ -872,11 +1049,12 @@ impl ApplicationHandler for Engine {
                     self.pending_resize = Some(size);
                 } else if let Some(r) = self.renderer.as_mut() {
                     r.resize(size.width, size.height);
+                    self.frame_clock.clear_endpoint();
                 }
             }
             WindowEvent::RedrawRequested => {
                 // OS redraw requests must obey the same cap as scheduled frames.
-                if !self.frame_clock.ready(Instant::now()) {
+                if self.pending_report.is_none() && !self.frame_clock.ready(Instant::now()) {
                     if let Some(deadline) = self.frame_clock.deadline() {
                         event_loop.set_control_flow(ControlFlow::WaitUntil(deadline));
                     }
@@ -884,8 +1062,39 @@ impl ApplicationHandler for Engine {
                 }
                 match self.next_frame() {
                     Ok(Some(frame)) => {
-                        self.frame(frame);
+                        if self.pending_report.is_some() {
+                            self.finish_frame(Some(frame));
+                        } else if let Some(renderer) =
+                            self.renderer.as_mut().filter(|r| r.follow_up_pending())
+                        {
+                            if let Err(e) = renderer.present_follow_up(frame) {
+                                renderer.reset_presentation();
+                                tracing::error!("endpoint presentation: {e}");
+                            }
+                            self.frame_clock.clear_endpoint();
+                            if let Some(file) = &mut self.trace {
+                                let t = &renderer.timings;
+                                let _ = writeln!(
+                                    file,
+                                    "endpoint,{},{},{},{:.3}",
+                                    t.frame_number,
+                                    t.presented_frames,
+                                    t.generated_frames,
+                                    self.last_frame.elapsed().as_secs_f64() * 1000.
+                                );
+                            }
+                            return;
+                        } else {
+                            self.frame(Some(frame));
+                        }
                         self.frame_clock.complete(self.last_frame);
+                        if let Some(r) = self.renderer.as_ref().filter(|r| r.follow_up_pending()) {
+                            self.frame_clock.insert_endpoint(
+                                self.last_frame,
+                                r.timings.frame_ms,
+                                self.vsync,
+                            );
+                        }
                     }
                     Ok(None) => return,
                     Err(error) => {
@@ -903,10 +1112,23 @@ impl ApplicationHandler for Engine {
                     return;
                 }
             }
+            WindowEvent::CursorMoved { position, .. } => {
+                self.input.pointer.x = position.x as f32;
+                self.input.pointer.y = position.y as f32;
+                self.input.pointer.inside = true;
+            }
+            WindowEvent::CursorLeft { .. } => self.input.pointer.inside = false,
+            WindowEvent::MouseWheel { delta, .. } if self.input.pointing() => {
+                self.input.pointer.scroll += match delta {
+                    winit::event::MouseScrollDelta::LineDelta(_, y) => y,
+                    winit::event::MouseScrollDelta::PixelDelta(p) => p.y as f32 / 40.,
+                };
+            }
             WindowEvent::MouseInput { state, button, .. } => {
                 if state == ElementState::Pressed
                     && !self.console.is_open
                     && !self.input.mouse_captured
+                    && !self.input.pointing()
                 {
                     self.set_cursor_captured(true);
                 }
@@ -919,6 +1141,17 @@ impl ApplicationHandler for Engine {
                 }
                 if let PhysicalKey::Code(code) = event.physical_key {
                     if event.state == ElementState::Pressed {
+                        if self.input.mode == InputMode::Text
+                            && !self.console.is_open
+                            && self.focused
+                            && let Some(chars) = &event.text
+                            && self.input.pointer.text.len() < 1024
+                        {
+                            self.input
+                                .pointer
+                                .text
+                                .extend(chars.chars().filter(|c| !c.is_control()));
+                        }
                         if event.repeat {
                             return;
                         }
@@ -992,6 +1225,17 @@ impl ApplicationHandler for Engine {
                 if let Err(error) = acquirer.request() {
                     tracing::error!("surface frame: {error:#}");
                     event_loop.exit();
+                    return;
+                }
+                // DXGI may block until the previous picture is retired.
+                // Submit scene work concurrently. A resize is deferred until
+                // the worker returns its one outstanding surface texture.
+                if self
+                    .renderer
+                    .as_ref()
+                    .is_some_and(|r| r.can_stage_frame() && !r.follow_up_pending())
+                {
+                    self.frame(None);
                 }
             } else if let Some(window) = &self.window {
                 window.request_redraw();

@@ -22,20 +22,20 @@ jobs:
             platform: windows
             architecture: x86_64
             package: msi
-            previous_version: 0.11.0
-            previous_digest: 2e646930d16ea24b471cef0a43713edd9d148ca6ecada986fdb3dbc25a1ec811
+            previous_version: 0.12.0
+            previous_digest: 9f21084ef451088fc677bf2ee78a99431834864eb3146530aa7cb553e79b19cb
           - os: ubuntu-24.04
             platform: linux
             architecture: x86_64
             package: deb
-            previous_version: 0.11.0
-            previous_digest: 7efd60bacd8f8fcfe9a477e138621171c968c1b6acd3e86ec1c435b9be3e0322
+            previous_version: 0.12.0
+            previous_digest: fa2970f26e0c255ab0458680df430f036be387a9a095c4d04e597ba5e73a94bd
           - os: macos-15
             platform: macos
             architecture: arm64
             package: pkg
-            previous_version: 0.11.0
-            previous_digest: 2b57078fdaf988a887a111fd23ff9b8dab7da9fdabbf66f1724a1697b8621a12
+            previous_version: 0.12.0
+            previous_digest: 6fa87a42bd0140f0842a3dc6738268d67a14a39b02246e88b8e3ac40ab453e12
     runs-on: ${{ matrix.os }}
     timeout-minutes: 180
     env:

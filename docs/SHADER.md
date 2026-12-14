@@ -7,6 +7,8 @@ engine can load and run it without any Rust changes.
 
 ---
 
+Xbox exports can include [precompiled Direct3D shader stages](XBOX_UWP.md#precompiled-shader-stages). Keep WGSL in the packs so the renderer can prepare the same source and handle new or modified stages.
+
 ## Standard Shader Contract
 
 This section describes material shaders. [Camera shaders](LIGHTING.md#camera-effects)
@@ -26,6 +28,7 @@ struct CameraUniform {
     view_proj: mat4x4<f32>,  // bytes 0–63
     position:  vec3<f32>,    // bytes 64–75 — world-space camera position (for specular)
     _pad:      f32,          // bytes 76–79
+    params:    array<vec4f, 2>, // bytes 80–111, optional camera.postParams
 }
 @group(0) @binding(0) var<uniform> camera: CameraUniform;
 
@@ -54,10 +57,21 @@ struct LightingUniform {
 @group(2) @binding(0) var<uniform> lighting: LightingUniform;
 ```
 
-> **Backward compat note:** if your shader only declares the 64-byte `mat4x4<f32>` in
-> `CameraUniform` (omitting `position`), it still works — wgpu uses
-> `min_binding_size: None` so the GPU-side buffer is always 80 bytes regardless of
-> what the shader declares.
+The camera buffer is 112 bytes. Shaders may keep the 64-byte matrix or the 80-byte
+matrix and position prefix. The two optional vectors share the values of
+`camera.postParams` with the camera effect. For example, a game can send elapsed
+simulation time for water and pause it while the menu is open.
+
+These optional markers may appear within the first eight lines of a material.
+
+- `// whatever:prewarm-msaa` compiles 1× and 4× variants during scene opening.
+  Materials added later by scripts prepare both on first use.
+  Use this when the player can change sample count during play.
+- `// whatever:prewarm-msaa-desktop` prepares both variants on desktop.
+  UWP builds prepare the selected count only. Use this for a fixed Xbox display preset.
+- `// whatever:depth-read-only` keeps depth testing and disables writes, including
+  the depth prepass. Use it for blended overlays such as contact shadows. Draw
+  them after opaque receivers and disable shadow casting on the mesh.
 
 ### Vertex attributes
 
@@ -112,6 +126,16 @@ Choose one directive on the **first line** of a mesh shader.
 | `// whatever:instanced` | Merge adjacent compatible items in the pipeline's draw list. Use when order matters. |
 | `// whatever:instanced-opaque` | Also group matching geometry and materials within the pipeline. Use only if reordering is safe, including equal-depth fragments. |
 | Neither | Bake vertices on the CPU and draw each primitive separately. |
+
+If expensive opaque geometry frequently hides more geometry, try adding
+`// whatever:depth-prepass` within the first eight lines of an
+`instanced-opaque` shader. The renderer first draws just the depths, then
+runs the material on matching samples with blending disabled. Both draws
+use the same vertex entry point, transform, viewport and sample count.
+Only opt in for solid materials with deterministic positions, full coverage
+and no fragment depth changes. Keep foliage cutouts, contact shadows, alpha
+blending and other partial coverage on a separate material. Measure before
+and after since the extra vertex and index work can outweigh the saving.
 
 Keep `vs_main` as a fallback and move its body into `mesh_vertex`. Both paths
 hand that function world-space positions and normals. The following complete
@@ -380,7 +404,7 @@ fn vs_main(in: VertexInput) -> VertexOutput {
   with that shader path is registered. This may cause a brief stall. Use the test
   mod's `spawnmesh` command to trigger compilation before gameplay starts.
 - Studio refreshes WGSL in the scene preview after disk changes. Restart a running player to load new shader source.
-- **Static glTF** — transforms and base color are imported. Skin deformation, animation playback, morph weights and additional PBR texture channels are outside the static importer.
+- **glTF** — transforms, base color and compatible four-influence skins are imported. Drive the named joints from script. Embedded animation clips, morph weights and additional PBR texture channels are unsupported.
 
 ---
 

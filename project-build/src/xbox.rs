@@ -242,6 +242,20 @@ pub(crate) fn export_xbox(
     fs::create_dir_all(source.join("Assets"))?;
     progress("Packing selected mods and game branding…".into());
     whatever_engine::packing::pack_game_content(p, &source.join("Game"))?;
+    #[cfg(windows)]
+    if meta["fxc_archive"] == 1 && !p.build.encrypt_packs {
+        progress("Compiling Xbox shaders…".into());
+        // Older kits omit this optional input. Never search mod folders for it.
+        let ui_shader = fs::read_to_string(kit.join("egui.wgsl")).ok();
+        match whatever_engine::renderer::precompile_xbox_shaders(
+            &source.join("Game"),
+            ui_shader.as_deref(),
+            &mut progress,
+        ) {
+            Ok(count) => progress(format!("Packed {count} precompiled Xbox shader stages")),
+            Err(err) => progress(format!("Shaders will compile on Xbox ({err:#})")),
+        }
+    }
     if trusted {
         for file in project::JSC_LIBRARIES
             .iter()

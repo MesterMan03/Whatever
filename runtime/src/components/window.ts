@@ -5,13 +5,55 @@ const _send = (message: unknown): void => {
   _sendIpc(message);
 };
 
+export type InputMode = "default" | "game" | "pointer" | "text";
 export type WindowMode = "windowed" | "borderless" | "fullscreen";
+
+/** GPU presentation changes take effect at a real frame boundary.
+ * Omitting a field restores its native default. */
+export type PresentationOptions = {
+  /** Fraction of output width and height rendered in 3D, from 0.5 to 1. */
+  renderScale?: number;
+  /** Detail recovery when enlarging the scene, from 0 to 1. */
+  sharpness?: number;
+  /** Insert a motion-interpolated picture between consecutive scene renders. */
+  frameGeneration?: boolean;
+};
 
 /** Window management. */
 export const Window = {
+  /** Select captured look, an absolute pointer, or a pointer with typed text. */
+  setInputMode(mode: InputMode): void {
+    _send({ type: "SetInputMode", mode });
+  },
+  /** Request a normal desktop player shutdown. */
+  close(): void {
+    _send({ type: "CloseWindow" });
+  },
   /** Set the title of the active window. */
   setTitle(title: string): void {
     _send({ type: "SetWindowTitle", title });
+  },
+
+  /** Reconstruct the scene before compositing full-resolution panels. */
+  setPresentation(options: PresentationOptions = {}): void {
+    const { renderScale = 1, sharpness = 0.35, frameGeneration = false } = options;
+    if (!Number.isFinite(renderScale) || renderScale < 0.5 || renderScale > 1)
+      throw new RangeError("renderScale must be between 0.5 and 1");
+    if (!Number.isFinite(sharpness) || sharpness < 0 || sharpness > 1)
+      throw new RangeError("sharpness must be between 0 and 1");
+    if (typeof frameGeneration !== "boolean")
+      throw new TypeError("frameGeneration must be a boolean");
+    _send({
+      type: "SetPresentation",
+      render_scale: renderScale,
+      sharpness,
+      frame_generation: frameGeneration,
+    });
+  },
+
+  /** Clear interpolation history on a camera cut or jump in time. */
+  resetPresentation(): void {
+    _send({ type: "ResetPresentation" });
   },
 
   /** Request a new inner window size in physical pixels. Has no effect in fullscreen modes. */

@@ -43,7 +43,13 @@ export type EventPayloads = {
   /** Collision and force events, delivered after the native physics phase. */
   physics: { event: import("./physics-options.ts").PhysicsEventData };
   /** Fired once after the runtime is ready; client mode also waits for its window. */
-  init: { modId: string; engineVersion: string; mode: RuntimeMode };
+  init: {
+    modId: string;
+    engineVersion: string;
+    /** Project build version. Absent for loose mods launched without a game project. */
+    gameVersion?: string;
+    mode: RuntimeMode;
+  };
   /** Fired when the game is shutting down. The process exits after all handlers return. */
   exit: { exitCode: number };
   /**

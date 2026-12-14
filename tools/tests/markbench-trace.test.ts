@@ -34,6 +34,13 @@ test("desktop trace keeps every interior frame and joins late GPU samples to sou
   expect(s.other_encode_ms.mean).toBe(0.75);
   expect(summarizeTrace(csv, [stage]).stages[0]!.gpu_ms.mean).toBeNull();
 });
+test("pass boundaries and camera samples never count as additional frames", () => {
+  const withStages = csv + "\ngpu,3,2\npasses,3,1,0.75,0.25\nview,3,10,-1,2,3";
+  expect(summarizeTrace(withStages, [stage])).toEqual(summarizeTrace(csv + "\ngpu,3,2", [stage]));
+  for (const invalid of ["passes,3,1,2", "passes,3,1,-1,2", "passes,3,NaN,1,2"]) {
+    expect(() => summarizeTrace(csv + "\n" + invalid, [stage])).toThrow();
+  }
+});
 test("desktop trace rejects missing frames, wrong draws, resizing, capped presentation and bad samples", () => {
   for (const broken of [
     "",

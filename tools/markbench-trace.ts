@@ -51,6 +51,10 @@ export function summarizeTrace(csv: string, results: Stage[]) {
       gpu.set(values[0]!, values[1]!);
       continue;
     }
+    // The total GPU sample above already includes the camera and resolve.
+    // These optional diagnostics are associated with the same frame.
+    if (kind === "passes" && values.length === 4 && values.every((v) => v >= 0)) continue;
+    if (kind === "view" && values.length === 5) continue;
     // Earlier unbatched desktop traces only carry the physical count.
     if (kind === "frame" && values.length === columns.length - 1) values.push(values[10]!);
     if (kind !== "frame" || values.length !== columns.length) throw Error("Invalid frame trace");

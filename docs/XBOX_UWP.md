@@ -14,6 +14,16 @@ wmod package games/physics_demo --target xbox --output builds/physics-xbox
 
 The output includes an unsigned development MSIX, its unpacked `Layout/`, and the x64 Visual C++ framework in `Dependencies/`. The project ID determines the package identity and save-data namespace. Unencrypted exports include PC-prepared script caches. Password-protected exports compile scripts after the player unlocks the packs.
 
+### Precompiled shader stages
+
+On Windows the exporter checks for `fxc_archive = 1` in the Xbox kit metadata. For an unencrypted export it reads WGSL from the finished packs, prepares the same material, camera and built-in sources as the renderer, translates the stages with Naga and compiles the HLSL with FXC. Kits with `egui.wgsl` also supply the interface renderer’s own shader. The kit stages this file from its pinned egui-wgpu dependency for offline compilation of both output formats. Only the compiled stages go into `Layout/Game/xbox-fxc.bin`. The exporter reports the number of unique compiled stages. Password-protected exports omit the archive to keep compiled versions of protected shaders out of the clear. Older kits still work without it.
+
+The Xbox build tools apply the lookup to the kit’s own staged copy of wgpu-hal. The player reads the archive from the installed Game directory before it creates the renderer. It checks bounds and the archive checksum. A stage is reusable only when the generated HLSL, entry point, target profile and compiler flags all match. Missing or invalid data, changed sources and additional stages take the normal compilation path. No per-user shader store is required.
+
+The player still validates and translates the WGSL, constructs pipeline descriptions and asks the GPU driver to create the pipelines. For a fixed display preset, [material warmup](SHADER.md) can also skip sample counts the player cannot select.
+
+Use `LocalState/logs/latest.log` to check `installed Xbox shader bytecode` at startup and cumulative `Xbox shader bytecode` hits and misses at frames 1, 120 and 1800. A stage may serve several pipelines. `compute_misses` gives the number of misses for internal compute stages. It is included in `misses`. For a load-time comparison, use the same scene, display mode and log markers and report the pipeline count alongside the elapsed time.
+
 ## Deploy to the console
 
 Pair the PC with the Xbox using the address shown in Dev Home. Install the included framework if the console needs it. From the export directory, copy and register the loose layout with the Windows SDK deployment tool. Use a separate remote directory for each game. [WinAppDeployCmd reference](https://learn.microsoft.com/en-us/windows/uwp/packaging/install-universal-windows-apps-with-the-winappdeploycmd-tool)
@@ -107,6 +117,8 @@ script time and the slowest ticks alongside TPS.
 |---|---|
 | [player/uwp/Host.cpp](../player/uwp/Host.cpp) | XAML window, swap chain panel, input, frame scheduling and suspend/resume |
 | [player/uwp/src/lib.rs](../player/uwp/src/lib.rs) | Rust entry points connecting the host to the renderer and simulation |
+| [engine/src/renderer/xbox_shaders.rs](../engine/src/renderer/xbox_shaders.rs) | Offline FXC compilation during Xbox export |
+| [tools/xbox-player/shaders.ts](../tools/xbox-player/shaders.ts) | DX12 backend staging and runtime lookup |
 | [platform/src/xbox.rs](../platform/src/xbox.rs) | D3D12 surface, package paths and writable storage |
 | [script-vm/src/linked_guest.rs](../script-vm/src/linked_guest.rs) | Loading the engine VM embedded in the player DLL |
 | [project-build/src/xbox.rs](../project-build/src/xbox.rs) | Game branding, manifest generation and MSIX export |

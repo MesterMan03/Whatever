@@ -1,7 +1,7 @@
 use super::*;
 use anyhow::Context;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
-use whatever_engine::runtime::StartupProgress;
+use whatever_engine::runtime::{StartupProgress, StartupView};
 use whatever_platform::{NativePlatform, Platform};
 
 pub(super) struct ClientSurface {
@@ -29,6 +29,19 @@ impl ClientSurface {
         if std::env::var_os("WHATEVER_EDITOR_EMBEDDED").is_some() {
             event_loop.listen_device_events(winit::event_loop::DeviceEvents::Always);
         }
+        let background = std::env::var_os("WHATEVER_BACKGROUND_TEST").is_some();
+        #[cfg(windows)]
+        let attrs = if background {
+            use winit::platform::windows::WindowAttributesExtWindows;
+            // Windows stops delivering regular WM_PAINT to hidden surfaces.
+            // Keep the swapchain live outside the desktop without activating it.
+            attrs
+                .with_active(false)
+                .with_skip_taskbar(true)
+                .with_position(winit::dpi::PhysicalPosition::new(-20000, -20000))
+        } else {
+            attrs
+        };
         let window = Arc::new(event_loop.create_window(attrs)?);
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -46,8 +59,12 @@ impl ClientSurface {
             None,
             None,
         );
-        window.set_visible(true);
-        if std::env::var_os("WHATEVER_EDITOR_EMBEDDED").is_none() {
+        // A desktop integration test still needs the native swapchain, but
+        // must never claim keyboard focus from the user's foreground window.
+        if !background || cfg!(windows) {
+            window.set_visible(true);
+        }
+        if !background && std::env::var_os("WHATEVER_EDITOR_EMBEDDED").is_none() {
             window.focus_window();
         }
         Ok(Self {
@@ -57,7 +74,7 @@ impl ClientSurface {
             state,
         })
     }
-    fn draw(&mut self, status: &str, failed: bool) -> anyhow::Result<()> {
+    fn draw(&mut self, status: &StartupView, failed: bool) -> anyhow::Result<()> {
         let input = self.state.take_egui_input(&self.window);
         let output = self.ctx.run(input, |ctx| splash(ctx, status, failed));
         self.state
@@ -84,7 +101,7 @@ impl ClientSurface {
 }
 
 /// This screen uses only the built-in font so it can draw before packs unlock.
-pub(super) fn splash(ctx: &egui::Context, status: &str, failed: bool) {
+pub(super) fn splash(ctx: &egui::Context, status: &StartupView, failed: bool) {
     use egui::{Align, Color32, Frame, Layout, RichText};
 
     egui::CentralPanel::default()
@@ -97,21 +114,64 @@ pub(super) fn splash(ctx: &egui::Context, status: &str, failed: bool) {
                     ui.add_space(6.0);
                     egui::ScrollArea::vertical().show(ui, |ui| {
                         ui.label(
-                            RichText::new(format!("Startup failed: {status}"))
+                            RichText::new(format!("Startup failed: {}", status.label))
                                 .size(18.0)
                                 .color(Color32::WHITE),
                         );
                     });
                 } else {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 12.0;
-                        ui.add(egui::Spinner::new().size(24.0).color(Color32::WHITE));
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(status).size(18.0).color(Color32::WHITE),
-                            )
-                            .wrap(),
-                        );
+                    // Counts are per operation. When work has no defensible
+                    // denominator keep the spinner and show elapsed time.
+                    // A nested top-down layout otherwise consumes the
+                    // entire panel even in a bottom-up parent.
+                    let height = if status.item.is_some() { 64. } else { 54. };
+                    let size = egui::vec2(ui.available_width().min(480.), height);
+                    ui.allocate_ui_with_layout(size, Layout::top_down(Align::Min), |ui| {
+                        ui.set_width(size.x);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 12.;
+                            ui.add(egui::Spinner::new().size(21.).color(Color32::WHITE));
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(&status.label).size(18.).color(Color32::WHITE),
+                                )
+                                .wrap(),
+                            );
+                        });
+                        ui.add_space(5.);
+                        let mut parts = Vec::new();
+                        if !status.detail.is_empty() {
+                            parts.push(status.detail.clone());
+                        }
+                        if let Some((i, n)) = status.item {
+                            parts.push(format!("{i} / {n}"));
+                        }
+                        if status.elapsed.as_secs_f32() >= 1. {
+                            parts.push(format!("{:.1} s", status.elapsed.as_secs_f32()));
+                        }
+                        ui.horizontal(|ui| {
+                            ui.add_space(33.);
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(parts.join("    "))
+                                        .size(14.)
+                                        .color(Color32::from_gray(171)),
+                                )
+                                .truncate(),
+                            );
+                        });
+                        if let Some((i, n)) = status.item {
+                            ui.add_space(4.);
+                            ui.horizontal(|ui| {
+                                ui.add_space(33.);
+                                ui.add(
+                                    egui::ProgressBar::new((i - 1) as f32 / n as f32)
+                                        .desired_width(ui.available_width().min(318.))
+                                        .desired_height(3.)
+                                        .fill(Color32::LIGHT_GRAY),
+                                );
+                            });
+                        }
                     });
                 }
             });
@@ -173,7 +233,7 @@ impl ClientBootstrap {
     }
     fn begin(&mut self, el: &ActiveEventLoop) -> anyhow::Result<()> {
         let mut surface = ClientSurface::new(el, &self.name)?;
-        surface.draw(&self.progress.label(), false)?;
+        surface.draw(&self.progress.snapshot(), false)?;
         let (tx, rx) = mpsc::channel();
         let load = self.load.take().context("startup loader already started")?;
         let progress = self.progress.clone();
@@ -283,7 +343,7 @@ impl ApplicationHandler for ClientBootstrap {
             WindowEvent::CloseRequested => el.exit(),
             WindowEvent::Resized(size) => s.renderer.resize(size.width, size.height),
             WindowEvent::RedrawRequested if !self.suspended => {
-                if let Err(e) = s.draw(&self.progress.label(), self.error.is_some()) {
+                if let Err(e) = s.draw(&self.progress.snapshot(), self.error.is_some()) {
                     self.error = Some(e);
                     el.exit();
                 }

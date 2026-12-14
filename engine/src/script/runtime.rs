@@ -116,7 +116,7 @@ pub fn source_files(root: &Path) -> anyhow::Result<BTreeMap<String, String>> {
 }
 
 pub fn compile_sources(root: &Path, owner: &str) -> anyhow::Result<ScriptPackage> {
-    compile_resolved(root, owner, None, false, source_files(root)?, false)
+    compile_resolved(root, owner, None, false, source_files(root)?, false, None)
 }
 pub(crate) fn bake_sources(
     root: &Path,
@@ -139,13 +139,20 @@ pub(crate) fn compile_with_packs(
     registry: &crate::mods::ModRegistry,
     owner: &str,
     system: bool,
+    progress: Option<&crate::runtime::StartupProgress>,
 ) -> anyhow::Result<ScriptPackage> {
+    if let Some(p) = progress {
+        p.task("Reading script sources", owner, None);
+    }
     let root = &registry.loaded(owner).context("unknown script owner")?.root;
     let packed = registry.packs.owners.get(owner).map(AsRef::as_ref);
     let mut files = collect_sources(root, packed)?;
     apply_edits(&mut files, owner, registry.script_edits.get(owner))?;
+    if let Some(p) = progress {
+        p.task("Resolving mod SDKs", owner, None);
+    }
     let protected = registry.link_sdks(owner, &mut files, true)?;
-    compile_resolved(root, owner, packed, system, files, protected)
+    compile_resolved(root, owner, packed, system, files, protected, progress)
 }
 
 pub fn bind_target_types(
@@ -260,7 +267,15 @@ fn compile_resolved(
     system: bool,
     files: BTreeMap<String, String>,
     protected: bool,
+    progress: Option<&crate::runtime::StartupProgress>,
 ) -> anyhow::Result<ScriptPackage> {
+    if let Some(p) = progress {
+        p.task(
+            "Checking script cache",
+            format!("{owner} · {} files", files.len()),
+            None,
+        );
+    }
     let identity = whatever_script_vm::SourceCacheKey::new(owner, &files);
     let bundle_key = if system {
         identity.system_modules()
@@ -309,13 +324,42 @@ fn compile_resolved(
     let result = COMPILER
         .with_borrow_mut(|slot| -> anyhow::Result<serde_json::Value> {
             if slot.is_none() {
+                if let Some(p) = progress {
+                    p.task("Preparing the WebAssembly compiler", owner, None);
+                }
                 *slot = Some(super::EmbeddedRuntime::bundled()?);
             }
-            slot.as_mut()
-                .context("source compiler")?
-                .compile_modules(owner, &files, system)
+            let compiler = slot.as_mut().context("source compiler")?;
+            if let Some(p) = progress {
+                p.task(
+                    "Starting TypeScript",
+                    format!("{owner} · {} files", files.len()),
+                    None,
+                );
+                compiler.compile_with_progress(owner, &files, system, &mut |stage, path, i, n| {
+                    let file: String = path
+                        .rsplit(['/', '\\'])
+                        .next()
+                        .unwrap_or_default()
+                        .chars()
+                        .filter(|c| !c.is_control())
+                        .take(72)
+                        .collect();
+                    let detail = if file.is_empty() {
+                        owner.to_owned()
+                    } else {
+                        format!("{owner} · {file}")
+                    };
+                    p.task(stage, detail, Some((i, n)));
+                })
+            } else {
+                compiler.compile_modules(owner, &files, system)
+            }
         })
         .with_context(|| format!("compile scripts for mod '{owner}'"))?;
+    if let Some(p) = progress {
+        p.task("Validating script metadata", owner, None);
+    }
     let package: ScriptPackage = serde_json::from_value(result)?;
     for definition in &package.definitions {
         definition.validate(owner)?;
@@ -324,6 +368,9 @@ fn compile_resolved(
         && let (Some(parent), Ok(bytes)) = (path.parent(), serde_json::to_vec(&package))
         && std::fs::create_dir_all(parent).is_ok()
     {
+        if let Some(p) = progress {
+            p.task("Writing script cache", owner, None);
+        }
         let _ = std::fs::write(path, bytes);
     }
     Ok(package)
@@ -344,7 +391,7 @@ pub fn load_component_types(
         .filter(|item| item.manifest.script.is_some())
     {
         let owner = &item.manifest.meta.id;
-        for definition in compile_with_packs(registry, owner, false)?.definitions {
+        for definition in compile_with_packs(registry, owner, false, None)?.definitions {
             world.register_component(owner, definition)?;
         }
     }

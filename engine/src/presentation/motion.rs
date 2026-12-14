@@ -141,6 +141,20 @@ impl MotionHistory {
         }));
     }
 
+    /// Last time a submitted pose can still be interpolating. A renderer
+    /// that skips ticks must apply the endpoint once before it drops a row.
+    pub fn settled_at(&self) -> Option<Instant> {
+        let current = self.current.as_ref()?;
+        let previous = self.previous.as_ref()?;
+        if self.schedule.is_some() {
+            Some(current.at)
+        } else {
+            current
+                .at
+                .checked_add(current.at.saturating_duration_since(previous.at))
+        }
+    }
+
     pub fn sample(&self, world: &World, now: Instant) -> HashMap<u32, Transform> {
         let mut result = world.transforms.clone();
         let (Some(previous), Some(current)) = (&self.previous, &self.current) else {
@@ -227,6 +241,7 @@ mod tests {
         world.transforms.get_mut(&rig.index).expect("rig").rotation =
             glam::Quat::from_rotation_y(std::f32::consts::PI / 2.0).to_array();
         history.capture(&world, Some(camera), at + Duration::from_millis(20));
+        assert_eq!(history.settled_at(), Some(at + Duration::from_millis(40)));
         let sampled = history.sample(&world, at + Duration::from_millis(30));
         assert!((sampled[&rig.index].position[0] - 5.0).abs() < 1e-5);
         let mut rendered = world.clone();

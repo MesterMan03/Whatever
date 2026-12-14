@@ -28,8 +28,17 @@ pub struct MixinTarget {
 
 enum Transform {
     Modules,
+    Loading,
     Declarations,
     MixinTargets,
+}
+
+// Module compilation parses declarations and emits every source in one
+// compiler call. Give large source trees bounded extra work for emit only.
+// This never applies to mod loading, eval, or a simulation turn.
+fn compiler_fuel(script_bytes: usize) -> u64 {
+    let extra_kib = (script_bytes / 1024).saturating_sub(256).min(400);
+    100_000_000_000 + extra_kib as u64 * 250_000_000
 }
 
 const MAX_BUFFER: usize = 64 * 1024 * 1024;
@@ -269,6 +278,32 @@ impl EmbeddedRuntime {
     ) -> anyhow::Result<Value> {
         self.transform_sources(owner, files, system, Transform::Modules)
     }
+    /// Compiler-only callbacks are scoped to this call. They cannot reach
+    /// the mod host, evaluate source files or expose engine capabilities.
+    pub fn compile_with_progress(
+        &mut self,
+        owner: &str,
+        files: &std::collections::BTreeMap<String, String>,
+        system: bool,
+        report: &mut dyn FnMut(&str, &str, usize, usize),
+    ) -> anyhow::Result<Value> {
+        HOST.set(
+            &mut |request| {
+                let HostRequest::Json(row) = request else {
+                    anyhow::bail!("unexpected compiler operation")
+                };
+                ensure!(row["op"] == "compileProgress", "unknown compiler operation");
+                report(
+                    row["stage"].as_str().unwrap_or_default(),
+                    row["file"].as_str().unwrap_or_default(),
+                    row["index"].as_u64().unwrap_or_default() as usize,
+                    row["count"].as_u64().unwrap_or_default() as usize,
+                );
+                Ok(HostReply::Json(Value::Null))
+            },
+            || self.transform_sources(owner, files, system, Transform::Loading),
+        )
+    }
     pub fn declarations(
         &mut self,
         owner: &str,
@@ -304,14 +339,20 @@ impl EmbeddedRuntime {
         task: Transform,
     ) -> anyhow::Result<Value> {
         let previous = self.limits.fuel_per_turn;
-        self.limits.fuel_per_turn = 100_000_000_000;
-        let result = self.execute(
-            "compiler",
-            "compile_sources",
-            &serde_json::to_string(&json!({"owner":owner,"files":files,"system":system,
-                "typesOnly":matches!(task,Transform::Declarations),
-                "inspectTargets":matches!(task,Transform::MixinTargets)}))?,
-        );
+        let request = serde_json::to_string(&json!({"owner":owner,"files":files,"system":system,
+            "progress":matches!(task,Transform::Loading),
+            "typesOnly":matches!(task,Transform::Declarations),
+            "inspectTargets":matches!(task,Transform::MixinTargets)}))?;
+        let source_size = match task {
+            Transform::Loading | Transform::Modules => files
+                .iter()
+                .filter(|(name, _)| !name.ends_with(".json"))
+                .map(|(_, source)| source.len())
+                .sum(),
+            _ => 0,
+        };
+        self.limits.fuel_per_turn = compiler_fuel(source_size);
+        let result = self.execute("compiler", "compile_sources", &request);
         self.limits.fuel_per_turn = previous;
         if result.is_err() {
             self.reset("compiler");
@@ -571,4 +612,11 @@ impl EmbeddedRuntime {
     pub fn reset(&mut self, mod_id: &str) {
         self.guests.remove(mod_id);
     }
+}
+
+#[test]
+fn compiler_budget_is_bounded_for_large_source_trees() {
+    assert_eq!(compiler_fuel(256 * 1024), 100_000_000_000);
+    assert_eq!(compiler_fuel(456 * 1024), 150_000_000_000);
+    assert_eq!(compiler_fuel(usize::MAX), 200_000_000_000);
 }

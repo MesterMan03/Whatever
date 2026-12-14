@@ -3,6 +3,14 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct FrameTimings {
     pub frame_number: u64,
+    #[serde(default)]
+    pub presented_frames: u64,
+    #[serde(default)]
+    pub generated_frames: u64,
+    #[serde(default)]
+    pub render_width: u32,
+    #[serde(default)]
+    pub render_height: u32,
     pub frame_ms: f64,
     pub cpu_ms: f64,
     pub acquire_ms: f64,

@@ -62,7 +62,13 @@ struct App : ApplicationT<App> {
         Resuming([this](auto&&, auto&&) { if (player) suspend(player,0); StartFrames(); });
     }
     void LogStatus(hstring const& value) {
-        Record(value + L" | resources: " + resourceMode + L" | " + displayInfo);
+        hstring memory;
+        try {
+            using Windows::System::MemoryManager;
+            memory = L" | memory MiB " + to_hstring(MemoryManager::AppMemoryUsage() >> 20)
+                + L"/" + to_hstring(MemoryManager::AppMemoryUsageLimit() >> 20);
+        } catch (hresult_error const&) { /* Optional on older systems. */ }
+        Record(value + L" | resources: " + resourceMode + memory + L" | " + displayInfo);
     }
     void Status(hstring const& value) {
         if (previous != value) { previous=value; message.Text(value); LogStatus(value); }
@@ -152,6 +158,10 @@ struct App : ApplicationT<App> {
     void ConnectKeyboard() {
         using namespace Windows::UI::Core;
         using Windows::System::VirtualKey;
+        // The pad is polled by the engine. A second Back action from XAML
+        // would suspend the title when the game handles B in its own UI.
+        SystemNavigationManager::GetForCurrentView().BackRequested(
+            [](auto&&, BackRequestedEventArgs const& e) { e.Handled(true); });
         auto window=Window::Current().CoreWindow();
         window.Dispatcher().AcceleratorKeyActivated([this,window](auto&&, AcceleratorKeyEventArgs const& e) {
             if (!player) return;
@@ -159,6 +169,7 @@ struct App : ApplicationT<App> {
             bool down=type==CoreAcceleratorKeyEventType::KeyDown || type==CoreAcceleratorKeyEventType::SystemKeyDown;
             if (!down && type!=CoreAcceleratorKeyEventType::KeyUp && type!=CoreAcceleratorKeyEventType::SystemKeyUp) return;
             auto vk=static_cast<uint32_t>(e.VirtualKey());
+            if (e.VirtualKey()==VirtualKey::GamepadB) { e.Handled(true); return; }
             if (vk>=195 && vk<=218) return; // XAML's synthetic gamepad navigation keys
             auto state=e.KeyStatus();
             auto held=[&](VirtualKey k){return (window.GetKeyState(k)&CoreVirtualKeyStates::Down)!=CoreVirtualKeyStates::None;};

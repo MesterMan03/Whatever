@@ -38,6 +38,7 @@ export default defineConfig({
         { label: "Engine reference", items: [
           { slug: "reference/editor" },
           { slug: "reference/physics" },
+          { slug: "reference/lighting" },
           { slug: "reference/shaders" },
           { slug: "reference/sandbox" },
         ] },

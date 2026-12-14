@@ -14,6 +14,14 @@ pub trait Platform {
     const GRAPHICS: wgpu::Backends;
     fn create_surface(window: Self::Window) -> anyhow::Result<PresentationSurface>;
     fn local_data() -> Option<PathBuf> {
+        // Windows Known Folders ignore changes to LOCALAPPDATA in the
+        // child's environment. Give non-interactive tests a private root.
+        if std::env::var_os("WHATEVER_BACKGROUND_TEST").as_deref()
+            == Some(std::ffi::OsStr::new("1"))
+            && let Some(path) = std::env::var_os("WHATEVER_TEST_STORAGE")
+        {
+            return Some(PathBuf::from(path)).filter(|dir| dir.is_absolute());
+        }
         dirs::data_local_dir()
     }
     fn cache_dir() -> Option<PathBuf> {

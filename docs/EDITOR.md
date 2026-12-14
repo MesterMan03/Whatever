@@ -147,8 +147,15 @@ Create a **Screen Panel** in the hierarchy for passive text, fills and borders.
 Its inspector controls layout in a viewport 720 units high. Set both anchor
 coordinates to 0.5 for a centered panel, then drag the offset values to position
 it. Parent one panel directly to another to clip the child and position it
-relative to the parent. Panels ignore 3D transforms. Select through the hierarchy
-to edit a panel without interrupting camera controls or mesh picking.
+relative to the parent. Select through the hierarchy to edit a panel without
+interrupting camera controls or mesh picking.
+
+For a physical display, add a Screen Panel to the mesh or sprite entity.
+Set **Surface pixels per unit** to 1 or 2, give the panel the aspect ratio
+of the display, and choose a shader that samples its texture. Child panels
+inherit this surface. The viewport shows the artwork moving with the object.
+Return the value to zero for screen or parent layout. See
+[panels on a moving surface](SCRIPTING.md#panels-on-a-moving-surface).
 See the [screen panel scripting examples](SCRIPTING.md#builtincomponentsscreenpanel).
 
 Choose **Fly (F6)** on the scene toolbar, or hover over the viewport and
