@@ -88,7 +88,10 @@ const pins = new Set(packages(lock).map(p => [p.name, p.version, p.checksum].joi
 for (const p of packages(read(join(stage, "Cargo.lock")))) {
   if (p.checksum && !pins.has([p.name, p.version, p.checksum].join("/"))) throw Error(`Unpinned package ${p.name}`);
 }
-const build = Bun.spawnSync([...cargo, "build", "--locked", "--release", "-Zbuild-std=std,panic_abort", "--target", target], {
+// A fresh runner reinstalls rust-src and restages the local crates. Compare
+// their contents so new timestamps do not force a full rebuild of std and
+// every Xbox dependency in a restored Cargo target directory.
+const build = Bun.spawnSync([...cargo, "build", "--locked", "--release", "-Zbuild-std=std,panic_abort", "-Zchecksum-freshness", "--target", target], {
   cwd: stage, stdout: "inherit", stderr: "inherit",
   env: { ...hostEnv, RUSTFLAGS: "-C panic=abort", CARGO_TARGET_DIR: join(stage, "target"), WHATEVER_LINKED_GUEST: join(stage,"engine-guest.bin") },
 });
