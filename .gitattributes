@@ -49,3 +49,5 @@ tools/xbox-player/jsc-uwp.patch text eol=lf -whitespace
 # Preserve upstream shader sources byte for byte for the recorded hashes.
 engine/vendor/nis/* -text -whitespace
 engine/vendor/fsr/* -text -whitespace
+engine/vendor/fsr3/*.dll binary
+engine/vendor/fsr3/LICENSE.txt -text -whitespace

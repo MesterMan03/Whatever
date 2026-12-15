@@ -117,6 +117,8 @@ pub(super) fn player_libraries(directory: &Path) -> anyhow::Result<Vec<PathBuf>>
             "whatever_engine",
             "whatever_script_vm",
             "whatever_render_deps",
+            // The Windows x64 player opens this provider on demand.
+            "amd_fidelityfx_dx12",
         ]
         .into_iter()
         .map(|name| {

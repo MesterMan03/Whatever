@@ -54,7 +54,7 @@ gltf           = { version = "1", default-features = false, features = ["utils",
 windows = { version = "0.58", default-features = false, features = [
     "Win32_Graphics_Direct3D_Fxc", "Win32_Graphics_Direct3D12",
     "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common",
-    "Win32_System_Threading", "Win32_System_ProcessStatus"
+    "Win32_System_Threading", "Win32_System_ProcessStatus", "Win32_System_LibraryLoader"
 ] }
 
 # Compile the embedded HLSL using the same SDK on a Windows build host.

@@ -68,6 +68,19 @@ run(
 );
 const outputs = [join(target, profile), join(target, profile, "deps")];
 for (const directory of outputs) mkdirSync(directory, { recursive: true });
+// Optional, explicitly loaded backend. Keep the signed file byte-for-byte
+// intact and stage it beside executables, including GPU integration tests.
+if (process.platform === "win32" && process.arch === "x64") {
+  const file = "amd_fidelityfx_dx12.dll";
+  const original = join(root, "engine/vendor/fsr3", file);
+  for (const directory of outputs) {
+    const destination = join(directory, file);
+    if (existsSync(destination) && readFileSync(destination).equals(readFileSync(original))) continue;
+    const temporary = `${destination}.${process.pid}.tmp`;
+    copyFileSync(original, temporary);
+    renameSync(temporary, destination);
+  }
+}
 for (const file of readdirSync(runtime)) {
   if (/^(?:lib)?std-[\w-]+\.(?:dll|so|dylib)$/.test(file)) {
     for (const directory of outputs) {

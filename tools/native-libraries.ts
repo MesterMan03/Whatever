@@ -138,7 +138,12 @@ export function collectNativeLibraries(
   ): { files: Dependency[]; search: string[] } {
     if (process.platform === "win32") {
       const files: Dependency[] = [];
-      for (const name of windowsImports(file)) {
+      const imports = [...windowsImports(file)];
+      if (basename(file).toLowerCase() === "whatever_engine.dll" && process.arch === "x64") {
+        const dynamic = "amd_fidelityfx_dx12.dll";
+        if (existsSync(join(sourceDirectory, dynamic))) imports.push(dynamic);
+      }
+      for (const name of imports) {
         if (/^(api-ms-win-|ext-ms-)/i.test(name)) continue;
         const source = roots.map((root) => lookup(root, name)).find(Boolean);
         if (source) files.push({ name: basename(source), source, reference: name });
