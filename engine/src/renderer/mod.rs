@@ -40,6 +40,8 @@ pub use text::GlyphonText;
 pub use timestamps::{GpuSpan, GpuStage, GpuTimes, Submission, Work};
 
 #[cfg(all(windows, not(target_vendor = "uwp")))]
+mod fxc;
+#[cfg(all(windows, not(target_vendor = "uwp")))]
 mod fxc_archive;
 #[cfg(all(windows, not(target_vendor = "uwp")))]
 mod xbox_shaders;

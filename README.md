@@ -80,6 +80,7 @@ AGENTS.md               Architecture and contributor instructions
 .editorconfig           Editor defaults for mod sources
 biome.json              Shared mod-source formatter configuration
 engine/                 Shared whatever-engine native library (own Cargo.toml)
+  build.rs              Bake Windows desktop compute shaders with the SDK compiler
   src/
     lib.rs              Shared engine services and tooling
     uwp.rs              Rust host boundary for Xbox rendering, input and simulation
@@ -138,9 +139,11 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
       render/view.rs    Shared scene pass for the main camera, feeds and glass
       render/web.rs     WebGPU command reuse for unchanged mesh batches
       reconstruction.rs Scene scaling, frame interpolation and presentation history
+      reconstruction/   Direct3D 12 dispatch and native spatial upscalers
       reconstruction.wgsl  Bounded cubic filtering, depth reprojection and optical flow
       opening.rs        First scene worker, model and shader loading progress
       xbox_shaders.rs   Windows export of Direct3D shader stages for Xbox
+      fxc.rs            In-memory Direct3D shader compiler and diagnostics
       fxc_archive.rs    Shader stage keys and checksummed archive encoding
       clusters.rs       Frustum culling, depth slices and light selection
       clustered.wgsl    Shared fragment iterators and baked diffuse sampling

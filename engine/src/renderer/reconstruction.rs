@@ -1,6 +1,9 @@
 //! Scene-only reconstruction. A generated picture is presented first. The
 //! second display slot reads the unmodified current scene, without repeating
 //! world updates, transforms, camera effects or simulation.
+#[cfg(all(test, windows, not(target_vendor = "uwp")))]
+mod dx12;
+
 use glam::{Mat4, Vec3};
 use web_time::{Duration, Instant};
 use wgpu::{BindingResource, Device, RenderPipeline, TextureFormat, TextureView};

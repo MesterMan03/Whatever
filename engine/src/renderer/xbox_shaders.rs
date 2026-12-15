@@ -5,13 +5,13 @@ use super::{
     camera_pass, fxc_archive as archive, instancing::Mode, reconstruction, render::MaterialSource,
 };
 use anyhow::{Context, Result, ensure};
-use std::{ffi::CString, fs, path::Path};
+use std::{fs, path::Path};
 use wgpu::naga::{
     self, ShaderStage,
     back::{hlsl, pipeline_constants},
     valid::{Capabilities, ValidationFlags, Validator},
 };
-use windows::{Win32::Graphics::Direct3D::Fxc, core::PCSTR};
+use windows::Win32::Graphics::Direct3D::Fxc;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Binding {
@@ -79,36 +79,6 @@ fn layout(groups: &[&[Binding]]) -> hlsl::Options {
 }
 
 const FLAGS: u32 = Fxc::D3DCOMPILE_ENABLE_STRICTNESS;
-fn compile(hlsl: &str, name: &str, profile: &str) -> Result<Vec<u8>> {
-    let entry = CString::new(name)?;
-    let target = CString::new(profile)?;
-    let mut blob = None;
-    // SAFETY: All three inputs remain valid until D3DCompile returns.
-    // Includes and macros are disabled, as in wgpu-hal's release path.
-    unsafe {
-        Fxc::D3DCompile(
-            hlsl.as_ptr().cast(),
-            hlsl.len(),
-            PCSTR::null(),
-            None,
-            None,
-            PCSTR(entry.as_ptr().cast()),
-            PCSTR(target.as_ptr().cast()),
-            FLAGS,
-            0,
-            &mut blob,
-            None,
-        )
-    }
-    .with_context(|| format!("compile {profile} entry {name}"))?;
-    let blob = blob.context("FXC returned no bytecode")?;
-    // SAFETY: The ID3DBlob owns its buffer throughout this copy.
-    Ok(unsafe {
-        std::slice::from_raw_parts(blob.GetBufferPointer().cast::<u8>(), blob.GetBufferSize())
-    }
-    .to_vec())
-}
-
 fn bake(
     items: &mut archive::Shaders,
     wgsl: &str,
@@ -141,7 +111,7 @@ fn bake(
             .map_err(|e| anyhow::anyhow!("{e}"))?;
         let key = archive::key(&source, raw, profile, FLAGS);
         if let std::collections::btree_map::Entry::Vacant(slot) = items.entry(key) {
-            slot.insert(compile(&source, raw, profile)?);
+            slot.insert(super::fxc::compile(&source, raw, profile, FLAGS)?);
         }
         Ok(())
     };

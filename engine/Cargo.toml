@@ -4,6 +4,9 @@ version.workspace = true
 edition = "2024"
 publish = false
 
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(whatever_embedded_fxc)"] }
+
 [lib]
 name = "whatever_engine"
 crate-type = ["dylib", "rlib"]
@@ -49,9 +52,15 @@ gltf           = { version = "1", default-features = false, features = ["utils",
 # Use the same Windows SDK compiler and bindings as the pinned DX12 backend.
 [target.'cfg(all(windows, not(target_vendor = "uwp")))'.dependencies]
 windows = { version = "0.58", default-features = false, features = [
-    "Win32_Graphics_Direct3D_Fxc", "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Direct3D_Fxc", "Win32_Graphics_Direct3D12",
+    "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common",
     "Win32_System_Threading", "Win32_System_ProcessStatus"
 ] }
+
+# Compile the embedded HLSL using the same SDK on a Windows build host.
+[target.'cfg(windows)'.build-dependencies]
+windows = { version = "0.58", default-features = false, features = ["Win32_Graphics_Direct3D_Fxc"] }
+anyhow = "1"
 
 # Reuse the desktop URL parser for Rich Presence links.
 [target.'cfg(all(not(target_vendor = "uwp"), any(windows, unix)))'.dependencies]
