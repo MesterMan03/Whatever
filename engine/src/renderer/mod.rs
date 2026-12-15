@@ -37,7 +37,7 @@ pub use opening::OpeningScene;
 pub use reconstruction::PresentationSettings;
 pub use scene::{MeshUpdateTarget, RenderContext, Scene, SpriteUpdateTarget, Vertex};
 pub use text::GlyphonText;
-pub use timestamps::GpuTimes;
+pub use timestamps::{GpuSpan, GpuStage, GpuTimes, Submission, Work};
 
 #[cfg(all(windows, not(target_vendor = "uwp")))]
 mod fxc_archive;

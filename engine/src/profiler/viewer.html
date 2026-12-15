@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>Whatever · Frame profiler</title>
+<style>
+:root{color-scheme:dark;--bg:#0e1016;--panel:#171a22;--line:#2b303d;--f:#f4f6fb;--mute:#9ba6bc;--cpu:#4edaca;--gpu:#b29aff;--sim:#ffba70;--bad:#ff7f82}
+*{box-sizing:border-box}
+body{margin:0;color:var(--f);background:var(--bg);font:14px/1.45 'Segoe UI',system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{width:min(1640px,100%);margin:auto;padding:20px clamp(14px,3vw,54px) 32px}
+h1,h2,p{margin:0}h1{font-size:20px;font-weight:600;letter-spacing:-.4px}h2{font-size:14px;font-weight:600}
+.top,.row,.toolbar,.stats,header,.left,.tabs,.legend{display:flex;align-items:center;gap:12px}
+header,.row,.toolbar{justify-content:space-between;flex-wrap:wrap}
+.logo{width:37px;height:37px;display:grid;place-items:center;background:var(--cpu);border-radius:8px;color:#0b211f}
+.muted,small,label,footer{color:var(--mute);font-size:12px}small{display:block}
+header{margin-bottom:20px}
+b,strong{font-weight:600}
+input,select,button,a{color:inherit;background:#202430;border:1px solid #353c4e;border-radius:6px;padding:7px 11px;font:inherit;font-size:12px;cursor:pointer;text-decoration:none}
+input{cursor:text}button:hover,select:hover,a:hover{background:#323847}button:focus-visible,input:focus-visible{outline:2px solid var(--cpu)}
+.left,.toolbar,.tabs,.legend{flex-wrap:wrap}
+.tabs{gap:4px} .tabs button{background:transparent;border-color:transparent;color:var(--mute);font-weight:600}
+.tabs button.on{background:#2b3040;color:white}
+.panel,.stats{background:var(--panel);border:1px solid var(--line);border-radius:11px}
+.stats{align-items:stretch;display:grid;grid-template-columns:repeat(5,1fr);margin:14px 0;gap:0}
+.stat{padding:14px 18px}.stat+.stat{border-left:1px solid var(--line)}
+.value{font-size:clamp(21px,2.4vw,32px);font-weight:600;letter-spacing:-.9px;white-space:nowrap;line-height:1.55}
+.unit{font-size:12px;color:var(--mute);letter-spacing:normal;font-weight:400}
+.panel{padding:16px 18px;margin:12px 0}
+.legend button{font-size:12px;color:var(--c);padding:3px;background:transparent;border:none}
+.legend button.off{opacity:.42;text-decoration:line-through}
+.dot{width:8px;height:8px;display:inline-block;background:var(--c);border-radius:50%;margin-right:6px}
+.canvas{position:relative;margin:12px 0 0}
+canvas{width:100%;height:182px;display:block;cursor:crosshair;touch-action:none}
+#tip{position:absolute;pointer-events:none;border:1px solid #414a5d;background:#131722f5;border-radius:7px;padding:9px 12px;top:3px;box-shadow:0 6px 26px #05070c88;min-width:148px;font-size:12px}
+#tip div{display:flex;justify-content:space-between;gap:16px}
+#sel{color:var(--cpu);font-size:17px;font-weight:600}
+nav button,.small{min-width:31px;padding:5px 9px}
+.lanes{display:grid;gap:6px;padding:14px 0}
+.lane{display:grid;grid-template-columns:124px 1fr 72px;gap:12px;font-size:12px;align-items:center;color:#c4cce0}
+.r{text-align:right}
+.track{height:25px;border-radius:4px;background:repeating-linear-gradient(90deg,#222734,#222734 calc(20% - 1px),#303747 calc(20% - 1px),#303747 20%);position:relative;overflow:hidden}
+.block{position:absolute;height:100%;background:var(--c);opacity:.85;color:#0d0e16;line-height:25px;overflow:hidden;white-space:nowrap;border-right:1px solid var(--panel);font-weight:600;text-overflow:ellipsis}
+.block:hover{opacity:1;outline:1px solid white;z-index:2}
+hr{border:none;border-top:1px solid var(--line);margin:14px 0}
+.scroller{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:13px;margin:14px 0 3px;text-align:right}
+th{color:var(--mute);background:#20242f;font-size:12px;font-weight:500;white-space:nowrap}
+td,th{padding:8px 11px;vertical-align:middle}
+td{border-bottom:1px solid var(--line)}
+tr:last-child td{border-bottom:none}
+tbody tr:hover{background:#222733}
+th:first-child,td:first-child{text-align:left;overflow-wrap:anywhere;min-width:160px}
+td:first-child{max-width:660px}
+.bar{display:inline-block;vertical-align:middle;background:#2c3240;width:clamp(60px,14vw,230px);margin-left:14px;height:6px;border-radius:2px;text-align:left;overflow:hidden}
+.bar i{display:block;background:var(--c);height:100%}
+.gpu{color:var(--gpu)}.cpu{color:var(--cpu)}.sim{color:var(--sim)}.bad{color:var(--bad)}
+#info{line-height:1.7;margin-top:8px}
+footer{padding-top:7px}
+@media(max-width:850px){.stats{grid-template-columns:repeat(2,1fr)}.stat{padding:12px}.stat+.stat{border:0}.panel{padding:12px}.lane{grid-template-columns:78px 1fr 56px;gap:6px}canvas{height:152px}.legend,.left{gap:6px}.top{align-items:flex-start}}
+</style></head>
+<body><main>
+<header>
+<div class="top"><div class="logo"><svg width="26" height="24" viewBox="0 0 26 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"><path d="M1 7l5 12 6-14 5 14 7-15"/></svg></div>
+<div><h1>Frame profiler</h1><small id="game"></small></div></div>
+<div class="left"><label>Frame budget <select id="target" aria-label="Frame budget"></select></label><a href="frames.csv">Frames CSV</a><a href="trace.json">Perfetto trace ↗</a></div>
+</header>
+<div class="stats" id="stats"></div>
+<section class="panel">
+<div class="toolbar"><div class="left"><h2>Frame history</h2><span class="muted" id="range"></span></div>
+<div class="legend" id="legend"></div>
+<div class="left"><button class="small" id="minus" aria-label="Zoom out">−</button><button class="small" id="plus" aria-label="Zoom in">+</button><button class="small" id="reset">Fit all</button><button class="small" id="worst">Slowest frame</button></div>
+</div>
+<div class="canvas"><canvas id="graph" aria-label="Frame times, milliseconds by rendered frame" tabindex="0"></canvas><div id="tip" hidden></div></div>
+<div class="row"><small>Click to select · Drag to zoom · ← → to step</small><small id="cost"></small></div>
+</section>
+<section class="panel">
+<div class="row"><div class="left"><span id="sel"></span><small id="meta"></small></div>
+<nav class="left"><button id="prev" aria-label="Previous frame">←</button><button id="next" aria-label="Next frame">→</button><button id="nextSlow">Next over budget</button></nav>
+</div>
+<div class="lanes" id="lanes"></div>
+<small id="scale"></small>
+<hr>
+<div class="toolbar"><div class="tabs" id="tabs"></div><input id="filter" type="search" placeholder="Filter rows" aria-label="Filter rows"></div>
+<div class="scroller"><table id="detail"></table></div><small id="info"></small>
+</section>
+<footer id="notes"></footer>
+</main>
+<!--DATA-->
+<script>
+
+"use strict";
+const $=id=>document.getElementById(id);
+const {game,capture:h}=JSON.parse($('data').textContent);
+const frames=h.frames, ticks=new Map(h.ticks.map(s=>[s.number,s])), N=frames.length;
+const fmt=(x,n=2)=>Number.isFinite(x)?x.toFixed(n):"—", int=x=>x==null?"—":x.toLocaleString("en-US");
+const esc=x=>String(x).replace(/[&<>"']/g,k=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[k]));
+const colors=["#e8ebf3","#50dfcf","#bea2ff","#ffba70"],labels=["Frame","CPU","GPU","Simulation"];
+const world=f=>f.gpu.find(g=>g.submission==="world");
+const gpu=f=>world(f)?.partial?null:world(f)?.totalMs;
+const data=frames.map(f=>[f.timing.frame_ms,f.timing.cpu_ms,gpu(f),ticks.get(f.tick)?.ms]);
+let budget=h.budgetMs, left=0,right=N,index=Math.max(0,N-1),tab=0,hover=-1,drag=-1;
+const enabled=[true,true,true,true];
+const clamp=(x,a,b)=>Math.max(a,Math.min(x,b));
+const rank=(arr,p)=>arr[Math.ceil(arr.length*p)-1];
+const mean=arr=>arr.reduce((a,b)=>a+b,0)/arr.length;
+const canvas=$("graph");
+const stages={shadow:"Shadow depth",camera:"Camera feed",reflection:"Planar glass",scene:"Main view",post:"Post effects",analyse:"Image analysis",motion:"Motion estimate",interpolate:"Interpolation",upscale:"Upscale",ui:"Interface",transfer:"Present copy",upload:"Mesh uploads",depth:"Depth",material:"Material",text:"World text",sprites:"Sprites"};
+const label=s=>(stages[s.stage]||s.stage)+(s.label?" · "+s.label:"");
+const child=s=>s.parent!=null;
+const safe=x=>Number.isFinite(x)&&x>=0;
+const sorted=a=>a.filter(safe).sort((a,b)=>a-b);
+const inRange=()=>frames.slice(left,right);
+const tickRange=()=>h.ticks.filter(t=>t.number>=frames[left].tick&&t.number<=frames[right-1].tick);
+const series=()=>[...Array.from({length:3},(_,k)=>sorted(data.slice(left,right).map(r=>r[k]))),sorted(tickRange().map(t=>t.ms))];
+$("game").textContent=game+"  /  "+frames[N-1].timing.adapter;
+document.title=game+" · Frame profiler";
+$("legend").innerHTML=labels.map((name,i)=>`<button style="--c:${colors[i]}" data-series="${i}"><span class="dot"></span>${name}</button>`).join("");
+$("legend").onclick=e=>{const el=e.target.closest('button');if(el){const k=+el.dataset.series;enabled[k]=!enabled[k];el.classList.toggle("off",!enabled[k]);graph()}};
+const targets=[...new Set([30,60,90,120,144,165,240,Math.round(1000/budget)])].sort((a,b)=>a-b);
+$("target").innerHTML=targets.map(fps=>`<option value="${fps}" ${fps===Math.round(1000/budget)?"selected":""}>${fps} FPS</option>`).join("");
+$("target").onchange=()=>{budget=1000/+($("target").value);refresh()};
+function stats(){
+ const a=series(),r=inRange(),c=r.length;
+ const stat=(l,v,u,b,col)=>`<div class="stat"><small>${l}</small><div class="value" style="color:${col}">${v}<span class="unit"> ${u}</span></div><small>${b}</small></div>`;
+ const hits=a[0].filter(x=>x>budget).length;
+ const generated=r.filter(f=>f.endpointMs!=null).length;
+ $("stats").innerHTML=stat("World render rate",fmt(1000/mean(a[0]),1),"FPS",generated?`${fmt(1000*(1+generated/c)/mean(a[0]),1)} presented FPS`:`${fmt(mean(a[0]))} ms per frame`,colors[0])
+ +[1,2,3].map(i=>stat(labels[i]+" · median",fmt(rank(a[i],.5)),"ms",a[i].length?`P95 ${fmt(rank(a[i],.95))} · P99 ${fmt(rank(a[i],.99))}`:"Unavailable",colors[i])).join("")
+ +stat("Over budget",fmt(100*hits/c,1),"%",`${hits} of ${c} over ${fmt(budget)} ms`,hits?"#ff8c90":colors[1]);
+ $("range").textContent=int(c)+" frames  ·  "+fmt(mean(a[0])*c/1000,1)+" s";
+ $("cost").textContent=`Frame P95 ${fmt(rank(a[0],.95))} ms  ·  P99 ${fmt(rank(a[0],.99))} ms  ·  Max ${fmt(a[0].at(-1))} ms`;
+}
+function graph(){
+ const rect=canvas.getBoundingClientRect(),width=rect.width,height=rect.height,dpr=devicePixelRatio||1;
+ canvas.width=width*dpr;canvas.height=height*dpr;
+ const c=canvas.getContext("2d");c.scale(dpr,dpr);
+ const w=width-57,top=9,hh=height-top-24;
+ const values=sorted(data.slice(left,right).flatMap(a=>a.filter((_,k)=>enabled[k])));
+ const max=Math.max(budget*1.25,1.14*(rank(values,.992)||0),data[index][0]>budget*3?0:data[index][0]*1.05);
+ const x=i=>43+w*(i-left+.5)/(right-left),y=v=>top+hh*(1-clamp(v/max,0,1));
+ c.lineWidth=1;c.font="11px Segoe UI, sans-serif";c.textAlign="right";
+ for(let j=0;j<=4;j++){const v=max*j/4;c.fillStyle="#8994aa";c.fillText(fmt(v,1),35,y(v)+3);c.fillStyle="#2e3442";c.fillRect(43,y(v),w,1)}
+ c.fillStyle="#98a4ba";c.textAlign="center";
+ const count=clamp(Math.round(w/108),2,12);
+ for(let j=0;j<=count;j++){let i=Math.round(left+(right-left-1)*j/count);c.fillText("#"+frames[i].timing.frame_number,clamp(x(i),44,width-28),height-6)}
+ c.strokeStyle="#f78a88a6";c.setLineDash([5,5]);c.beginPath();c.moveTo(43,y(budget));c.lineTo(w+43,y(budget));c.stroke();c.setLineDash([]);
+ for(const k of [3,0,2,1])if(enabled[k]){
+   c.strokeStyle=colors[k];c.lineWidth=k===0?1.15:1.55;c.globalAlpha=k===0?.74:.93;c.beginPath();let up=false;
+   for(let i=left;i<right;i++){
+      const v=data[i][k];if(!safe(v)){up=false;continue}
+      if(up)c.lineTo(x(i),y(v));else c.moveTo(x(i),y(v));
+      up=true;
+      if(v>max){c.fillStyle=colors[k];c.fillRect(x(i)-1.5,top-5,3,4)}
+   }
+   c.stroke();
+ }
+ c.globalAlpha=1;
+ for(const i of [index,hover])if(i>=left&&i<right){
+   c.fillStyle=i===index?"#f7f9ff":"#ffffff55";c.fillRect(x(i),top,1,hh);
+   for(let k=0;k<4;k++)if(enabled[k]&&safe(data[i][k])){c.fillStyle=colors[k];c.beginPath();c.arc(x(i),y(data[i][k]),3,0,7);c.fill()}
+ }
+ if(drag>=0&&hover>=0){c.fillStyle="#49e6e72a";c.fillRect(x(drag),top,x(hover)-x(drag),hh)}
+ const tip=$("tip");tip.hidden=hover<left||hover>=right;
+ if(!tip.hidden){
+   tip.style.left=`${x(hover)>width-183?Math.max(0,x(hover)-165):x(hover)+13}px`;
+   tip.innerHTML=`<strong>Frame #${frames[hover].timing.frame_number}</strong>`+labels.map((n,k)=>`<div style="color:${colors[k]}">${n}<b>${fmt(data[hover][k])} ms</b></div>`).join("");
+ }
+}
+function select(i){
+ index=clamp(i,left,right-1);hover=-1;
+ const f=frames[index],t=f.timing,tick=ticks.get(f.tick),g=world(f);
+ $("sel").textContent=`Frame #${t.frame_number}`;
+ $("meta").textContent=`Tick ${f.tick}  ·  ${t.render_width} × ${t.render_height} → ${t.width} × ${t.height}  ·  ${f.counters.msaa}× MSAA  ·  ${t.vsync?"VSync":"Unsynced"}${t.fps_cap?" · "+t.fps_cap+" FPS cap":""}${t.upscaler?" · "+t.upscaler:""}`;
+ const roots=(g?.spans||[]).filter(s=>!child(s)&&safe(s.ms)).map(s=>({name:label(s),ms:s.ms}));
+ const lanes=[["Render CPU",f.spans,t.cpu_ms,1],["World GPU",roots,gpu(f),2],["Simulation",tick?.spans||[],tick?.ms,3]];
+ for(let extra of f.gpu.filter(g=>g.submission!=="world"))lanes.push([extra.submission==="copy"?"Present copy":"Endpoint GPU",extra.spans.filter(s=>!child(s)).map(s=>({name:label(s),ms:s.ms})),extra.totalMs,2]);
+ const scale=Math.max(budget,...lanes.map(l=>l[2]||0),...lanes.map(l=>l[1].reduce((n,s)=>n+(s.ms||0),0)));
+ $("lanes").innerHTML=lanes.map(([title,list,total,k])=>{
+   let x=0;
+   return `<div class="lane"><span>${title}</span><div class="track">`+list.map((s,i)=>{
+     const width=100*(s.ms||0)/scale,at=x;x+=width;
+     return `<span class="block" style="left:${at}%;width:${width}%;--c:${colors[k]};opacity:${1-(i%3)*.14}" title="${esc(s.name)} · ${fmt(s.ms,3)} ms">${width>6?"&nbsp; "+esc(s.name):""}</span>`;
+   }).join("")+`</div><b style="color:${colors[k]}" class="r">${fmt(total)} ms</b></div>`
+ }).join("");
+ $("scale").textContent=`0 – ${fmt(scale)} ms  ·  Each row shows work in execution order on its own clock. Waits can overlap.`;
+ table();graph();
+}
+
+const tabs=["GPU passes","CPU stages","Scripts","Materials","Scene","Range statistics"];
+$("tabs").innerHTML=tabs.map((t,i)=>`<button data-index="${i}">${t}</button>`).join("");
+$("tabs").onclick=e=>{const el=e.target.closest('button');if(el){tab=+el.dataset.index;$("filter").value="";table()}};
+$("filter").oninput=table;
+function table(){
+ const f=frames[index],t=f.timing,c=f.counters,tick=ticks.get(f.tick),g=world(f);
+ [...$("tabs").children].forEach((el,k)=>el.classList.toggle("on",k===tab));
+ const bar=(n,k=2,b=budget)=>`<b>${fmt(n,3)}</b><span class="bar"><i style="--c:${colors[k]};width:${clamp((n||0)*100/b,0,100)}%"></i></span>`;
+ let heads=[],rows=[],note="";
+ if(tab===0){
+   heads=["Pass / material","Submission","Draws","Instances","Triangles","ms · share of budget"];
+   for(const g of f.gpu) for(const s of g.spans){
+     rows.push([(child(s)?"<span class='muted'>↳ &nbsp; "+esc(label(s))+"</span>":"<b>"+esc(label(s))+"</b>"),g.submission,int(s.work.draws),int(s.work.instances),int(s.work.triangles),bar(s.ms)]);
+   }
+   note="Indented shader groups are part of the parent pass. Hardware times can be unavailable for an individual group. "+(g?.partial?"The hardware sample is partial.":"");
+ } else if(tab===1){
+   heads=["Region","Thread","Start in frame (ms)","Duration (ms)"];
+   for(const s of f.spans)rows.push([esc(s.name),"Render",fmt(s.startMs-f.startMs,3),bar(s.ms,1)]);
+   if(tick)for(const s of tick.spans)rows.push([esc(s.name),"Simulation",fmt(s.startMs-f.startMs,3),bar(s.ms,3)]);
+   rows.push(["Surface acquire","Presentation","—",bar(t.acquire_ms,0)]);
+   note="The simulation tick may have started before this render. Acquiring a display surface can overlap frame preparation.";
+ } else if(tab===2){
+   heads=["Mod / scope / operation","Source","Calls","Peak (ms)","Time (ms)"];
+   for(const s of tick?.scripts||[]){
+     rows.push([`<b>${esc(s.id)}</b>`,"VM","1",fmt(s.ms,3),bar(s.ms,3)]);
+     for(const m of s.scopes)rows.push(["↳ &nbsp;".repeat(m.depth+1)+esc(m.name),"Script","1",fmt(m.ms,3),bar(m.ms,3)]);
+     for(const [op,r] of Object.entries(s.calls).sort((a,b)=>b[1].ms-a[1].ms))
+       rows.push(["<span class='muted'>"+esc(op)+"</span>","Host",int(r.count),fmt(r.maxMs,3),bar(r.ms,1)]);
+   }
+   note="Host calls are included in mod time. Use Heap snapshot on the live Scripts tab to collect a reading.";
+   const memory=new Map();
+   for(const t of h.ticks){if(t.number>f.tick)break;for(const m of t.scripts)if(m.memory)memory.set(m.id,m.memory)}
+   for(const [mod,m] of memory)note+=`   ${mod} · ${fmt((m.heapUsedBytes??m.linearMemoryBytes)/1048576,1)} MiB ${m.backend==="wasm"?"linear":"used"}${m.heapCapacityBytes?" / "+fmt(m.heapCapacityBytes/1048576,1)+" MiB reserved":""}.`;
+ }else if(tab===3){
+   heads=["Shader · visible range","Pass","Frames","Avg draws","Avg triangles","P95 (ms)","Mean (ms)"];
+   const groups=new Map();
+   for(const row of inRange()){
+     const w=world(row);if(!w)continue;
+     const perFrame=new Map();
+     for(const s of w.spans)if(child(s)){
+       const pass=w.spans[s.parent]?.stage;
+       const key=JSON.stringify([s.label||s.stage,s.stage,pass]);
+       if(!perFrame.has(key))perFrame.set(key,{ms:0,tris:0,draws:0,ok:true});
+       const f=perFrame.get(key);f.draws+=s.work.draws;f.tris+=s.work.triangles;f.ms+=s.ms||0;f.ok=f.ok&&safe(s.ms);
+     }
+     for(const [key,f] of perFrame){if(!groups.has(key))groups.set(key,[]);groups.get(key).push(f)}
+   }
+   const costs=[...groups].map(([key,list])=>({name:JSON.parse(key),list,times:sorted(list.filter(f=>f.ok).map(f=>f.ms))}));
+   for(const {name:[s,kind,parent],list,times} of costs.sort((a,b)=>(mean(b.times)||0)-(mean(a.times)||0)))
+     rows.push([esc(s),esc(stages[parent]+(kind==="depth"?" · depth":"")),int(list.length),fmt(mean(list.map(v=>v.draws)),1),int(Math.round(mean(list.map(v=>v.tris)))),fmt(rank(times,.95),3),bar(mean(times))]);
+   note="Averages use the frames in this range where each group drew. Depth and color are counted separately.";
+ }else if(tab===4){
+   heads=["Counter","Value","Counter","Value"];
+   const r=t.reflections,l=t.lighting;
+   rows=[
+     ["Resident RAM",c.memory?.resident?fmt(c.memory.resident/1048576,1)+" MiB":"—","Private commit",c.memory?.private?fmt(c.memory.private/1048576,1)+" MiB":"—"],
+     ["GPU · local",c.memory?.local?fmt(c.memory.local/1048576,1)+" MiB":"—","DXGI budget",c.memory?.budget?fmt(c.memory.budget/1048576,1)+" MiB":"—"],
+     ["Visible meshes",int(c.visible),"Resident meshes",int(c.meshes)],
+     ["Draw calls",int(t.draw_calls),"Saved by batching",int(t.unbatched_draw_calls-t.draw_calls)],
+     ["Uploads",int(c.uploads),"Mesh upload",fmt(c.bytes/1024,1)+" KiB"],
+     ["Main batching",fmt(c.batchingMs,3)+" ms","Pipelines",int(c.pipelines)],
+     ["Active lights",int(l.active),"Visible lights",int(l.visible)],
+     ["Lights per tile · peak",int(l.maxTileLights),"Light overflow",int(l.overflow)],
+     ["Baked lights",int(l.baked),"Probes",int(l.probes)],
+     ["Shadows · faces",int(l.shadowFaces),"Shadow draws",int(l.shadowDraws)],
+     ["Camera feeds",int(c.cameras),"Visible panes",int(r.visible)],
+     ["Glass · planes",int(r.planes),"Occluded panes",int(r.occluded)],
+     ["Glass · updates",int(r.passes),"Glass · pixels",int(r.pixels)],
+     ["Cached",int(r.cached),"Deferred",int(r.deferred)],
+     ["Source triangles",int(r.sourceTriangles),"Submitted triangles",int(r.triangles)],
+     ["LOD meshes",int(r.lodMeshes),"Culled meshes",int(r.culledMeshes)],
+     ["Glass · prepare",fmt(r.prepareMs,3)+" ms","Glass · encode",fmt(r.encodeMs,3)+" ms"]
+   ];
+ }else{
+   heads=["Metric · visible range","Samples","Median","P95","P99","Max","Mean (ms)"];
+   const groups=series();
+   const add=(name,v,k)=>rows.push([esc(name),int(v.length),fmt(rank(v,.5),3),fmt(rank(v,.95),3),fmt(rank(v,.99),3),fmt(v.at(-1),3),bar(mean(v),k)]);
+   labels.forEach((s,i)=>add(s,groups[i],i));
+   const range=inRange();
+   for(const stage of ["acquire_ms","encode_ms","submit_ms","present_ms"])add(stage.replace("_ms",""),sorted(range.map(f=>f.timing[stage])),1);
+   const names=new Set(range.flatMap(f=>(world(f)?.spans||[]).filter(s=>!child(s)).map(s=>s.stage)));
+   for(const n of names)add(stages[n]||n,sorted(range.map(f=>{const spans=world(f)?.spans.filter(s=>!child(s)&&s.stage===n);return spans?.length&&spans.every(s=>safe(s.ms))?spans.reduce((a,b)=>a+b.ms,0):null})),2);
+   note="Nearest-rank percentiles. GPU summaries exclude unavailable samples. Simulation statistics count each tick once.";
+ }
+ const filter=$("filter").value.trim().toLowerCase();
+ rows=rows.filter(r=>!filter||r.join(" ").toLowerCase().includes(filter));
+ $("detail").innerHTML="<thead><tr>"+heads.map(name=>`<th>${name}</th>`).join("")+"</tr></thead><tbody>"+rows.map(row=>"<tr>"+row.map(v=>`<td>${v}</td>`).join("")+"</tr>").join("")+"</tbody>";
+ $("info").textContent=rows.length?note:filter?"No matching rows.":"No measurements available for this frame.";
+}
+function refresh(){stats();select(index)}
+function zoom(size){
+ const n=clamp(Math.round(size),Math.min(4,N),N);
+ left=clamp(index-Math.floor(n/2),0,N-n);right=left+n;refresh();
+}
+function at(e){const r=canvas.getBoundingClientRect();return clamp(left+Math.floor((e.clientX-r.left-43)*(right-left)/(r.width-57)),left,right-1)}
+canvas.onpointerdown=e=>{canvas.setPointerCapture(e.pointerId);drag=at(e)};
+canvas.onpointermove=e=>{hover=at(e);graph()};
+canvas.onpointerleave=()=>{hover=-1;graph()};
+canvas.onpointercancel=()=>{hover=drag=-1;graph()};
+canvas.onpointerup=e=>{
+ const a=drag,b=at(e);drag=-1;if(a<0)return;
+ if(Math.abs(b-a)>3){left=Math.min(a,b);right=Math.max(a,b)+1;index=Math.floor((left+right-1)/2);refresh()}else select(b);
+};
+$("plus").onclick=()=>zoom((right-left)/2);
+$("minus").onclick=()=>zoom((right-left)*2);
+$("reset").onclick=()=>zoom(N);
+$("worst").onclick=()=>{let n=left;for(let i=left+1;i<right;i++)if(data[i][0]>data[n][0])n=i;select(n)};
+$("prev").onclick=()=>select(index-1);$("next").onclick=()=>select(index+1);
+$("nextSlow").onclick=()=>{for(let i=1;i<=right-left;i++){let j=left+(index-left+i)%(right-left);if(data[j][0]>budget)return select(j)}$("info").textContent="All frames in this range meet the selected budget."};
+document.addEventListener("keydown",e=>{if(/INPUT|SELECT/.test(e.target.tagName))return;if(e.key==="ArrowLeft")select(index-1);if(e.key==="ArrowRight")select(index+1)});
+window.addEventListener("resize",graph);
+$("notes").textContent=`Whatever Engine  /  ${int(N)} world frames  ·  ${int(ticks.size)} simulation ticks  ·  ${h.missedTicks} dropped ticks  ·  ${h.lateGpu} unmatched GPU reports. Triangles count submitted work per pass. Spikes above the chart scale have a marker on the upper edge.`;
+const last=data.findLastIndex(a=>safe(a[2]));if(last>=0)index=last;
+refresh();
+
+</script></body></html>

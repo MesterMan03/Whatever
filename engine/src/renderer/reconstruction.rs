@@ -351,8 +351,9 @@ impl Reconstruction {
         depth: &TextureView,
         output: &TextureView,
         sample: Option<Sample>,
-        writes: Option<wgpu::RenderPassTimestampWrites<'_>>,
+        timer: Option<&super::timestamps::Timestamps>,
     ) -> u32 {
+        let timing = |stage| timer.and_then(|t| t.pass(stage, "", Default::default()));
         let (Some(filters), Some(images)) = (&self.filters, &self.images) else {
             return 0;
         };
@@ -375,7 +376,7 @@ impl Reconstruction {
         queue.write_buffer(&filters.params, 0, bytemuck::cast_slice(&constants));
         let (Some(_), Some(pipes), Some(history)) = (transform, &filters.temporal, &images.history)
         else {
-            self.spatial(device, encoder, output, writes);
+            self.spatial(device, encoder, output, timing(super::GpuStage::Upscale));
             return 1;
         };
         use wgpu::BindingResource::TextureView as Texture;
@@ -395,7 +396,7 @@ impl Reconstruction {
                 previous(),
                 (4, Texture(depth)),
             ],
-            None,
+            timing(super::GpuStage::Analyse),
         );
         draw(
             device,
@@ -403,7 +404,7 @@ impl Reconstruction {
             &pipes.estimate,
             &history.motion,
             [sampler(), params(), (5, Texture(&history.analysis))],
-            None,
+            timing(super::GpuStage::Motion),
         );
         draw(
             device,
@@ -418,7 +419,7 @@ impl Reconstruction {
                 (5, Texture(&history.analysis)),
                 (6, Texture(&history.motion)),
             ],
-            writes,
+            timing(super::GpuStage::Interpolate),
         );
         self.pending = true;
         3

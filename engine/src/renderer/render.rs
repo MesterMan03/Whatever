@@ -1,6 +1,7 @@
 use super::clusters::FrameLights;
 use super::instancing::{Instance, Mode};
 use super::reconstruction::{PresentationSettings, Reconstruction, Sample};
+use super::timestamps::{GpuStage, Submission, Timestamps, Work};
 use super::{AcquiredFrame, GlyphonText, Scene, Vertex, WgpuContext};
 use crate::vfs::{Vfs, VfsPath};
 use anyhow::{Context, anyhow};
@@ -59,6 +60,7 @@ fn draw_overlay(
     renderer: &egui_wgpu::Renderer,
     view: &wgpu::TextureView,
     egui: &EguiOutput,
+    timer: Option<&Timestamps>,
 ) {
     let mut rpass = encoder
         .begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -72,7 +74,7 @@ fn draw_overlay(
                 },
             })],
             depth_stencil_attachment: None,
-            timestamp_writes: None,
+            timestamp_writes: timer.and_then(|t| t.pass(GpuStage::Ui, "", Work::default())),
             occlusion_query_set: None,
         })
         .forget_lifetime();
@@ -450,6 +452,9 @@ fn mesh_group<'a>(
 }
 
 pub struct Renderer {
+    memory: crate::profiler::MemorySampler,
+    pub cpu: crate::profiler::Track,
+    pub counters: crate::profiler::Counters,
     timestamps: Option<super::timestamps::Timestamps>,
     main_view: view::View,
     feeds: feeds::Feeds,
@@ -582,7 +587,10 @@ impl Renderer {
         let text = GlyphonText::new();
 
         Ok(Renderer {
-            timestamps: super::timestamps::Timestamps::new(&ctx.device),
+            memory: Default::default(),
+            cpu: Default::default(),
+            counters: Default::default(),
+            timestamps: ctx.profile_on_start.then(|| Timestamps::new(&ctx.device)),
             main_view,
             feeds: Default::default(),
             glass: reflections::Glass::new(&ctx),
@@ -683,6 +691,14 @@ impl Renderer {
         self.timestamps.as_ref().map_or(&[], |t| &t.completed)
     }
 
+    /// Activate timing on demand. Turning it off releases the readback pool.
+    pub fn set_profiling(&mut self, enabled: bool) {
+        if enabled != self.timestamps.is_some() {
+            self.timestamps = enabled.then(|| Timestamps::new(&self.ctx.device));
+            self.scene_gpu_samples.clear();
+        }
+    }
+
     /// Render one frame.
     ///
     /// `camera_vp` — the combined view-projection matrix for this frame.
@@ -768,6 +784,7 @@ impl Renderer {
         viewport: Option<[u32; 4]>,
     ) -> anyhow::Result<()> {
         let frame_start = web_time::Instant::now();
+        self.cpu = crate::profiler::Track::new(self.timestamps.is_some());
         let mut draws = 0;
         let mut saved_draws = 0;
         let vp = camera_vp.unwrap_or(Mat4::IDENTITY);
@@ -829,6 +846,7 @@ impl Renderer {
             feed_frusta = self.prepare_feeds(&frustum, None, false);
             self.main_view.clusters.stats = Default::default();
         }
+        self.cpu.mark("Lights and cameras");
         let mut reflections = self.glass.prepare(
             &self.ctx,
             &view::Layouts {
@@ -845,6 +863,7 @@ impl Renderer {
             &frustum,
             frame_start,
         );
+        self.cpu.mark("Glass selection");
         let encode_start = web_time::Instant::now();
         let output = if let Some(frame) = &frame {
             self.ctx.output_view(frame)
@@ -886,7 +905,11 @@ impl Renderer {
                 label: Some("render_encoder"),
             });
         let upload = web_time::Instant::now();
-        self.scene.upload_meshes(
+        let upload_end = self.timestamps.as_ref().and_then(|t| {
+            t.begin();
+            t.command(&mut encoder, GpuStage::Upload, "")
+        });
+        let (uploads, bytes) = self.scene.upload_meshes(
             &mut encoder,
             &self.ctx.device,
             &frustum,
@@ -894,15 +917,21 @@ impl Renderer {
             &reflections.uploads,
         );
         self.mesh_upload_ms = upload.elapsed().as_secs_f64() * 1000.0;
+        if let Some(t) = &self.timestamps {
+            t.end_command(&mut encoder, upload_end);
+        }
+        self.cpu.mark("Skinning and uploads");
         if self.main_view.clusters.stats.shadow_faces > 0 {
             self.shadows.render(
                 &self.ctx,
                 &mut encoder,
                 &self.scene,
                 &mut self.main_view.clusters.stats,
+                self.timestamps.as_ref(),
             )?;
         }
 
+        self.cpu.mark("Shadow maps");
         // Upload egui texture deltas before any render pass.
         let egui_staging = if let Some(egui) = egui_output {
             for (id, delta) in &egui.textures_delta.set {
@@ -920,6 +949,7 @@ impl Renderer {
             Vec::new()
         };
 
+        self.cpu.mark("UI buffers");
         let clear_color = if viewport.is_some() {
             wgpu::Color {
                 r: 0.022,
@@ -1020,11 +1050,31 @@ impl Renderer {
             }
             reflections.stats.prepare_ms += started.elapsed().as_secs_f64() * 1000.;
         }
-        let passes = super::timestamps::Passes {
-            post: self.post.active(),
-            reconstruction: self.reconstruction.active(),
-            reflections: !reflections.jobs.is_empty(),
-        };
+        self.cpu.mark("Pipeline setup");
+        if self.timestamps.is_some() {
+            self.counters = crate::profiler::Counters {
+                memory: self.memory.sample(&self.ctx.device),
+                meshes: self.scene.entity_meshes.len() as u32,
+                visible: self
+                    .scene
+                    .entity_meshes
+                    .values()
+                    .filter(|m| {
+                        m.visible_in(false)
+                            && clip.is_some()
+                            && camera_vp.is_some()
+                            && frustum.contains(m.world_bounds)
+                    })
+                    .count() as u32,
+                uploads,
+                bytes,
+                cameras: feed_frusta.len() as u32,
+                pipelines: self.pipeline_cache.len() as u32,
+                msaa: self.samples,
+                ..Default::default()
+            };
+        }
+        self.cpu.mark("Profiler counters");
         let content = view::Content {
             ctx: &self.ctx,
             scene: &self.scene,
@@ -1032,6 +1082,7 @@ impl Renderer {
             surfaces: &self.surfaces,
             pipelines: &self.pipeline_cache,
             blank_glass: &self.glass.blank,
+            timer: self.timestamps.as_ref(),
             #[cfg(target_vendor = "uwp")]
             frame_number: self.timings.frame_number,
             #[cfg(target_vendor = "uwp")]
@@ -1051,7 +1102,9 @@ impl Renderer {
                     msaa: None,
                     clear: clear_color,
                     rect: Some([0, 0, w, h]),
-                    timestamps: None,
+                    timestamps: content
+                        .timer
+                        .and_then(|t| t.pass(GpuStage::Camera, &target.name, Work::default())),
                     capture: true,
                     reflection: None,
                     occlusion: None,
@@ -1061,6 +1114,7 @@ impl Renderer {
             saved_draws += saved;
             self.mesh_upload_ms += prepare;
         }
+        self.cpu.mark("Camera feeds");
         for (i, job) in reflections.jobs.iter().enumerate() {
             let started = web_time::Instant::now();
             let target = &mut self.glass.targets[job.slot];
@@ -1078,8 +1132,12 @@ impl Renderer {
                     capture: true,
                     reflection: Some(&job.selection),
                     occlusion: None,
-                    timestamps: self.timestamps.as_ref().and_then(|timer| {
-                        timer.reflections(passes, i == 0, i + 1 == reflections.jobs.len())
+                    timestamps: content.timer.and_then(|t| {
+                        t.pass(
+                            GpuStage::Reflection,
+                            &format!("Plane {} · {w}×{h}", i + 1),
+                            Work::default(),
+                        )
                     }),
                 },
             )?;
@@ -1089,6 +1147,7 @@ impl Renderer {
             reflections.stats.draws += count;
             reflections.stats.encode_ms += started.elapsed().as_secs_f64() * 1000.;
         }
+        self.cpu.mark("Glass passes");
         let (count, saved, prepare) = self.main_view.draw(
             &content,
             &mut encoder,
@@ -1099,7 +1158,9 @@ impl Renderer {
                 msaa: self.post.msaa.as_ref(),
                 clear: clear_color,
                 rect: clip.filter(|_| camera_vp.is_some()),
-                timestamps: self.timestamps.as_ref().and_then(|timer| timer.writes(1)),
+                timestamps: content
+                    .timer
+                    .and_then(|t| t.pass(GpuStage::Scene, "", Work::default())),
                 capture: false,
                 reflection: None,
                 occlusion: self.glass.tests.as_ref().and_then(occlusion::Tests::active),
@@ -1109,16 +1170,17 @@ impl Renderer {
         saved_draws += saved;
         self.mesh_upload_ms += prepare;
 
-        if passes.post {
-            let writes = self.timestamps.as_ref().and_then(|timer| timer.writes(2));
+        self.counters.batching_ms = prepare;
+        self.cpu.mark("Main view");
+        if self.post.active() {
+            let writes = content
+                .timer
+                .and_then(|t| t.pass(GpuStage::Post, "", Work::default()));
             self.post.draw(&mut encoder, &view, clear_color, writes);
             draws += 1;
         }
-        if passes.reconstruction {
-            let writes = self
-                .timestamps
-                .as_ref()
-                .and_then(|timer| timer.writes(passes.last()));
+        self.cpu.mark("Post effects");
+        if self.reconstruction.active() {
             let sample = camera_vp.filter(|_| viewport.is_none()).map(|vp| Sample {
                 vp,
                 eye: pos,
@@ -1131,40 +1193,42 @@ impl Renderer {
                 &self.depth_view,
                 &output,
                 sample,
-                writes,
+                content.timer,
             );
         }
+        self.cpu.mark("Reconstruction");
         let visibility = self
             .glass
             .tests
             .as_mut()
             .and_then(|tests| tests.resolve(&mut encoder));
-        let readback = self
-            .timestamps
-            .as_mut()
-            .and_then(|timer| timer.resolve(&mut encoder, passes));
         if let Some(egui) = egui_output {
-            draw_overlay(&mut encoder, &self.egui_renderer, &output, egui);
+            draw_overlay(
+                &mut encoder,
+                &self.egui_renderer,
+                &output,
+                egui,
+                content.timer,
+            );
         }
+        let readback = self.timestamps.as_mut().map(|t| t.resolve(&mut encoder));
+        self.cpu.mark("UI and queries");
 
         let main_cmd = encoder.finish();
+        self.cpu.mark("Finish encoder");
         let encode_ms = encode_start.elapsed().as_secs_f64() * 1000.0;
         let submit_start = web_time::Instant::now();
         self.ctx
             .queue
             .submit(egui_staging.into_iter().chain(std::iter::once(main_cmd)));
+        self.cpu.mark("Submit");
         if let (Some(tests), Some(buffer)) = (self.glass.tests.as_mut(), visibility) {
             tests.submit(buffer, frame_start);
         }
 
-        if let Some(timer) = self.timestamps.as_mut() {
-            timer.collect(
-                readback,
-                self.timings.frame_number + 1,
-                passes,
-                &self.ctx.queue,
-                &mut self.scene_gpu_samples,
-            );
+        if let (Some(timer), Some(pending)) = (self.timestamps.as_mut(), readback) {
+            timer.submit(pending, self.timings.frame_number + 1, Submission::World);
+            timer.collect(&self.ctx.queue, &mut self.scene_gpu_samples);
             if let Some(sample) = timer
                 .completed
                 .iter()
@@ -1175,6 +1239,7 @@ impl Renderer {
                 reflections.stats.gpu_ms = sample.reflection_ms;
             }
         }
+        self.cpu.mark("Readback callbacks");
         let submit_ms = submit_start.elapsed().as_secs_f64() * 1000.0;
         if let Some(egui) = egui_output {
             if self.reconstruction.pending {
@@ -1202,6 +1267,8 @@ impl Renderer {
             generated_frames: self.timings.generated_frames,
             render_width: extents[0],
             render_height: extents[1],
+            gpu_frame: self.scene_gpu_samples.last().map(|s| s.0),
+            gpu_ms: self.scene_gpu_samples.last().map(|s| s.1),
 
             encode_ms,
             submit_ms,
@@ -1215,8 +1282,10 @@ impl Renderer {
             adapter: self.ctx.adapter_name.clone(),
             ..Default::default()
         };
+        self.cpu.mark("Frame cleanup");
         if let Some(frame) = frame {
             self.present(frame, web_time::Instant::now());
+            self.cpu.mark("Present");
         }
         Ok(())
     }
@@ -1238,8 +1307,19 @@ impl Renderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("present queued colour"),
             });
+        let end = self
+            .timestamps
+            .as_ref()
+            .and_then(|t| t.command(&mut copy, GpuStage::Transfer, ""));
         copy.copy_texture_to_texture(src.as_image_copy(), dst.as_image_copy(), src.size());
+        let timing = self.timestamps.as_mut().filter(|_| end.is_some()).map(|t| {
+            t.end_command(&mut copy, end);
+            t.resolve(&mut copy)
+        });
         self.ctx.queue.submit([copy.finish()]);
+        if let (Some(t), Some(p)) = (&self.timestamps, timing) {
+            t.submit(p, self.timings.frame_number, Submission::Copy);
+        }
         self.present(frame, begin);
         Ok(())
     }
@@ -1283,12 +1363,26 @@ impl Renderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("real endpoint"),
             });
+        let writes = self
+            .timestamps
+            .as_ref()
+            .and_then(|t| t.pass(GpuStage::Upscale, "", Work::default()));
         self.reconstruction
-            .spatial(&self.ctx.device, &mut encoder, &output, None);
+            .spatial(&self.ctx.device, &mut encoder, &output, writes);
         if let Some(ui) = &self.pending_ui {
-            draw_overlay(&mut encoder, &self.egui_renderer, &output, ui);
+            draw_overlay(
+                &mut encoder,
+                &self.egui_renderer,
+                &output,
+                ui,
+                self.timestamps.as_ref(),
+            );
         }
+        let timing = self.timestamps.as_mut().map(|t| t.resolve(&mut encoder));
         self.ctx.queue.submit([encoder.finish()]);
+        if let (Some(t), Some(p)) = (&self.timestamps, timing) {
+            t.submit(p, self.timings.frame_number, Submission::Endpoint);
+        }
         self.ctx.pre_present_notify();
         frame.output.present();
         self.timings.presented_frames += 1;

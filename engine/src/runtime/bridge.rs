@@ -136,6 +136,7 @@ pub struct Shared {
     pub presentation: Mutex<Option<Presentation>>,
     pub stop: AtomicBool,
     pub frame_timings: Mutex<Option<super::FrameTimings>>,
+    pub profiling: crate::profiler::TickQueue,
     pub editor_snapshot: Mutex<Option<std::sync::Weak<super::editor_transport::EditorMailbox>>>,
 }
 pub struct SimulationHandle {

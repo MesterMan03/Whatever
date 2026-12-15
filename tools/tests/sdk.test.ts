@@ -3,6 +3,14 @@ import ts from "typescript";
 import { hostComponent, hostOptions, scriptComponent, scriptFields, scriptOptions } from "../../runtime/src/host-fields.ts";
 import { liveValue } from "../../runtime/src/live.ts";
 
+test("idle profiler regions preserve results and exceptions without a VM", async () => {
+  const { Profiler } = await import("../../runtime/dist/index.js");
+  expect(Profiler.recording).toBe(false);
+  let count = 0;
+  expect(Profiler.measure("prepare", () => ++count)).toBe(1);
+  expect(() => Profiler.measure("throw", () => { throw new Error("propagated"); })).toThrow("propagated");
+});
+
 test("SDK field conversion preserves identifiers, record keys and native camelCase options", () => {
   const dependencies = { game_tools: "^1" };
   const manifest = scriptFields({ load_order: { after: ["game_tools"] }, dependencies });

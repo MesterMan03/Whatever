@@ -138,6 +138,24 @@ impl SimulationRuntime {
         !matches!(self.0, Backend::Wasm(_))
     }
 
+    /// Sample on the simulation thread between deliveries. No script is executed.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn profile_memory(&mut self, id: &str) -> Option<Value> {
+        match &mut self.0 {
+            Backend::Wasm(vm) => {
+                let guest = vm.guests.get_mut(id)?;
+                let memory = guest.instance.get_memory(&mut guest.store, "memory")?;
+                Some(json!({"backend":"wasm","linearMemoryBytes":memory.data_size(&guest.store)}))
+            }
+            #[cfg(all(
+                windows,
+                target_arch = "x86_64",
+                any(not(target_vendor = "uwp"), feature = "xbox-jsc-trusted")
+            ))]
+            Backend::Jsc(vm) => vm.profile_memory(id),
+        }
+    }
+
     #[cfg(target_vendor = "uwp")]
     /// Process-wide installation counts and longest successful compilations
     /// in microseconds. Both arrays follow baseline, DFG, FTL order.

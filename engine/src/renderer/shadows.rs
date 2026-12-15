@@ -314,6 +314,7 @@ impl ShadowMaps {
         encoder: &mut wgpu::CommandEncoder,
         scene: &Scene,
         stats: &mut LightStats,
+        timer: Option<&super::timestamps::Timestamps>,
     ) -> anyhow::Result<()> {
         let Some(gpu) = &mut self.gpu else {
             return Ok(());
@@ -359,7 +360,13 @@ impl ShadowMaps {
                     }),
                     stencil_ops: None,
                 }),
-                timestamp_writes: None,
+                timestamp_writes: timer.and_then(|t| {
+                    t.pass(
+                        super::GpuStage::Shadow,
+                        &format!("Face {}", i + 1),
+                        super::Work::group(&draws),
+                    )
+                }),
                 occlusion_query_set: None,
             });
             if let Some(buffer) = &face.stream.buffer {

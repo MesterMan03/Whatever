@@ -2,6 +2,7 @@
 //! so neither uniforms nor dynamic instance ranges can alias another view.
 use super::{MaterialPipelines, Pass, PipelineKey, mesh_group};
 use crate::renderer::planar::Selection;
+use crate::renderer::timestamps::{GpuStage, Timestamps, Work};
 use crate::renderer::{
     GlyphonText, GpuLightingData, Scene, WgpuContext,
     clusters::{Clusters, LIGHT_BYTES, MASK_BYTES},
@@ -44,6 +45,7 @@ pub(super) struct Content<'a> {
     pub surfaces: &'a PanelSurfaces,
     pub pipelines: &'a HashMap<PipelineKey, MaterialPipelines>,
     pub blank_glass: &'a wgpu::BindGroup,
+    pub timer: Option<&'a Timestamps>,
     #[cfg(target_vendor = "uwp")]
     pub frame_number: u64,
     #[cfg(target_vendor = "uwp")]
@@ -290,6 +292,15 @@ impl View {
                 sprite_by_shader.sort_unstable_by_key(|(s, _)| *s);
 
                 let mut current_shader: Option<&str> = None;
+                let sprites = content.timer.filter(|_| !sprite_by_shader.is_empty());
+                let end = sprites.and_then(|t| {
+                    t.group(
+                        &mut rpass,
+                        GpuStage::Sprites,
+                        "",
+                        Work::quads(sprite_by_shader.len() as u32),
+                    )
+                });
                 for (shader, idx) in &sprite_by_shader {
                     if current_shader != Some(shader) {
                         match content
@@ -329,6 +340,10 @@ impl View {
                     }
                 }
 
+                if let Some(t) = sprites {
+                    t.end_group(&mut rpass, end);
+                }
+
                 // Meshes grouped by shader. WebGPU resets the pass's bindings
                 // after a render bundle, including the camera and lights.
                 let mut rebind = false;
@@ -362,6 +377,18 @@ impl View {
                             .iter()
                             .map(|d| d.instances.len() as u32 - 1)
                             .sum::<u32>();
+                        let end = content.timer.and_then(|t| {
+                            t.group(
+                                &mut rpass,
+                                if depth {
+                                    GpuStage::Depth
+                                } else {
+                                    GpuStage::Material
+                                },
+                                key.0,
+                                Work::group(group),
+                            )
+                        });
                         #[cfg(target_arch = "wasm32")]
                         if !pipelines.glass
                             && let Some(bundle) = self.bundles.prepare(
@@ -375,6 +402,9 @@ impl View {
                             )
                         {
                             rpass.execute_bundles(std::iter::once(bundle));
+                            if let Some(t) = content.timer {
+                                t.end_group(&mut rpass, end);
+                            }
                             rebind = true;
                             continue;
                         }
@@ -413,6 +443,9 @@ impl View {
                         } else {
                             mesh_group(&mut rpass, pipeline, group);
                         }
+                        if let Some(t) = content.timer {
+                            t.end_group(&mut rpass, end);
+                        }
                     }
                 }
                 #[cfg(target_arch = "wasm32")]
@@ -432,6 +465,15 @@ impl View {
                 text_by_shader.sort_unstable_by_key(|(s, _)| *s);
 
                 let mut current_text_shader: Option<&str> = None;
+                let text = content.timer.filter(|_| !text_by_shader.is_empty());
+                let end = text.and_then(|t| {
+                    t.group(
+                        &mut rpass,
+                        GpuStage::Text,
+                        "",
+                        Work::quads(text_by_shader.len() as u32),
+                    )
+                });
                 for (shader, quad) in &text_by_shader {
                     if current_text_shader != Some(shader) {
                         match content
@@ -459,6 +501,9 @@ impl View {
                     rpass.set_index_buffer(quad.index_buffer.slice(..), wgpu::IndexFormat::Uint16);
                     draws += 1;
                     rpass.draw_indexed(0..6, 0, 0..1);
+                }
+                if let Some(t) = text {
+                    t.end_group(&mut rpass, end);
                 }
             }
         }

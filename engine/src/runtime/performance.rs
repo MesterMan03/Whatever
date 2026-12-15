@@ -52,12 +52,16 @@ pub struct FrameTimings {
     pub adapter: String,
     pub gpu_ms: Option<f64>,
     #[serde(default)]
+    pub gpu_frame: Option<u64>,
+    #[serde(default)]
     pub lighting: crate::renderer::LightStats,
     #[serde(default)]
     pub reflections: ReflectionStats,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct TickTimings {
+    #[serde(default)]
+    pub profiling: bool,
     pub tick_number: u64,
     pub tick_rate: f64,
     pub total_ms: f64,

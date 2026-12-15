@@ -1,5 +1,5 @@
 import { scriptFields, type HostFields } from "./host-fields.ts";
-import { _now, _memory } from "./transport.ts";
+import { _now, _memory, _native } from "./transport.ts";
 import { immutable, type DeepReadonly } from "./scene-store.ts";
 export interface FrameTimings {
   /** Counts rendered world frames, regardless of inserted frames. */
@@ -26,7 +26,9 @@ export interface FrameTimings {
   vsync: boolean;
   fpsCap: number | null;
   adapter: string;
+  /** Latest completed world submission. This result can lag the CPU frame. */
   gpuMs: number | null;
+  gpuFrame: number | null;
   /** Shared planar glass. Optional hardware times belong to gpuFrame. */
   reflections: {
     candidates: number;
@@ -65,6 +67,8 @@ export interface FrameTimings {
   };
 }
 export interface TickTimings {
+  /** Native collection is on. Can lag a toggle by one tick. */
+  profiling: boolean;
   tickNumber: number;
   tickRate: number;
   totalMs: number;
@@ -108,6 +112,20 @@ export function _runtimePerformance(sample: typeof runtime): void {
 /** Native engine CPU measurements and a monotonic millisecond clock. */
 export const Profiler = {
   now: _now,
+  /** True while the native profiler is recording this simulation. */
+  get recording(): boolean {
+    return latest?.profiling === true;
+  },
+  /** Label synchronous work in the current mod. The span ends even if work throws. */
+  measure<T>(name: string, work: () => T): T {
+    if (latest?.profiling !== true) return work();
+    _native("profile_scope", { begin: name.slice(0, 96) });
+    try {
+      return work();
+    } finally {
+      _native("profile_scope");
+    }
+  },
   latest(): DeepReadonly<TickTimings> | null {
     return latest;
   },

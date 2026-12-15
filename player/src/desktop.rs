@@ -4,6 +4,7 @@ mod bootstrap;
 mod cursor;
 mod frame_acquirer;
 mod input;
+mod profiler;
 pub use bootstrap::ClientBootstrap;
 use bootstrap::ClientSurface;
 use frame_acquirer::FrameAcquirer;
@@ -14,6 +15,7 @@ use whatever_engine::debug::DebugLogger;
 use whatever_engine::ecs::{EntityId, World};
 use whatever_engine::logging::LogMirror;
 use whatever_engine::mods::ModRegistry;
+use whatever_engine::profiler::Track;
 use whatever_engine::renderer::{
     AcquiredFrame, EguiOutput, Renderer, WgpuContext, collect_lights, view_proj_from_entity,
 };
@@ -29,6 +31,7 @@ use winit::{
     window::{CursorGrabMode, Window, WindowId},
 };
 struct FrameReport {
+    profile: Track,
     receive_ms: f64,
     motion_ms: f64,
     sync_ms: f64,
@@ -39,6 +42,7 @@ struct FrameReport {
 }
 
 pub struct Engine {
+    profiler: profiler::Profiler,
     pending_report: Option<FrameReport>,
     trace: Option<File>,
     trace_camera: Option<Instant>,
@@ -99,6 +103,7 @@ impl Engine {
             .map(File::create_new)
             .transpose()?;
         Ok(Self {
+            profiler: profiler::Profiler::new(&game_name),
             trace,
             trace_camera: std::env::var_os("WHATEVER_TRACE_CAMERA").map(|_| Instant::now()),
             presented_tick: 0,
@@ -194,6 +199,11 @@ impl Engine {
 
     fn frame(&mut self, frame: Option<AcquiredFrame>) {
         let frame_start = Instant::now();
+        self.profiler.update(&self.simulation.shared.profiling);
+        let mut profile = Track::new(self.profiler.recording());
+        if let Some(renderer) = self.renderer.as_mut() {
+            renderer.set_profiling(self.trace.is_some() || self.profiler.recording());
+        }
         self.last_frame = frame_start;
         let frame_vsync = self.vsync;
         #[cfg(windows)]
@@ -239,6 +249,7 @@ impl Engine {
         self.console.fps_cap = self.fps_cap;
         self.console.vsync = self.vsync;
 
+        profile.mark("Input and logs");
         let receive = Instant::now();
         if !self.opening.loading() {
             self.receive_simulation();
@@ -256,6 +267,7 @@ impl Engine {
                 )
             });
         let receive_ms = receive.elapsed().as_secs_f64() * 1000.0;
+        profile.mark("Receive world");
 
         // Compute camera view-projection and position for this frame.
         let no_camera = self.compute_camera_info().0.is_none();
@@ -285,6 +297,8 @@ impl Engine {
                 &self.world,
                 vfs.as_ref(),
             );
+            profile.mark("UI layout");
+            let was_interactive = self.profiler.interactive();
             let full_output = egui_ctx.run(raw_input, |ctx| {
                 if loading {
                     bootstrap::splash(ctx, &self.simulation.shared.startup.snapshot(), false);
@@ -315,7 +329,12 @@ impl Engine {
                 if no_camera {
                     render_no_camera_warning(ctx);
                 }
+                self.profiler.draw(ctx);
             });
+            if self.profiler.interactive() != was_interactive {
+                self.console_capture_changed();
+            }
+            profile.mark("UI draw lists");
 
             match console_action {
                 ConsoleAction::Quit => self.should_quit = true,
@@ -369,6 +388,7 @@ impl Engine {
 
         // Only the client render pass sees these poses. Console, simulation and editor snapshots
         // keep authoritative tick values; all visible objects and the camera share one render time.
+        profile.mark("UI tessellation");
         let motion = Instant::now();
         let transforms = self.motion.sample(&self.world, motion);
         let authoritative = std::mem::replace(&mut self.world.transforms, transforms);
@@ -380,17 +400,21 @@ impl Engine {
         if let Some(renderer) = self.renderer.as_mut() {
             let sync = Instant::now();
             let motion_ms = sync.duration_since(motion).as_secs_f64() * 1000.0;
+            profile.mark("Interpolate");
             if !loading {
                 self.rendered_poses
                     .sync(renderer, &self.world, self.vfs.as_ref(), motion);
+                profile.mark("Render poses");
                 renderer.configure_camera(
                     self.main_camera
                         .as_ref()
                         .filter(|_| camera_vp.is_some())
                         .and_then(|id| self.world.camera_components.get(&id.index)),
                 );
+                profile.mark("Configure camera");
                 renderer.update_lighting(collect_lights(&self.world));
             }
+            profile.mark("Collect lights");
             let sync_ms = sync.elapsed().as_secs_f64() * 1000.0;
 
             let direct = frame.is_some();
@@ -413,7 +437,9 @@ impl Engine {
             match rendered {
                 Err(e) => tracing::error!("render error: {e}"),
                 Ok(()) => {
+                    profile.append(&mut renderer.cpu.spans);
                     self.pending_report = Some(FrameReport {
+                        profile,
                         receive_ms,
                         motion_ms,
                         sync_ms,
@@ -433,6 +459,7 @@ impl Engine {
 
     fn finish_frame(&mut self, texture: Option<AcquiredFrame>) {
         let Some(FrameReport {
+            mut profile,
             receive_ms,
             motion_ms,
             sync_ms,
@@ -448,13 +475,24 @@ impl Engine {
             return;
         };
         if let Some(texture) = texture {
+            profile.mark("Wait for surface");
             if let Err(e) = renderer.present_staged(texture) {
                 tracing::error!("queue presentation: {e}");
                 return;
             }
             cpu_ms += renderer.timings.present_ms;
+            profile.mark("Copy and present");
         }
         self.console.fps = self.fps_meter.record(Instant::now());
+        if profile.start().is_some() {
+            let mut t = renderer.timings.clone();
+            t.cpu_ms = cpu_ms;
+            t.vsync = frame_vsync;
+            t.fps_cap = self.fps_cap;
+            let history = self.profiler.history();
+            history.frame(t, self.presented_tick, profile, renderer.counters);
+            history.join(renderer.gpu_passes());
+        }
         if let Ok(mut slot) = self.simulation.shared.frame_timings.lock() {
             let mut sample = renderer.timings.clone();
             sample.cpu_ms = cpu_ms;
@@ -543,6 +581,11 @@ impl Engine {
                     writeln!(file, "gpu,{number},{ms}")?;
                 }
                 for s in renderer.gpu_passes() {
+                    if s.submission != whatever_engine::renderer::Submission::World
+                        || s.total_ms.is_none()
+                    {
+                        continue;
+                    }
                     if let Some(ms) = s.reflection_ms {
                         writeln!(file, "reflection_gpu,{},{}", s.frame, ms)?;
                     }
@@ -589,7 +632,9 @@ impl Engine {
     }
 
     fn set_cursor_captured(&mut self, captured: bool) {
-        let captured = captured && std::env::var_os("WHATEVER_BACKGROUND_TEST").is_none();
+        let captured = captured
+            && !self.profiler.interactive()
+            && std::env::var_os("WHATEVER_BACKGROUND_TEST").is_none();
         if !captured {
             self.input.clear_mouse_buttons();
         }
@@ -671,7 +716,11 @@ impl Engine {
                     low,
                     high,
                     duration_ms,
-                } if self.focused && !self.suspended && !self.console.is_open => {
+                } if self.focused
+                    && !self.suspended
+                    && !self.console.is_open
+                    && !self.profiler.interactive() =>
+                {
                     if let Ok(input) = self.simulation.shared.input.lock() {
                         self.gamepads
                             .rumble(&input.controllers, &id, low, high, duration_ms);
@@ -753,6 +802,9 @@ impl Engine {
     }
     fn console_capture_changed(&mut self) {
         self.input.keys_pressed.clear();
+        self.input.clear_mouse_buttons();
+        self.input.pointer.down = false;
+        self.input.pointer.text.clear();
         self.input.mouse_delta = (0., 0.);
         self.set_cursor_captured(
             !self.console.is_open
@@ -764,8 +816,9 @@ impl Engine {
     }
 
     fn sync_input(&mut self) {
+        let captured_by_ui = self.console.is_open || self.profiler.interactive();
         if let Ok(mut input) = self.simulation.shared.input.lock() {
-            let keys: Vec<String> = if self.console.is_open || self.suspended || !self.focused {
+            let keys: Vec<String> = if captured_by_ui || self.suspended || !self.focused {
                 vec![]
             } else {
                 self.input
@@ -775,7 +828,7 @@ impl Engine {
                     .collect()
             };
             input.unfocused = !self.focused || self.suspended;
-            input.console_open = self.console.is_open;
+            input.console_open = captured_by_ui;
             input.update_keys(keys);
             if let Some(window) = &self.window {
                 let size = window.inner_size();
@@ -783,10 +836,10 @@ impl Engine {
                     &mut input.pointer,
                     size.width,
                     size.height,
-                    self.focused && !self.suspended && !self.console.is_open,
+                    self.focused && !self.suspended && !captured_by_ui,
                 );
             }
-            input.mouse_captured = self.input.mouse_captured && !self.console.is_open;
+            input.mouse_captured = self.input.mouse_captured && !captured_by_ui;
             if input.mouse_captured {
                 input.mouse_buttons = self
                     .input
@@ -977,11 +1030,24 @@ impl ApplicationHandler for Engine {
         if self.suspended && !matches!(event, WindowEvent::CloseRequested) {
             return;
         }
+        if let WindowEvent::ModifiersChanged(mods) = &event {
+            self.profiler.modifiers = mods.state();
+        }
         // F2 avoids the Windows Alt+Enter fullscreen shortcut.
         if let WindowEvent::KeyboardInput { ref event, .. } = event
             && let PhysicalKey::Code(code) = event.physical_key
         {
-            if code == KeyCode::F2 {
+            if code == KeyCode::F3 || (self.profiler.interactive() && code == KeyCode::Escape) {
+                if event.state == ElementState::Pressed && !event.repeat {
+                    let before = self.profiler.interactive();
+                    self.profiler.toggle(code == KeyCode::Escape);
+                    if before != self.profiler.interactive() {
+                        self.console_capture_changed();
+                    }
+                }
+                return;
+            }
+            if code == KeyCode::F2 && !self.profiler.interactive() {
                 if event.state == ElementState::Pressed && !event.repeat {
                     self.console.toggle();
                     self.console_capture_changed();
@@ -1014,6 +1080,19 @@ impl ApplicationHandler for Engine {
                 false
             };
 
+        if self.profiler.interactive()
+            && matches!(
+                event,
+                WindowEvent::KeyboardInput { .. }
+                    | WindowEvent::MouseInput { .. }
+                    | WindowEvent::MouseWheel { .. }
+                    | WindowEvent::CursorMoved { .. }
+                    | WindowEvent::CursorLeft { .. }
+                    | WindowEvent::Ime(_)
+            )
+        {
+            return;
+        }
         // If console is open and egui handled it, don't propagate to game input
         if self.console.is_open && egui_consumed {
             // Still track physical key state so modifier detection stays accurate
@@ -1040,6 +1119,7 @@ impl ApplicationHandler for Engine {
                     return;
                 }
                 self.focused = false;
+                self.profiler.modifiers = Default::default();
                 self.simulation.set_focused(false);
                 self.set_cursor_captured(false);
                 self.input.keys_pressed.clear();
@@ -1081,9 +1161,17 @@ impl ApplicationHandler for Engine {
                         } else if let Some(renderer) =
                             self.renderer.as_mut().filter(|r| r.follow_up_pending())
                         {
+                            let endpoint = Instant::now();
+                            let acquire_ms = frame.acquire_ms;
                             if let Err(e) = renderer.present_follow_up(frame) {
                                 renderer.reset_presentation();
                                 tracing::error!("endpoint presentation: {e}");
+                            } else if self.profiler.recording() {
+                                self.profiler.history().endpoint(
+                                    renderer.timings.frame_number,
+                                    endpoint.elapsed().as_secs_f64() * 1000.,
+                                    acquire_ms,
+                                );
                             }
                             self.frame_clock.clear_endpoint();
                             if let Some(file) = &mut self.trace {
@@ -1220,6 +1308,7 @@ impl ApplicationHandler for Engine {
                 &mut input.controllers,
                 self.focused
                     && !self.console.is_open
+                    && !self.profiler.interactive()
                     && !self
                         .editor_link
                         .as_ref()

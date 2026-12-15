@@ -20,6 +20,7 @@ pub mod network;
 pub mod packing;
 pub mod physics;
 pub mod presentation;
+pub mod profiler;
 pub mod project;
 pub mod renderer;
 pub mod runtime;

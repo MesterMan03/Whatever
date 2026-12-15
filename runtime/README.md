@@ -121,7 +121,9 @@ provides autocomplete for supported key names. Existing `.includes()` checks wor
 ### `Profiler`
 
 - `Profiler.now()` → monotonic milliseconds
-- `Profiler.latest()` → `DeepReadonly<TickTimings> | null` (frame counters include `drawCalls`, `unbatchedDrawCalls`, `lighting` and `reflections`)
+- `Profiler.recording` → whether detailed profiling is active
+- `Profiler.measure(name, work)` → result of a synchronous region
+- `Profiler.latest()` → `DeepReadonly<TickTimings> | null` (frame counters include `drawCalls`, `unbatchedDrawCalls`, `lighting`, `reflections`, `gpuFrame` and `gpuMs`)
 - `Profiler.runtime()` → previous VM tick/script timings (scene-replication fields remain zero)
 - `Profiler.memory()` → `Readonly<MemoryUsage>` — backend, linear memory or heap size and capacity
 - `SceneSnapshot.revision`, `.has(id)`, `.get(id)`, `.entities()`

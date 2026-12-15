@@ -123,6 +123,13 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
       bake.rs           Direct visibility and single diffuse bounce sampling
       geometry.rs       Transformed mesh collection, BVH and ray intersection
       tests.rs          Occlusion, encoding, mixed and cancelled bakes
+    profiler/           Frame history, tick capture and report export (see docs/PROFILING.md)
+      clock.rs          CPU spans on a shared monotonic clock
+      memory.rs         Process and local video-memory sampling
+      tick.rs           Bounded VM measurements and tick hand-off
+      history.rs        Frame, tick and GPU correlation plus percentiles
+      export.rs         CSV, JSON, HTML and Perfetto writers
+      viewer.html       Offline timeline and material inspector
     renderer/           wgpu, camera feeds, mesh instancing, panel surfaces and GPU timestamp queries
       planar/           Apertures, budgets, reflected mesh selection, detail levels and glass shaders
       render/feeds.rs   Named output cameras and full-quality planar mirrors
@@ -214,6 +221,8 @@ player/                 Whatever executable; depends on shared engine crate
   src/main.rs           CLI, game loading, client/server entry point
   src/desktop.rs        Desktop client event loop and presentation
   src/desktop/          Window bootstrap, frame acquisition, keyboard/mouse input and cursor
+    profiler.rs         F3 profiler controls, recording and background export
+    profiler/           Inspector window, live graphs, HUD and detail views
   web/                  WebAssembly player and browser event loop
     src/                Rust entry point, input and console logging
     site/               Embeddable page, guest bridge, input and audio
@@ -432,6 +441,9 @@ To profile an Xbox development build, set `WHATEVER_XBOX_TRACE=1` when compiling
 A private test client can set `WHATEVER_BACKGROUND_TEST=1` and `WHATEVER_TEST_STORAGE` to an absolute path for local data, including mod saves. Windows Known Folders can ignore changes to `LOCALAPPDATA`. This override is inactive in normal launches.
 
 For isolated desktop integration tests, launch a private client with both `WHATEVER_BACKGROUND_TEST=1` and `WHATEVER_STEP_INPUT=1`. Its standard input accepts a JSON line per step, for example `{"ticks":3,"keys":["KeyW"],"mouse":[4,-2],"left":false,"done":17}`. Key and mouse button states are held for the specified 1–3600 ticks. Pointer movement and optional `text` apply once. The normal simulation, scripts and physics run for each tick, then wait for the next step. `STEP_RATE` reports the initial tick frequency and `STEP_FINISHED 17` acknowledges simulation completion through logging. Allow the renderer to present before capturing. Closing the pipe stops the test. The mode has no world inspection, console command or focus control interface.
+
+On desktop, **F3** opens the [frame profiler](docs/PROFILING.md).
+**Shift+F3** toggles the compact live graph. **F1** keeps the quick debug overlay.
 
 Server mode creates no window, graphics context, egui context or audio output device. It uses the same simulation worker with empty input. Enter built-in or mod console commands on stdin (`help`, `help dev`, `netdemo codec`). Stop it with Ctrl+C, SIGTERM on Unix, or `quit` / `stop`. The executable still links desktop libraries; a smaller server-only build is separate future work.
 

@@ -50,7 +50,7 @@ fn pixels([w, h]: [u32; 2], limit: u32) -> Option<u32> {
 }
 
 pub(super) struct Target {
-    name: String,
+    pub(super) name: String,
     pub size: [u32; 2],
     pub view: View,
     pub color: wgpu::TextureView,

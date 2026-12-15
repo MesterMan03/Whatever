@@ -538,7 +538,8 @@ impl Scene {
         camera: &visibility::Frustum,
         feeds: &[visibility::Frustum],
         reflected: &std::collections::HashSet<u32>,
-    ) {
+    ) -> (u32, u64) {
+        let mut uploads = (0, 0);
         if self.overrides.len() > self.entity_meshes.len() {
             self.overrides
                 .retain(|_, binding| binding.strong_count() > 0);
@@ -560,6 +561,8 @@ impl Scene {
                 let vertices = &mesh.source;
                 let bytes = std::mem::size_of_val(vertices.as_slice()) as u64;
                 if let Some(size) = wgpu::BufferSize::new(bytes) {
+                    uploads.0 += 1;
+                    uploads.1 += bytes;
                     let mut view = self.mesh_uploads.write_buffer(
                         encoder,
                         &mesh.vertex_buffer,
@@ -577,6 +580,7 @@ impl Scene {
             }
         }
         self.mesh_uploads.finish();
+        uploads
     }
 }
 

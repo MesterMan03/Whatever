@@ -14,6 +14,7 @@ use super::{
     bridge::{RuntimeCommand, Shared},
     scheduler::TickClock,
 };
+use crate::profiler::{ScriptSample, Track};
 use crate::script::RenderCommand;
 use crate::{
     audio::AudioManager,
@@ -57,6 +58,8 @@ pub struct Simulation {
     #[cfg(test)]
     script_messages: Vec<(String, ScriptMessage)>,
     timings: super::TickTimings,
+    profile: Track,
+    samples: Vec<ScriptSample>,
     initial_scene: Option<crate::scene::LoadedScene>,
     physics: crate::physics::PhysicsRegistry,
     audio: AudioManager,
@@ -229,6 +232,8 @@ impl Simulation {
             #[cfg(test)]
             script_messages: Vec::new(),
             timings: Default::default(),
+            profile: Track::default(),
+            samples: Vec::new(),
             initial_scene,
             physics,
             audio,
@@ -576,11 +581,14 @@ impl Simulation {
         self.changed = true;
     }
     fn tick(&mut self) {
+        let profiling = self.shared.profiling.active();
+        self.profile = Track::new(profiling);
         self.watchdog.start_tick();
         let start = Instant::now();
         self.command_count = 0;
         let tick_delta = self.tick_commands();
         self.timings = super::TickTimings {
+            profiling,
             tick_number: self.tick_number,
             tick_rate: 1.0 / self.clock.interval.as_secs_f64(),
             scripts_ms: super::performance::elapsed(start),
@@ -596,6 +604,7 @@ impl Simulation {
             ..Default::default()
         };
         self.watchdog.phase("commands", "");
+        self.profile.mark("Scripts");
         self.finish_tick(tick_delta);
         self.watchdog.phase("timings", "");
         self.timings.total_ms = super::performance::elapsed(start);
@@ -613,6 +622,23 @@ impl Simulation {
                     sample: Box::new(self.timings.clone()),
                 },
                 &mut self.debug,
+            );
+        }
+        if profiling {
+            self.profile.mark("Telemetry");
+            #[cfg(not(target_arch = "wasm32"))]
+            if self.shared.profiling.snapshot_due()
+                && let Some(runtime) = self.script_host.runtime.as_mut()
+            {
+                for sample in &mut self.samples {
+                    sample.memory = runtime.profile_memory(&sample.id);
+                }
+                self.profile.mark("Manual heap snapshot");
+            }
+            self.shared.profiling.push(
+                &self.timings,
+                std::mem::take(&mut self.profile),
+                std::mem::take(&mut self.samples),
             );
         }
         self.watchdog.end_tick();
@@ -666,7 +692,9 @@ impl Simulation {
             }
         }
         self.watchdog.phase("network", "");
+        self.profile.mark("Controls");
         self.network_events();
+        self.profile.mark("Network");
         self.watchdog.phase("audio", "");
         for (mod_id, audio_id) in self.audio.poll_finished() {
             self.script_host.send(
@@ -712,6 +740,7 @@ impl Simulation {
             mouse_buttons_released: mouse_buttons_released.into_boxed_slice(),
             pointer,
         };
+        self.profile.mark("Audio and input");
         // The registry supplies dependency/load order.
         let order: Vec<String> = self
             .registry
@@ -791,7 +820,8 @@ impl Simulation {
             .take()
             .context("runtime already executing")?;
         let messages = self.script_host.take_messages(id);
-        let mut handler = |operation| -> anyhow::Result<HostReply> {
+        let mut sample = self.profile.start().map(|_| ScriptSample::new(id));
+        let mut dispatch = |operation| -> anyhow::Result<HostReply> {
             let HostRequest::Json(mut request) = operation else {
                 return self.typed_call(id, operation).map(HostReply::Bytes);
             };
@@ -844,6 +874,21 @@ impl Simulation {
             }
             self.script_query(&request).map(HostReply::Json)
         };
+        let mut handler = |operation| -> anyhow::Result<HostReply> {
+            if let HostRequest::Json(ref request) = operation
+                && request["op"] == "profile_scope"
+            {
+                if let Some(s) = &mut sample {
+                    s.scope(request["begin"].as_str());
+                }
+                return Ok(HostReply::Json(serde_json::Value::Null));
+            }
+            if let Some(s) = &mut sample {
+                s.call(operation, &mut dispatch)
+            } else {
+                dispatch(operation)
+            }
+        };
         let result = (|| -> anyhow::Result<()> {
             if let Some(package) = package {
                 runtime.scoped_calls(id, "load_package", &package, &mut handler)?;
@@ -859,6 +904,10 @@ impl Simulation {
             }
             Ok(())
         })();
+        if let Some(mut sample) = sample {
+            sample.finish();
+            self.samples.push(sample);
+        }
         self.script_host.runtime = Some(runtime);
         if result.is_ok()
             && boot
@@ -1107,6 +1156,7 @@ impl Simulation {
             let _ = edit.reply.try_send(reply);
         }
         self.timings.commands_ms = super::performance::elapsed(command_start);
+        self.profile.mark("Commands");
         self.watchdog.phase("physics", "");
         let physics_start = Instant::now();
         // Input/events -> synchronous scripts and editor commands -> physics -> presentation.
@@ -1133,11 +1183,13 @@ impl Simulation {
             }
         }
         self.timings.physics_ms = super::performance::elapsed(physics_start);
+        self.profile.mark("Physics");
         self.changed = true;
         self.watchdog.phase("publish", "");
         let presentation_start = Instant::now();
         self.publish();
         self.timings.presentation_ms = super::performance::elapsed(presentation_start);
+        self.profile.mark("Publish");
     }
     #[cfg(not(target_arch = "wasm32"))]
     fn publish(&mut self) {

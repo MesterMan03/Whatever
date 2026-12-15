@@ -3,6 +3,7 @@ use std::sync::Arc;
 use web_time::Instant;
 pub struct WgpuContext {
     pub adapter_name: String,
+    pub(super) profile_on_start: bool,
     // Only the desktop acquisition worker shares the surface across threads.
     #[cfg(not(target_arch = "wasm32"))]
     pub surface: Arc<wgpu::Surface<'static>>,
@@ -58,8 +59,8 @@ impl WgpuContext {
         Self::with_timestamps(target, std::env::var_os("WHATEVER_FRAME_TRACE").is_some()).await
     }
 
-    /// Request hardware timing only for a profiling session. Unsupported
-    /// adapters keep rendering without the additional readback buffers.
+    /// Desktop players can enable profiling live. Negotiate the capability
+    /// up front and defer all queries and readback allocations until needed.
     pub async fn with_timestamps(
         target: whatever_platform::PresentationSurface,
         enabled: bool,
@@ -85,8 +86,13 @@ impl WgpuContext {
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("Whatever device"),
-                required_features: if enabled {
-                    adapter.features() & wgpu::Features::TIMESTAMP_QUERY
+                required_features: if enabled
+                    || cfg!(not(any(target_arch = "wasm32", target_vendor = "uwp")))
+                {
+                    adapter.features()
+                        & (wgpu::Features::TIMESTAMP_QUERY
+                            | wgpu::Features::TIMESTAMP_QUERY_INSIDE_PASSES
+                            | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS)
                 } else {
                     wgpu::Features::empty()
                 },
@@ -131,6 +137,7 @@ impl WgpuContext {
         surface.configure(&device, &config);
 
         Ok(WgpuContext {
+            profile_on_start: enabled,
             adapter_name: format!(
                 "{} ({:?})",
                 adapter.get_info().name,

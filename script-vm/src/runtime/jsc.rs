@@ -36,6 +36,9 @@ impl Runtime {
     pub fn reset(&mut self, id: &str) {
         self.guests.remove(id);
     }
+    pub fn profile_memory(&self, id: &str) -> Option<Value> {
+        self.guests.get(id)?.ctx.memory().ok()
+    }
     #[cfg(target_vendor = "uwp")]
     pub fn jit_stats(&self) -> ([u64; 3], [u64; 3]) {
         (
