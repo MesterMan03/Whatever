@@ -19,6 +19,7 @@ mod texture;
 mod timestamps;
 mod visibility;
 mod volume;
+mod volumetrics;
 mod world;
 
 pub use world::{RenderPoses, apply_render_command, collect_lights, sync_render_transforms};

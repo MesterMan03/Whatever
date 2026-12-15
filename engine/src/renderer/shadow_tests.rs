@@ -9,6 +9,7 @@ fn lamp(point: bool) -> LocalLight {
             range: 25.,
             mode: Default::default(),
             shadows: true,
+            scattering: 0.,
         },
         [3., 1., -7.],
     )

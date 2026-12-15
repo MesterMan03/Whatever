@@ -473,6 +473,8 @@ pub struct Renderer {
     pub texture_bind_group_layout: wgpu::BindGroupLayout,
     /// Depth texture view — recreated on resize.
     depth_view: wgpu::TextureView,
+    sampled_depth: bool,
+    volumetrics: super::volumetrics::Volumetrics,
     samples: u32,
     post: super::camera_pass::CameraPass,
     /// Cache of compiled render pipelines keyed by (shader VFS path, back_cull, instanced, samples).
@@ -600,6 +602,8 @@ impl Renderer {
             scene,
             texture_bind_group_layout: texture_bgl,
             depth_view,
+            sampled_depth: false,
+            volumetrics: Default::default(),
             samples: 1,
             post: super::camera_pass::CameraPass::new(&ctx),
             pipeline_cache: HashMap::new(),
@@ -1167,6 +1171,27 @@ impl Renderer {
 
         self.counters.batching_ms = prepare;
         self.cpu.mark("Main view");
+        if camera_vp.is_some()
+            && viewport.is_none()
+            && !self.debug_lights
+            && self.volumetrics.enabled()
+        {
+            draws += self.volumetrics.draw(
+                &self.ctx.device,
+                &self.ctx.queue,
+                &mut encoder,
+                self.post.target(&view),
+                &self.depth_view,
+                self.ctx.output_format(),
+                extents,
+                self.samples,
+                render_vp,
+                pos,
+                &self.sources,
+                content.timer,
+            );
+            self.cpu.mark("Volumetric light");
+        }
         if self.post.active() {
             let writes = content
                 .timer
@@ -1404,20 +1429,22 @@ impl Renderer {
         if self.reconstruction.settings.upscaler != settings.upscaler {
             self.reset_presentation();
         }
-        let needs_depth =
-            |s: PresentationSettings| s.frame_generation || s.upscaler == super::Upscaler::Fsr3;
+        let needs_depth = settings.frame_generation
+            || settings.upscaler == super::Upscaler::Fsr3
+            || self.volumetrics.enabled();
         if self.samples != samples
             || self.reconstruction.size != dimensions
-            || needs_depth(self.reconstruction.settings) != needs_depth(settings)
+            || self.sampled_depth != needs_depth
         {
             self.reset_presentation();
             self.samples = samples;
+            self.sampled_depth = needs_depth;
             self.depth_view = create_depth_view(
                 &self.ctx.device,
                 dimensions[0],
                 dimensions[1],
                 samples,
-                needs_depth(settings),
+                needs_depth,
             );
             self.post.resize(&self.ctx, samples, dimensions);
         }
@@ -1463,6 +1490,8 @@ impl Renderer {
 
     pub fn configure_camera(&mut self, camera: Option<&crate::ecs::CameraComponent>) {
         self.reconstruction.set_camera(camera);
+        let previous = self.volumetrics.enabled();
+        self.volumetrics.configure(camera);
         self.glass
             .configure(camera.and_then(|cam| cam.reflections).unwrap_or_default());
         let samples = if camera.is_some_and(|cam| cam.msaa == 4) {
@@ -1470,7 +1499,7 @@ impl Renderer {
         } else {
             1
         };
-        if samples != self.samples {
+        if samples != self.samples || previous != self.volumetrics.enabled() {
             self.configure_targets(samples, self.reconstruction.settings);
         }
         self.post.configure(

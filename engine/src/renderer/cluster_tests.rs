@@ -8,6 +8,7 @@ fn make(x: f32, y: f32, z: f32, range: f32) -> LocalLight {
             color: [1.; 3],
             mode: Default::default(),
             shadows: false,
+            scattering: 0.,
         },
         [x, y, z],
     )

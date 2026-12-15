@@ -177,6 +177,21 @@ fn builtins(items: &mut archive::Shaders) -> Result<()> {
     }
     // The automatic layout contains only resources used by each entry.
     for multisampled in [false, true] {
+        let mist = super::volumetrics::source(multisampled);
+        bake(
+            items,
+            &mist,
+            &[&[Uniform, Resource, Resource, Sampler]],
+            "triangle",
+            Some("integrate"),
+        )?;
+        bake(
+            items,
+            &mist,
+            &[&[Uniform, Resource, Absent, Absent, Resource]],
+            "triangle",
+            Some("composite"),
+        )?;
         let wgsl = reconstruction::source(multisampled);
         let mut pass =
             |name, bindings: &[Binding]| bake(items, &wgsl, &[bindings], "triangle", Some(name));

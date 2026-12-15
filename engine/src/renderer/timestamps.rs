@@ -20,6 +20,7 @@ pub enum GpuStage {
     Depth,
     Material,
     Text,
+    Volumetrics,
     Post,
     Analyse,
     Motion,
@@ -42,6 +43,7 @@ impl GpuStage {
             Self::Depth => "Depth",
             Self::Material => "Material",
             Self::Text => "World text",
+            Self::Volumetrics => "Volumetric light",
             Self::Post => "Post effects",
             Self::Analyse => "Image analysis",
             Self::Motion => "Motion estimation",
@@ -211,7 +213,7 @@ impl Plan {
             *out.total_ms.get_or_insert(0.) += value;
             match s.stage {
                 GpuStage::Scene => out.scene_ms += value,
-                GpuStage::Post => out.camera_ms += value,
+                GpuStage::Post | GpuStage::Volumetrics => out.camera_ms += value,
                 GpuStage::Analyse
                 | GpuStage::Motion
                 | GpuStage::Interpolate

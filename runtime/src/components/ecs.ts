@@ -287,6 +287,8 @@ export namespace BuiltInComponents {
     mode?: LightMode;
     /** Request a live shadow map for direct lighting. Defaults to false. */
     shadows?: boolean;
+    /** Scattering strength for the screen camera, default 0. */
+    scattering?: number;
   };
   export type SpotLightOptions = LightOptions & { innerDegrees?: number; outerDegrees?: number };
   export const POINT_LIGHT_ID = "core:point_light";
@@ -449,7 +451,17 @@ export namespace BuiltInComponents {
    * The camera looks in the **-Z** direction of its local frame.
    * Position and orientation are derived from the entity's `core:transform`.
    */
+  export type VolumetricQuality = "off" | "low" | "balanced" | "high";
+  /** A feathered region in world space with linear color and extinction per metre. */
+  export type MistVolume = {
+    min: [number, number, number];
+    max: [number, number, number];
+    color: [number, number, number];
+    density: number;
+  };
   export type CameraOptions = {
+    volumetrics?: VolumetricQuality;
+    mist?: MistVolume[];
     target?: CameraTarget | null;
     reflections?: ReflectionSettings | null;
     fovyDegrees?: number;
@@ -465,6 +477,8 @@ export namespace BuiltInComponents {
     target: CameraTarget | null;
     /** Planar materials use balanced defaults when this is null. */
     reflections: ReflectionSettings | null;
+    volumetrics: VolumetricQuality;
+    mist: MistVolume[];
     /** Vertical field-of-view in **degrees**. Default: `45`. */
     fovyDegrees: number;
     /** Near clip plane distance. Default: `0.1`. */
@@ -481,6 +495,8 @@ export namespace BuiltInComponents {
     constructor(init: CameraOptions = {}) {
       this.target = init.target ?? null;
       this.reflections = init.reflections ?? null;
+      this.volumetrics = init.volumetrics ?? "off";
+      this.mist = init.mist ?? [];
       this.postShader = init.postShader ?? null;
       this.postParams = init.postParams ?? [0, 0, 0, 0, 0, 0, 0, 0];
       this.msaa = init.msaa ?? 1;
@@ -673,9 +689,11 @@ export namespace BuiltInComponents {
 
     mode: LightMode;
     shadows: boolean;
+    scattering: number;
     constructor(init: LightOptions = {}) {
       this.mode = init.mode ?? "realtime";
       this.shadows = init.shadows ?? false;
+      this.scattering = init.scattering ?? 0;
       this.color = init.color ?? [1, 1, 1];
       this.intensity = init.intensity ?? 1.0;
       this.range = init.range ?? 10;
@@ -806,6 +824,7 @@ export namespace BuiltInComponents {
     range: number;
     mode: LightMode;
     shadows: boolean;
+    scattering: number;
     innerDegrees: number;
     outerDegrees: number;
     constructor(init: SpotLightOptions = {}) {
@@ -814,6 +833,7 @@ export namespace BuiltInComponents {
       this.range = init.range ?? 10;
       this.mode = init.mode ?? "realtime";
       this.shadows = init.shadows ?? false;
+      this.scattering = init.scattering ?? 0;
       this.outerDegrees = init.outerDegrees ?? 28;
       this.innerDegrees = init.innerDegrees ?? Math.min(18, this.outerDegrees);
     }

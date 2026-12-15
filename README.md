@@ -152,6 +152,8 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
       shadow_depth.wgsl Opaque depth from world and instanced positions
       shadow_tests.rs   Face scheduling, projection and shader checks
       volume.rs         VFS light volume validation and resident GPU storage
+      volumetrics.rs    Camera light selection, 3D noise and mist integration
+      volumetrics.wgsl  Bounded ray integration and depth-aware compositing
       visibility.rs     Conservative frustum tests for opt-in mesh materials
       camera_pass.rs    Optional camera effects after multisample resolve
       camera_pass.wgsl  Shared full-screen triangle and camera sampling helpers

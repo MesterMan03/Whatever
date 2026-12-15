@@ -1524,6 +1524,8 @@ entity via `core:transform` orbits/tilts the camera accordingly.
 | `zfar` | `number` | `1000` | Far clip plane distance |
 | `target` | `BuiltInComponents.CameraTarget \| null` | `null` | [Live texture output](#live-camera-textures) |
 | `reflections` | `BuiltInComponents.ReflectionSettings \| null` | `null` | Shared budget for planar glass in the main camera |
+| `volumetrics` | `BuiltInComponents.VolumetricQuality` | `"off"` | Local light scattering and mist quality |
+| `mist` | `BuiltInComponents.MistVolume[]` | `[]` | Feathered world-space banks of mist |
 
 | Method | Returns | Description |
 |---|---|---|
@@ -1726,6 +1728,35 @@ zero and `outerDegrees` (default 28, below 90). Scale does not affect range.
 const beam = Scene.addSpotLight([0, 3, 0], { range: 24, innerDegrees: 12, outerDegrees: 22 });
 beam.getComponent("core:spot_light")!.setColor(1, 0.8, 0.6);
 ```
+
+#### Volumetric lighting
+
+```ts
+const camera = Engine.getMainCamera()!.getComponent("core:camera")!;
+camera.volumetrics = "balanced";
+camera.mist = [{ min: [-12, -0.3, -20], max: [12, 2.4, 8],
+  color: [0.07, 0.1, 0.17], density: 0.018 }];
+Scene.addPointLight([1, 2.9, -5], { color: [1, 0.55, 0.2], range: 5, intensity: 6, scattering: 0.01 });
+```
+
+Set `scattering` on point or spot lights, including baked and mixed lights.
+It scales the contribution of the light's actual intensity, range and cone.
+Zero disables it. The screen camera integrates up to 56 metres against the
+first visible depth. Up to eight visible mist boxes contribute independently
+using linear tint, extinction per metre and drifting 3D noise. Assign the
+whole array when changing the boxes. This effect does not affect gameplay
+visibility or emit new shadow maps. Geometry stops the view ray but does
+not cast volumetric shadows into the beam. Keep ranges inside the room.
+
+| Quality | Pixels per axis relative to scene | Maximum lights | Maximum samples per segment |
+| --- | ---: | ---: | ---: |
+| Low | 1/4 | 12 | 8 |
+| Balanced | 1/3 | 20 | 13 |
+| High | 1/2 | 24 | 20 |
+
+Use F3 → GPU to measure integration and the depth-aware composite. Both
+run before camera grading and UI. Disabled, empty and out-of-view volumes
+require no draw calls. Secondary cameras and glass passes skip these effects.
 
 #### `BuiltInComponents.PointLight`
 

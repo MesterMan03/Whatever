@@ -56,11 +56,17 @@ test("camera outputs and per-view renderers round-trip through native components
   const { BuiltInComponents: C } = await import("../../runtime/dist/index.js");
   expect(new C.Camera().target).toBeNull();
   expect(new C.Camera().reflections).toBeNull();
+  expect(new C.Camera().volumetrics).toBe("off");
+  expect(new C.PointLight().scattering).toBe(0);
+  expect(hostComponent("core:spot_light", new C.SpotLight({ scattering: 0.02 }))).toMatchObject({ scattering: 0.02 });
   const camera = new C.Camera({
+    volumetrics: "balanced",
+    mist: [{ min: [0,-1,0], max: [10,2,10], color: [0.1,0.2,0.3], density: 0.03 }],
     target: { name: "west_hall", size: [384, 640], mirror: [1.2, 2] },
     reflections: { quality: "low", maxDistance: 1.8, maxTriangles: 20000, maxPasses: 1 },
   });
   const data = hostComponent(camera.id, camera);
+  expect(scriptComponent(camera.id, data)).toMatchObject({ mist: camera.mist, volumetrics: "balanced" });
   expect(data.reflections).toEqual({ quality: "low", max_distance: 1.8, max_triangles: 20000, max_passes: 1 });
   expect(scriptComponent(camera.id, data).reflections).toEqual(camera.reflections);
   expect(scriptComponent(camera.id, data).target).toEqual(camera.target);

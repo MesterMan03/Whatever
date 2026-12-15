@@ -307,7 +307,8 @@ Prefer direct field access on built-in components. Individual scalar, text and a
 
 ### `BuiltInComponents.Camera`
 
-- `new BuiltInComponents.Camera({ fovyDegrees?, znear?, zfar?, msaa?, postShader?, postParams?, target?, reflections? })`
+- `new BuiltInComponents.Camera({ fovyDegrees?, znear?, zfar?, msaa?, postShader?, postParams?, target?, reflections?, volumetrics?, mist? })`
+- `volumetrics` selects `"off"` (default), `"low"`, `"balanced"` or `"high"`. Set `scattering` on a point or spot light to illuminate the air. Assign `mist` an array of world-space boxes with `min`, `max`, `color` and `density`. See [camera settings](../docs/SCRIPTING.md#volumetric-lighting).
 - `reflections: BuiltInComponents.ReflectionSettings | null` — shared planar glass quality and frame limits
 - `target: { name: string, size: [number, number], mirror?: [number, number] } | null`
 

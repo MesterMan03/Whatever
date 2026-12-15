@@ -30,7 +30,7 @@ pub struct LocalLight {
     /// Negative requests a shadow. Upload uses a one-based layer, or zero.
     pub(super) shadow: f32,
     pub(super) shadow_texel: f32,
-    _reserved: f32,
+    pub(super) scattering: f32,
 }
 
 impl LocalLight {
@@ -56,7 +56,11 @@ impl LocalLight {
             inner_cos: 1.,
             shadow: if light.shadows { -1. } else { 0. },
             shadow_texel: 0.,
-            _reserved: 0.,
+            scattering: if light.scattering.is_finite() {
+                light.scattering.clamp(0., 4.)
+            } else {
+                0.
+            },
         })
     }
     pub fn as_spot(mut self, rotation: [f32; 4], inner: f32, outer: f32) -> Self {
@@ -73,7 +77,7 @@ impl LocalLight {
         self
     }
     /// The smallest enclosing ball of a finite spherical sector.
-    fn bounds(&self) -> (Vec3, f32) {
+    pub(super) fn bounds(&self) -> (Vec3, f32) {
         let centre = Vec3::from(self.position);
         if self.outer_cos < 0. {
             return (centre, self.range);

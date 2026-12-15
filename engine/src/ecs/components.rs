@@ -286,6 +286,9 @@ pub struct PointLight {
     /// Request shadow maps for the live direct component of this light.
     #[serde(default)]
     pub shadows: bool,
+    /// Scale of light scattered along the view ray. Zero leaves the light surface-only.
+    #[serde(default)]
+    pub scattering: f32,
 }
 
 fn default_light_color() -> [f32; 3] {
@@ -353,6 +356,27 @@ pub struct ReflectionSettings {
     pub max_draws: Option<u32>,
 }
 
+/// Optional screen-camera light integration. No effect or intermediate
+/// textures are required for scenes without participating media.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum VolumetricQuality {
+    #[default]
+    Off,
+    Low,
+    Balanced,
+    High,
+}
+
+/// Axis-aligned, feathered layer of moving mist in world space.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct MistVolume {
+    pub min: [f32; 3],
+    pub max: [f32; 3],
+    pub color: [f32; 3],
+    pub density: f32,
+}
+
 /// Camera component.  The entity whose ID is passed to `Engine.setMainCamera`
 /// is used as the scene camera.  The camera's position and orientation are
 /// read from the entity's `core:transform` each frame.
@@ -381,6 +405,10 @@ pub struct CameraComponent {
     /// Optional per-frame limits shared by all planar materials.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reflections: Option<ReflectionSettings>,
+    #[serde(default)]
+    pub volumetrics: VolumetricQuality,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mist: Vec<MistVolume>,
 }
 fn one_sample() -> u32 {
     1
@@ -397,6 +425,8 @@ impl Default for CameraComponent {
             msaa: 1,
             target: None,
             reflections: None,
+            volumetrics: VolumetricQuality::Off,
+            mist: Vec::new(),
         }
     }
 }
