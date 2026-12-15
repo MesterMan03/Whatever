@@ -91,6 +91,41 @@ test("the public source, declarations and executable SDK agree on value and type
   expect(Object.keys(api).sort()).toEqual(expected.filter((s) => s.value).map((s) => s.name).sort());
 });
 
+test("local quaternion writes skip transform reads and preserve other fields", async () => {
+  const host = globalThis as typeof globalThis & {
+    __writePose?: (...args: unknown[]) => string;
+    __engineCall?: (payload: string) => string;
+  };
+  const write = host.__writePose;
+  const native = host.__engineCall;
+  const typed: unknown[][] = [];
+  const messages: unknown[] = [];
+  host.__writePose = (...args) => { typed.push(args); return ""; };
+  host.__engineCall = (payload) => {
+    messages.push(JSON.parse(payload).message);
+    return JSON.stringify({ value: [] });
+  };
+  try {
+    const path = "../../runtime/dist/index.js?quaternion";
+    const { Entity } = await import(path) as typeof import("../../runtime/dist/index.js");
+    const joint = new Entity("123:1");
+    expect(joint.setRotation([0, 0.6, 0, 0.8])).toBe(joint);
+    expect(joint.setEulerDegrees(0, 0, 0)).toBe(joint);
+    expect(() => joint.setRotation([0, NaN, 0, 1])).toThrow("Non-finite transform");
+    expect(typed).toEqual([["123:1", 2, 0, 0.6, 0, 0.8], ["123:1", 2, 0, 0, 0, 1]]);
+    new Entity("spine").setRotation([0.6, 0, 0, 0.8]);
+    expect(messages).toEqual([{
+      type: "ComponentPatch", entity_id: "spine", component_type: "core:transform",
+      data: { rotation: [0.6, 0, 0, 0.8] },
+    }]);
+  } finally {
+    if (write) host.__writePose = write;
+    else delete host.__writePose;
+    if (native) host.__engineCall = native;
+    else delete host.__engineCall;
+  }
+});
+
 test("system text entry distinguishes edits, clears, cancellations and unavailable hosts", async () => {
   const host = globalThis as typeof globalThis & { __engineCall?: (payload: string) => string };
   const previous = host.__engineCall;

@@ -921,6 +921,13 @@ const entity = Scene.createEntity();
 entity.move([1, 2, 3]);
 ```
 
+### `entity.setRotation([x, y, z, w])` → `this`
+
+Set the local quaternion on an existing transform. This writes just the rotation,
+so animation code that already has the desired orientation can skip a transform
+read. The current position and scale are preserved. For angles in degrees,
+`entity.setEulerDegrees(x, y, z)` converts to a quaternion before the same write.
+
 ### `Scene.positionBatch(entities)` → `PositionBatch`
 
 Use a batch when many entities move together. Create it once for a fixed list of

@@ -1211,7 +1211,10 @@ export class Entity {
   }
   /** Replace just the rotation, preserving position and scale from other commands. */
   setEulerDegrees(x: number, y: number, z: number): this {
-    const rotation = new BuiltInComponents.Transform().setEulerDegrees(x, y, z).rotation;
+    return this.setRotation(new BuiltInComponents.Transform().setEulerDegrees(x, y, z).rotation);
+  }
+  /** Write a local XYZW quaternion without fetching the current transform. */
+  setRotation(rotation: [number, number, number, number]): this {
     if (_pose(this._entityId, 2, rotation)) return this;
     _send({
       type: "ComponentPatch",

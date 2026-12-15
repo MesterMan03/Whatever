@@ -1,4 +1,4 @@
-use super::{EntityId, HostRequest, RenderCommand, ScriptMessage, Simulation};
+use super::{EntityId, HostRequest, RenderCommand, RuntimeMode, ScriptMessage, Simulation};
 use crate::ecs::COMPONENT_TRANSFORM;
 use crate::schema::Schema;
 use anyhow::{Context, Result, ensure};
@@ -6,6 +6,18 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 impl Simulation {
+    // Components and physics are live after every write. Only the renderer
+    // can wait for the final state. One traversal covers overlapping roots,
+    // including multiple animation joints and browser catch-up ticks.
+    pub(super) fn collect_pose_updates(&mut self) {
+        if !self.moved_roots.is_empty() {
+            self.render_cmds.extend(RenderCommand::upsert_hierarchy(
+                &self.world,
+                self.moved_roots.drain(..),
+            ));
+        }
+    }
+
     pub(super) fn patch_transform(
         &mut self,
         id: EntityId,
@@ -26,8 +38,9 @@ impl Simulation {
             self.world.mark_hierarchy(id);
             self.physics
                 .component_changed(&self.world, id, COMPONENT_TRANSFORM);
-            self.render_cmds
-                .extend(RenderCommand::upsert_hierarchy(&self.world, [id]));
+            if self.mode == RuntimeMode::Client {
+                self.moved_roots.push(id);
+            }
             self.changed = true;
         }
 
@@ -71,7 +84,11 @@ impl Simulation {
                 ensure!(values.iter().all(|v| v.is_finite()), "non-finite transform");
                 let [x, y, z, _] = values;
                 self.command_count += 1;
-                if field == 0 {
+                let id = EntityId::parse(&entity);
+                // Move can create a missing component or resolve a symbolic
+                // handle. Existing transforms use the same path as setters.
+                if field == 0 && !id.is_some_and(|id| self.world.transforms.contains_key(&id.index))
+                {
                     self.message(
                         owner.to_owned(),
                         ScriptMessage::EntityMove {
@@ -80,14 +97,19 @@ impl Simulation {
                         },
                     );
                 } else {
-                    let id = EntityId::parse(&entity).context("invalid entity handle")?;
-                    self.patch_transform(id, field, values)?;
+                    let id = id.context("invalid entity handle")?;
+                    self.patch_transform(id, if field == 0 { 1 } else { field }, values)?;
                 }
             }
             HostRequest::MoveMany(bytes) => {
                 // Validate the entire batch before making the first mutation.
                 for (id, position) in decode_moves(&self.world, &bytes)? {
                     self.command_count += 1;
+                    if self.world.transforms.contains_key(&id.index) {
+                        let [x, y, z] = position;
+                        self.patch_transform(id, 1, [x, y, z, 0.])?;
+                        continue;
+                    }
                     self.message(
                         owner.to_owned(),
                         ScriptMessage::EntityMove {

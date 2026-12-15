@@ -77,6 +77,7 @@ pub struct Simulation {
     shared: Arc<Shared>,
     commands: mpsc::Receiver<RuntimeCommand>,
     render_cmds: Vec<crate::script::RenderCommand>,
+    moved_roots: Vec<EntityId>,
     events: Vec<(String, ScriptMessage)>,
     client_commands: Vec<ScriptMessage>,
     main_camera: Option<EntityId>,
@@ -253,6 +254,7 @@ impl Simulation {
             shared,
             commands,
             render_cmds,
+            moved_roots: Vec::new(),
             events: vec![],
             client_commands: vec![],
             main_camera,
@@ -1151,6 +1153,7 @@ impl Simulation {
             self.client_commands.clear();
             return;
         }
+        self.collect_pose_updates();
         if self.editor_published.elapsed() >= Duration::from_millis(33)
             && let Ok(mailbox) = self.shared.editor_snapshot.lock()
             && let Some(mailbox) = mailbox.as_ref().and_then(std::sync::Weak::upgrade)
@@ -1271,11 +1274,8 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    #[ignore = "requires the bundled host; run in editor/runtime CI"]
-    fn editor_controls_apply_before_physics_and_publish_live_values() {
+    fn empty_client() -> (Simulation, mpsc::Sender<RuntimeCommand>, std::path::PathBuf) {
         use crate::{debug::DebugConfig, runtime::LaunchOptions};
-        use serde_json::json;
         let directory = std::env::temp_dir().join(format!(
             "whatever-editor-tick-{}-{}",
             std::process::id(),
@@ -1309,9 +1309,87 @@ mod tests {
         .expect("game");
         let shared = Arc::new(Shared::default());
         let (tx, rx) = mpsc::channel();
-        let mut simulation =
-            Simulation::with_audio(game, Arc::clone(&shared), rx, AudioManager::headless())
-                .expect("simulation");
+        let simulation =
+            Simulation::with_audio(game, shared, rx, AudioManager::headless()).expect("simulation");
+        (simulation, tx, directory)
+    }
+
+    #[test]
+    fn typed_poses_are_live_before_render_updates_are_collected() -> anyhow::Result<()> {
+        use serde_json::json;
+        let (mut sim, _tx, directory) = empty_client();
+        let parent = sim.world.create_entity();
+        let child = sim.world.create_entity();
+        sim.world.set_parent(child, Some(parent));
+        let write = |sim: &mut Simulation, id: EntityId, field, values| {
+            sim.typed_call(
+                "core",
+                HostRequest::Pose {
+                    entity: id.to_string(),
+                    field,
+                    values,
+                },
+            )
+        };
+        // Move creates the initial transforms even on entities with no pose.
+        write(&mut sim, parent, 0, [1., 0., 0., 0.])?;
+        write(&mut sim, child, 0, [2., 0., 0., 0.])?;
+        sim.world.set_component(
+            &child,
+            "core:mesh_renderer",
+            json!({"mesh":"core://cube.obj","shader":"core://mesh.wgsl"}),
+        );
+        assert_eq!(
+            sim.world.script_world_pose(child).context("pose")?.position[0],
+            3.
+        );
+        write(&mut sim, parent, 0, [8., 0., 0., 0.])?;
+        assert_eq!(
+            sim.world
+                .script_world_pose(child)
+                .context("moved")?
+                .position[0],
+            10.
+        );
+        write(&mut sim, parent, 2, [0., 1., 0., 0.])?;
+        assert_eq!(
+            sim.world
+                .script_world_pose(child)
+                .context("turned")?
+                .position[0],
+            6.
+        );
+        write(&mut sim, child, 1, [1., 0., 0., 0.])?;
+        assert!(sim.render_cmds.is_empty());
+        sim.collect_pose_updates();
+        sim.collect_pose_updates();
+        assert!(matches!(sim.render_cmds.as_slice(),
+            [RenderCommand::UpsertMesh { entity_idx }] if *entity_idx == child.index));
+        sim.render_cmds.clear();
+        write(&mut sim, child, 3, [0.8, 1., 1., 0.])?;
+        sim.world.set_enabled(&parent, false);
+        sim.collect_pose_updates();
+        assert!(matches!(sim.render_cmds.as_slice(),
+            [RenderCommand::RemoveMesh { entity_idx }] if *entity_idx == child.index));
+        sim.render_cmds.clear();
+        write(&mut sim, child, 0, [1., 0., 0., 0.])?;
+        sim.world.destroy_entity(child);
+        let replacement = sim.world.create_entity();
+        assert_eq!(child.index, replacement.index);
+        assert_ne!(child, replacement);
+        sim.collect_pose_updates();
+        assert!(sim.render_cmds.is_empty());
+        drop(sim);
+        std::fs::remove_dir_all(directory)?;
+        Ok(())
+    }
+
+    #[test]
+    #[ignore = "requires the bundled host; run in editor/runtime CI"]
+    fn editor_controls_apply_before_physics_and_publish_live_values() {
+        use serde_json::json;
+        let (mut simulation, tx, directory) = empty_client();
+        let shared = Arc::clone(&simulation.shared);
         let id = simulation.world.create_entity();
         simulation.world.set_component(
             &id,

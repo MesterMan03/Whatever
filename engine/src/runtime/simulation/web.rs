@@ -157,6 +157,7 @@ impl WebSimulation {
 
     pub fn scene(&mut self) -> WebFrame<'_> {
         let s = &mut self.simulation;
+        s.collect_pose_updates();
         WebFrame {
             registry: &s.registry,
             debug: &s.debug,
