@@ -211,10 +211,17 @@ impl History {
     }
     pub fn summary(&self, last: usize) -> Summary {
         let frames = || self.frames.iter().rev().take(last);
-        let start = frames().next_back().map_or(0., |f| f.start_ms);
-        let tick_budget = self
-            .ticks
-            .back()
+        // The worker can be ahead of the renderer or publish late. Use the
+        // same inclusive tick IDs as the offline viewer, even while paused.
+        let start = frames().next_back().map_or(u64::MAX, |f| f.tick);
+        let end = frames().next().map_or(0, |f| f.tick);
+        let ticks = || {
+            self.ticks
+                .iter()
+                .filter(|t| (start..=end).contains(&t.number))
+        };
+        let tick_budget = ticks()
+            .next_back()
             .filter(|t| t.rate > 0.)
             .map_or(self.budget_ms, |t| 1000. / t.rate);
         let world = Distribution::from_samples(frames().map(|f| f.timing.frame_ms), self.budget_ms);
@@ -227,13 +234,7 @@ impl History {
                 .sum(),
             cpu: Distribution::from_samples(frames().map(|f| f.timing.cpu_ms), self.budget_ms),
             gpu: Distribution::from_samples(frames().filter_map(Frame::gpu_ms), self.budget_ms),
-            ticks: Distribution::from_samples(
-                self.ticks
-                    .iter()
-                    .filter(|t| t.start_ms >= start)
-                    .map(|t| t.ms),
-                tick_budget,
-            ),
+            ticks: Distribution::from_samples(ticks().map(|t| t.ms), tick_budget),
         }
     }
 }
@@ -241,6 +242,37 @@ impl History {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn summary_includes_linked_ticks_and_excludes_later_worker_results() {
+        let mut h = History::new(60, 60);
+        for id in [8, 10, 11] {
+            h.frame(
+                FrameTimings {
+                    frame_number: id,
+                    ..Default::default()
+                },
+                id,
+                Track::new(true),
+                Default::default(),
+            );
+        }
+        for number in 7..=13 {
+            h.ticks.push_back(TickSample {
+                number,
+                ms: number as f64,
+                rate: 60.,
+                start_ms: 0.,
+                entities: 0,
+                commands: 0,
+                spans: vec![],
+                scripts: vec![],
+            });
+        }
+        assert_eq!(h.summary(3).ticks.count, 4);
+        assert_eq!(h.summary(2).ticks.mean, 10.5);
+        assert_eq!(h.summary(0).ticks.count, 0);
+    }
+
     #[test]
     fn joins_after_a_gap_wrap_and_out_of_order_readback() {
         let mut history = History::new(60, 60);

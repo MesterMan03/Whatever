@@ -5,6 +5,56 @@ use std::collections::BTreeMap;
 use whatever_engine::profiler::{Distribution, Frame};
 use whatever_engine::renderer::{GpuStage, Submission};
 
+/// Shader groups can occur several times in one frame (multiple feeds,
+/// batching breaks). A missing sub-timing invalidates just that frame's cost.
+#[derive(Default)]
+struct Cost {
+    draws: u64,
+    triangles: u64,
+    frames: u64,
+    timed: u64,
+    total_ms: f64,
+    current: Option<u64>,
+    current_ms: Option<f64>,
+}
+
+impl Cost {
+    fn record(&mut self, frame: u64, draws: u32, triangles: u64, ms: Option<f64>) {
+        self.draws += u64::from(draws);
+        self.triangles += triangles;
+        if self.current != Some(frame) {
+            if let Some(t) = self.current_ms {
+                self.total_ms += t;
+                self.timed += 1;
+            }
+            self.frames += 1;
+            self.current = Some(frame);
+            self.current_ms = Some(0.);
+        }
+        self.current_ms = self.current_ms.zip(ms).map(|(a, b)| a + b);
+    }
+    fn mean(&self) -> Option<f64> {
+        let n = self.timed + u64::from(self.current_ms.is_some());
+        (n > 0).then(|| (self.total_ms + self.current_ms.unwrap_or_default()) / n as f64)
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn material_cost_counts_zero_but_skips_missing_or_partial_groups() {
+    let mut group = Cost::default();
+    group.record(5, 1, 3, None);
+    assert_eq!(group.mean(), None);
+    group.record(4, 1, 3, Some(0.));
+    assert_eq!(group.mean(), Some(0.));
+    group.record(3, 1, 4, Some(0.5));
+    group.record(3, 1, 3, Some(1.));
+    group.record(2, 1, 4, Some(10.));
+    group.record(2, 2, 1, None);
+    assert_eq!(group.mean(), Some(0.75));
+    assert_eq!((group.frames, group.draws, group.triangles), (4, 7, 18));
+}
+
 struct Rows<'a> {
     ui: &'a mut Ui,
     search: String,
@@ -509,29 +559,26 @@ impl Profiler {
             "Shader groups    /    Mean GPU time when drawn in the displayed frame range",
             GPU,
         );
-        let mut totals = BTreeMap::<(&str, &str, &str), (f64, u64, u64, u64, u64)>::new();
+        let mut totals = BTreeMap::<(&str, &str, &str), Cost>::new();
         for f in self.history.frames.iter().rev().take(self.visible) {
             let Some(g) = f.world() else { continue };
             for s in &g.spans {
                 let Some(i) = s.parent else { continue };
                 let key = (g.spans[i].stage.label(), s.stage.label(), s.label.as_str());
-                let item = totals.entry(key).or_default();
-                if let Some(ms) = s.ms {
-                    item.0 += ms;
-                }
-                item.1 += u64::from(s.work.draws);
-                item.2 += s.work.triangles;
-                if item.4 != f.id() {
-                    item.3 += 1;
-                    item.4 = f.id();
-                }
+                totals
+                    .entry(key)
+                    .or_default()
+                    .record(f.id(), s.work.draws, s.work.triangles, s.ms);
             }
         }
         let mut rows_by_cost: Vec<_> = totals.into_iter().collect();
-        let avg = |s: &(f64, u64, u64, u64, u64)| s.0 / s.3.max(1) as f64;
-        rows_by_cost.sort_unstable_by(|a, b| avg(&b.1).total_cmp(&avg(&a.1)));
+        rows_by_cost.sort_unstable_by(|a, b| {
+            b.1.mean()
+                .unwrap_or(-1.)
+                .total_cmp(&a.1.mean().unwrap_or(-1.))
+        });
         for ((target, pass, name), record) in rows_by_cost {
-            let (_, draws, tris, count, _) = record;
+            let (draws, tris, count) = (record.draws, record.triangles, record.frames);
             let name = if name.is_empty() { pass } else { name };
             let stage = if pass == GpuStage::Depth.label() {
                 " · Depth"
@@ -545,7 +592,7 @@ impl Profiler {
                     draws / count.max(1),
                     tris / count.max(1)
                 ),
-                (record.0 > 0.).then(|| avg(&record)),
+                record.mean(),
                 GPU,
                 0,
             );
