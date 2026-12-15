@@ -1,6 +1,9 @@
 //! AMD records changing state each frame. Retain the list allocator and
 //! imported wgpu allocations to a private fence on the existing direct queue.
-use super::super::{GpuStage, State, Timestamps, commands::resource};
+use super::super::{
+    GpuStage, State, Timestamps,
+    commands::{adapter_desc, resource},
+};
 use super::{
     abi::*,
     api::{Context, Effect},
@@ -8,7 +11,13 @@ use super::{
 use anyhow::{Context as _, Result, ensure};
 use wgpu::{CommandEncoder, Device, Queue, Texture, TextureFormat, hal::api::Dx12};
 use windows::{
-    Win32::{Foundation::HANDLE, Graphics::Direct3D12::*},
+    Win32::{
+        Foundation::HANDLE,
+        Graphics::{
+            Direct3D12::*,
+            Dxgi::{DXGI_ADAPTER_FLAG, DXGI_ADAPTER_FLAG_SOFTWARE},
+        },
+    },
     core::Interface,
 };
 
@@ -96,6 +105,13 @@ impl Commands {
             })
         }
         .context("FSR 3 requires a DX12 device")?;
+        // The pinned FidelityFX provider crashes on WARP instead of returning
+        // an error. Reject software devices before entering the vendor DLL.
+        let flags = DXGI_ADAPTER_FLAG(adapter_desc(&device)?.Flags as i32);
+        ensure!(
+            !flags.contains(DXGI_ADAPTER_FLAG_SOFTWARE),
+            "FSR 3 requires a hardware DX12 adapter"
+        );
         let fence = unsafe { device.CreateFence(0, D3D12_FENCE_FLAG_NONE)? };
         let upscale = upscale
             .then(|| Context::new(&device, Effect::Upscaling, input, output))

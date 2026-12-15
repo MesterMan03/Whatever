@@ -482,7 +482,7 @@ Window.setPresentation({ upscaler: "auto", renderScale: 2 / 3, sharpness: 0.35, 
   or `"catmullRom"`.
   On DX12 desktop Windows Auto chooses NIS on NVIDIA and FSR 1 elsewhere.
   At full resolution only FSR 3.1 requests temporal Native AA. On Windows x64
-  DX12, FSR 3.1 uses current depth, camera and mesh motion, a reactive mask
+  DX12 hardware, FSR 3.1 uses current depth, camera and mesh motion, a reactive mask
   and a subpixel sample sequence. If unavailable, scaled output falls back
   to FSR 1 on DX12, then portable Catmull-Rom.
 - `renderScale` sets the fraction of each dimension from 0.5 to 1 (default 1).
@@ -491,7 +491,8 @@ Window.setPresentation({ upscaler: "auto", renderScale: 2 / 3, sharpness: 0.35, 
 - `frameGeneration` optionally inserts a motion-compensated midpoint between two
   scene frames (default false). The Windows x64 DX12 build uses the bundled
   AMD FSR 3.1 optical flow and frame interpolation provider independently
-  of scaling. Portable motion interpolation backs up unsupported devices.
+  of scaling. Software DX12 adapters such as WARP use FSR 1 for scaled FSR 3
+  requests and portable motion interpolation for frame generation.
   The UI is drawn at display resolution after each image. Generating frames
   needs a history frame, GPU time and display
   headroom. It adds presentation latency. Very fast object motion, transparency

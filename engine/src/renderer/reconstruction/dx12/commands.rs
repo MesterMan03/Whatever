@@ -16,7 +16,9 @@ use windows::{
         Foundation::HANDLE,
         Graphics::{
             Direct3D12::*,
-            Dxgi::{Common::*, CreateDXGIFactory1, IDXGIAdapter1, IDXGIFactory4},
+            Dxgi::{
+                Common::*, CreateDXGIFactory1, DXGI_ADAPTER_DESC1, IDXGIAdapter1, IDXGIFactory4,
+            },
         },
     },
     core::Interface,
@@ -203,6 +205,15 @@ pub(super) struct Commands {
     pub provider: Upscaler,
 }
 
+pub(super) fn adapter_desc(device: &ID3D12Device) -> Result<DXGI_ADAPTER_DESC1> {
+    // SAFETY: query the live device by LUID, independent of OS enumeration order.
+    unsafe {
+        let adapter: IDXGIAdapter1 =
+            CreateDXGIFactory1::<IDXGIFactory4>()?.EnumAdapterByLuid(device.GetAdapterLuid())?;
+        Ok(adapter.GetDesc1()?)
+    }
+}
+
 impl Commands {
     pub fn new(
         device: &wgpu::Device,
@@ -212,18 +223,13 @@ impl Commands {
         sharpness: f32,
     ) -> Result<Self> {
         // SAFETY: borrow the backend just to clone the existing COM handles.
-        // The adapter is queried by LUID, independent of OS enumeration order.
-        let (device, queue, nvidia) = unsafe {
-            let (device, queue) = device
-                .as_hal::<Dx12, _, _>(|d| {
-                    d.map(|d| (d.raw_device().clone(), d.raw_queue().clone()))
-                })
-                .context("Direct3D 12 unavailable")?;
-            let adapter: IDXGIAdapter1 = CreateDXGIFactory1::<IDXGIFactory4>()?
-                .EnumAdapterByLuid(device.GetAdapterLuid())?;
-            let nvidia = adapter.GetDesc1()?.VendorId == 0x10de;
-            (device, queue, nvidia)
-        };
+        let (device, queue) = unsafe {
+            device.as_hal::<Dx12, _, _>(|d| {
+                d.map(|d| (d.raw_device().clone(), d.raw_queue().clone()))
+            })
+        }
+        .context("Direct3D 12 unavailable")?;
+        let nvidia = adapter_desc(&device)?.VendorId == 0x10de;
         let provider = match requested {
             Upscaler::Auto if nvidia => Upscaler::Nis,
             Upscaler::Auto => Upscaler::Fsr1,
