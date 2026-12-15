@@ -8,6 +8,7 @@ mod mesh;
 mod model;
 #[cfg(not(target_arch = "wasm32"))]
 mod opening;
+mod planar;
 mod reconstruction;
 mod scene;
 mod shadows;

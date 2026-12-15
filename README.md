@@ -124,6 +124,11 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
       geometry.rs       Transformed mesh collection, BVH and ray intersection
       tests.rs          Occlusion, encoding, mixed and cancelled bakes
     renderer/           wgpu, camera feeds, mesh instancing, panel surfaces and GPU timestamp queries
+      planar/           Apertures, budgets, reflected mesh selection, detail levels and glass shaders
+      render/feeds.rs   Named output cameras and full-quality planar mirrors
+      render/reflections.rs  Scheduled planar textures shared by nearby glass
+      render/occlusion.rs  Non-blocking visibility tests on glass draws
+      render/view.rs    Shared scene pass for the main camera, feeds and glass
       render/web.rs     WebGPU command reuse for unchanged mesh batches
       reconstruction.rs Scene scaling, frame interpolation and presentation history
       reconstruction.wgsl  Bounded cubic filtering, depth reprojection and optical flow

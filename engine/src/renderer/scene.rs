@@ -1,5 +1,6 @@
 use super::instancing::Mode;
 use super::mesh::load_mesh_scene;
+use super::planar;
 use super::texture::{GpuTexture, load_from_vfs, upload_rgba};
 use super::visibility::{self, Bounds};
 use crate::ecs::{MeshRenderer, SpriteRenderer, Transform, ViewVisibility};
@@ -75,6 +76,12 @@ fn caster_stamp(casts: bool) -> u64 {
 }
 
 pub struct MeshDrawable {
+    pub(super) reflection: planar::Kind,
+    pub(super) receiver: Option<Box<planar::Receiver>>,
+    pub(super) revision: u64,
+    pub(super) reflection_bounds: Option<Bounds>,
+    pub(super) source_bounds: Option<Bounds>,
+    geometry: Arc<planar::Source>,
     pub(super) mode: Mode,
     pub(super) shadow_stamp: u64,
     pub(super) world_bounds: Option<Bounds>,
@@ -100,6 +107,28 @@ pub struct MeshDrawable {
 }
 
 impl MeshDrawable {
+    pub(super) fn skinned(&self) -> bool {
+        self.skin.is_some()
+    }
+    pub(super) fn reflection_shader(&self) -> &str {
+        if self.reflection == planar::Kind::Custom {
+            &self.shader_path
+        } else {
+            ""
+        }
+    }
+    pub(super) fn lods(&self) -> Option<&planar::Levels> {
+        self.geometry.levels(self.mirrored)
+    }
+    pub(super) fn prepare_lods(&self, device: &wgpu::Device) -> Option<&planar::Levels> {
+        self.geometry.prepare(
+            device,
+            &self.source,
+            &self.batches,
+            self.source_bounds?,
+            self.mirrored,
+        )
+    }
     pub(super) fn visible_in(&self, secondary: bool) -> bool {
         in_view(self.visibility, self.feed.is_some(), secondary)
     }
@@ -112,10 +141,9 @@ pub struct MeshBatch {
 }
 
 struct CachedMesh {
-    skins: Arc<[super::skinning::Skin]>,
+    geometry: Arc<planar::Source>,
     bounds: Option<Bounds>,
     vertices: Arc<Vec<Vertex>>,
-    indices: Vec<u32>,
     index_buffers: [Option<wgpu::Buffer>; 2],
     local_buffer: Option<wgpu::Buffer>,
     batches: Arc<[MeshBatch]>,
@@ -123,6 +151,7 @@ struct CachedMesh {
 }
 
 pub struct Scene {
+    pub(super) panes: std::collections::BTreeSet<u32>,
     /// Entity index → GPU sprite resources.
     pub entity_sprites: HashMap<u32, TexturedQuad>,
     /// Entity index → GPU mesh resources.
@@ -132,7 +161,7 @@ pub struct Scene {
     mesh_uploads: wgpu::util::StagingBelt,
     // Identical overrides must bind the same material to share a draw.
     overrides: HashMap<String, std::sync::Weak<wgpu::BindGroup>>,
-    modes: HashMap<String, (Mode, bool)>,
+    modes: HashMap<String, (Mode, bool, planar::Kind)>,
     allow_culling: bool,
     allow_instancing: bool,
 }
@@ -158,6 +187,7 @@ pub struct MeshUpdateTarget<'a> {
 impl Scene {
     pub fn new() -> Self {
         Scene {
+            panes: Default::default(),
             entity_sprites: HashMap::new(),
             entity_meshes: HashMap::new(),
             mesh_cpu_cache: HashMap::new(),
@@ -262,7 +292,8 @@ impl Scene {
             mesh_renderer,
         } = target;
 
-        let (mode, culling) = if let Some(mode) = self.modes.get(&mesh_renderer.shader) {
+        let (mode, culling, reflection) = if let Some(mode) = self.modes.get(&mesh_renderer.shader)
+        {
             *mode
         } else {
             let path = VfsPath::parse(&mesh_renderer.shader)
@@ -273,7 +304,11 @@ impl Scene {
             } else {
                 Mode::Cpu
             };
-            let flags = (mode, self.allow_culling && visibility::enabled(&src));
+            let flags = (
+                mode,
+                self.allow_culling && visibility::enabled(&src),
+                planar::Kind::from_source(&src),
+            );
             self.modes.insert(mesh_renderer.shader.clone(), flags);
             flags
         };
@@ -286,6 +321,7 @@ impl Scene {
             && drawable.mirrored == mirrored
             && drawable.mode == mode
             && drawable.shader_path == mesh_renderer.shader
+            && drawable.reflection == reflection
         {
             if drawable.feed != mesh_renderer.camera_feed {
                 drawable.feed.clone_from(&mesh_renderer.camera_feed);
@@ -297,7 +333,10 @@ impl Scene {
             }
             if drawable.transform != *transform {
                 drawable.transform.clone_from(transform);
-                drawable.world_bounds = drawable.local_bounds.and_then(|b| b.transform(transform));
+                drawable.revision = drawable.revision.wrapping_add(1);
+                drawable.reflection_bounds =
+                    drawable.source_bounds.and_then(|b| b.transform(transform));
+                drawable.world_bounds = drawable.reflection_bounds.filter(|_| culling);
                 drawable.dirty = mode == Mode::Cpu;
             }
             return Ok(());
@@ -346,8 +385,7 @@ impl Scene {
                 CachedMesh {
                     bounds: Bounds::from_vertices(&cpu.vertices),
                     vertices: Arc::new(cpu.vertices),
-                    skins: cpu.skins.into(),
-                    indices: cpu.indices,
+                    geometry: Arc::new(planar::Source::new(cpu.indices, cpu.skins)),
                     index_buffers: [None, None],
                     local_buffer: None,
                     batches,
@@ -381,13 +419,13 @@ impl Scene {
             .get_or_insert_with(|| {
                 let mut reversed;
                 let indices = if mirrored {
-                    reversed = cached.indices.clone();
+                    reversed = cached.geometry.indices.clone();
                     for tri in reversed.as_chunks_mut::<3>().0 {
                         tri.swap(1, 2);
                     }
                     &reversed
                 } else {
-                    &cached.indices
+                    &cached.geometry.indices
                 };
                 device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("mesh_ib"),
@@ -409,20 +447,31 @@ impl Scene {
         } else {
             None
         };
+        let receiver = if reflection == planar::Kind::Glass {
+            self.panes.insert(entity_idx);
+            Some(Box::default())
+        } else {
+            self.panes.remove(&entity_idx);
+            None
+        };
+        let bounds = cached.bounds.and_then(|b| b.transform(transform));
         self.entity_meshes.insert(
             entity_idx,
             MeshDrawable {
+                reflection,
+                receiver,
+                geometry: cached.geometry.clone(),
+                revision: 0,
+                source_bounds: cached.bounds,
+                reflection_bounds: bounds,
                 mode,
                 shadow_stamp: caster_stamp(casts),
                 local_bounds: cached.bounds.filter(|_| culling),
-                world_bounds: cached
-                    .bounds
-                    .filter(|_| culling)
-                    .and_then(|b| b.transform(transform)),
+                world_bounds: bounds.filter(|_| culling),
                 transform: transform.clone(),
                 source: cached.vertices.clone(),
                 skin: if mode == Mode::Cpu {
-                    super::skinning::Binding::new(&cached.skins)
+                    super::skinning::Binding::new(&cached.geometry.skins)
                 } else {
                     None
                 },
@@ -448,6 +497,7 @@ impl Scene {
 
     pub fn remove_mesh(&mut self, entity_idx: u32) {
         self.entity_meshes.remove(&entity_idx);
+        self.panes.remove(&entity_idx);
     }
 
     pub(super) fn sync_skins(&mut self, world: &crate::ecs::World) {
@@ -455,12 +505,16 @@ impl Scene {
             if let Some(skin) = &mut mesh.skin {
                 if skin.update(world, idx) {
                     mesh.dirty = true;
+                    mesh.revision = mesh.revision.wrapping_add(1);
                     mesh.shadow_stamp = caster_stamp(mesh.shadow_stamp != 0);
                 }
                 if mesh.dirty {
-                    mesh.world_bounds = mesh
-                        .local_bounds
+                    mesh.reflection_bounds = mesh
+                        .source_bounds
                         .and_then(|bounds| bounds.include_poses(&mesh.transform, skin.poses()));
+                    mesh.world_bounds = mesh
+                        .reflection_bounds
+                        .filter(|_| mesh.local_bounds.is_some());
                 }
             }
         }
@@ -473,18 +527,20 @@ impl Scene {
         device: &wgpu::Device,
         camera: &visibility::Frustum,
         feeds: &[visibility::Frustum],
+        reflected: &std::collections::HashSet<u32>,
     ) {
         if self.overrides.len() > self.entity_meshes.len() {
             self.overrides
                 .retain(|_, binding| binding.strong_count() > 0);
         }
         self.mesh_uploads.recall();
-        for mesh in self.entity_meshes.values_mut() {
+        for (&idx, mesh) in &mut self.entity_meshes {
             // Defer CPU skinning and staging until the current pose can
             // contribute. Keep the dirty bit even if the actor stops moving.
             // Off-screen casters may still be visible in a shadow camera.
             if mesh.dirty
                 && mesh.shadow_stamp == 0
+                && !reflected.contains(&idx)
                 && !(mesh.visible_in(false) && camera.contains(mesh.world_bounds)
                     || mesh.visible_in(true) && feeds.iter().any(|f| f.contains(mesh.world_bounds)))
             {

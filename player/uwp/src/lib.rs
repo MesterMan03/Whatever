@@ -437,6 +437,9 @@ impl Player {
                 );
             }
             for sample in self.renderer.gpu_passes() {
+                if let Some(ms) = sample.reflection_ms {
+                    tracing::info!("GPU_REFLECTIONS,{},{:.4}", sample.frame, ms);
+                }
                 if sample.frame.is_multiple_of(9) {
                     tracing::info!(
                         "GPU_FRAME,{},{:.4},{:.4},{:.4}",

@@ -162,24 +162,40 @@ fn asset(items: &mut archive::Shaders, original: &str) -> Result<()> {
             Some("weCameraFragment"),
         );
     }
-    let instanced = Mode::from_source(original.as_bytes()) != Mode::Cpu;
+    material(
+        items,
+        original,
+        Mode::from_source(original.as_bytes()) != Mode::Cpu,
+    )
+}
+
+fn material(items: &mut archive::Shaders, original: &str, instanced: bool) -> Result<()> {
     let vertex = if instanced { "vs_instanced" } else { "vs_main" };
     let src = MaterialSource::new(original, instanced);
-    let material: &[&[Binding]] = &[
+    let mut groups: Vec<&[Binding]> = vec![
         &[Uniform],
         &[Resource, Sampler],
         &[
             Uniform, Resource, Resource, Resource, Resource, Sampler, Uniform,
         ],
     ];
-    bake(items, &src.code, material, vertex, Some("fs_main"))?;
+    if src.kind == super::planar::Kind::Glass {
+        groups.push(&[Resource, Sampler, Uniform]);
+    }
+    bake(items, &src.code, &groups, vertex, Some("fs_main"))?;
+    if src.kind == super::planar::Kind::Custom {
+        bake(items, &src.code, &groups, vertex, Some("fs_reflection"))?;
+    }
     if src.prepass {
-        bake(items, &src.code, material, vertex, Some("weDepthOnly"))?;
+        bake(items, &src.code, &groups, vertex, Some("weDepthOnly"))?;
     }
     Ok(())
 }
 
 fn builtins(items: &mut archive::Shaders) -> Result<()> {
+    for instanced in [false, true] {
+        material(items, super::render::BASIC_REFLECTION, instanced)?;
+    }
     for vertex in ["world_position", "local_position"] {
         bake(
             items,

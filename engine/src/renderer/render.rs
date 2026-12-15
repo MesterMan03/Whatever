@@ -79,9 +79,16 @@ fn draw_overlay(
     renderer.render(&mut rpass, &egui.paint_jobs, &egui.screen_descriptor);
 }
 
-type PipelineKey = (String, bool, bool, u32);
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Pass {
+    Scene(u32),
+    Reflection,
+}
+type PipelineKey = (String, bool, bool, Pass);
+pub(super) const BASIC_REFLECTION: &str = include_str!("planar/basic.wgsl");
 
 struct MaterialPipelines {
+    glass: bool,
     color: wgpu::RenderPipeline,
     depth: Option<wgpu::RenderPipeline>,
     prewarm_msaa: bool,
@@ -96,6 +103,7 @@ fn uses_depth_prepass(source: &str, instanced: bool) -> bool {
             .any(|line| line.trim() == "// whatever:depth-prepass")
 }
 pub(super) struct MaterialSource {
+    pub kind: super::planar::Kind,
     pub code: String,
     pub read_only: bool,
     pub prepass: bool,
@@ -107,8 +115,11 @@ impl MaterialSource {
     pub fn new(original: &str, instanced: bool) -> Self {
         let mut code = super::expand_shader(original).into_owned();
         let marked = |tag: &str| original.lines().take(8).any(|line| line.trim() == tag);
+        let kind = super::planar::Kind::from_source(original.as_bytes());
         let read_only = marked("// whatever:depth-read-only");
-        let prepass = !read_only && uses_depth_prepass(original, instanced);
+        let prepass = kind != super::planar::Kind::Glass
+            && !read_only
+            && uses_depth_prepass(original, instanced);
         if prepass {
             code.push_str(
                 "\n@fragment fn weDepthOnly() -> @location(0) vec4f { return vec4f(0.); }\n",
@@ -119,6 +130,7 @@ impl MaterialSource {
             code.push_str(include_str!("instance.wgsl"));
         }
         Self {
+            kind,
             code,
             read_only,
             prepass,
@@ -142,6 +154,7 @@ pub(super) struct MaterialCompiler {
     format: wgpu::TextureFormat,
     camera_bind_group_layout: wgpu::BindGroupLayout,
     texture_bind_group_layout: wgpu::BindGroupLayout,
+    glass_layout: wgpu::BindGroupLayout,
     lighting_bind_group_layout: wgpu::BindGroupLayout,
     #[cfg(not(target_arch = "wasm32"))]
     post_layout: wgpu::BindGroupLayout,
@@ -176,6 +189,23 @@ impl MaterialCompiler {
                 Some((i + 1, total)),
             );
             self.compile_variants(vfs, (path, cull, instanced), &mut ready, &mut errors);
+        }
+        if !scene.panes.is_empty() {
+            progress.task("Preparing planar reflections", "Mesh detail levels", None);
+            let mut keys = std::collections::BTreeSet::new();
+            for m in scene
+                .entity_meshes
+                .values()
+                .filter(|m| m.reflection.reflects() && m.visible_in(true))
+            {
+                m.prepare_lods(&self.device);
+                for batch in m.batches.iter() {
+                    keys.insert((m.reflection_shader(), batch.back_cull, m.mode != Mode::Cpu));
+                }
+            }
+            for key in keys {
+                self.compile_reflection(vfs, key, &mut ready, &mut errors);
+            }
         }
         let camera = post.map(|path| {
             progress.task(
@@ -212,11 +242,11 @@ impl MaterialCompiler {
     ) {
         let alternate = if self.samples == 4 { 1 } else { 4 };
         for samples in [self.samples, alternate] {
-            let key = (path.to_owned(), cull, instanced, samples);
+            let key = (path.to_owned(), cull, instanced, Pass::Scene(samples));
             if errors.contains(&key) || ready.contains_key(&key) {
                 continue;
             }
-            match self.compile_pipeline(vfs, path, cull, instanced, samples) {
+            match self.compile_pipeline(vfs, path, cull, instanced, Pass::Scene(samples)) {
                 Ok(pipeline) => {
                     let warm = pipeline.prewarm_msaa;
                     ready.insert(key, pipeline);
@@ -233,24 +263,63 @@ impl MaterialCompiler {
         }
     }
 
+    fn compile_reflection(
+        &self,
+        vfs: &dyn Vfs,
+        (path, cull, instanced): (&str, bool, bool),
+        ready: &mut HashMap<PipelineKey, MaterialPipelines>,
+        errors: &mut HashSet<PipelineKey>,
+    ) {
+        let key = (path.to_owned(), cull, instanced, Pass::Reflection);
+        if ready.contains_key(&key) || errors.contains(&key) {
+            return;
+        }
+        match self.compile_pipeline(vfs, path, cull, instanced, Pass::Reflection) {
+            Ok(pipeline) => {
+                ready.insert(key, pipeline);
+            }
+            Err(e) => {
+                tracing::error!(shader = path, "reflection material disabled: {e:#}");
+                errors.insert(key);
+            }
+        }
+    }
+
     fn compile_pipeline(
         &self,
         vfs: &dyn Vfs,
         shader_path: &str,
         back_cull: bool,
         instanced: bool,
-        samples: u32,
+        pass: Pass,
     ) -> anyhow::Result<MaterialPipelines> {
-        let vfs_path = VfsPath::parse(shader_path)
-            .ok_or_else(|| anyhow!("invalid VFS path for shader '{shader_path}'"))?;
-        let src = vfs.read(&vfs_path).context("read shader source")?;
-        let original = String::from_utf8(src).context("shader source is not valid UTF-8")?;
+        let reflection = pass == Pass::Reflection;
+        let samples = match pass {
+            Pass::Scene(n) => n,
+            Pass::Reflection => 1,
+        };
+        let original = if reflection && shader_path.is_empty() {
+            BASIC_REFLECTION.to_owned()
+        } else {
+            let vfs_path = VfsPath::parse(shader_path)
+                .ok_or_else(|| anyhow!("invalid VFS path for shader '{shader_path}'"))?;
+            let src = vfs.read(&vfs_path).context("read shader source")?;
+            String::from_utf8(src).context("shader source is not valid UTF-8")?
+        };
         let MaterialSource {
+            kind,
             code: src,
             read_only,
             prepass,
             prewarm_msaa,
         } = MaterialSource::new(&original, instanced);
+        let glass = kind == super::planar::Kind::Glass;
+        let prepass = prepass && !reflection;
+        let fragment = if reflection && kind == super::planar::Kind::Custom {
+            "fs_reflection"
+        } else {
+            "fs_main"
+        };
         let mut layouts = vec![Vertex::desc()];
         if instanced {
             layouts.push(Instance::desc());
@@ -263,15 +332,19 @@ impl MaterialCompiler {
                 source: wgpu::ShaderSource::Wgsl(src.into()),
             });
 
+        let mut groups = vec![
+            &self.camera_bind_group_layout,
+            &self.texture_bind_group_layout,
+            &self.lighting_bind_group_layout,
+        ];
+        if glass {
+            groups.push(&self.glass_layout);
+        }
         let pipeline_layout = self
             .device
             .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("pipeline_layout"),
-                bind_group_layouts: &[
-                    &self.camera_bind_group_layout,
-                    &self.texture_bind_group_layout,
-                    &self.lighting_bind_group_layout,
-                ],
+                bind_group_layouts: &groups,
                 push_constant_ranges: &[],
             });
 
@@ -288,10 +361,11 @@ impl MaterialCompiler {
                     },
                     fragment: Some(wgpu::FragmentState {
                         module: &shader,
-                        entry_point: Some(if depth { "weDepthOnly" } else { "fs_main" }),
+                        entry_point: Some(if depth { "weDepthOnly" } else { fragment }),
                         targets: &[Some(wgpu::ColorTargetState {
                             format: self.format,
-                            blend: (!prepass).then_some(wgpu::BlendState::ALPHA_BLENDING),
+                            blend: (!prepass && !reflection)
+                                .then_some(wgpu::BlendState::ALPHA_BLENDING),
                             write_mask: if depth {
                                 wgpu::ColorWrites::empty()
                             } else {
@@ -311,7 +385,7 @@ impl MaterialCompiler {
                     },
                     depth_stencil: Some(wgpu::DepthStencilState {
                         format: DEPTH_FORMAT,
-                        depth_write_enabled: !read_only && (!prepass || depth),
+                        depth_write_enabled: reflection || (!read_only && (!prepass || depth)),
                         depth_compare: if prepass && !depth {
                             wgpu::CompareFunction::Equal
                         } else {
@@ -330,6 +404,7 @@ impl MaterialCompiler {
         };
 
         Ok(MaterialPipelines {
+            glass,
             color: create(false),
             depth: prepass.then(|| create(true)),
             prewarm_msaa,
@@ -338,6 +413,8 @@ impl MaterialCompiler {
 }
 
 mod feeds;
+mod occlusion;
+mod reflections;
 mod view;
 #[cfg(target_arch = "wasm32")]
 mod web;
@@ -364,9 +441,9 @@ fn mesh_group<'a>(
             vertices = Some(&mesh.vertex_buffer);
             encoder.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
         }
-        if indices != Some(&mesh.index_buffer) {
-            indices = Some(&mesh.index_buffer);
-            encoder.set_index_buffer(mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+        if indices != Some(draw.index_buffer) {
+            indices = Some(draw.index_buffer);
+            encoder.set_index_buffer(draw.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
         }
         encoder.draw_indexed(draw.batch.indices.clone(), 0, draw.instances.clone());
     }
@@ -376,6 +453,7 @@ pub struct Renderer {
     timestamps: Option<super::timestamps::Timestamps>,
     main_view: view::View,
     feeds: feeds::Feeds,
+    glass: reflections::Glass,
     pub mesh_upload_ms: f64,
     pub scene_gpu_samples: Vec<(u64, f64)>,
     pub ctx: WgpuContext,
@@ -507,6 +585,7 @@ impl Renderer {
             timestamps: super::timestamps::Timestamps::new(&ctx.device),
             main_view,
             feeds: Default::default(),
+            glass: reflections::Glass::new(&ctx),
             mesh_upload_ms: 0.0,
             scene_gpu_samples: Vec::new(),
             aspect,
@@ -556,7 +635,12 @@ impl Renderer {
         instanced: bool,
         samples: u32,
     ) -> Option<&wgpu::RenderPipeline> {
-        let key = (shader_path.to_owned(), back_cull, instanced, samples);
+        let key = (
+            shader_path.to_owned(),
+            back_cull,
+            instanced,
+            Pass::Scene(samples),
+        );
         if self.pipeline_errors.contains(&key) {
             return None;
         }
@@ -577,6 +661,7 @@ impl Renderer {
             format: self.ctx.output_format(),
             camera_bind_group_layout: self.camera_bind_group_layout.clone(),
             texture_bind_group_layout: self.texture_bind_group_layout.clone(),
+            glass_layout: self.glass.layout.clone(),
             lighting_bind_group_layout: self.lighting_bind_group_layout.clone(),
             #[cfg(not(target_arch = "wasm32"))]
             post_layout: self.post.layout.clone(),
@@ -685,10 +770,6 @@ impl Renderer {
         let frame_start = web_time::Instant::now();
         let mut draws = 0;
         let mut saved_draws = 0;
-        let passes = super::timestamps::Passes {
-            post: self.post.active(),
-            reconstruction: self.reconstruction.active(),
-        };
         let vp = camera_vp.unwrap_or(Mat4::IDENTITY);
         let pos = camera_pos.unwrap_or(Vec3::ZERO);
         self.main_view
@@ -700,9 +781,9 @@ impl Renderer {
             let scale = self.reconstruction.settings.render_scale;
             rect.map(|n| (n as f32 * scale).round() as u32)
         });
+        let clip = clipped_viewport(viewport.unwrap_or([0, 0, extents[0], extents[1]]), extents);
         if camera_vp.is_some()
-            && let Some(rect) =
-                clipped_viewport(viewport.unwrap_or([0, 0, extents[0], extents[1]]), extents)
+            && let Some(rect) = clip
         {
             let volume_changed = self
                 .volume
@@ -723,13 +804,17 @@ impl Renderer {
             );
             let rebind = volume_changed || shadows_changed;
             if rebind {
-                self.main_view.rebind(&view::Layouts {
+                let layouts = view::Layouts {
                     device: &self.ctx.device,
                     camera: &self.camera_bind_group_layout,
                     lighting: &self.lighting_bind_group_layout,
                     volume: &self.volume,
                     shadows: &self.shadows,
-                });
+                };
+                self.main_view.rebind(&layouts);
+                for target in &mut self.glass.targets {
+                    target.view.rebind(&layouts);
+                }
             }
             feed_frusta = self.prepare_feeds(&frustum, camera_pos, rebind);
             self.sources.local.truncate(n);
@@ -744,6 +829,22 @@ impl Renderer {
             feed_frusta = self.prepare_feeds(&frustum, None, false);
             self.main_view.clusters.stats = Default::default();
         }
+        let mut reflections = self.glass.prepare(
+            &self.ctx,
+            &view::Layouts {
+                device: &self.ctx.device,
+                camera: &self.camera_bind_group_layout,
+                lighting: &self.lighting_bind_group_layout,
+                volume: &self.volume,
+                shadows: &self.shadows,
+            },
+            &self.main_view,
+            &mut self.scene,
+            camera_pos.filter(|_| camera_vp.is_some() && clip.is_some()),
+            vp,
+            &frustum,
+            frame_start,
+        );
         let encode_start = web_time::Instant::now();
         let output = if let Some(frame) = &frame {
             self.ctx.output_view(frame)
@@ -785,8 +886,13 @@ impl Renderer {
                 label: Some("render_encoder"),
             });
         let upload = web_time::Instant::now();
-        self.scene
-            .upload_meshes(&mut encoder, &self.ctx.device, &frustum, &feed_frusta);
+        self.scene.upload_meshes(
+            &mut encoder,
+            &self.ctx.device,
+            &frustum,
+            &feed_frusta,
+            &reflections.uploads,
+        );
         self.mesh_upload_ms = upload.elapsed().as_secs_f64() * 1000.0;
         if self.main_view.clusters.stats.shadow_faces > 0 {
             self.shadows.render(
@@ -837,7 +943,6 @@ impl Renderer {
             }
         };
 
-        let clip = clipped_viewport(viewport.unwrap_or([0, 0, extents[0], extents[1]]), extents);
         self.post.prepare(
             &self.ctx,
             vfs,
@@ -875,12 +980,42 @@ impl Renderer {
             }
         }
 
+        if !reflections.jobs.is_empty() {
+            let started = web_time::Instant::now();
+            let compiler = self.material_compiler(1);
+            let mut keys = HashSet::new();
+            for &id in &reflections.uploads {
+                let mesh = &self.scene.entity_meshes[&id];
+                for batch in mesh.batches.iter() {
+                    keys.insert((
+                        mesh.reflection_shader(),
+                        batch.back_cull,
+                        mesh.mode != Mode::Cpu,
+                    ));
+                }
+            }
+            for key in keys {
+                compiler.compile_reflection(
+                    vfs,
+                    key,
+                    &mut self.pipeline_cache,
+                    &mut self.pipeline_errors,
+                );
+            }
+            reflections.stats.prepare_ms += started.elapsed().as_secs_f64() * 1000.;
+        }
+        let passes = super::timestamps::Passes {
+            post: self.post.active(),
+            reconstruction: self.reconstruction.active(),
+            reflections: !reflections.jobs.is_empty(),
+        };
         let content = view::Content {
             ctx: &self.ctx,
             scene: &self.scene,
             text: &self.text,
             surfaces: &self.surfaces,
             pipelines: &self.pipeline_cache,
+            blank_glass: &self.glass.blank,
             #[cfg(target_vendor = "uwp")]
             frame_number: self.timings.frame_number,
             #[cfg(target_vendor = "uwp")]
@@ -902,11 +1037,41 @@ impl Renderer {
                     rect: Some([0, 0, w, h]),
                     timestamps: None,
                     capture: true,
+                    reflection: None,
+                    occlusion: None,
                 },
             )?;
             draws += count;
             saved_draws += saved;
             self.mesh_upload_ms += prepare;
+        }
+        for (i, job) in reflections.jobs.iter().enumerate() {
+            let started = web_time::Instant::now();
+            let target = &mut self.glass.targets[job.slot];
+            let [w, h] = target.size;
+            let (count, saved, prepare) = target.view.draw(
+                &content,
+                &mut encoder,
+                &job.projection.frustum,
+                view::Output {
+                    color: &target.colour,
+                    depth: &target.depth,
+                    msaa: None,
+                    clear: wgpu::Color::TRANSPARENT,
+                    rect: Some([0, 0, w, h]),
+                    capture: true,
+                    reflection: Some(&job.selection),
+                    occlusion: None,
+                    timestamps: self.timestamps.as_ref().and_then(|timer| {
+                        timer.reflections(passes, i == 0, i + 1 == reflections.jobs.len())
+                    }),
+                },
+            )?;
+            draws += count;
+            saved_draws += saved;
+            self.mesh_upload_ms += prepare;
+            reflections.stats.draws += count;
+            reflections.stats.encode_ms += started.elapsed().as_secs_f64() * 1000.;
         }
         let (count, saved, prepare) = self.main_view.draw(
             &content,
@@ -920,6 +1085,8 @@ impl Renderer {
                 rect: clip.filter(|_| camera_vp.is_some()),
                 timestamps: self.timestamps.as_ref().and_then(|timer| timer.writes(1)),
                 capture: false,
+                reflection: None,
+                occlusion: self.glass.tests.as_ref().and_then(occlusion::Tests::active),
             },
         )?;
         draws += count;
@@ -951,6 +1118,11 @@ impl Renderer {
                 writes,
             );
         }
+        let visibility = self
+            .glass
+            .tests
+            .as_mut()
+            .and_then(|tests| tests.resolve(&mut encoder));
         let readback = self
             .timestamps
             .as_mut()
@@ -965,6 +1137,9 @@ impl Renderer {
         self.ctx
             .queue
             .submit(egui_staging.into_iter().chain(std::iter::once(main_cmd)));
+        if let (Some(tests), Some(buffer)) = (self.glass.tests.as_mut(), visibility) {
+            tests.submit(buffer, frame_start);
+        }
 
         if let Some(timer) = self.timestamps.as_mut() {
             timer.collect(
@@ -974,6 +1149,15 @@ impl Renderer {
                 &self.ctx.queue,
                 &mut self.scene_gpu_samples,
             );
+            if let Some(sample) = timer
+                .completed
+                .iter()
+                .rev()
+                .find(|s| s.reflection_ms.is_some())
+            {
+                reflections.stats.gpu_frame = Some(sample.frame);
+                reflections.stats.gpu_ms = sample.reflection_ms;
+            }
         }
         let submit_ms = submit_start.elapsed().as_secs_f64() * 1000.0;
         if let Some(egui) = egui_output {
@@ -1009,6 +1193,7 @@ impl Renderer {
             draw_calls: draws,
             unbatched_draw_calls: draws + saved_draws,
             lighting: self.main_view.clusters.stats,
+            reflections: reflections.stats,
             width: self.ctx.config.width,
             height: self.ctx.config.height,
             adapter: self.ctx.adapter_name.clone(),
@@ -1156,6 +1341,8 @@ impl Renderer {
     }
 
     pub fn configure_camera(&mut self, camera: Option<&crate::ecs::CameraComponent>) {
+        self.glass
+            .configure(camera.and_then(|cam| cam.reflections).unwrap_or_default());
         let samples = if camera.is_some_and(|cam| cam.msaa == 4) {
             4
         } else {
@@ -1185,6 +1372,45 @@ impl Renderer {
 #[cfg(test)]
 mod tests {
     use super::{clipped_viewport, uses_depth_prepass};
+
+    #[test]
+    fn planar_shader_abi_supports_textured_and_instanced_materials() {
+        use wgpu::naga::{
+            front::wgsl,
+            valid::{Capabilities, ValidationFlags, Validator},
+        };
+        for instanced in [false, true] {
+            for kind in [
+                "",
+                "// whatever:planar-reflection",
+                "// whatever:reflection-fragment",
+            ] {
+                let mut src = format!("{kind}\n{}", super::BASIC_REFLECTION);
+                if kind.ends_with("planar-reflection") {
+                    src=src.replace("return vec4f(surface.rgb,1.);",
+                        "return wePlanarGlass(surface, vec3f(1.), vec3f(0.,0.,1.), vec3f(2.), .3, 1.);");
+                } else if kind.ends_with("reflection-fragment") {
+                    src.push_str("\n@fragment fn fs_reflection(v:VertexOutput) -> @location(0) vec4f { return v.tint; }");
+                }
+                let material = super::MaterialSource::new(&src, instanced);
+                let module = wgsl::parse_str(&material.code).expect("planar WGSL");
+                Validator::new(ValidationFlags::all(), Capabilities::empty())
+                    .validate(&module)
+                    .expect("valid shared ABI");
+                assert_eq!(
+                    module
+                        .global_variables
+                        .iter()
+                        .any(|(_, g)| g.binding.as_ref().is_some_and(|b| b.group == 3)),
+                    kind.ends_with("planar-reflection")
+                );
+                assert_eq!(
+                    module.entry_points.iter().any(|e| e.name == "vs_instanced"),
+                    instanced
+                );
+            }
+        }
+    }
 
     #[test]
     fn depth_optimization_is_opt_in_and_only_opaque() {

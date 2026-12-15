@@ -25,6 +25,19 @@ pub(super) struct Skin {
 }
 
 impl Skin {
+    /// Keep a reflection vertex collapse on the same moving limb.
+    pub(super) fn dominant_joints(&self, out: &mut [u32]) {
+        for (i, row) in self.influences.iter().enumerate() {
+            let mut j = 0;
+            for k in 1..4 {
+                if row.weights[k] > row.weights[j] {
+                    j = k;
+                }
+            }
+            out[self.first + i] = u32::from(row.indices[j]) + 1;
+        }
+    }
+
     pub fn read(
         skin: &gltf::Skin,
         primitive: &gltf::Primitive,

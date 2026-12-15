@@ -15,7 +15,7 @@ struct Command {
 impl Command {
     fn matches(&self, draw: &Draw<'_>) -> bool {
         self.vertices == draw.mesh.vertex_buffer
-            && self.indices == draw.mesh.index_buffer
+            && &self.indices == draw.index_buffer
             && &self.material == draw.material()
             && self.range == draw.batch.indices
             && self.instances == draw.instances
@@ -84,7 +84,7 @@ impl Bundles {
                     .iter()
                     .map(|draw| Command {
                         vertices: draw.mesh.vertex_buffer.clone(),
-                        indices: draw.mesh.index_buffer.clone(),
+                        indices: draw.index_buffer.clone(),
                         material: draw.material().clone(),
                         range: draw.batch.indices.clone(),
                         instances: draw.instances.clone(),

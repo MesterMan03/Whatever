@@ -64,6 +64,8 @@ pub(super) struct InstanceStream {
 pub(super) struct Draw<'a> {
     pub mesh: &'a MeshDrawable,
     pub batch: &'a MeshBatch,
+    pub index_buffer: &'a wgpu::Buffer,
+    pub shader: &'a str,
     pub instances: Range<u32>,
 }
 impl<'a> Draw<'a> {
@@ -77,7 +79,7 @@ impl<'a> Draw<'a> {
     }
     pub(super) fn pipeline(&self) -> (&str, bool, bool) {
         (
-            &self.mesh.shader_path,
+            self.shader,
             self.batch.back_cull,
             self.mesh.mode != Mode::Cpu,
         )
@@ -86,7 +88,8 @@ impl<'a> Draw<'a> {
         self.mesh.mode != Mode::Cpu
             && self.pipeline() == other.pipeline()
             && self.mesh.vertex_buffer == other.mesh.vertex_buffer
-            && self.mesh.index_buffer == other.mesh.index_buffer
+            && self.index_buffer == other.index_buffer
+            && self.mesh.receiver.is_none()
             && self.batch.indices == other.batch.indices
             && self.material() == other.material()
     }
@@ -98,29 +101,40 @@ impl InstanceStream {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
     ) -> anyhow::Result<Vec<Draw<'a>>> {
-        let mut draws: Vec<_> = meshes
+        let draws = meshes
             .flat_map(|mesh| {
                 mesh.batches.iter().map(move |batch| Draw {
                     mesh,
                     batch,
+                    index_buffer: &mesh.index_buffer,
+                    shader: &mesh.shader_path,
                     instances: 0..1,
                 })
             })
             .collect();
+        self.prepare_draws(draws, device, queue)
+    }
+
+    pub fn prepare_draws<'a>(
+        &mut self,
+        mut draws: Vec<Draw<'a>>,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> anyhow::Result<Vec<Draw<'a>>> {
         draws.sort_by(|a, b| a.pipeline().cmp(&b.pipeline()));
         for group in draws.chunk_by_mut(|a, b| a.pipeline() == b.pipeline()) {
             if group.iter().all(|d| d.mesh.mode == Mode::Opaque) {
                 group.sort_unstable_by(|a, b| {
                     (
                         &a.mesh.vertex_buffer,
-                        &a.mesh.index_buffer,
+                        a.index_buffer,
                         a.material(),
                         a.batch.indices.start,
                         a.batch.indices.end,
                     )
                         .cmp(&(
                             &b.mesh.vertex_buffer,
-                            &b.mesh.index_buffer,
+                            b.index_buffer,
                             b.material(),
                             b.batch.indices.start,
                             b.batch.indices.end,

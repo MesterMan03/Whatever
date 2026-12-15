@@ -514,10 +514,38 @@ impl Engine {
                         eye.z
                     )?;
                 }
+                let r = &t.reflections;
+                if r.candidates > 0 || r.passes > 0 {
+                    writeln!(
+                        file,
+                        "reflections,{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+                        t.frame_number,
+                        r.candidates,
+                        r.occluded,
+                        r.visible,
+                        r.planes,
+                        r.cached,
+                        r.deferred,
+                        r.passes,
+                        r.pixels,
+                        r.draws,
+                        r.triangles,
+                        r.source_triangles,
+                        r.meshes,
+                        r.culled_meshes,
+                        r.lod_meshes,
+                        r.dropped,
+                        r.prepare_ms,
+                        r.encode_ms
+                    )?;
+                }
                 for (number, ms) in &renderer.scene_gpu_samples {
                     writeln!(file, "gpu,{number},{ms}")?;
                 }
                 for s in renderer.gpu_passes() {
+                    if let Some(ms) = s.reflection_ms {
+                        writeln!(file, "reflection_gpu,{},{}", s.frame, ms)?;
+                    }
                     writeln!(
                         file,
                         "passes,{},{},{},{}",

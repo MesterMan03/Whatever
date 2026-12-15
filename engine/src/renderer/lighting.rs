@@ -33,13 +33,20 @@ pub struct GpuLightingData {
 /// Expand the public shader opt-in before validation and pipeline creation.
 /// Keep the first line available for the independent instancing opt-in.
 pub fn expand_shader(source: &str) -> std::borrow::Cow<'_, str> {
+    let mut expanded = std::borrow::Cow::Borrowed(source);
     if source
         .lines()
         .take(8)
         .any(|line| line.trim() == "// whatever:clustered")
     {
-        std::borrow::Cow::Owned(format!("{source}\n{}", include_str!("clustered.wgsl")))
-    } else {
-        std::borrow::Cow::Borrowed(source)
+        expanded.to_mut().push_str("\n");
+        expanded.to_mut().push_str(include_str!("clustered.wgsl"));
     }
+    if super::planar::Kind::from_source(source.as_bytes()) == super::planar::Kind::Glass {
+        expanded.to_mut().push_str("\n");
+        expanded
+            .to_mut()
+            .push_str(include_str!("planar/glass.wgsl"));
+    }
+    expanded
 }

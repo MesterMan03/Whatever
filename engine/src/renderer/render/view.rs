@@ -1,6 +1,7 @@
 //! State that changes per view. A single submission can draw several cameras,
 //! so neither uniforms nor dynamic instance ranges can alias another view.
-use super::{MaterialPipelines, PipelineKey, mesh_group};
+use super::{MaterialPipelines, Pass, PipelineKey, mesh_group};
+use crate::renderer::planar::Selection;
 use crate::renderer::{
     GlyphonText, GpuLightingData, Scene, WgpuContext,
     clusters::{Clusters, LIGHT_BYTES, MASK_BYTES},
@@ -42,6 +43,7 @@ pub(super) struct Content<'a> {
     pub text: &'a GlyphonText,
     pub surfaces: &'a PanelSurfaces,
     pub pipelines: &'a HashMap<PipelineKey, MaterialPipelines>,
+    pub blank_glass: &'a wgpu::BindGroup,
     #[cfg(target_vendor = "uwp")]
     pub frame_number: u64,
     #[cfg(target_vendor = "uwp")]
@@ -56,10 +58,22 @@ pub(super) struct Output<'a> {
     pub rect: Option<[u32; 4]>,
     pub timestamps: Option<wgpu::RenderPassTimestampWrites<'a>>,
     pub capture: bool,
+    pub reflection: Option<&'a Selection>,
+    pub occlusion: Option<&'a wgpu::QuerySet>,
 }
 
 impl View {
     pub fn new(layouts: &Layouts<'_>) -> Self {
+        Self::create(layouts, None)
+    }
+
+    /// Simple reflection materials need no separate light lists, shadow
+    /// allocation or cluster upload. The camera and instances remain private.
+    pub fn reflection(layouts: &Layouts<'_>, main: &Self) -> Self {
+        Self::create(layouts, Some(main))
+    }
+
+    fn create(layouts: &Layouts<'_>, shared: Option<&Self>) -> Self {
         let device = layouts.device;
         let buffer = |label, size, usage| {
             device.create_buffer(&wgpu::BufferDescriptor {
@@ -78,22 +92,39 @@ impl View {
                 resource: camera_buffer.as_entire_binding(),
             }],
         });
-        let lighting_buffer = buffer(
-            "lighting_buffer",
-            size_of::<GpuLightingData>() as u64,
-            wgpu::BufferUsages::UNIFORM,
-        );
-        let light_masks = buffer("cluster_masks", MASK_BYTES, wgpu::BufferUsages::STORAGE);
-        let local_lights = buffer("cluster_lights", LIGHT_BYTES, wgpu::BufferUsages::STORAGE);
-        let lighting_bind_group = volume::group(
-            device,
-            layouts.lighting,
-            &lighting_buffer,
-            &light_masks,
-            &local_lights,
-            layouts.volume,
-            layouts.shadows,
-        );
+        let (lighting_buffer, light_masks, local_lights, lighting_bind_group) = if let Some(main) =
+            shared
+        {
+            (
+                main.lighting_buffer.clone(),
+                main.light_masks.clone(),
+                main.local_lights.clone(),
+                main.lighting_bind_group.clone(),
+            )
+        } else {
+            let lighting_buffer = buffer(
+                "lighting_buffer",
+                size_of::<GpuLightingData>() as u64,
+                wgpu::BufferUsages::UNIFORM,
+            );
+            let light_masks = buffer("cluster_masks", MASK_BYTES, wgpu::BufferUsages::STORAGE);
+            let local_lights = buffer("cluster_lights", LIGHT_BYTES, wgpu::BufferUsages::STORAGE);
+            let lighting_bind_group = volume::group(
+                device,
+                layouts.lighting,
+                &lighting_buffer,
+                &light_masks,
+                &local_lights,
+                layouts.volume,
+                layouts.shadows,
+            );
+            (
+                lighting_buffer,
+                light_masks,
+                local_lights,
+                lighting_bind_group,
+            )
+        };
         Self {
             camera_buffer,
             camera_bind_group,
@@ -149,16 +180,30 @@ impl View {
         let mut prepare_ms = 0.;
         let msaa = output.msaa;
         let samples = if msaa.is_some() { 4 } else { 1 };
-        let secondary = output.capture;
+        let planar = output.reflection.is_some();
+        let secondary = output.capture || planar;
+        let pass = if planar {
+            Pass::Reflection
+        } else {
+            Pass::Scene(samples)
+        };
         let meshes = if output.rect.is_some() {
             let prepare = web_time::Instant::now();
-            let meshes = self.instances.prepare(
-                content.scene.entity_meshes.values().filter(|mesh| {
-                    mesh.visible_in(secondary) && frustum.contains(mesh.world_bounds)
-                }),
-                &content.ctx.device,
-                &content.ctx.queue,
-            )?;
+            let meshes = if let Some(selection) = output.reflection {
+                self.instances.prepare_draws(
+                    selection.draws(content.scene),
+                    &content.ctx.device,
+                    &content.ctx.queue,
+                )?
+            } else {
+                self.instances.prepare(
+                    content.scene.entity_meshes.values().filter(|mesh| {
+                        mesh.visible_in(secondary) && frustum.contains(mesh.world_bounds)
+                    }),
+                    &content.ctx.device,
+                    &content.ctx.queue,
+                )?
+            };
             prepare_ms = prepare.elapsed().as_secs_f64() * 1000.0;
             meshes
         } else {
@@ -191,7 +236,9 @@ impl View {
         {
             let output_view = output.color;
             let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some(if secondary {
+                label: Some(if planar {
+                    "planar_reflection"
+                } else if secondary {
                     "camera_feed"
                 } else {
                     "main_pass"
@@ -212,12 +259,16 @@ impl View {
                     view: output.depth,
                     depth_ops: Some(wgpu::Operations {
                         load: wgpu::LoadOp::Clear(1.0),
-                        store: wgpu::StoreOp::Store,
+                        store: if secondary {
+                            wgpu::StoreOp::Discard
+                        } else {
+                            wgpu::StoreOp::Store
+                        },
                     }),
                     stencil_ops: None,
                 }),
                 timestamp_writes: output.timestamps,
-                occlusion_query_set: None,
+                occlusion_query_set: output.occlusion,
             });
 
             if let Some([x, y, width, height]) = output.rect {
@@ -232,6 +283,7 @@ impl View {
                     .scene
                     .entity_sprites
                     .iter()
+                    .take(if planar { 0 } else { usize::MAX })
                     .filter(|(_, quad)| quad.visible_in(secondary))
                     .map(|(&idx, q)| (q.shader_path.as_str(), idx))
                     .collect();
@@ -242,10 +294,13 @@ impl View {
                     if current_shader != Some(shader) {
                         match content
                             .pipelines
-                            .get(&(shader.to_string(), false, false, samples))
+                            .get(&(shader.to_string(), false, false, pass))
                         {
                             Some(pipeline) => {
                                 rpass.set_pipeline(&pipeline.color);
+                                if pipeline.glass {
+                                    rpass.set_bind_group(3, content.blank_glass, &[]);
+                                }
                                 current_shader = Some(shader);
                             }
                             None => {
@@ -283,12 +338,15 @@ impl View {
                 #[cfg(target_arch = "wasm32")]
                 self.bundles.begin();
                 for depth in [true, false] {
+                    if depth && planar {
+                        continue;
+                    }
                     for group in meshes.chunk_by(|a, b| a.pipeline() == b.pipeline()) {
                         let key = group[0].pipeline();
                         let Some(pipelines) =
                             content
                                 .pipelines
-                                .get(&(key.0.to_owned(), key.1, key.2, samples))
+                                .get(&(key.0.to_owned(), key.1, key.2, pass))
                         else {
                             continue;
                         };
@@ -305,15 +363,17 @@ impl View {
                             .map(|d| d.instances.len() as u32 - 1)
                             .sum::<u32>();
                         #[cfg(target_arch = "wasm32")]
-                        if let Some(bundle) = self.bundles.prepare(
-                            content.ctx,
-                            samples,
-                            pipeline,
-                            group,
-                            &self.camera_bind_group,
-                            &self.lighting_bind_group,
-                            self.instances.buffer.as_ref().filter(|_| key.2),
-                        ) {
+                        if !pipelines.glass
+                            && let Some(bundle) = self.bundles.prepare(
+                                content.ctx,
+                                samples,
+                                pipeline,
+                                group,
+                                &self.camera_bind_group,
+                                &self.lighting_bind_group,
+                                self.instances.buffer.as_ref().filter(|_| key.2),
+                            )
+                        {
                             rpass.execute_bundles(std::iter::once(bundle));
                             rebind = true;
                             continue;
@@ -326,7 +386,33 @@ impl View {
                             }
                             rebind = false;
                         }
-                        mesh_group(&mut rpass, pipeline, group);
+                        if pipelines.glass {
+                            // Never bind a camera texture in another camera,
+                            // even when a named mirror can see the pane.
+                            for draw in group {
+                                let receiver = draw.mesh.receiver.as_deref().filter(|_| !secondary);
+                                let glass = receiver
+                                    .and_then(|r| r.binding.as_ref())
+                                    .unwrap_or(content.blank_glass);
+                                rpass.set_bind_group(3, glass, &[]);
+                                let query = receiver.and_then(|r| r.query).and_then(|base| {
+                                    draw.mesh
+                                        .batches
+                                        .iter()
+                                        .position(|b| std::ptr::eq(b, draw.batch))
+                                        .map(|i| base + i as u32)
+                                });
+                                if let Some(id) = query {
+                                    rpass.begin_occlusion_query(id);
+                                }
+                                mesh_group(&mut rpass, pipeline, std::slice::from_ref(draw));
+                                if query.is_some() {
+                                    rpass.end_occlusion_query();
+                                }
+                            }
+                        } else {
+                            mesh_group(&mut rpass, pipeline, group);
+                        }
                     }
                 }
                 #[cfg(target_arch = "wasm32")]
@@ -340,6 +426,7 @@ impl View {
                 let mut text_by_shader: Vec<(&str, &scene::TexturedQuad)> = content
                     .text
                     .quads()
+                    .take(if planar { 0 } else { usize::MAX })
                     .map(|q| (q.shader_path.as_str(), q))
                     .collect();
                 text_by_shader.sort_unstable_by_key(|(s, _)| *s);
@@ -349,10 +436,13 @@ impl View {
                     if current_text_shader != Some(shader) {
                         match content
                             .pipelines
-                            .get(&(shader.to_string(), false, false, samples))
+                            .get(&(shader.to_string(), false, false, pass))
                         {
                             Some(pipeline) => {
                                 rpass.set_pipeline(&pipeline.color);
+                                if pipeline.glass {
+                                    rpass.set_bind_group(3, content.blank_glass, &[]);
+                                }
                                 current_text_shader = Some(shader);
                             }
                             None => {

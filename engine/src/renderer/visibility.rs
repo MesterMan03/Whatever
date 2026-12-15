@@ -12,8 +12,8 @@ pub(super) fn enabled(src: &[u8]) -> bool {
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Bounds {
-    center: Vec3A,
-    radius: Vec3A,
+    pub(super) center: Vec3A,
+    pub(super) radius: Vec3A,
 }
 
 impl Bounds {
@@ -69,7 +69,7 @@ impl Bounds {
     }
 }
 
-pub(super) struct Frustum([Vec4; 6]);
+pub(super) struct Frustum(pub(super) [Vec4; 6]);
 impl Frustum {
     pub fn new(vp: Mat4) -> Self {
         let [x, y, z, w] = vp.transpose().to_cols_array_2d().map(Vec4::from_array);

@@ -1519,7 +1519,8 @@ finite glass), `sceneDistance` (reflected scene range), `maxHz` (per plane)
 and whole-frame integer limits `maxPasses`, `maxPixels`, `maxTriangles`
 and `maxDraws` (before batching). Named camera outputs have independent limits.
 Assign `null` to restore the balanced defaults. Only materials that request
-planar reflections participate.
+planar reflections participate. See [Planar glass](PLANAR_REFLECTIONS.md)
+for the shader contract, budget table, culling rules and frame traces.
 
 `Profiler.latest()?.frame?.reflections` includes `candidates`, `occluded`,
 `visible`, `planes`, `cached`, `deferred`, `passes`, `pixels`, `draws`,
