@@ -11,6 +11,24 @@ use glam::{Quat, Vec3};
 use std::collections::HashMap;
 use std::sync::Arc;
 
+impl Transform {
+    /// Compose parent-first, matching the engine's component-wise scale
+    /// convention even for rotated children of non-uniformly scaled nodes.
+    #[inline]
+    pub(crate) fn child_pose(&self, local: &Self) -> Self {
+        let rotation = Quat::from_array(self.rotation);
+        let scale = Vec3::from(self.scale);
+        Self {
+            position: (Vec3::from(self.position) + rotation * (scale * Vec3::from(local.position)))
+                .to_array(),
+            rotation: (rotation * Quat::from_array(local.rotation))
+                .normalize()
+                .to_array(),
+            scale: (scale * Vec3::from(local.scale)).to_array(),
+        }
+    }
+}
+
 /// These rows contain paths, labels or lists that rarely change between
 /// ticks. Share the table across published worlds until a writer edits it.
 /// The wire format remains a map, and mutable access never aliases a reader.
@@ -262,30 +280,14 @@ impl World {
         }
 
         // Compose from root down.
-        let mut world_pos = Vec3::ZERO;
-        let mut world_rot = Quat::IDENTITY;
-        let mut world_scale = Vec3::ONE;
-
+        let mut pose = Transform::default();
         for &idx in overflow.iter().rev().chain(chain[..len].iter().rev()) {
-            let Some(t) = self.transforms.get(&idx) else {
-                // A parent without a Transform is treated as identity.
-                continue;
-            };
-            let local_pos = Vec3::from(t.position);
-            let [qx, qy, qz, qw] = t.rotation;
-            let local_rot = Quat::from_xyzw(qx, qy, qz, qw);
-            let local_scale = Vec3::from(t.scale);
-
-            world_pos += world_rot * (world_scale * local_pos);
-            world_rot = (world_rot * local_rot).normalize();
-            world_scale *= local_scale;
+            // A parent without a Transform is treated as identity.
+            if let Some(local) = self.transforms.get(&idx) {
+                pose = pose.child_pose(local);
+            }
         }
-
-        Some(Transform {
-            position: world_pos.to_array(),
-            rotation: [world_rot.x, world_rot.y, world_rot.z, world_rot.w],
-            scale: world_scale.to_array(),
-        })
+        Some(pose)
     }
 
     /// Returns false if `id` is stale.

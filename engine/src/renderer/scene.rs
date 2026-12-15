@@ -151,6 +151,9 @@ struct CachedMesh {
 }
 
 pub struct Scene {
+    // Shader variants only change when drawables enter, leave or switch
+    // visibility. The sample count and active feeds still vary at draw time.
+    mesh_variants: std::sync::OnceLock<std::collections::HashSet<(String, bool, bool, bool)>>,
     pub(super) panes: std::collections::BTreeSet<u32>,
     pub(super) pending_reflection_meshes: std::collections::HashSet<u32>,
     /// Entity index → GPU sprite resources.
@@ -188,6 +191,7 @@ pub struct MeshUpdateTarget<'a> {
 impl Scene {
     pub fn new() -> Self {
         Scene {
+            mesh_variants: Default::default(),
             panes: Default::default(),
             pending_reflection_meshes: Default::default(),
             entity_sprites: HashMap::new(),
@@ -329,7 +333,10 @@ impl Scene {
                 drawable.feed.clone_from(&mesh_renderer.camera_feed);
                 drawable.feed_material = None;
             }
-            drawable.visibility = mesh_renderer.visibility;
+            if drawable.visibility != mesh_renderer.visibility {
+                drawable.visibility = mesh_renderer.visibility;
+                self.mesh_variants.take();
+            }
             if (drawable.shadow_stamp != 0) != casts || drawable.transform != *transform {
                 drawable.shadow_stamp = caster_stamp(casts);
             }
@@ -464,6 +471,7 @@ impl Scene {
             None
         };
         let bounds = cached.bounds.and_then(|b| b.transform(transform));
+        self.mesh_variants.take();
         self.entity_meshes.insert(
             entity_idx,
             MeshDrawable {
@@ -505,9 +513,43 @@ impl Scene {
     }
 
     pub fn remove_mesh(&mut self, entity_idx: u32) {
-        self.entity_meshes.remove(&entity_idx);
+        if self.entity_meshes.remove(&entity_idx).is_some() {
+            self.mesh_variants.take();
+        }
         self.pending_reflection_meshes.remove(&entity_idx);
         self.panes.remove(&entity_idx);
+    }
+
+    pub(super) fn mesh_variants(&self, msaa: u32) -> impl Iterator<Item = (&str, bool, bool, u32)> {
+        self.mesh_variants
+            .get_or_init(|| {
+                self.entity_meshes
+                    .values()
+                    .flat_map(|d| {
+                        let main = d.visible_in(false);
+                        d.batches.iter().map(move |b| {
+                            (
+                                d.shader_path.as_str(),
+                                b.back_cull,
+                                d.mode != Mode::Cpu,
+                                main,
+                            )
+                        })
+                    })
+                    .collect::<std::collections::HashSet<_>>()
+                    .into_iter()
+                    .map(|(path, cull, instanced, main)| (path.to_owned(), cull, instanced, main))
+                    .collect()
+            })
+            .iter()
+            .map(move |(path, cull, instanced, main)| {
+                (
+                    path.as_str(),
+                    *cull,
+                    *instanced,
+                    if *main { msaa } else { 1 },
+                )
+            })
     }
 
     pub(super) fn sync_skins(&mut self, world: &crate::ecs::World) {

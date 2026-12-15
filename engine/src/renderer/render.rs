@@ -992,18 +992,7 @@ impl Renderer {
                         .quads()
                         .map(|q| (q.shader_path.as_str(), false, false, self.samples)),
                 )
-                .chain(self.scene.entity_meshes.values().flat_map(|d| {
-                    // Camera-only meshes never need a multisampled variant.
-                    let samples = if d.visible_in(false) { self.samples } else { 1 };
-                    d.batches.iter().map(move |b| {
-                        (
-                            d.shader_path.as_str(),
-                            b.back_cull,
-                            d.mode != Mode::Cpu,
-                            samples,
-                        )
-                    })
-                }))
+                .chain(self.scene.mesh_variants(self.samples))
                 .collect();
             let pipeline_keys: Vec<_> = keys
                 .into_iter()

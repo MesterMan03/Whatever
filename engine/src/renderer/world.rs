@@ -216,6 +216,16 @@ impl RenderPoses {
         vfs: &dyn Vfs,
         now: web_time::Instant,
     ) {
+        self.sync_profiled(renderer, world, vfs, now, &mut Default::default());
+    }
+    pub fn sync_profiled(
+        &mut self,
+        renderer: &mut Renderer,
+        world: &World,
+        vfs: &dyn Vfs,
+        now: web_time::Instant,
+        track: &mut crate::profiler::Track,
+    ) {
         if !self.initialized {
             // The loading worker may have prepared just the meshes. Also
             // cover initial worlds supplied without an explicit change list.
@@ -229,9 +239,12 @@ impl RenderPoses {
             sync_pose(index, renderer, world, vfs, poses);
             until.is_some_and(|end| now < end)
         });
+        track.mark("Entity poses");
         // Joint rows may move even if their owning mesh did not.
         renderer.scene.sync_skins(world);
+        track.mark("Joint palettes");
         renderer.sync_panels(world, vfs);
+        track.mark("Screen panels");
     }
 }
 fn render_indices(world: &World) -> impl Iterator<Item = u32> + '_ {

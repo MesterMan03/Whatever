@@ -402,9 +402,13 @@ impl Engine {
             let motion_ms = sync.duration_since(motion).as_secs_f64() * 1000.0;
             profile.mark("Interpolate");
             if !loading {
-                self.rendered_poses
-                    .sync(renderer, &self.world, self.vfs.as_ref(), motion);
-                profile.mark("Render poses");
+                self.rendered_poses.sync_profiled(
+                    renderer,
+                    &self.world,
+                    self.vfs.as_ref(),
+                    motion,
+                    &mut profile,
+                );
                 renderer.configure_camera(
                     self.main_camera
                         .as_ref()

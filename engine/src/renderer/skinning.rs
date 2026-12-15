@@ -2,7 +2,7 @@
 //! with the CPU mesh, while a palette belongs to exactly one instance. An
 //! incomplete or ambiguous binding leaves that primitive in its bind pose.
 use super::scene::Vertex;
-use crate::ecs::World;
+use crate::ecs::{Transform, World};
 use anyhow::{Context, Result, ensure};
 use glam::{Affine3A, Mat3A, Mat4, Quat, Vec3A};
 use std::{collections::HashMap, sync::Arc};
@@ -137,14 +137,21 @@ impl Bone {
 struct Palette {
     bound: bool,
     bones: Vec<Bone>,
+    slots: Vec<usize>,
+}
+
+enum Driver {
+    Missing,
+    Invalid,
+    Pose(Transform),
 }
 
 pub(super) struct Binding {
     skins: Arc<[Skin]>,
     palettes: Vec<Palette>,
-    pending: Vec<u32>,
-    // Store indices only. Entity names are borrowed when scanning below.
-    drivers: HashMap<String, Option<u32>>,
+    pending: Vec<(u32, Transform)>,
+    names: HashMap<String, usize>,
+    drivers: Vec<Driver>,
 }
 
 impl Binding {
@@ -152,37 +159,69 @@ impl Binding {
         if skins.is_empty() {
             return None;
         }
+        // The same joint can drive many material primitives. Resolve names
+        // once per node and share the resulting pose between all palettes.
+        let mut names = HashMap::new();
+        let palettes = skins
+            .iter()
+            .map(|skin| {
+                let slots = skin
+                    .joints
+                    .iter()
+                    .map(|joint| {
+                        let next = names.len();
+                        *names.entry(joint.name.clone()).or_insert(next)
+                    })
+                    .collect();
+                Palette {
+                    slots,
+                    ..Default::default()
+                }
+            })
+            .collect();
         Some(Self {
             skins: skins.clone(),
-            palettes: skins.iter().map(|_| Palette::default()).collect(),
+            palettes,
             pending: vec![],
-            drivers: skins
-                .iter()
-                .flat_map(|s| s.joints.iter().map(|j| (j.name.clone(), None)))
-                .collect(),
+            drivers: (0..names.len()).map(|_| Driver::Missing).collect(),
+            names,
         })
     }
 
     /// Re-evaluate the hierarchy on the interpolated world. Handles reparenting,
     /// destruction and entity reuse without retaining stale transform handles.
     pub fn update(&mut self, world: &World, root: u32) -> bool {
-        for v in self.drivers.values_mut() {
-            *v = None;
+        self.drivers.fill_with(|| Driver::Missing);
+        if let Some(pose) = world
+            .allocator
+            .live_id(root)
+            .and_then(|id| world.world_transform(&id))
+        {
+            self.pending.push((root, pose));
         }
-        self.pending.push(root);
-        while let Some(node) = self.pending.pop() {
+        // Traverse parent-first. Walking back up to the world root per
+        // joint repeats most of this work for every finger and child bone.
+        while let Some((node, parent)) = self.pending.pop() {
             if let Some(children) = world.children.get(&node) {
                 for &child in children {
                     // Nested renderables can have their own skeletons.
                     if world.mesh_renderers.contains_key(&child) {
                         continue;
                     }
-                    if let Some(name) = world.names.get(&child)
-                        && let Some(slot) = self.drivers.get_mut(name)
-                    {
-                        *slot = Some(if slot.is_some() { u32::MAX } else { child });
+                    let local = world.transforms.get(&child);
+                    let pose = local.map_or_else(|| parent.clone(), |t| parent.child_pose(t));
+                    if let Some(slot) = world.names.get(&child).and_then(|n| self.names.get(n)) {
+                        let driver = &mut self.drivers[*slot];
+                        *driver = if matches!(driver, Driver::Missing)
+                            && local.is_some()
+                            && world.allocator.live_id(child).is_some()
+                        {
+                            Driver::Pose(pose.clone())
+                        } else {
+                            Driver::Invalid
+                        };
                     }
-                    self.pending.push(child);
+                    self.pending.push((child, pose));
                 }
             }
         }
@@ -191,11 +230,7 @@ impl Binding {
             let mut bound = true;
             let mut moved = false;
             for (i, joint) in skin.joints.iter().enumerate() {
-                let t = self.drivers[&joint.name]
-                    .filter(|&idx| idx != u32::MAX && world.transforms.contains_key(&idx))
-                    .and_then(|idx| world.allocator.live_id(idx))
-                    .and_then(|id| world.world_transform(&id));
-                let Some(t) = t else {
+                let Driver::Pose(t) = &self.drivers[palette.slots[i]] else {
                     bound = false;
                     break;
                 };
@@ -277,9 +312,60 @@ impl Binding {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ecs::Transform;
     use base64::Engine as _;
     use serde_json::json;
+
+    #[test]
+    fn parent_first_matches_world_across_reparent_and_identity_nodes() -> Result<()> {
+        let mut world = World::new();
+        let base = world.create_entity();
+        let root = world.create_entity();
+        let empty = world.create_entity();
+        let elbow = world.create_entity();
+        let hand = world.create_entity();
+        for (i, id) in [base, root, elbow, hand].into_iter().enumerate() {
+            let t = i as f32 + 1.;
+            world.transforms.insert(
+                id.index,
+                Transform {
+                    position: [1., -t, 0.3],
+                    rotation: (Quat::from_rotation_x(0.13 * t) * Quat::from_rotation_z(t))
+                        .to_array(),
+                    scale: [1.01, 0.3 * t, -0.8],
+                },
+            );
+        }
+        for (child, parent) in [(root, base), (empty, root), (elbow, empty), (hand, elbow)] {
+            assert!(world.set_parent(child, Some(parent)));
+        }
+        world.names.insert(hand.index, "hand".into());
+        let skins: Arc<[Skin]> = [Skin {
+            first: 0,
+            joints: vec![Joint {
+                name: "hand".into(),
+                offset: Affine3A::IDENTITY,
+            }],
+            influences: vec![],
+        }]
+        .into();
+        let mut binding = Binding::new(&skins).context("skin")?;
+        for parent in [elbow, empty, base, root] {
+            assert!(world.set_parent(hand, Some(parent)));
+            assert!(binding.update(&world, root.index));
+            let t = world.world_transform(&hand).context("live hand")?;
+            let expected = Affine3A::from_scale_rotation_translation(
+                t.scale.into(),
+                Quat::from_array(t.rotation),
+                t.position.into(),
+            );
+            assert_eq!(binding.poses().next(), (parent != base).then_some(expected));
+            assert!(!binding.update(&world, root.index));
+        }
+        world.transforms.remove(&hand.index);
+        assert!(binding.update(&world, root.index));
+        assert!(binding.poses().next().is_none());
+        Ok(())
+    }
 
     #[test]
     fn separate_bindings_mixed_weights_split_normals_and_unbind() -> Result<()> {
