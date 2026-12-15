@@ -6,7 +6,8 @@ use crate::ecs::{ReflectionQuality, ReflectionSettings};
 pub(crate) struct Limits {
     pub reach: f32,
     pub range: f32,
-    pub hz: f32,
+    pub max_hz: Option<f32>,
+    idle_hz: f32,
     pub slots: usize,
     pub edge: u32,
     pub passes: u32,
@@ -18,17 +19,18 @@ pub(crate) struct Limits {
 impl Limits {
     pub fn new(options: ReflectionSettings) -> Option<Self> {
         use ReflectionQuality::*;
-        let (reach, range, hz, slots, edge, passes, pixels, triangles, draws) =
+        let (reach, range, idle_hz, slots, edge, passes, pixels, triangles, draws) =
             match options.quality {
                 Off => return None,
-                Low => (2.4, 9., 15., 2, 128, 1, 16_384, 24_000, 128),
-                Balanced => (3., 13., 30., 3, 256, 1, 65_536, 64_000, 320),
-                High => (4., 18., 45., 4, 384, 2, 196_608, 140_000, 640),
+                Low => (2.4, 9., 3., 2, 128, 1, 16_384, 24_000, 128),
+                Balanced => (3., 13., 6., 3, 256, 1, 65_536, 64_000, 320),
+                High => (4., 18., 8., 4, 384, 2, 196_608, 140_000, 640),
             };
         let limits = Self {
             reach: options.max_distance.unwrap_or(reach).min(12.),
             range: options.scene_distance.unwrap_or(range).min(64.),
-            hz: options.max_hz.unwrap_or(hz).min(120.),
+            idle_hz,
+            max_hz: options.max_hz.map(|hz| hz.min(120.)),
             slots,
             edge,
             passes: options.max_passes.unwrap_or(passes).min(slots as u32),
@@ -38,7 +40,7 @@ impl Limits {
         };
         (limits.reach > 0.
             && limits.range > 0.
-            && limits.hz > 0.
+            && limits.max_hz.is_none_or(|hz| hz > 0.)
             && limits.passes > 0
             && limits.pixels >= 32 * 32
             && limits.triangles > 0
@@ -76,22 +78,49 @@ impl Limits {
         Some(size)
     }
 
-    /// Coverage controls the useful cadence, motion raises it, and tiny
-    /// peripheral panes never steal full-rate work from a close-up.
-    pub fn interval(self, coverage: f32, moving: bool) -> f64 {
+    /// Camera motion changes parallax even at a fraction of a texel. Keep
+    /// all presets frame-synchronous while the image changes. Only a
+    /// caller-supplied rate limit can reduce cadence during motion.
+    pub fn urgency(self, age: f64, coverage: f32, moving: bool) -> f64 {
         let importance = (coverage / 0.20).sqrt().clamp(0.25, 1.);
-        let hz = if moving {
-            self.hz * importance
-        } else {
-            (self.hz * 0.2 * importance).clamp(2., 6.).min(self.hz)
-        };
-        1. / f64::from(hz)
+        let idle = age * f64::from((self.idle_hz * importance).max(1.));
+        let demand = if moving { 1. + idle } else { idle };
+        self.max_hz
+            .map_or(demand, |hz| demand.min(age * f64::from(hz)))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn movement_never_quantizes_to_an_implicit_refresh_rate() {
+        for quality in [
+            ReflectionQuality::Low,
+            ReflectionQuality::Balanced,
+            ReflectionQuality::High,
+        ] {
+            let l = Limits::new(ReflectionSettings {
+                quality,
+                ..Default::default()
+            })
+            .expect("on");
+            for hz in [30., 60., 90., 120., 144., 240.] {
+                for coverage in [0.002, 0.05, 0.7] {
+                    assert!(l.urgency(1. / hz, coverage, true) >= 1.);
+                    assert!(l.urgency(1. / hz, coverage, false) < 1.);
+                }
+            }
+            let limited = Limits::new(ReflectionSettings {
+                quality,
+                max_hz: Some(20.),
+                ..Default::default()
+            })
+            .expect("capped");
+            assert!(limited.urgency(0.04, 0.9, true) < 1.);
+            assert!(limited.urgency(0.05, 0.9, true) >= 1.);
+        }
+    }
     #[test]
     fn zero_limits_disable_even_an_explicit_preset() {
         let settings = ReflectionSettings {
@@ -143,8 +172,8 @@ mod tests {
         };
         let l = Limits::new(settings).expect("enabled");
         assert_eq!(l.passes as usize, l.slots);
-        assert!(l.interval(0.8, true) < l.interval(0.02, true));
-        assert!(l.interval(0.8, true) < l.interval(0.8, false));
+        assert!(l.urgency(0.1, 0.8, true) > l.urgency(0.1, 0.02, true));
+        assert!(l.urgency(0.1, 0.8, true) > l.urgency(0.1, 0.8, false));
         assert_eq!(l.size(0.9, 1., 65536), Some([256, 256]));
         assert_eq!(l.size(0.009, 0.3, 65536), Some([32, 64]));
         for available in [0, 20, 1023, 1024, 1527, 16384, 35000, u32::MAX] {

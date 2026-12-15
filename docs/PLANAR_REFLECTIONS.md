@@ -62,11 +62,15 @@ camera.reflections = {
 };
 ```
 
-| Preset | Reach | Scene range | Peak Hz | Long edge | Cached planes | Passes | Pixels | Triangles | Draws before batching |
+| Preset | Reach | Scene range | Idle Hz | Long edge | Cached planes | Passes | Pixels | Triangles | Draws before batching |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Low | 2.4 | 9 | 15 | 128 | 2 | 1 | 16,384 | 24,000 | 128 |
-| Balanced | 3 | 13 | 30 | 256 | 3 | 1 | 65,536 | 64,000 | 320 |
-| High | 4 | 18 | 45 | 384 | 4 | 2 | 196,608 | 140,000 | 640 |
+| Low | 2.4 | 9 | 3 | 128 | 2 | 1 | 16,384 | 24,000 | 128 |
+| Balanced | 3 | 13 | 6 | 256 | 3 | 1 | 65,536 | 64,000 | 320 |
+| High | 4 | 18 | 8 | 384 | 4 | 2 | 196,608 | 140,000 | 640 |
+
+Moving views request an update on each rendered frame, subject to the
+shared budget. Set `maxHz` explicitly to limit them. The idle rates above
+apply to a stationary scene and camera and fall with visible coverage.
 
 Use `{ quality: "off" }` to disable updates and release the cache. Use
 `null` to restore Balanced. Zero in a limit also disables the system.

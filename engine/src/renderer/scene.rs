@@ -152,6 +152,7 @@ struct CachedMesh {
 
 pub struct Scene {
     pub(super) panes: std::collections::BTreeSet<u32>,
+    pub(super) pending_reflection_meshes: std::collections::HashSet<u32>,
     /// Entity index → GPU sprite resources.
     pub entity_sprites: HashMap<u32, TexturedQuad>,
     /// Entity index → GPU mesh resources.
@@ -188,6 +189,7 @@ impl Scene {
     pub fn new() -> Self {
         Scene {
             panes: Default::default(),
+            pending_reflection_meshes: Default::default(),
             entity_sprites: HashMap::new(),
             entity_meshes: HashMap::new(),
             mesh_cpu_cache: HashMap::new(),
@@ -448,10 +450,17 @@ impl Scene {
             None
         };
         let receiver = if reflection == planar::Kind::Glass {
+            if self.panes.is_empty() {
+                self.pending_reflection_meshes
+                    .extend(self.entity_meshes.keys());
+            }
             self.panes.insert(entity_idx);
             Some(Box::default())
         } else {
             self.panes.remove(&entity_idx);
+            if reflection.reflects() && !self.panes.is_empty() {
+                self.pending_reflection_meshes.insert(entity_idx);
+            }
             None
         };
         let bounds = cached.bounds.and_then(|b| b.transform(transform));
@@ -497,6 +506,7 @@ impl Scene {
 
     pub fn remove_mesh(&mut self, entity_idx: u32) {
         self.entity_meshes.remove(&entity_idx);
+        self.pending_reflection_meshes.remove(&entity_idx);
         self.panes.remove(&entity_idx);
     }
 

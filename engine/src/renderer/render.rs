@@ -956,36 +956,52 @@ impl Renderer {
                 .scene
                 .entity_sprites
                 .values()
-                .map(|q| (q.shader_path.as_str(), false, false))
+                .map(|q| (q.shader_path.as_str(), false, false, self.samples))
                 .chain(
                     self.text
                         .quads()
-                        .map(|q| (q.shader_path.as_str(), false, false)),
+                        .map(|q| (q.shader_path.as_str(), false, false, self.samples)),
                 )
                 .chain(self.scene.entity_meshes.values().flat_map(|d| {
-                    d.batches
-                        .iter()
-                        .map(|b| (d.shader_path.as_str(), b.back_cull, d.mode != Mode::Cpu))
+                    // Camera-only meshes never need a multisampled variant.
+                    let samples = if d.visible_in(false) { self.samples } else { 1 };
+                    d.batches.iter().map(move |b| {
+                        (
+                            d.shader_path.as_str(),
+                            b.back_cull,
+                            d.mode != Mode::Cpu,
+                            samples,
+                        )
+                    })
                 }))
                 .collect();
             let pipeline_keys: Vec<_> = keys
                 .into_iter()
-                .map(|(path, cull, instanced)| (path.to_owned(), cull, instanced))
+                .map(|(path, cull, instanced, samples)| (path.to_owned(), cull, instanced, samples))
                 .collect();
-            for (path, back_cull, instanced) in &pipeline_keys {
-                self.pipeline_for(vfs, path, *back_cull, *instanced, self.samples);
-                if self.samples != 1 && !feed_frusta.is_empty() {
+            for (path, back_cull, instanced, samples) in &pipeline_keys {
+                self.pipeline_for(vfs, path, *back_cull, *instanced, *samples);
+                if *samples != 1 && !feed_frusta.is_empty() {
                     self.pipeline_for(vfs, path, *back_cull, *instanced, 1);
                 }
             }
         }
 
-        if !reflections.jobs.is_empty() {
+        // Script-spawned actors can arrive after the opening worker has
+        // finished. Warm their shared geometry and shader when they load.
+        // No shader VFS lookups or key scans on subsequent glass updates.
+        if !self.scene.pending_reflection_meshes.is_empty() && !self.scene.panes.is_empty() {
             let started = web_time::Instant::now();
             let compiler = self.material_compiler(1);
             let mut keys = HashSet::new();
-            for &id in &reflections.uploads {
-                let mesh = &self.scene.entity_meshes[&id];
+            for id in self.scene.pending_reflection_meshes.drain() {
+                let Some(mesh) = self.scene.entity_meshes.get(&id) else {
+                    continue;
+                };
+                if !mesh.reflection.reflects() {
+                    continue;
+                }
+                mesh.prepare_lods(&self.ctx.device);
                 for batch in mesh.batches.iter() {
                     keys.insert((
                         mesh.reflection_shader(),
@@ -1333,6 +1349,10 @@ impl Renderer {
     pub fn reload_shaders(&mut self) {
         self.pipeline_cache.clear();
         self.pipeline_errors.clear();
+        self.scene
+            .pending_reflection_meshes
+            .extend(self.scene.entity_meshes.keys());
+        self.glass.targets.clear();
         self.post.invalidate();
     }
 

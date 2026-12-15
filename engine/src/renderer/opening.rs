@@ -146,6 +146,7 @@ impl OpeningScene {
                 );
                 queue.submit([]);
                 let shaders = compiler.prepare(&scene, vfs.as_ref(), post, &progress);
+                scene.pending_reflection_meshes.clear();
                 (scene, shaders)
             });
         match work {

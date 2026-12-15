@@ -240,12 +240,12 @@ impl Glass {
                 reserved[i] = true;
                 let image = &self.targets[i].image;
                 let age = now.duration_since(image.at).as_secs_f64();
-                let moved = (image.eye - eye).length_squared() > 0.000025
+                let moved = image.eye != eye
                     || !group.covered_by(image.vp)
                     || image.revisions.iter().any(|(id, r)| {
                         scene.entity_meshes.get(id).is_none_or(|m| m.revision != *r)
                     });
-                debt = age / l.interval(group.coverage, moved);
+                debt = l.urgency(age, group.coverage, moved);
             }
             pending.push((debt, slot, group));
         }
