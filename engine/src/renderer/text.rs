@@ -145,6 +145,10 @@ impl GlyphonText {
             entity_idx,
             TextEntry {
                 quad: TexturedQuad {
+                    feed: None,
+                    feed_material: None,
+                    visibility: Default::default(),
+                    bounds: None,
                     vertex_buffer,
                     index_buffer,
                     bind_group,

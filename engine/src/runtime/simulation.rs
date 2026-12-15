@@ -207,10 +207,7 @@ impl Simulation {
         shared.startup.set("Collecting the opening scene");
         let render_cmds =
             RenderCommand::upsert_hierarchy(&world, world.allocator.alive_entity_ids());
-        let main_camera = world
-            .allocator
-            .alive_entity_ids()
-            .find(|id| world.is_active(id) && world.camera_components.contains_key(&id.index));
+        let main_camera = world.opening_camera();
         let mut physics = crate::physics::PhysicsRegistry::default();
         physics.invalidate();
         Ok(Self {

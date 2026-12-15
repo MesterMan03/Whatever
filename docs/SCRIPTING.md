@@ -280,6 +280,8 @@ Designate an entity as the scene's active camera.  The entity must have both
 `core:camera` and `core:transform` components attached; the engine reads them
 every frame to produce the view-projection matrix.
 
+Only this camera drives the screen. Additional cameras can render to
+[material textures](#live-camera-textures) without changing the active camera.
 Accepts `Entity`, `EntityRef`, or an opaque ID string. Cameras
 can be created, configured and selected in the same synchronous callback.
 
@@ -1182,7 +1184,7 @@ const label = Scene.spawnText("Score: 0", [0, 0, 2], {
 });
 ```
 
-### `Scene.spawnSprite(texture, shader, position, scale?)` → `Entity`
+### `Scene.spawnSprite(texture, shader, position, scale?, options?)` → `Entity`
 
 Convenience: create an entity with `core:transform` and `core:sprite_renderer`
 pre-attached. Pass the shader's VFS path explicitly.
@@ -1322,6 +1324,9 @@ The constructor `new BuiltInComponents.Transform({ position?, rotation?, scale? 
 
 #### `BuiltInComponents.SpriteRenderer`
 
+Both renderers accept [view options](#live-camera-textures) on the component
+or in the final options argument to their respective spawn functions.
+
 Live components and mutable drafts for `editComponent("core:sprite_renderer")`.
 
 | Field | Type | Default | Description |
@@ -1413,6 +1418,59 @@ Engine.on("tick", ({ tickNumber }) => {
 })
 ```
 
+#### Live camera textures
+
+A camera can send a live view to one or more mesh or sprite materials. Give
+the camera a `target` and use the same name as the receiving object's
+`cameraFeed`. Each name should be unique within the scene. The material
+samples the image from its usual diffuse texture binding in group 1.
+The opening screen camera is the first active camera without a target.
+You can still select any camera explicitly with `Engine.setMainCamera`.
+
+```ts
+const lens = Scene.createEntity()
+  .setComponent(new BuiltInComponents.Transform({ position: [1, 2, 4] }))
+  .setComponent(new BuiltInComponents.Camera({
+    fovyDegrees: 54, znear: 0.05, zfar: 80,
+    target: { name: "hall", size: [640, 360] }
+  }));
+const screen = Scene.spawnMesh("demo://screen.glb", "demo://display.wgsl", [3, 1, 0],
+  { cameraFeed: "hall" });
+```
+
+`target.size` is the render resolution in pixels. An ordinary camera looks
+along local −Z and uses the target's aspect ratio. For a planar mirror, add
+`mirror: [width, height]` in **world units** to the target. Centre the
+camera transform on the glass. Local +Z points into the room and +Y points up.
+The mirror reflects the active eye through the plane and uses the four edges
+of the glass as the viewing window. Geometry behind the glass is clipped.
+The virtual camera faces back into the room. Sample its texture at
+`vec2f(1.0 - uv.x, uv.y)` for a surface with UV origin at the top left as
+seen from the room. The mirror dimensions are independent of transform scale.
+
+`visibility` on a mesh or sprite accepts `"both"` (default), `"main"`
+(screen only) or `"camera"` (texture cameras only). The last setting can
+show a full character in a mirror while a main-only mesh holds the
+first-person props. Shared shadow maps omit view-specific geometry. Camera
+screens stay out of secondary passes to prevent feedback. When a feed is
+unavailable, the object keeps its ordinary material. Disable the camera
+entity or set `target` to `null` to stop rendering a view.
+For flat mesh screens whose shader preserves their geometry, include
+`// whatever:frustum-cull` at the top of the shader so the renderer can
+skip an output when its screens are outside the main frustum. Sprites
+with a feed have automatic bounds and may omit the fallback texture.
+
+The editor inspector exposes **Render to texture** on a camera, along
+with its name, resolution and optional **Planar mirror** dimensions.
+Enter that name in **Camera feed** on a mesh or sprite. The **Visible in**
+selector controls which view types draw the object.
+
+The renderer draws up to four visible feeds per frame, with a combined
+limit of 4,194,304 pixels and a maximum edge of 2,048 pixels per feed.
+Keep small monitors at low resolution. Texture cameras use one sample
+per pixel, scene lighting and world geometry. Screen UI and camera effects
+run only for the main view.
+
 #### `BuiltInComponents.Camera`
 
 Set `msaa` to `4` to multisample geometry or `1` for the default. Set
@@ -1442,6 +1500,7 @@ entity via `core:transform` orbits/tilts the camera accordingly.
 | `fovyDegrees` | `number` | `45` | Vertical field-of-view in degrees |
 | `znear` | `number` | `0.1` | Near clip plane distance |
 | `zfar` | `number` | `1000` | Far clip plane distance |
+| `target` | `BuiltInComponents.CameraTarget \| null` | `null` | [Live texture output](#live-camera-textures) |
 
 | Method | Returns | Description |
 |---|---|---|

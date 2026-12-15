@@ -69,8 +69,9 @@ pub(super) struct Draw<'a> {
 impl<'a> Draw<'a> {
     pub fn material(&self) -> &'a wgpu::BindGroup {
         self.mesh
-            .panel_material
+            .feed_material
             .as_ref()
+            .or(self.mesh.panel_material.as_ref())
             .or(self.mesh.texture_override.as_deref())
             .unwrap_or(&self.mesh.materials[self.batch.material])
     }

@@ -44,6 +44,24 @@ test("native presentation components preserve their scene field names and own th
     .toEqual({ post_shader: "a://s.wgsl" });
 });
 
+test("camera outputs and per-view renderers round-trip through native components", async () => {
+  const { BuiltInComponents: C } = await import("../../runtime/dist/index.js");
+  expect(new C.Camera().target).toBeNull();
+  const camera = new C.Camera({
+    target: { name: "west_hall", size: [384, 640], mirror: [1.2, 2] },
+  });
+  const data = hostComponent(camera.id, camera);
+  expect(scriptComponent(camera.id, data).target).toEqual(camera.target);
+  const monitor = new C.SpriteRenderer({ shader: "a://screen.wgsl", cameraFeed: "west_hall" });
+  expect(hostComponent(monitor.id, monitor)).toMatchObject({
+    cameraFeed: "west_hall", visibility: "both",
+  });
+  const actor = new C.MeshRenderer({
+    mesh: "a://person.glb", shader: "a://lit.wgsl", visibility: "camera",
+  });
+  expect(hostComponent(actor.id, actor)).toMatchObject({ visibility: "camera", cameraFeed: null });
+});
+
 test("nested live fields support reflection when the backing page is frozen", () => {
   let page: readonly { readonly value: number }[] = Object.freeze([Object.freeze({ value: 1 })]);
   const rows = liveValue(() => page, (value) => { page = value; });

@@ -67,8 +67,8 @@ export const Engine = {
    * Pass an empty string (`""`) or call `Engine.clearCamera()` to remove the
    * active camera — the renderer will clear to black and display a warning.
    *
-   * Multiple cameras can exist in the scene; only the one designated here is
-   * used for rendering.
+   * Only this camera controls the screen. Other cameras can still render
+   * their named texture targets.
    */
   setMainCamera(entity: string | EntityReference): void {
     _requireClient("Engine.setMainCamera");

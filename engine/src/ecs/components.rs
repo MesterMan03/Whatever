@@ -105,12 +105,39 @@ impl Default for Transform {
     }
 }
 
+/// Which colour passes may draw the object. Shared shadow maps only
+/// include objects that are visible in both kinds of view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ViewVisibility {
+    #[default]
+    Both,
+    Main,
+    Camera,
+}
+
+impl ViewVisibility {
+    pub fn is_default(&self) -> bool {
+        *self == Self::Both
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SpriteRenderer {
     /// VFS path to the texture, e.g. `"my_mod://textures/player.png"`.
+    /// Omit for a camera screen with a white fallback.
+    #[serde(default)]
     pub texture: String,
     /// VFS path to a WGSL shader that satisfies the engine shader contract.
     pub shader: String,
+    #[serde(
+        default,
+        rename = "cameraFeed",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub camera_feed: Option<String>,
+    #[serde(default, skip_serializing_if = "ViewVisibility::is_default")]
+    pub visibility: ViewVisibility,
 }
 
 pub const COMPONENT_MESH_RENDERER: &str = "core:mesh_renderer";
@@ -139,6 +166,14 @@ pub struct MeshRenderer {
     /// Optional texture override for every primitive. Otherwise use its imported base color.
     #[serde(default)]
     pub texture: Option<String>,
+    #[serde(
+        default,
+        rename = "cameraFeed",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub camera_feed: Option<String>,
+    #[serde(default, skip_serializing_if = "ViewVisibility::is_default")]
+    pub visibility: ViewVisibility,
 }
 
 pub const COMPONENT_LIGHT_VOLUME: &str = "core:light_volume";
@@ -277,6 +312,16 @@ pub struct TextRenderer {
     pub color: [f32; 4],
 }
 
+/// A named live material texture. A mirror uses the camera transform as
+/// the centre of its aperture, with +Z pointing out of the glass.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CameraTarget {
+    pub name: String,
+    pub size: [u32; 2],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mirror: Option<[f32; 2]>,
+}
+
 /// Camera component.  The entity whose ID is passed to `Engine.setMainCamera`
 /// is used as the scene camera.  The camera's position and orientation are
 /// read from the entity's `core:transform` each frame.
@@ -300,6 +345,8 @@ pub struct CameraComponent {
     /// 1 (default) or 4 samples per pixel. The UI always renders at one sample.
     #[serde(default = "one_sample")]
     pub msaa: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<CameraTarget>,
 }
 fn one_sample() -> u32 {
     1
@@ -314,6 +361,7 @@ impl Default for CameraComponent {
             post_shader: None,
             post_params: [0.; 8],
             msaa: 1,
+            target: None,
         }
     }
 }

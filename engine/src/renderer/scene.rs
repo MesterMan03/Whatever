@@ -2,7 +2,7 @@ use super::instancing::Mode;
 use super::mesh::load_mesh_scene;
 use super::texture::{GpuTexture, load_from_vfs, upload_rgba};
 use super::visibility::{self, Bounds};
-use crate::ecs::{MeshRenderer, SpriteRenderer, Transform};
+use crate::ecs::{MeshRenderer, SpriteRenderer, Transform, ViewVisibility};
 use crate::vfs::{Vfs, VfsPath};
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat3A, Quat, Vec3, Vec3A};
@@ -36,6 +36,10 @@ impl Vertex {
 }
 
 pub struct TexturedQuad {
+    pub(super) feed: Option<String>,
+    pub(super) feed_material: Option<wgpu::BindGroup>,
+    pub(super) visibility: ViewVisibility,
+    pub(super) bounds: Option<Bounds>,
     pub vertex_buffer: wgpu::Buffer,
     pub index_buffer: wgpu::Buffer,
     pub bind_group: wgpu::BindGroup,
@@ -43,6 +47,20 @@ pub struct TexturedQuad {
     pub texture_path: String,
     /// Shader VFS path; used to look up the right pipeline at draw time.
     pub shader_path: String,
+}
+
+fn in_view(visibility: ViewVisibility, has_feed: bool, secondary: bool) -> bool {
+    if secondary {
+        !has_feed && visibility != ViewVisibility::Main
+    } else {
+        visibility != ViewVisibility::Camera
+    }
+}
+
+impl TexturedQuad {
+    pub(super) fn visible_in(&self, secondary: bool) -> bool {
+        in_view(self.visibility, self.feed.is_some(), secondary)
+    }
 }
 
 fn caster_stamp(casts: bool) -> u64 {
@@ -71,11 +89,20 @@ pub struct MeshDrawable {
     pub materials: Arc<[wgpu::BindGroup]>,
     pub texture_override: Option<Arc<wgpu::BindGroup>>,
     pub(super) panel_material: Option<wgpu::BindGroup>,
+    pub(super) feed: Option<String>,
+    pub(super) feed_material: Option<wgpu::BindGroup>,
+    pub(super) visibility: ViewVisibility,
     mirrored: bool,
     pub texture_path: Option<String>,
     pub mesh_path: String,
     pub scene_name: Option<String>,
     pub shader_path: String,
+}
+
+impl MeshDrawable {
+    pub(super) fn visible_in(&self, secondary: bool) -> bool {
+        in_view(self.visibility, self.feed.is_some(), secondary)
+    }
 }
 
 pub struct MeshBatch {
@@ -170,6 +197,15 @@ impl Scene {
                 quad.texture_path = sprite.texture.clone();
             }
             quad.shader_path = sprite.shader.clone();
+            if quad.feed != sprite.camera_feed {
+                quad.feed.clone_from(&sprite.camera_feed);
+                quad.feed_material = None;
+            }
+            quad.visibility = sprite.visibility;
+            quad.bounds = sprite
+                .camera_feed
+                .as_ref()
+                .and_then(|_| Bounds::from_vertices(&verts));
             return Ok(());
         }
 
@@ -188,6 +224,13 @@ impl Scene {
         self.entity_sprites.insert(
             entity_idx,
             TexturedQuad {
+                feed: sprite.camera_feed.clone(),
+                feed_material: None,
+                visibility: sprite.visibility,
+                bounds: sprite
+                    .camera_feed
+                    .as_ref()
+                    .and_then(|_| Bounds::from_vertices(&verts)),
                 vertex_buffer,
                 index_buffer,
                 bind_group: tex.bind_group(device, bgl),
@@ -235,6 +278,7 @@ impl Scene {
             flags
         };
         let mirrored = transform.scale.iter().product::<f32>() < 0.0;
+        let casts = mesh_renderer.cast_shadows && mesh_renderer.visibility == ViewVisibility::Both;
         if let Some(drawable) = self.entity_meshes.get_mut(&entity_idx)
             && drawable.mesh_path == mesh_renderer.mesh
             && drawable.scene_name == mesh_renderer.scene
@@ -243,10 +287,13 @@ impl Scene {
             && drawable.mode == mode
             && drawable.shader_path == mesh_renderer.shader
         {
-            if (drawable.shadow_stamp != 0) != mesh_renderer.cast_shadows
-                || drawable.transform != *transform
-            {
-                drawable.shadow_stamp = caster_stamp(mesh_renderer.cast_shadows);
+            if drawable.feed != mesh_renderer.camera_feed {
+                drawable.feed.clone_from(&mesh_renderer.camera_feed);
+                drawable.feed_material = None;
+            }
+            drawable.visibility = mesh_renderer.visibility;
+            if (drawable.shadow_stamp != 0) != casts || drawable.transform != *transform {
+                drawable.shadow_stamp = caster_stamp(casts);
             }
             if drawable.transform != *transform {
                 drawable.transform.clone_from(transform);
@@ -366,7 +413,7 @@ impl Scene {
             entity_idx,
             MeshDrawable {
                 mode,
-                shadow_stamp: caster_stamp(mesh_renderer.cast_shadows),
+                shadow_stamp: caster_stamp(casts),
                 local_bounds: cached.bounds.filter(|_| culling),
                 world_bounds: cached
                     .bounds
@@ -386,6 +433,9 @@ impl Scene {
                 materials: cached.materials.clone(),
                 texture_override,
                 panel_material: None,
+                feed: mesh_renderer.camera_feed.clone(),
+                feed_material: None,
+                visibility: mesh_renderer.visibility,
                 mirrored,
                 texture_path: mesh_renderer.texture.clone(),
                 mesh_path: mesh_renderer.mesh.clone(),
@@ -422,6 +472,7 @@ impl Scene {
         encoder: &mut wgpu::CommandEncoder,
         device: &wgpu::Device,
         camera: &visibility::Frustum,
+        feeds: &[visibility::Frustum],
     ) {
         if self.overrides.len() > self.entity_meshes.len() {
             self.overrides
@@ -432,7 +483,11 @@ impl Scene {
             // Defer CPU skinning and staging until the current pose can
             // contribute. Keep the dirty bit even if the actor stops moving.
             // Off-screen casters may still be visible in a shadow camera.
-            if mesh.dirty && mesh.shadow_stamp == 0 && !camera.contains(mesh.world_bounds) {
+            if mesh.dirty
+                && mesh.shadow_stamp == 0
+                && !(mesh.visible_in(false) && camera.contains(mesh.world_bounds)
+                    || mesh.visible_in(true) && feeds.iter().any(|f| f.contains(mesh.world_bounds)))
+            {
                 continue;
             }
             if std::mem::take(&mut mesh.dirty) {
@@ -537,6 +592,11 @@ fn load_texture(
     vfs: &dyn Vfs,
     texture_path: &str,
 ) -> anyhow::Result<GpuTexture> {
+    if texture_path.is_empty() {
+        return Ok(super::texture::create_from_pixels(
+            device, queue, &[255; 4], 1, 1,
+        ));
+    }
     let vfs_path = VfsPath::parse(texture_path)
         .ok_or_else(|| anyhow::anyhow!("invalid VFS texture path: {texture_path}"))?;
     load_from_vfs(device, queue, vfs, &vfs_path)
@@ -551,6 +611,16 @@ impl Default for Scene {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn camera_screens_never_recur_and_first_person_meshes_stay_separate() {
+        use ViewVisibility::*;
+        assert!(in_view(Both, false, false) && in_view(Both, false, true));
+        assert!(in_view(Main, false, false) && !in_view(Main, false, true));
+        assert!(in_view(Camera, false, true) && !in_view(Camera, false, false));
+        assert!(in_view(Both, true, false));
+        assert!(!in_view(Both, true, true) && !in_view(Camera, true, true));
+    }
     #[test]
     fn upload_preserves_material_and_inverse_transpose_normals() {
         let v = Vertex {

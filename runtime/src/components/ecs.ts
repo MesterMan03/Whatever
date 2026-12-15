@@ -291,6 +291,11 @@ export namespace BuiltInComponents {
   export type SpotLightOptions = LightOptions & { innerDegrees?: number; outerDegrees?: number };
   export const POINT_LIGHT_ID = "core:point_light";
 
+  /** A feed replaces the ordinary material texture only while its camera is available. */
+  export type ViewOptions = {
+    cameraFeed?: string | null;
+    visibility?: "both" | "main" | "camera";
+  };
   /** SpriteRenderer component. Returned by `getComponent("core:sprite_renderer")` as a live handle. */
   export class SpriteRenderer implements NativeComponentData {
     readonly id = SPRITE_RENDERER_ID;
@@ -298,7 +303,11 @@ export namespace BuiltInComponents {
     /** VFS path to a WGSL shader that satisfies the engine shader contract. */
     shader: string;
 
-    constructor(init: { texture?: string; shader: string }) {
+    cameraFeed: string | null;
+    visibility: NonNullable<ViewOptions["visibility"]>;
+    constructor(init: ViewOptions & { texture?: string; shader: string }) {
+      this.cameraFeed = init.cameraFeed ?? null;
+      this.visibility = init.visibility ?? "both";
       this.texture = init.texture ?? "";
       this.shader = init.shader;
     }
@@ -345,16 +354,22 @@ export namespace BuiltInComponents {
     scene: string | null;
     /** Optional override for the model's base-color textures. */
     texture: string | null;
+    cameraFeed: string | null;
+    visibility: NonNullable<ViewOptions["visibility"]>;
 
-    constructor(init: {
-      mesh?: string;
-      bakeOccluder?: boolean;
-      castShadows?: boolean;
-      shader: string;
-      texture?: string | null;
-      scene?: string | null;
-    }) {
+    constructor(
+      init: ViewOptions & {
+        mesh?: string;
+        bakeOccluder?: boolean;
+        castShadows?: boolean;
+        shader: string;
+        texture?: string | null;
+        scene?: string | null;
+      },
+    ) {
       this.mesh = init.mesh ?? "";
+      this.cameraFeed = init.cameraFeed ?? null;
+      this.visibility = init.visibility ?? "both";
       this.bakeOccluder = init.bakeOccluder ?? false;
       this.castShadows = init.castShadows ?? false;
       this.scene = init.scene ?? null;
@@ -400,6 +415,15 @@ export namespace BuiltInComponents {
     }
   }
 
+  export type CameraTarget = {
+    /** Match a mesh or sprite's cameraFeed in this scene. */
+    name: string;
+    /** Render target width and height in pixels. */
+    size: [number, number];
+    /** Planar aperture width and height in world units. Local +Z faces the viewer. */
+    mirror?: [number, number];
+  };
+
   /**
    * Camera component.  Attach to any entity together with `core:transform` to
    * make it usable as a scene camera.  Call `Engine.setMainCamera(entity.id)`
@@ -409,6 +433,7 @@ export namespace BuiltInComponents {
    * Position and orientation are derived from the entity's `core:transform`.
    */
   export type CameraOptions = {
+    target?: CameraTarget | null;
     fovyDegrees?: number;
     znear?: number;
     zfar?: number;
@@ -418,6 +443,8 @@ export namespace BuiltInComponents {
   };
   export class Camera implements NativeComponentData {
     readonly id = CAMERA_ID;
+    /** Optional live texture, independent of the screen camera. */
+    target: CameraTarget | null;
     /** Vertical field-of-view in **degrees**. Default: `45`. */
     fovyDegrees: number;
     /** Near clip plane distance. Default: `0.1`. */
@@ -432,6 +459,7 @@ export namespace BuiltInComponents {
     /** Resolve 4× MSAA before the camera shader. */
     msaa: 1 | 4;
     constructor(init: CameraOptions = {}) {
+      this.target = init.target ?? null;
       this.postShader = init.postShader ?? null;
       this.postParams = init.postParams ?? [0, 0, 0, 0, 0, 0, 0, 0];
       this.msaa = init.msaa ?? 1;
@@ -806,7 +834,10 @@ export interface ComponentSetRegistry {
     rotation: [number, number, number, number];
     scale: [number, number, number];
   };
-  [BuiltInComponents.SPRITE_RENDERER_ID]: { texture: string; shader: string };
+  [BuiltInComponents.SPRITE_RENDERER_ID]: BuiltInComponents.ViewOptions & {
+    texture?: string;
+    shader: string;
+  };
   [BuiltInComponents.TEXT_RENDERER_ID]: {
     text: string;
     font: string;
@@ -815,7 +846,7 @@ export interface ComponentSetRegistry {
     color?: [number, number, number, number];
   };
   [BuiltInComponents.CAMERA_ID]: BuiltInComponents.CameraOptions;
-  [BuiltInComponents.MESH_RENDERER_ID]: {
+  [BuiltInComponents.MESH_RENDERER_ID]: BuiltInComponents.ViewOptions & {
     mesh: string;
     bakeOccluder?: boolean;
     castShadows?: boolean;
@@ -1471,10 +1502,11 @@ export const Scene = {
     shader: string,
     position: [number, number, number],
     scale: [number, number, number] = [1, 1, 1],
+    options: BuiltInComponents.ViewOptions = {},
   ): Entity {
     return Scene.createEntity()
       .setComponent(new BuiltInComponents.Transform({ position, rotation: [0, 0, 0, 1], scale }))
-      .setComponent(new BuiltInComponents.SpriteRenderer({ texture, shader }));
+      .setComponent(new BuiltInComponents.SpriteRenderer({ ...options, texture, shader }));
   },
 
   /**
@@ -1514,7 +1546,7 @@ export const Scene = {
     mesh: string,
     shader: string,
     position: [number, number, number],
-    options: {
+    options: BuiltInComponents.ViewOptions & {
       bakeOccluder?: boolean;
       castShadows?: boolean;
       texture?: string | null;
@@ -1536,6 +1568,8 @@ export const Scene = {
           shader,
           bakeOccluder: options.bakeOccluder,
           castShadows: options.castShadows,
+          cameraFeed: options.cameraFeed,
+          visibility: options.visibility,
           texture: options.texture ?? null,
           scene: options.scene ?? null,
         }),

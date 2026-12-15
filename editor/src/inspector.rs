@@ -213,6 +213,116 @@ fn enumeration(
         false
     }
 }
+fn camera_target(ui: &mut egui::Ui, data: &mut Value) -> bool {
+    let mut enabled = data["target"].is_object();
+    let mut changed = ui.checkbox(&mut enabled, "Render to texture").changed();
+    if changed {
+        data["target"] = if enabled {
+            json!({"name":"view","size":[640,360]})
+        } else {
+            Value::Null
+        };
+    }
+    if !enabled {
+        return changed;
+    }
+    let target = &mut data["target"];
+    let mut name = target["name"].as_str().unwrap_or_default().to_owned();
+    ui.label("Output name");
+    if ui
+        .add(egui::TextEdit::singleline(&mut name).hint_text("Match a camera feed"))
+        .changed()
+    {
+        target["name"] = json!(name);
+        changed = true;
+    }
+    if name.is_empty() || name.len() > 128 {
+        ui.colored_label(egui::Color32::LIGHT_RED, "Use a name of 1–128 bytes.");
+    }
+    let mut size = [640_u32, 360];
+    let mut resized = false;
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Pixels");
+        for (i, dim) in size.iter_mut().enumerate() {
+            if let Some(value) = target["size"][i].as_u64() {
+                *dim = value.clamp(1, 2048) as u32;
+            }
+            if i == 1 {
+                ui.label("×");
+            }
+            resized |= ui.add(egui::DragValue::new(dim).range(1..=2048)).changed();
+        }
+    });
+    if resized {
+        target["size"] = json!(size);
+        changed = true;
+    }
+    let mut mirror = target["mirror"].is_array();
+    if ui.checkbox(&mut mirror, "Planar mirror").changed() {
+        target["mirror"] = if mirror {
+            json!([size[0] as f64 / size[1] as f64, 1.0])
+        } else {
+            Value::Null
+        };
+        changed = true;
+    }
+    if mirror {
+        let mut dims = [1.0_f64; 2];
+        let mut edited = false;
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Glass size");
+            for (i, dim) in dims.iter_mut().enumerate() {
+                *dim = target["mirror"][i].as_f64().unwrap_or(1.0);
+                if i == 1 {
+                    ui.label("×");
+                }
+                edited |= ui
+                    .add(egui::DragValue::new(dim).speed(0.01).range(0.001..=1e6))
+                    .changed();
+            }
+        });
+        if edited {
+            target["mirror"] = json!(dims);
+            changed = true;
+        }
+        ui.weak("World width × height. Local +Z faces the room. Reverse U on the glass.");
+    }
+    changed
+}
+
+fn camera_feed(ui: &mut egui::Ui, data: &mut Value) -> bool {
+    let mut name = data["cameraFeed"].as_str().unwrap_or_default().to_owned();
+    ui.label("Camera feed");
+    let changed = ui
+        .add(egui::TextEdit::singleline(&mut name).hint_text("Use material texture"))
+        .changed();
+    if changed {
+        data["cameraFeed"] = if name.is_empty() {
+            Value::Null
+        } else {
+            json!(name)
+        };
+    }
+    if !name.is_empty() {
+        ui.weak("Screens are only drawn in the main view.");
+    }
+    let visibility = enumeration(
+        ui,
+        data,
+        "visibility",
+        "Visible in",
+        "both",
+        &["both", "main", "camera"],
+    );
+    if data["visibility"] == "camera" && !name.is_empty() {
+        ui.colored_label(
+            egui::Color32::LIGHT_RED,
+            "A camera-only screen is hidden in all views.",
+        );
+    }
+    changed || visibility
+}
+
 fn color(ui: &mut egui::Ui, data: &mut Value, key: &str, alpha: bool) -> bool {
     color_field(ui, data, key, "Color", alpha, [1.; 4])
 }
@@ -497,6 +607,7 @@ impl Editor {
                 }
                 changed |=
                     self.resource_field(ui, data, "post_shader", "Camera shader", &["wgsl"], true);
+                changed |= camera_target(ui, data);
             }
             "core:mesh_renderer" => {
                 changed |= self.resource_field(
@@ -530,6 +641,7 @@ impl Editor {
                 changed |= self.resource_field(ui, data, "texture", "Texture", &["png"], true);
                 changed |= boolean(ui, data, "bakeOccluder", "Cast baked shadows", false);
                 changed |= boolean(ui, data, "castShadows", "Cast live shadows", false);
+                changed |= camera_feed(ui, data);
             }
             "core:light_volume" => {
                 ui.weak("World-aligned box centred on the entity. Bake from the viewport Lighting menu.");
@@ -562,6 +674,7 @@ impl Editor {
             "core:sprite_renderer" => {
                 changed |= self.resource_field(ui, data, "texture", "Texture", &["png"], false);
                 changed |= self.resource_field(ui, data, "shader", "Shader", &["wgsl"], false);
+                changed |= camera_feed(ui, data);
             }
             "core:screen_panel" => {
                 changed |= number(

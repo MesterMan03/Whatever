@@ -362,6 +362,17 @@ impl World {
         self.allocator.is_alive(id)
     }
 
+    /// Texture producers never take over the screen just because they are
+    /// listed earlier in the scene. Scripts still control explicit switches.
+    pub(crate) fn opening_camera(&self) -> Option<EntityId> {
+        self.allocator.alive_entity_ids().find(|id| {
+            self.camera_components
+                .get(&id.index)
+                .is_some_and(|cam| cam.target.is_none())
+                && self.is_active(id)
+        })
+    }
+
     /// Set a component on an entity. Returns false and logs a warning on failure
     /// (stale entity, or invalid JSON shape for built-in types).
     pub fn set_component(&mut self, id: &EntityId, type_id: &str, data: serde_json::Value) -> bool {
@@ -656,6 +667,39 @@ impl Default for World {
 mod presentation_tests {
     use super::*;
     #[test]
+    fn offscreen_views_are_explicit_and_preserve_legacy_components() {
+        use serde_json::json;
+        let mut world = World::new();
+        let source = world.create_entity();
+        let target = json!({"name":"hall", "size":[512,768], "mirror":[1.25,2.0]});
+        assert!(world.set_component(&source, COMPONENT_CAMERA, json!({"target":target})));
+        assert_eq!(world.opening_camera(), None);
+        let eye = world.create_entity();
+        assert!(world.set_component(&eye, COMPONENT_CAMERA, json!({"znear":0.1})));
+        assert_eq!(world.opening_camera(), Some(eye));
+        assert!(world.set_enabled(&eye, false));
+        assert_eq!(world.opening_camera(), None);
+        let read = world
+            .get_component(&source, COMPONENT_CAMERA)
+            .expect("camera");
+        assert_eq!(read["target"], target);
+        let sprite = json!({"shader":"demo://screen.wgsl","cameraFeed":"hall","visibility":"main"});
+        assert!(world.set_component(&source, COMPONENT_SPRITE_RENDERER, sprite));
+        let read = world
+            .get_component(&source, COMPONENT_SPRITE_RENDERER)
+            .expect("sprite");
+        assert_eq!(read["texture"], "");
+        assert_eq!(read["cameraFeed"], "hall");
+        assert_eq!(read["visibility"], "main");
+        let legacy = json!({"texture":"demo://wall.png","shader":"demo://screen.wgsl"});
+        assert!(world.set_component(&source, COMPONENT_SPRITE_RENDERER, legacy.clone()));
+        assert_eq!(
+            world.get_component(&source, COMPONENT_SPRITE_RENDERER),
+            Some(legacy)
+        );
+    }
+
+    #[test]
     fn published_tables_share_storage_until_a_write() -> anyhow::Result<()> {
         let mut world = World::new();
         let root = world.create_entity();
@@ -672,6 +716,8 @@ mod presentation_tests {
                 scene: None,
                 bake_occluder: false,
                 cast_shadows: true,
+                camera_feed: None,
+                visibility: Default::default(),
             },
         );
         let shown = world.clone();

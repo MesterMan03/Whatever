@@ -114,6 +114,14 @@ and joints. Asset fields offer VFS choices and a Browse dialog; selecting an ass
 outside the collection imports it into the scene-owning mod. Adding a rigid body uses
 an authored physics world, creating one if necessary. Exported custom Component classes appear in Add Component with schema-generated fields, class defaults, ranges, enum choices and entity/asset selectors. Metadata refreshes when scripts change on disk or through Reload component types. Restart Play after source changes. The editor inspects sources without evaluating mod code. Each entity has an editable set of up to 32 tags, including live edits and undo/redo. Missing component data is preserved for repair; unknown or invalid components block saving and execution. Advanced native fields retain explicit JSON editing.
 
+For a live monitor, enable **Render to texture** on a second camera, give its
+output a unique name and set the pixel resolution. Enter the same name under
+**Camera feed** on the display mesh or sprite. **Visible in** can limit a mesh
+or sprite to the main view or to camera feeds. To reflect the viewer, enable
+**Planar mirror** and enter the physical width and height in world units.
+Centre the camera on the glass with local +Z facing into the room. See
+[camera feeds](SCRIPTING.md#live-camera-textures) for material orientation and limits.
+
 Scene drafts validate before applying. Invalid drafts stay editable and block
 saving. Saves replace the scene through a temporary file; leaving an unsaved scene
 offers Save, Discard or Cancel. Ctrl+S saves, Ctrl+Z/Ctrl+Y undo/redo, Ctrl+O opens
@@ -315,9 +323,10 @@ from exports. The editor and Play retain them. Core cannot be excluded; missing
 dependencies and a startup scene removed by an exclusion reject the build.
 
 The core mod may set a top-level `initial_scene = "my_game://main"` in mod.toml,
-before `[mod]`. It is instantiated before script Init; its first enabled camera is
-selected. A scene owned by a mod excluded on the current runtime side is skipped
-on that side. An unknown namespace or missing scene is an error. Mods may adopt
+before `[mod]`. It is instantiated before script Init. Its first enabled camera
+without a texture target supplies the main view. A scene owned by a mod excluded
+on the current runtime side is skipped on that side. An unknown namespace or
+missing scene is an error. Mods may adopt
 `Scene.initialScene()` to attach behavior without making another instance.
 
 Play embeds the ordinary player process in the viewport on Windows. Shift-click

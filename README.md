@@ -123,7 +123,7 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
       bake.rs           Direct visibility and single diffuse bounce sampling
       geometry.rs       Transformed mesh collection, BVH and ray intersection
       tests.rs          Occlusion, encoding, mixed and cancelled bakes
-    renderer/           wgpu, scene rendering, mesh instancing, panel surfaces and GPU timestamp queries
+    renderer/           wgpu, camera feeds, mesh instancing, panel surfaces and GPU timestamp queries
       render/web.rs     WebGPU command reuse for unchanged mesh batches
       reconstruction.rs Scene scaling, frame interpolation and presentation history
       reconstruction.wgsl  Bounded cubic filtering, depth reprojection and optical flow

@@ -152,9 +152,10 @@ impl PanelSurfaces {
 }
 
 impl Renderer {
-    /// Update entity panel textures before drawing a scene. RenderPoses and
+    /// Update live material sources before drawing a scene. RenderPoses and
     /// sync_render_transforms call this automatically in the game players.
     pub fn sync_panels(&mut self, world: &World, vfs: &dyn Vfs) {
+        self.sync_camera_sources(world);
         let device = &self.ctx.device;
         let limit = device.limits().max_texture_dimension_2d;
         let mut roots: Vec<_> = world

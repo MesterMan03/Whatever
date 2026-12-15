@@ -1,10 +1,9 @@
-use super::clusters::{Clusters, FrameLights, LIGHT_BYTES, MASK_BYTES};
-use super::instancing::{Instance, InstanceStream, Mode};
+use super::clusters::FrameLights;
+use super::instancing::{Instance, Mode};
 use super::reconstruction::{PresentationSettings, Reconstruction, Sample};
-use super::{AcquiredFrame, GlyphonText, GpuLightingData, Scene, Vertex, WgpuContext, scene};
+use super::{AcquiredFrame, GlyphonText, Scene, Vertex, WgpuContext};
 use crate::vfs::{Vfs, VfsPath};
 use anyhow::{Context, anyhow};
-use bytemuck::cast_slice;
 use glam::{Mat4, Vec3};
 use std::collections::{HashMap, HashSet};
 
@@ -338,6 +337,8 @@ impl MaterialCompiler {
     }
 }
 
+mod feeds;
+mod view;
 #[cfg(target_arch = "wasm32")]
 mod web;
 
@@ -372,10 +373,9 @@ fn mesh_group<'a>(
 }
 
 pub struct Renderer {
-    #[cfg(target_arch = "wasm32")]
-    bundles: web::Bundles,
     timestamps: Option<super::timestamps::Timestamps>,
-    instances: InstanceStream,
+    main_view: view::View,
+    feeds: feeds::Feeds,
     pub mesh_upload_ms: f64,
     pub scene_gpu_samples: Vec<(u64, f64)>,
     pub ctx: WgpuContext,
@@ -396,21 +396,12 @@ pub struct Renderer {
     pipeline_cache: HashMap<PipelineKey, MaterialPipelines>,
     /// Keys that failed to compile — errors are logged once and then suppressed.
     pipeline_errors: HashSet<PipelineKey>,
-    /// Legacy matrix and position followed by the camera's eight custom scalars.
-    camera_buffer: wgpu::Buffer,
-    camera_bind_group: wgpu::BindGroup,
     /// Stored so that `get_or_build_pipeline` can construct new pipeline layouts.
     camera_bind_group_layout: wgpu::BindGroupLayout,
-    /// Lighting uniform buffer (group 2, binding 0).
-    lighting_buffer: wgpu::Buffer,
-    light_masks: wgpu::Buffer,
-    local_lights: wgpu::Buffer,
     sources: FrameLights,
     volume: super::volume::VolumeBuffer,
     shadows: super::shadows::ShadowMaps,
-    clusters: Clusters,
     pub debug_lights: bool,
-    lighting_bind_group: wgpu::BindGroup,
     lighting_bind_group_layout: wgpu::BindGroupLayout,
     egui_renderer: egui_wgpu::Renderer,
     pub(super) surfaces: super::surfaces::PanelSurfaces,
@@ -419,14 +410,6 @@ pub struct Renderer {
 
 impl Renderer {
     pub async fn new(ctx: WgpuContext) -> anyhow::Result<Self> {
-        // 80 bytes: mat4x4 (64) + vec3 position (12) + f32 pad (4).
-        let camera_buffer = ctx.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("camera_buffer"),
-            size: 112,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-
         let camera_bgl = ctx
             .device
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -442,15 +425,6 @@ impl Renderer {
                     count: None,
                 }],
             });
-
-        let camera_bind_group = ctx.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("camera_bg"),
-            layout: &camera_bgl,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: camera_buffer.as_entire_binding(),
-            }],
-        });
 
         let texture_bgl = ctx
             .device
@@ -486,16 +460,6 @@ impl Renderer {
             },
             count: None,
         };
-        let light_storage = |label, size| {
-            ctx.device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some(label),
-                size,
-                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            })
-        };
-        let light_masks = light_storage("cluster_masks", MASK_BYTES);
-        let local_lights = light_storage("cluster_lights", LIGHT_BYTES);
         let [shadow_depth, shadow_sampler, shadow_views] = super::shadows::layout();
         let lighting_bgl = ctx
             .device
@@ -521,24 +485,15 @@ impl Renderer {
                 ],
             });
 
-        let lighting_buffer = ctx.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("lighting_buffer"),
-            size: size_of::<GpuLightingData>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-
         let volume = super::volume::VolumeBuffer::new(&ctx);
         let shadows = super::shadows::ShadowMaps::new(&ctx.device);
-        let lighting_bind_group = super::volume::group(
-            &ctx.device,
-            &lighting_bgl,
-            &lighting_buffer,
-            &light_masks,
-            &local_lights,
-            &volume,
-            &shadows,
-        );
+        let main_view = view::View::new(&view::Layouts {
+            device: &ctx.device,
+            camera: &camera_bgl,
+            lighting: &lighting_bgl,
+            volume: &volume,
+            shadows: &shadows,
+        });
 
         let scene = Scene::new();
         let aspect = ctx.config.width as f32 / ctx.config.height.max(1) as f32;
@@ -550,9 +505,8 @@ impl Renderer {
 
         Ok(Renderer {
             timestamps: super::timestamps::Timestamps::new(&ctx.device),
-            #[cfg(target_arch = "wasm32")]
-            bundles: Default::default(),
-            instances: InstanceStream::default(),
+            main_view,
+            feeds: Default::default(),
             mesh_upload_ms: 0.0,
             scene_gpu_samples: Vec::new(),
             aspect,
@@ -563,18 +517,11 @@ impl Renderer {
             post: super::camera_pass::CameraPass::new(&ctx),
             pipeline_cache: HashMap::new(),
             pipeline_errors: HashSet::new(),
-            camera_buffer,
-            camera_bind_group,
             camera_bind_group_layout: camera_bgl,
-            lighting_buffer,
-            light_masks,
-            local_lights,
             volume,
             shadows,
             sources: FrameLights::default(),
-            clusters: Clusters::default(),
             debug_lights: false,
-            lighting_bind_group,
             lighting_bind_group_layout: lighting_bgl,
             egui_renderer,
             surfaces: Default::default(),
@@ -598,7 +545,7 @@ impl Renderer {
         shader_path: &str,
         back_cull: bool,
     ) -> Option<&wgpu::RenderPipeline> {
-        self.pipeline_for(vfs, shader_path, back_cull, false)
+        self.pipeline_for(vfs, shader_path, back_cull, false, self.samples)
     }
 
     fn pipeline_for(
@@ -607,13 +554,14 @@ impl Renderer {
         shader_path: &str,
         back_cull: bool,
         instanced: bool,
+        samples: u32,
     ) -> Option<&wgpu::RenderPipeline> {
-        let key = (shader_path.to_owned(), back_cull, instanced, self.samples);
+        let key = (shader_path.to_owned(), back_cull, instanced, samples);
         if self.pipeline_errors.contains(&key) {
             return None;
         }
         if !self.pipeline_cache.contains_key(&key) {
-            self.material_compiler(self.samples).compile_variants(
+            self.material_compiler(samples).compile_variants(
                 vfs,
                 (shader_path, back_cull, instanced),
                 &mut self.pipeline_cache,
@@ -743,15 +691,10 @@ impl Renderer {
         };
         let vp = camera_vp.unwrap_or(Mat4::IDENTITY);
         let pos = camera_pos.unwrap_or(Vec3::ZERO);
-        // Keep the 80-byte prefix stable for older material layouts.
-        let mut cam_data = [0u8; 112];
-        cam_data[..64].copy_from_slice(cast_slice(&vp.to_cols_array()));
-        cam_data[64..76].copy_from_slice(cast_slice(&pos.to_array()));
-        cam_data[80..].copy_from_slice(cast_slice(&self.post.params));
-        self.ctx
-            .queue
-            .write_buffer(&self.camera_buffer, 0, &cam_data);
-
+        self.main_view
+            .camera(&self.ctx.queue, vp, pos, &self.post.params);
+        let frustum = super::visibility::Frustum::new(vp);
+        let feed_frusta;
         let extents = self.reconstruction.size;
         let viewport = viewport.map(|rect| {
             let scale = self.reconstruction.settings.render_scale;
@@ -768,41 +711,38 @@ impl Renderer {
             if self.volume.count == 0 {
                 self.sources.local.extend_from_slice(&self.sources.baked);
             }
-            let legacy = self
-                .clusters
-                .prepare(&self.sources, vp, pos, rect, self.debug_lights);
-            self.sources.local.truncate(n);
+            let legacy =
+                self.main_view
+                    .clusters
+                    .prepare(&self.sources, vp, pos, rect, self.debug_lights);
             let shadows_changed = self.shadows.prepare(
                 &self.ctx.device,
-                &mut self.clusters.lights,
-                &mut self.clusters.stats,
+                &mut self.main_view.clusters.lights,
+                &mut self.main_view.clusters.stats,
                 self.debug_lights,
             );
-            if volume_changed || shadows_changed {
-                self.lighting_bind_group = super::volume::group(
-                    &self.ctx.device,
-                    &self.lighting_bind_group_layout,
-                    &self.lighting_buffer,
-                    &self.light_masks,
-                    &self.local_lights,
-                    &self.volume,
-                    &self.shadows,
-                );
+            let rebind = volume_changed || shadows_changed;
+            if rebind {
+                self.main_view.rebind(&view::Layouts {
+                    device: &self.ctx.device,
+                    camera: &self.camera_bind_group_layout,
+                    lighting: &self.lighting_bind_group_layout,
+                    volume: &self.volume,
+                    shadows: &self.shadows,
+                });
             }
-            self.clusters.stats.probes = self.volume.count;
-            self.clusters.stats.baked = if self.volume.count > 0 {
+            feed_frusta = self.prepare_feeds(&frustum, camera_pos, rebind);
+            self.sources.local.truncate(n);
+            self.main_view.clusters.stats.probes = self.volume.count;
+            self.main_view.clusters.stats.baked = if self.volume.count > 0 {
                 self.sources.baked.len() as u32
             } else {
                 0
             };
-            let queue = &self.ctx.queue;
-            queue.write_buffer(&self.lighting_buffer, 0, bytemuck::bytes_of(&legacy));
-            queue.write_buffer(&self.light_masks, 0, cast_slice(&self.clusters.mask));
-            if !self.clusters.lights.is_empty() {
-                queue.write_buffer(&self.local_lights, 0, cast_slice(&self.clusters.lights));
-            }
+            self.main_view.light(&self.ctx.queue, &legacy);
         } else {
-            self.clusters.stats = Default::default();
+            feed_frusta = self.prepare_feeds(&frustum, None, false);
+            self.main_view.clusters.stats = Default::default();
         }
         let encode_start = web_time::Instant::now();
         let output = if let Some(frame) = &frame {
@@ -845,16 +785,15 @@ impl Renderer {
                 label: Some("render_encoder"),
             });
         let upload = web_time::Instant::now();
-        let frustum = super::visibility::Frustum::new(vp);
         self.scene
-            .upload_meshes(&mut encoder, &self.ctx.device, &frustum);
+            .upload_meshes(&mut encoder, &self.ctx.device, &frustum, &feed_frusta);
         self.mesh_upload_ms = upload.elapsed().as_secs_f64() * 1000.0;
-        if self.clusters.stats.shadow_faces > 0 {
+        if self.main_view.clusters.stats.shadow_faces > 0 {
             self.shadows.render(
                 &self.ctx,
                 &mut encoder,
                 &self.scene,
-                &mut self.clusters.stats,
+                &mut self.main_view.clusters.stats,
             )?;
         }
 
@@ -929,233 +868,63 @@ impl Renderer {
                 .map(|(path, cull, instanced)| (path.to_owned(), cull, instanced))
                 .collect();
             for (path, back_cull, instanced) in &pipeline_keys {
-                self.pipeline_for(vfs, path, *back_cull, *instanced);
+                self.pipeline_for(vfs, path, *back_cull, *instanced, self.samples);
+                if self.samples != 1 && !feed_frusta.is_empty() {
+                    self.pipeline_for(vfs, path, *back_cull, *instanced, 1);
+                }
             }
         }
 
-        let meshes = if camera_vp.is_some() {
-            let prepare = web_time::Instant::now();
-            let meshes = self.instances.prepare(
-                self.scene
-                    .entity_meshes
-                    .values()
-                    .filter(|mesh| frustum.contains(mesh.world_bounds)),
-                &self.ctx.device,
-                &self.ctx.queue,
-            )?;
-            self.mesh_upload_ms += prepare.elapsed().as_secs_f64() * 1000.0;
-            meshes
-        } else {
-            Vec::new()
+        let content = view::Content {
+            ctx: &self.ctx,
+            scene: &self.scene,
+            text: &self.text,
+            surfaces: &self.surfaces,
+            pipelines: &self.pipeline_cache,
+            #[cfg(target_vendor = "uwp")]
+            frame_number: self.timings.frame_number,
+            #[cfg(target_vendor = "uwp")]
+            failed: self.pipeline_errors.len(),
         };
-
-        #[cfg(target_vendor = "uwp")]
-        if matches!(self.timings.frame_number, 0 | 60) {
-            let mut buckets = std::collections::BTreeMap::new();
-            for mesh in self.scene.entity_meshes.values() {
-                let bucket = buckets
-                    .entry(&mesh.shader_path)
-                    .or_insert((0usize, 0usize, 0usize));
-                bucket.0 += 1;
-                bucket.1 += usize::from(frustum.contains(mesh.world_bounds));
-            }
-            for draw in &meshes {
-                if let Some(bucket) = buckets.get_mut(&draw.mesh.shader_path) {
-                    bucket.2 += 1;
-                }
-            }
-            tracing::info!(
-                adapter = %self.ctx.adapter_name, samples = self.samples,
-                pipelines = self.pipeline_cache.len(), failed = self.pipeline_errors.len(),
-                "Scene meshes (loaded, visible, draws): {buckets:?}"
-            );
+        // Finish the texture views before the screen samples them. A feed
+        // never binds another feed, including its own colour attachment.
+        for (target, culling) in self.feeds.targets.iter_mut().zip(&feed_frusta) {
+            let [w, h] = target.size;
+            let (count, saved, prepare) = target.view.draw(
+                &content,
+                &mut encoder,
+                culling,
+                view::Output {
+                    color: &target.color,
+                    depth: &target.depth,
+                    msaa: None,
+                    clear: clear_color,
+                    rect: Some([0, 0, w, h]),
+                    timestamps: None,
+                    capture: true,
+                },
+            )?;
+            draws += count;
+            saved_draws += saved;
+            self.mesh_upload_ms += prepare;
         }
-
-        // Main scene pass — sprites, meshes, and text share the same pass.
-        {
-            let output_view = self.post.target(&view);
-            let msaa = self.post.msaa.as_ref();
-            let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("main_pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: msaa.unwrap_or(output_view),
-                    resolve_target: msaa.map(|_| output_view),
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(clear_color),
-                        store: if msaa.is_some() {
-                            wgpu::StoreOp::Discard
-                        } else {
-                            wgpu::StoreOp::Store
-                        },
-                    },
-                })],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &self.depth_view,
-                    depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(1.0),
-                        store: wgpu::StoreOp::Store,
-                    }),
-                    stencil_ops: None,
-                }),
-                timestamp_writes: self.timestamps.as_ref().and_then(|timer| timer.writes(1)),
-                occlusion_query_set: None,
-            });
-
-            if camera_vp.is_some()
-                && let Some([x, y, width, height]) =
-                    clipped_viewport(viewport.unwrap_or([0, 0, extents[0], extents[1]]), extents)
-            {
-                rpass.set_bind_group(0, &self.camera_bind_group, &[]);
-                rpass.set_viewport(x as f32, y as f32, width as f32, height as f32, 0.0, 1.0);
-                rpass.set_scissor_rect(x, y, width, height);
-                rpass.set_bind_group(2, &self.lighting_bind_group, &[]);
-
-                // --- Sprites grouped by shader ------------------------------------
-                // Collect (shader_path, entity_idx) pairs so we can sort by shader.
-                let mut sprite_by_shader: Vec<(&str, u32)> = self
-                    .scene
-                    .entity_sprites
-                    .iter()
-                    .map(|(&idx, q)| (q.shader_path.as_str(), idx))
-                    .collect();
-                sprite_by_shader.sort_unstable_by_key(|(s, _)| *s);
-
-                let mut current_shader: Option<&str> = None;
-                for (shader, idx) in &sprite_by_shader {
-                    if current_shader != Some(shader) {
-                        match self.pipeline_cache.get(&(
-                            shader.to_string(),
-                            false,
-                            false,
-                            self.samples,
-                        )) {
-                            Some(pipeline) => {
-                                rpass.set_pipeline(&pipeline.color);
-                                current_shader = Some(shader);
-                            }
-                            None => {
-                                current_shader = None;
-                                continue;
-                            }
-                        }
-                    }
-                    if current_shader.is_none() {
-                        continue;
-                    }
-                    if let Some(quad) = self.scene.entity_sprites.get(idx) {
-                        let material = self.surfaces.material(*idx).unwrap_or(&quad.bind_group);
-                        rpass.set_bind_group(1, material, &[]);
-                        rpass.set_vertex_buffer(0, quad.vertex_buffer.slice(..));
-                        rpass.set_index_buffer(
-                            quad.index_buffer.slice(..),
-                            wgpu::IndexFormat::Uint16,
-                        );
-                        draws += 1;
-                        rpass.draw_indexed(0..6, 0, 0..1);
-                    }
-                }
-
-                // Meshes grouped by shader. WebGPU resets the pass's bindings
-                // after a render bundle, including the camera and lights.
-                let mut rebind = false;
-                if let Some(buffer) = &self.instances.buffer {
-                    rpass.set_vertex_buffer(1, buffer.slice(..));
-                }
-                #[cfg(target_arch = "wasm32")]
-                self.bundles.begin();
-                for depth in [true, false] {
-                    for group in meshes.chunk_by(|a, b| a.pipeline() == b.pipeline()) {
-                        let key = group[0].pipeline();
-                        let Some(pipelines) = self.pipeline_cache.get(&(
-                            key.0.to_owned(),
-                            key.1,
-                            key.2,
-                            self.samples,
-                        )) else {
-                            continue;
-                        };
-                        let Some(pipeline) = (if depth {
-                            pipelines.depth.as_ref()
-                        } else {
-                            Some(&pipelines.color)
-                        }) else {
-                            continue;
-                        };
-                        draws += group.len() as u32;
-                        saved_draws += group
-                            .iter()
-                            .map(|d| d.instances.len() as u32 - 1)
-                            .sum::<u32>();
-                        #[cfg(target_arch = "wasm32")]
-                        if let Some(bundle) = self.bundles.prepare(
-                            &self.ctx,
-                            self.samples,
-                            pipeline,
-                            group,
-                            &self.camera_bind_group,
-                            &self.lighting_bind_group,
-                            self.instances.buffer.as_ref().filter(|_| key.2),
-                        ) {
-                            rpass.execute_bundles(std::iter::once(bundle));
-                            rebind = true;
-                            continue;
-                        }
-                        if rebind {
-                            rpass.set_bind_group(0, &self.camera_bind_group, &[]);
-                            rpass.set_bind_group(2, &self.lighting_bind_group, &[]);
-                            if let Some(buffer) = &self.instances.buffer {
-                                rpass.set_vertex_buffer(1, buffer.slice(..));
-                            }
-                            rebind = false;
-                        }
-                        mesh_group(&mut rpass, pipeline, group);
-                    }
-                }
-                #[cfg(target_arch = "wasm32")]
-                self.bundles.end();
-                if rebind {
-                    rpass.set_bind_group(0, &self.camera_bind_group, &[]);
-                    rpass.set_bind_group(2, &self.lighting_bind_group, &[]);
-                }
-
-                // --- Text quads grouped by shader (no back-cull) ------------------
-                let mut text_by_shader: Vec<(&str, &scene::TexturedQuad)> = self
-                    .text
-                    .quads()
-                    .map(|q| (q.shader_path.as_str(), q))
-                    .collect();
-                text_by_shader.sort_unstable_by_key(|(s, _)| *s);
-
-                let mut current_text_shader: Option<&str> = None;
-                for (shader, quad) in &text_by_shader {
-                    if current_text_shader != Some(shader) {
-                        match self.pipeline_cache.get(&(
-                            shader.to_string(),
-                            false,
-                            false,
-                            self.samples,
-                        )) {
-                            Some(pipeline) => {
-                                rpass.set_pipeline(&pipeline.color);
-                                current_text_shader = Some(shader);
-                            }
-                            None => {
-                                current_text_shader = None;
-                                continue;
-                            }
-                        }
-                    }
-                    if current_text_shader.is_none() {
-                        continue;
-                    }
-                    rpass.set_bind_group(1, &quad.bind_group, &[]);
-                    rpass.set_vertex_buffer(0, quad.vertex_buffer.slice(..));
-                    rpass.set_index_buffer(quad.index_buffer.slice(..), wgpu::IndexFormat::Uint16);
-                    draws += 1;
-                    rpass.draw_indexed(0..6, 0, 0..1);
-                }
-            }
-        }
+        let (count, saved, prepare) = self.main_view.draw(
+            &content,
+            &mut encoder,
+            &frustum,
+            view::Output {
+                color: self.post.target(&view),
+                depth: &self.depth_view,
+                msaa: self.post.msaa.as_ref(),
+                clear: clear_color,
+                rect: clip.filter(|_| camera_vp.is_some()),
+                timestamps: self.timestamps.as_ref().and_then(|timer| timer.writes(1)),
+                capture: false,
+            },
+        )?;
+        draws += count;
+        saved_draws += saved;
+        self.mesh_upload_ms += prepare;
 
         if passes.post {
             let writes = self.timestamps.as_ref().and_then(|timer| timer.writes(2));
@@ -1239,7 +1008,7 @@ impl Renderer {
             cpu_ms: frame_start.elapsed().as_secs_f64() * 1000.0,
             draw_calls: draws,
             unbatched_draw_calls: draws + saved_draws,
-            lighting: self.clusters.stats,
+            lighting: self.main_view.clusters.stats,
             width: self.ctx.config.width,
             height: self.ctx.config.height,
             adapter: self.ctx.adapter_name.clone(),

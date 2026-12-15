@@ -241,7 +241,7 @@ Entity and component management. Methods that accept a raw `entityId` string are
 - `batch.commit()` → `void` — validate and submit numeric changes once
 - `Scene.query({ pose: BuiltInComponents.Transform })` → rows with `entity` and inferred aliases
 - `Scene.query(selectors)` → rows with `entity` and typed `components`
-- `Scene.spawnSprite(texture, shader, position, scale?)` → `Entity` — convenience
+- `Scene.spawnSprite(texture, shader, position, scale?, options?)` → `Entity` — convenience
 - `Scene.spawnMesh(mesh, shader, position, options?)` → `Entity` — convenience
 - `Scene.spawnText(text, position, options)` → `Entity` — convenience
 - `Scene.addAmbientLight(color?, intensity?)` → `Entity` — convenience
@@ -279,11 +279,15 @@ Prefer direct field access on built-in components. Individual scalar, text and a
 
 ### `BuiltInComponents.SpriteRenderer`
 
+- `cameraFeed: string | null`
+- `visibility: "both" | "main" | "camera"`
 - `getTexture()`, `setTexture(path)` — VFS texture path
 - `getShader()`, `setShader(path)` — explicit VFS shader path (see `docs/SHADER.md`)
 
 ### `BuiltInComponents.MeshRenderer`
 
+- `cameraFeed: string | null`
+- `visibility: "both" | "main" | "camera"`
 - `bakeOccluder: boolean`
 - `castShadows: boolean`
 
@@ -301,7 +305,8 @@ Prefer direct field access on built-in components. Individual scalar, text and a
 
 ### `BuiltInComponents.Camera`
 
-- `new BuiltInComponents.Camera({ fovyDegrees?, znear?, zfar?, msaa?, postShader?, postParams? })`
+- `new BuiltInComponents.Camera({ fovyDegrees?, znear?, zfar?, msaa?, postShader?, postParams?, target? })`
+- `target: { name: string, size: [number, number], mirror?: [number, number] } | null`
 
 Makes an entity usable as a scene camera. Requires `core:transform` on the same entity. Activate with `Engine.setMainCamera(entity.id)`.
 

@@ -246,6 +246,29 @@ pub(super) struct Clusters {
 }
 
 impl Clusters {
+    /// Camera grids have independent visibility and rankings. Only reuse
+    /// a shadow layer for the exact light that populated it this frame.
+    pub fn share_shadows(&mut self, primary: &Self) {
+        for (light, (_, id, _, _)) in self.lights.iter_mut().zip(&self.candidates) {
+            if light.shadow >= 0. {
+                continue;
+            }
+            light.shadow = 0.;
+            if let Some((source, _)) =
+                primary
+                    .lights
+                    .iter()
+                    .zip(&primary.candidates)
+                    .find(|(source, (_, key, _, _))| {
+                        source.shadow > 0. && key == id && source.outer_cos == light.outer_cos
+                    })
+            {
+                light.shadow = source.shadow;
+                light.shadow_texel = source.shadow_texel;
+            }
+        }
+    }
+
     pub fn prepare(
         &mut self,
         sources: &FrameLights,

@@ -34,7 +34,11 @@ pub(super) fn source(effect: &str) -> anyhow::Result<String> {
     Ok(src)
 }
 
-fn color_target(ctx: &WgpuContext, samples: u32, [width, height]: [u32; 2]) -> wgpu::TextureView {
+pub(super) fn color_target(
+    ctx: &WgpuContext,
+    samples: u32,
+    [width, height]: [u32; 2],
+) -> wgpu::TextureView {
     let mut usage = wgpu::TextureUsages::RENDER_ATTACHMENT;
     if samples == 1 {
         usage |= wgpu::TextureUsages::TEXTURE_BINDING;
