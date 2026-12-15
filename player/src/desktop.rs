@@ -1008,7 +1008,19 @@ impl ApplicationHandler for Engine {
         }
     }
 
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        // Route by ID before editor focus handling or game input. Late
+        // destroy/resize events from a closed inspector are harmless.
+        if self.window.as_ref().is_none_or(|window| window.id() != id) {
+            let interactive = self.profiler.interactive();
+            if !self.suspended || matches!(event, WindowEvent::CloseRequested) {
+                self.profiler.window_event(id, event);
+            }
+            if self.profiler.interactive() != interactive {
+                self.console_capture_changed();
+            }
+            return;
+        }
         #[cfg(windows)]
         if matches!(
             event,
@@ -1306,6 +1318,14 @@ impl ApplicationHandler for Engine {
         if self.suspended {
             event_loop.set_control_flow(ControlFlow::Wait);
             return;
+        }
+        if let (Some(window), Some(renderer)) = (&self.window, &self.renderer) {
+            let interactive = self.profiler.interactive();
+            self.profiler
+                .update_window(event_loop, window, &renderer.ctx);
+            if self.profiler.interactive() != interactive {
+                self.console_capture_changed();
+            }
         }
         if let Ok(mut input) = self.simulation.shared.input.lock() {
             self.gamepads.poll(

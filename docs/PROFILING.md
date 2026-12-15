@@ -5,6 +5,8 @@
 | Control | Action |
 | --- | --- |
 | Shift + F3 | Toggle a compact graph while playing. From the graph, F3 opens the full inspector. |
+| Pop out or Ctrl + Shift + F3 | Open a native profiler window and return input to the game. The shortcut also works directly from play. |
+| Dock | Return to the in-game inspector. Closing the separate window or pressing Escape there also docks it. |
 | Pause / Resume | Hold or resume the capture. The simulation continues. |
 | Click or drag on the graph | Hold a particular rendered frame. Its tick and hardware results stay attached. |
 | Prev / Next / Slowest | Inspect adjacent world frames or find the longest interval in view. |
@@ -12,6 +14,12 @@
 | Clear | Start a new capture without resetting the game. |
 | Export or Ctrl + F3 | Write a copy of the retained history. Export works during play or while paused. |
 | Copy report path | Copy the path of the finished offline viewer. |
+
+## Using another monitor
+
+On desktop, click **Pop out**. When the OS allows window placement, the inspector starts on a different monitor if available. Drag or resize it as usual. Docking and opening it again keeps its most recent reachable position and size for this session. Graph history, the selected frame, filters and pause state stay together. The game retains its own display settings and renders once per world frame. To interact with the inspector during mouse-look, switch to its window with the OS task switcher. Return focus to the game to play.
+
+The separate window only draws the profiler. It shares the game's GPU device and uses its own swapchain and acquisition worker. The live view refreshes at about 30 Hz, with extra updates for interaction. Frame capture still follows every rendered world frame. Inspector rendering is outside the game's GPU timestamp ranges and still competes for system resources. For repeatable measurements use a silent capture. If the GPU or window system cannot open the second surface, the inspector stays in the game. Browser and Xbox players do not open desktop windows.
 
 ## Read a hitch
 
@@ -42,7 +50,7 @@ All files stay local. Captures contain adapter and game names, mod names, operat
 
 | Environment variable | Purpose |
 | --- | --- |
-| `WHATEVER_PROFILE` | `hud`, `full` or `capture` to record without an overlay. |
+| `WHATEVER_PROFILE` | Start in `hud`, `full`, `window` or silent `capture` mode. |
 | `WHATEVER_PROFILE_DIR` | Parent folder. Also starts a silent capture if no mode is set and exports the last history on normal shutdown. |
 | `WHATEVER_PROFILE_FRAMES` | Bounded history size, default 1200 world frames, range 60–7200. |
 | `WHATEVER_PROFILE_HZ` | Target for diagnostics, default 60. Independent of VSync and frame cap. |

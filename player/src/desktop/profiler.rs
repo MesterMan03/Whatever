@@ -2,6 +2,9 @@
 //! readout stays independent, as does low-level CSV tracing.
 mod details;
 mod panel;
+#[cfg(test)]
+mod tests;
+mod window;
 
 use std::path::PathBuf;
 use std::thread::JoinHandle;
@@ -14,6 +17,7 @@ enum Mode {
     Capture,
     Hud,
     Full,
+    Separate,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
@@ -28,6 +32,8 @@ enum Page {
 type Writer = JoinHandle<anyhow::Result<PathBuf>>;
 
 pub(super) struct Profiler {
+    secondary: Option<window::Inspector>,
+    geometry: Option<window::Geometry>,
     history: History,
     name: String,
     mode: Mode,
@@ -55,6 +61,7 @@ impl Profiler {
             .filter(|p| !p.is_empty())
             .map(PathBuf::from);
         let mode = match std::env::var("WHATEVER_PROFILE").as_deref() {
+            Ok("window") => Mode::Separate,
             Ok("full") => Mode::Full,
             Ok("hud") => Mode::Hud,
             Ok("capture") => Mode::Capture,
@@ -71,6 +78,8 @@ impl Profiler {
             .unwrap_or(60);
         let history = History::new(capacity, rate);
         Self {
+            secondary: None,
+            geometry: None,
             history,
             name: name.into(),
             mode,
@@ -108,7 +117,23 @@ impl Profiler {
     pub fn recording(&self) -> bool {
         self.mode != Mode::Closed && !self.paused
     }
+
+    fn move_inspector(&mut self) {
+        if matches!(self.mode, Mode::Closed | Mode::Capture) {
+            self.previous = self.mode;
+        }
+        self.mode = if self.mode == Mode::Separate {
+            Mode::Full
+        } else {
+            Mode::Separate
+        };
+    }
+
     pub fn toggle(&mut self, escape: bool) {
+        if !escape && self.modifiers.control_key() && self.modifiers.shift_key() {
+            self.move_inspector();
+            return;
+        }
         if !escape && self.modifiers.control_key() {
             self.save();
             return;
@@ -120,7 +145,7 @@ impl Profiler {
             } else {
                 Mode::Hud
             }
-        } else if self.interactive() {
+        } else if matches!(self.mode, Mode::Full | Mode::Separate) {
             self.previous
         } else {
             if self.mode != Mode::Hud {
@@ -139,7 +164,7 @@ impl Profiler {
             queue.request_heap();
         }
         queue.enable(self.recording());
-        if self.recording() || self.interactive() {
+        if self.recording() || matches!(self.mode, Mode::Full | Mode::Separate) {
             self.history.ingest_ticks(queue);
         }
         if self.writer.as_ref().is_some_and(JoinHandle::is_finished) {
@@ -191,16 +216,19 @@ impl Profiler {
         }
     }
     pub fn draw(&mut self, ctx: &egui::Context) {
-        if matches!(self.mode, Mode::Closed | Mode::Capture) {
+        if !matches!(self.mode, Mode::Full | Mode::Hud) {
             return;
         }
+        self.display(ctx);
+    }
+    fn display(&mut self, ctx: &egui::Context) {
         let now = now_ms();
         if now - self.updated > 180. {
             self.stats = self.history.summary(self.visible);
             self.updated = now;
         }
         match self.mode {
-            Mode::Full => self.panel(ctx),
+            Mode::Full | Mode::Separate => self.panel(ctx),
             Mode::Hud => self.hud(ctx),
             _ => {}
         }

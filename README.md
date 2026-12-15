@@ -228,6 +228,7 @@ player/                 Whatever executable; depends on shared engine crate
   src/desktop/          Window bootstrap, frame acquisition, keyboard/mouse input and cursor
     profiler.rs         F3 profiler controls, recording and background export
     profiler/           Inspector window, live graphs, HUD and detail views
+      window.rs         Detachable monitor-aware UI and secondary swapchain
   web/                  WebAssembly player and browser event loop
     src/                Rust entry point, input and console logging
     site/               Embeddable page, guest bridge, input and audio
@@ -448,6 +449,7 @@ A private test client can set `WHATEVER_BACKGROUND_TEST=1` and `WHATEVER_TEST_ST
 For isolated desktop integration tests, launch a private client with both `WHATEVER_BACKGROUND_TEST=1` and `WHATEVER_STEP_INPUT=1`. Its standard input accepts a JSON line per step, for example `{"ticks":3,"keys":["KeyW"],"mouse":[4,-2],"left":false,"done":17}`. Key and mouse button states are held for the specified 1–3600 ticks. Pointer movement and optional `text` apply once. The normal simulation, scripts and physics run for each tick, then wait for the next step. `STEP_RATE` reports the initial tick frequency and `STEP_FINISHED 17` acknowledges simulation completion through logging. Allow the renderer to present before capturing. Closing the pipe stops the test. The mode has no world inspection, console command or focus control interface.
 
 On desktop, **F3** opens the [frame profiler](docs/PROFILING.md).
+**Pop out** moves it to a separate window. **Ctrl+Shift+F3** opens that window directly or docks it again.
 **Shift+F3** toggles the compact live graph. **F1** keeps the quick debug overlay.
 
 Server mode creates no window, graphics context, egui context or audio output device. It uses the same simulation worker with empty input. Enter built-in or mod console commands on stdin (`help`, `help dev`, `netdemo codec`). Stop it with Ctrl+C, SIGTERM on Unix, or `quit` / `stop`. The executable still links desktop libraries; a smaller server-only build is separate future work.

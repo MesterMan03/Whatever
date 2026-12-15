@@ -107,6 +107,12 @@ impl Profiler {
     }
 
     pub(super) fn panel(&mut self, ctx: &Context) {
+        if self.mode == Mode::Separate {
+            egui::CentralPanel::default()
+                .frame(frame().corner_radius(0))
+                .show(ctx, |ui| self.contents(ui));
+            return;
+        }
         let size = ctx.screen_rect().size();
         let w = (size.x - 64.).clamp(280., 1270.);
         let h = (size.y - 64.).clamp(300., 854.);
@@ -122,63 +128,62 @@ impl Profiler {
             .max_size(vec2((size.x - 34.).max(280.), (size.y - 34.).max(300.)))
             .frame(frame())
             .order(egui::Order::Foreground)
-            .show(ctx, |ui| {
-                style(ui);
-                let wide = ui.available_width() > 760.;
-                self.header(ui, wide);
-                if self.history.frames.is_empty() {
-                    ui.label(RichText::new("Collecting the first rendered frame…").color(SUB));
-                    return;
+            .show(ctx, |ui| self.contents(ui));
+    }
+
+    fn contents(&mut self, ui: &mut Ui) {
+        style(ui);
+        let wide = ui.available_width() > 830.;
+        self.header(ui, wide);
+        if self.history.frames.is_empty() {
+            ui.label(RichText::new("Collecting the first rendered frame…").color(SUB));
+            return;
+        }
+        let height = ui.available_height();
+        if height > 426. && wide {
+            self.metrics(ui);
+        }
+        self.chart_controls(ui, wide);
+        self.plot(ui, (height * 0.215).clamp(65., 170.), true);
+        self.selection(ui, wide);
+        ui.separator();
+        ui.horizontal_wrapped(|ui| {
+            for (tab, label) in [
+                (Page::Gpu, "GPU passes"),
+                (Page::Cpu, "CPU stages"),
+                (Page::Scripts, "Scripts"),
+                (Page::Materials, "Materials"),
+                (Page::Scene, "Scene"),
+                (Page::Summary, "Statistics"),
+            ] {
+                let color = if self.page == tab { CPU } else { SUB };
+                if ui
+                    .selectable_label(self.page == tab, RichText::new(label).color(color).strong())
+                    .clicked()
+                {
+                    self.page = tab;
+                    self.filter.clear();
                 }
-                let height = ui.available_height();
-                if height > 426. && wide {
-                    self.metrics(ui);
-                }
-                self.chart_controls(ui, wide);
-                self.plot(ui, (height * 0.215).clamp(65., 170.), true);
-                self.selection(ui, wide);
-                ui.separator();
-                ui.horizontal_wrapped(|ui| {
-                    for (tab, label) in [
-                        (Page::Gpu, "GPU passes"),
-                        (Page::Cpu, "CPU stages"),
-                        (Page::Scripts, "Scripts"),
-                        (Page::Materials, "Materials"),
-                        (Page::Scene, "Scene"),
-                        (Page::Summary, "Statistics"),
-                    ] {
-                        let color = if self.page == tab { CPU } else { SUB };
-                        if ui
-                            .selectable_label(
-                                self.page == tab,
-                                RichText::new(label).color(color).strong(),
-                            )
-                            .clicked()
-                        {
-                            self.page = tab;
-                            self.filter.clear();
-                        }
-                    }
-                    if wide {
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.filter)
-                                    .desired_width(140.)
-                                    .hint_text("Filter rows"),
-                            );
-                        });
-                    }
+            }
+            if wide {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.filter)
+                            .desired_width(140.)
+                            .hint_text("Filter rows"),
+                    );
                 });
-                let max = (ui.available_height() - 25.).max(60.);
-                egui::ScrollArea::vertical()
-                    .id_salt(("profile-details", self.page as u8))
-                    .max_height(max)
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        self.details(ui, wide);
-                    });
-                self.footer(ui);
+            }
+        });
+        let max = (ui.available_height() - 25.).max(60.);
+        egui::ScrollArea::vertical()
+            .id_salt(("profile-details", self.page as u8))
+            .max_height(max)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                self.details(ui, wide);
             });
+        self.footer(ui);
     }
     fn header(&mut self, ui: &mut Ui, wide: bool) {
         ui.horizontal_wrapped(|ui| {
@@ -213,8 +218,23 @@ impl Profiler {
                     });
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Close   F3").clicked() {
+                if ui
+                    .button(if wide { "Close   F3" } else { "Close" })
+                    .clicked()
+                {
                     self.toggle(true);
+                }
+                let detached = self.mode == Mode::Separate;
+                if ui
+                    .button(if detached { "Dock" } else { "Pop out" })
+                    .on_hover_text(if detached {
+                        "Move back into the game · Ctrl+Shift+F3"
+                    } else {
+                        "Open on a separate display while playing · Ctrl+Shift+F3"
+                    })
+                    .clicked()
+                {
+                    self.move_inspector();
                 }
                 if ui
                     .button("HUD")

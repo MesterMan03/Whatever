@@ -2,6 +2,12 @@ use anyhow::Context;
 use std::sync::Arc;
 use web_time::Instant;
 pub struct WgpuContext {
+    // Keep the originating handles so secondary desktop surfaces can be
+    // checked against the exact adapter and share the existing GPU queue.
+    #[cfg(not(any(target_arch = "wasm32", target_vendor = "uwp")))]
+    instance: wgpu::Instance,
+    #[cfg(not(any(target_arch = "wasm32", target_vendor = "uwp")))]
+    adapter: wgpu::Adapter,
     pub adapter_name: String,
     pub(super) profile_on_start: bool,
     // Only the desktop acquisition worker shares the surface across threads.
@@ -143,11 +149,46 @@ impl WgpuContext {
                 adapter.get_info().name,
                 adapter.get_info().backend
             ),
+            #[cfg(not(any(target_arch = "wasm32", target_vendor = "uwp")))]
+            instance,
+            #[cfg(not(any(target_arch = "wasm32", target_vendor = "uwp")))]
+            adapter,
             surface,
             device,
             queue,
             config,
             presenter,
+        })
+    }
+
+    /// Create an independently paced desktop swapchain. No scene resources,
+    /// device initialization or world rendering are repeated for this window.
+    #[cfg(not(any(target_arch = "wasm32", target_vendor = "uwp")))]
+    pub fn auxiliary_surface(
+        &self,
+        target: impl Into<wgpu::SurfaceTarget<'static>>,
+        [width, height]: [u32; 2],
+    ) -> anyhow::Result<Self> {
+        let surface = self.instance.create_surface(target)?;
+        anyhow::ensure!(
+            self.adapter.is_surface_supported(&surface),
+            "GPU cannot present to this window"
+        );
+        let mut config = surface
+            .get_default_config(&self.adapter, width.max(1), height.max(1))
+            .context("no compatible auxiliary surface format")?;
+        config.present_mode = wgpu::PresentMode::AutoNoVsync;
+        surface.configure(&self.device, &config);
+        Ok(Self {
+            instance: self.instance.clone(),
+            adapter: self.adapter.clone(),
+            profile_on_start: false,
+            adapter_name: self.adapter_name.clone(),
+            surface: Arc::new(surface),
+            device: self.device.clone(),
+            queue: self.queue.clone(),
+            config,
+            presenter: None,
         })
     }
 
