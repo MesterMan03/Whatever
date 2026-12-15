@@ -332,6 +332,7 @@ tools/                  VM builds, generated assets and integration tests
   web-files.ts          Browser player file list used by tools
   build-native.ts       Shared native build, loader setup and standalone game launcher
   xbox-player/          Xbox player kit, VM image and optional trusted JavaScriptCore builds
+    standalone-jsc.ts   Prepare and verify the reusable Xbox JavaScriptCore DLL and licenses
     shaders.ts          Stage the matching DX12 renderer and UI shader sources
     shader-cache.rs     Look up packaged shader bytecode with a runtime fallback
   native-libraries.ts   Native dependency closure, deduplication and relative loader paths
@@ -341,6 +342,7 @@ tools/                  VM builds, generated assets and integration tests
   test-msi.ps1          Disposable-runner install, repair, upgrade and uninstall checks
   process.ts            Native child-process capture for packaging and tests
   tests/native.ts       Shared debug/release binary selection for integration tests
+  tests/xbox-jsc.test.ts  Xbox JavaScriptCore cache reuse and invalidation
   tests/studio.ts       Packed-game Studio workflow and headless player checks
   tests/studio-report.ts  Local walkthrough, screenshots and validation results
   generate-starter.py   Reproducible official library content generation

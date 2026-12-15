@@ -126,14 +126,54 @@ jobs:
       - name: Install Rust sources for the Xbox player
         if: runner.os == 'Windows'
         run: rustup toolchain install nightly-2026-09-15 --profile minimal --component rust-src
+      # The DLL and both license files are independent of Whatever's version.
+      # An exact key avoids mixing WebKit revisions, compiler flags or UWP patches.
+      - name: Restore standalone Xbox JavaScriptCore
+        if: runner.os == 'Windows'
+        id: xbox-jsc
+        uses: actions/cache/restore@v4
+        with:
+          path: target/xbox-jsc/runtime
+          key: xbox-jsc-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/xbox-player/build-jsc.ps1', 'tools/xbox-player/jsc-uwp.patch') }}
       - name: Set up Python for the standalone Xbox JavaScriptCore build
         if: runner.os == 'Windows'
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Verify or build standalone Xbox JavaScriptCore
+        if: runner.os == 'Windows'
+        run: |
+          bun test tools/tests/xbox-jsc.test.ts
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          bun tools/xbox-player/standalone-jsc.ts
+      - name: Save standalone Xbox JavaScriptCore before packaging
+        if: runner.os == 'Windows' && steps.xbox-jsc.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: target/xbox-jsc/runtime
+          key: ${{ steps.xbox-jsc.outputs.cache-primary-key }}
+      # Cargo rechecks the dependencies and sources for each build. Keep the
+      # two feature sets separate and never restore the kit completion markers.
+      - name: Cache Windows cross-compilation outputs
+        if: runner.os == 'Windows'
+        uses: actions/cache@v4
+        with:
+          path: |
+            target/xbox-player/cargo/host
+            target/xbox-player/cargo/target
+            target/xbox-jsc/cargo/target
+            target/wasm32-unknown-unknown/release
+            target/web-tools
+          key: editor-cross-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('tools/xbox-player/build-engine.ts') }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            editor-cross-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('tools/xbox-player/build-engine.ts') }}-
       - name: Build WebGPU player for the portable editor
         shell: bash
         run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            export CARGO_INSTALL_ROOT="$PWD/target/web-tools"
+            export PATH="$CARGO_INSTALL_ROOT/bin:$PATH"
+          fi
           cargo install wasm-bindgen-cli --version 0.2.121 --locked
           bun run build:web
           bun run test:web
