@@ -438,8 +438,9 @@ editor listener or control endpoint.
 `.github/workflows/editor.yml` builds, tests and packages native editor
 archives and installers for Windows/Linux x86_64 and macOS arm64. It runs for pull requests, main pushes and
 manual dispatch. Version releases promote its exact artifacts only after all three
-platforms pass on the tagged commit on `main`. Missing or expired artifacts block
-publication; the release workflow also supports retrying an existing tag through
+platforms pass on the tagged commit on `main`. For v0.14.0 only, the release
+requires and ships the verified Windows and Linux builds. Missing or expired
+artifacts for a required platform block publication. The release workflow also supports retrying an existing tag through
 manual dispatch. The Wasm guest is built before native engine checks. Optimized Rust outputs
 are cached by platform, compiler and Cargo configuration immediately after the
 release build, before packaging starts. Artifacts include:
