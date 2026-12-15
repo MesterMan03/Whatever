@@ -190,7 +190,7 @@ impl Engine {
             }
             return Ok(ready);
         }
-        if self.vsync {
+        if self.vsync || (renderer.can_stage_frame() && !renderer.follow_up_pending()) {
             Ok(None)
         } else {
             renderer.ctx.acquire_frame()
@@ -1339,7 +1339,7 @@ impl ApplicationHandler for Engine {
                         .is_some_and(|link| link.inspecting()),
             );
         }
-        let Some(acquirer) = self.frame_acquirer.as_mut() else {
+        let Some(acquirer) = self.frame_acquirer.as_ref() else {
             return;
         };
         let poll_deadline = Instant::now() + std::time::Duration::from_millis(8);
@@ -1348,21 +1348,25 @@ impl ApplicationHandler for Engine {
             event_loop.set_control_flow(ControlFlow::WaitUntil(poll_deadline));
         } else if self.frame_clock.ready(Instant::now()) {
             event_loop.set_control_flow(ControlFlow::Wait);
-            if self.vsync {
-                if let Err(error) = acquirer.request() {
+            let stage = self
+                .renderer
+                .as_ref()
+                .is_some_and(|r| r.can_stage_frame() && !r.follow_up_pending());
+            if self.vsync || stage {
+                // wgpu 25 keeps a device fence read lock while DXGI waits
+                // for a back buffer. Queue::submit takes the write lock.
+                // Put the offscreen work on the GPU *before* asking DXGI
+                // for the next image so that the GPU can run during the wait.
+                // Even with VSync off, frame-latency throttling can block
+                // get_current_texture for most of a GPU frame.
+                if stage {
+                    self.frame(None);
+                }
+                if let Some(acquirer) = &mut self.frame_acquirer
+                    && let Err(error) = acquirer.request()
+                {
                     tracing::error!("surface frame: {error:#}");
                     event_loop.exit();
-                    return;
-                }
-                // DXGI may block until the previous picture is retired.
-                // Submit scene work concurrently. A resize is deferred until
-                // the worker returns its one outstanding surface texture.
-                if self
-                    .renderer
-                    .as_ref()
-                    .is_some_and(|r| r.can_stage_frame() && !r.follow_up_pending())
-                {
-                    self.frame(None);
                 }
             } else if let Some(window) = &self.window {
                 window.request_redraw();
