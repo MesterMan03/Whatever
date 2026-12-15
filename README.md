@@ -139,7 +139,7 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
       render/view.rs    Shared scene pass for the main camera, feeds and glass
       render/web.rs     WebGPU command reuse for unchanged mesh batches
       reconstruction.rs Scene scaling, frame interpolation and presentation history
-      reconstruction/   Direct3D 12 dispatch and native spatial upscalers
+      reconstruction/   Direct3D 12 spatial and temporal upscalers, motion and frame generation
       reconstruction.wgsl  Bounded cubic filtering, depth reprojection and optical flow
       opening.rs        First scene worker, model and shader loading progress
       xbox_shaders.rs   Windows export of Direct3D shader stages for Xbox
@@ -195,7 +195,7 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
     debug.rs            Debug switches and category logging
     logging.rs          Log files, rotation and tracing setup
     watchdog.rs         Slow-tick diagnostics
-  vendor/               Pinned NVIDIA Image Scaling and AMD FidelityFX FSR 1 shader sources
+  vendor/               NVIDIA Image Scaling, AMD FSR 1 shaders and the signed FSR 3.1 runtime
   resources/RUNTIME-LICENSES.md  Embedded scripting and graphics third-party notices
   resources/JSC-LICENSES.txt    JavaScriptCore and ICU notices for Windows exports
   resources/core/       Stock core template packaged with the editor

@@ -137,7 +137,7 @@ impl Pass {
     }
 }
 
-fn resource(texture: &Texture) -> Result<ID3D12Resource> {
+pub(super) fn resource(texture: &Texture) -> Result<ID3D12Resource> {
     // SAFETY: take a COM reference without altering wgpu's handle. The packet
     // also retains wgpu texture handles, protecting placed resource allocations.
     unsafe { texture.as_hal::<Dx12, _, _>(|t| t.map(|t| t.raw_resource().clone())) }

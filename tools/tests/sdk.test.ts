@@ -133,7 +133,7 @@ test("presentation reports the requested method and validates options before IPC
     const path = "../../runtime/dist/index.js?presentation";
     const { Window } = await import(path) as typeof import("../../runtime/dist/index.js");
     Window.setPresentation();
-    for (const upscaler of ["nis", "fsr1", "catmullRom"] as const) {
+    for (const upscaler of ["nis", "fsr1", "fsr3", "catmullRom"] as const) {
       Window.setPresentation({ upscaler, renderScale: 0.67, sharpness: 0.7, frameGeneration: true });
     }
     for (const upscaler of ["vendor", null, 2, ["nis"]])
@@ -143,7 +143,7 @@ test("presentation reports the requested method and validates options before IPC
     Window.resetPresentation();
     expect(messages).toEqual([
       { type: "SetPresentation", upscaler: "auto", render_scale: 1, sharpness: 0.35, frame_generation: false },
-      ...["nis", "fsr1", "catmullRom"].map((upscaler) => ({
+      ...["nis", "fsr1", "fsr3", "catmullRom"].map((upscaler) => ({
         type: "SetPresentation", upscaler, render_scale: 0.67, sharpness: 0.7, frame_generation: true,
       })),
       { type: "ResetPresentation" },

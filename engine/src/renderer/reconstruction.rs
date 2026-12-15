@@ -18,6 +18,7 @@ pub enum Upscaler {
     Auto,
     Nis,
     Fsr1,
+    Fsr3,
     CatmullRom,
 }
 
@@ -27,6 +28,7 @@ impl Upscaler {
             Self::Auto => "auto",
             Self::Nis => "nis",
             Self::Fsr1 => "fsr1",
+            Self::Fsr3 => "fsr3",
             Self::CatmullRom => "catmullRom",
         }
     }
@@ -172,6 +174,10 @@ struct Filters {
 pub(super) struct Reconstruction {
     #[cfg(all(windows, not(target_vendor = "uwp")))]
     native: Option<Box<dx12::Native>>,
+    #[cfg(all(windows, not(target_vendor = "uwp"), target_arch = "x86_64"))]
+    fidelity: Option<Box<dx12::fidelity::Temporal>>,
+    #[cfg(all(windows, not(target_vendor = "uwp"), target_arch = "x86_64"))]
+    projection: [f32; 3],
     output: [u32; 2],
     filters: Option<Filters>,
     images: Option<Images>,
@@ -294,18 +300,68 @@ impl Reconstruction {
         Self {
             size,
             output: size,
+            #[cfg(all(windows, not(target_vendor = "uwp"), target_arch = "x86_64"))]
+            projection: [0.1, 1000., std::f32::consts::FRAC_PI_3],
             ..Self::default()
         }
     }
     pub fn reset(&mut self) {
         self.last = None;
         self.pending = false;
+        #[cfg(all(windows, not(target_vendor = "uwp"), target_arch = "x86_64"))]
+        if let Some(fidelity) = &mut self.fidelity {
+            fidelity.reset();
+        }
     }
     pub fn active(&self) -> bool {
         self.images.is_some()
     }
 
+    pub fn set_camera(&mut self, camera: Option<&crate::ecs::CameraComponent>) {
+        #[cfg(all(windows, not(target_vendor = "uwp"), target_arch = "x86_64"))]
+        if let Some(c) = camera {
+            self.projection = [c.znear, c.zfar, c.fovy_degrees.to_radians()];
+        }
+        let _ = camera;
+    }
+
+    fn has_fidelity(&self) -> bool {
+        #[cfg(all(windows, not(target_vendor = "uwp"), target_arch = "x86_64"))]
+        {
+            return self.fidelity.is_some();
+        }
+        #[cfg(not(all(windows, not(target_vendor = "uwp"), target_arch = "x86_64")))]
+        {
+            false
+        }
+    }
+
+    pub fn jitter(&self, vp: Mat4) -> Mat4 {
+        #[cfg(all(windows, not(target_vendor = "uwp"), target_arch = "x86_64"))]
+        if let Some(fidelity) = &self.fidelity {
+            return fidelity.jittered(vp);
+        }
+        vp
+    }
+
+    pub fn generator(&self) -> &'static str {
+        if self.settings.frame_generation && self.has_fidelity() {
+            "fsr3"
+        } else if self
+            .images
+            .as_ref()
+            .is_some_and(|images| images.history.is_some())
+        {
+            "motion"
+        } else {
+            "off"
+        }
+    }
+
     pub fn provider(&self) -> &'static str {
+        if self.settings.upscaler == Upscaler::Fsr3 && self.has_fidelity() {
+            return Upscaler::Fsr3.key();
+        }
         if self.size == self.output {
             return "native";
         }
@@ -327,14 +383,30 @@ impl Reconstruction {
     ) {
         let settings = settings.bounded();
         let size = settings.size(output);
-        let temporal = settings.frame_generation;
-        let active = temporal || size != output;
+        let wants_fsr3 = settings.upscaler == Upscaler::Fsr3;
         let scaled = size != output;
-        let realloc = size != self.size
-            || active != self.active()
+        let changed = size != self.size
             || output != self.output
             || self.settings.upscaler != settings.upscaler
-            || temporal != self.settings.frame_generation;
+            || settings.frame_generation != self.settings.frame_generation;
+        let previous_vendor = self.has_fidelity();
+        #[cfg(all(windows, not(target_vendor = "uwp"), target_arch = "x86_64"))]
+        if changed || self.fidelity.as_ref().is_some_and(|f| f.samples != samples) {
+            self.fidelity = None;
+            if (wants_fsr3 || settings.frame_generation) && format.is_srgb() {
+                match dx12::fidelity::Temporal::new(device, format, size, output, samples, settings)
+                {
+                    Ok(fidelity) => self.fidelity = Some(Box::new(fidelity)),
+                    Err(error) => {
+                        tracing::warn!("AMD FSR 3.1 unavailable, using fallback: {error:#}")
+                    }
+                }
+            }
+        }
+        let vendor = self.has_fidelity();
+        let active = settings.frame_generation || scaled || (wants_fsr3 && vendor);
+        let temporal = settings.frame_generation && !vendor;
+        let realloc = changed || previous_vendor != vendor || active != self.active();
         #[cfg(all(windows, not(target_vendor = "uwp")))]
         let native_change = realloc || settings.sharpness != self.settings.sharpness;
         self.output = output;
@@ -343,7 +415,11 @@ impl Reconstruction {
         #[cfg(all(windows, not(target_vendor = "uwp")))]
         if native_change {
             self.native = None;
-            if scaled && settings.upscaler != Upscaler::CatmullRom {
+            if scaled && settings.upscaler != Upscaler::CatmullRom && !(wants_fsr3 && vendor) {
+                let mut settings = settings;
+                if wants_fsr3 {
+                    settings.upscaler = Upscaler::Fsr1;
+                }
                 match dx12::Native::new(device, queue, format, size, output, settings) {
                     Ok(native) => self.native = Some(Box::new(native)),
                     Err(error) => {
@@ -436,6 +512,16 @@ impl Reconstruction {
         timer: Option<&super::timestamps::Timestamps>,
         midpoint: bool,
     ) {
+        #[cfg(all(windows, not(target_vendor = "uwp"), target_arch = "x86_64"))]
+        if self.pending
+            && !midpoint
+            && self
+                .fidelity
+                .as_ref()
+                .is_some_and(|f| f.endpoint(device, encoder, output, timer))
+        {
+            return;
+        }
         let (Some(filters), Some(images)) = (&self.filters, &self.images) else {
             return;
         };
@@ -487,14 +573,18 @@ impl Reconstruction {
         depth: &TextureView,
         output: &TextureView,
         sample: Option<Sample>,
+        scene: Option<&super::Scene>,
         timer: Option<&super::timestamps::Timestamps>,
     ) -> u32 {
         let timing = |stage| timer.and_then(|t| t.pass(stage, "", Default::default()));
-        let (Some(filters), Some(images)) = (&self.filters, &self.images) else {
+        let Some(filters) = &self.filters else {
             return 0;
         };
-        let transform = if self.settings.frame_generation {
-            let previous = std::mem::replace(&mut self.last, sample);
+        if self.images.is_none() {
+            return 0;
+        }
+        let previous = std::mem::replace(&mut self.last, sample);
+        let transform = if self.settings.frame_generation && !self.has_fidelity() {
             sample
                 .zip(previous)
                 .and_then(|(now, before)| now.reproject_previous(before))
@@ -510,6 +600,45 @@ impl Reconstruction {
             self.settings.render_scale,
         ]);
         queue.write_buffer(&filters.params, 0, bytemuck::cast_slice(&constants));
+        #[cfg(all(windows, not(target_vendor = "uwp"), target_arch = "x86_64"))]
+        if let (Some(fidelity), Some(sample)) = (&self.fidelity, sample) {
+            let spatial = fidelity.spatial.as_ref().map(|s| s.view.clone());
+            if let Some(target) = &spatial {
+                self.spatial(device, queue, encoder, target, timer, false);
+            }
+            if let (Some(fidelity), Some(images)) = (&mut self.fidelity, &self.images) {
+                match fidelity.render(
+                    device,
+                    queue,
+                    encoder,
+                    depth,
+                    &images.current.view,
+                    output,
+                    scene,
+                    sample,
+                    previous,
+                    self.projection,
+                    self.settings.sharpness,
+                    timer,
+                ) {
+                    Ok((draws, pending)) => {
+                        self.pending = pending;
+                        return draws + u32::from(spatial.is_some());
+                    }
+                    Err(error) => {
+                        tracing::warn!(
+                            "AMD FSR 3.1 dispatch failed, disabling temporal effects: {error:#}"
+                        );
+                        self.fidelity = None;
+                        self.reset();
+                    }
+                }
+            }
+        }
+        let _ = scene;
+        let (Some(filters), Some(images)) = (&self.filters, &self.images) else {
+            return 0;
+        };
         let (Some(_), Some(pipes), Some(history)) = (transform, &filters.temporal, &images.history)
         else {
             self.spatial(device, queue, encoder, output, timer, false);
@@ -724,6 +853,7 @@ mod tests {
                     &depth,
                     &output,
                     Some(sample),
+                    None,
                     None,
                 );
                 queue.submit([encoder.finish()]);

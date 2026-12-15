@@ -421,6 +421,13 @@ impl Scene {
                 contents: bytemuck::cast_slice(&transformed),
                 usage: wgpu::BufferUsages::VERTEX
                     | wgpu::BufferUsages::COPY_DST
+                    | if !cached.geometry.skins.is_empty() {
+                        // Temporal reconstruction retains the prior deformed
+                        // positions on the GPU only when a consumer is active.
+                        wgpu::BufferUsages::COPY_SRC
+                    } else {
+                        wgpu::BufferUsages::empty()
+                    }
                     | if cached.bind_pose.is_some() {
                         wgpu::BufferUsages::STORAGE
                     } else {

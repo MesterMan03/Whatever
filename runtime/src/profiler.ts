@@ -15,6 +15,8 @@ export interface FrameTimings {
   /** Effective provider after hardware and scale checks. */
   upscaler: "native" | Exclude<Upscaler, "auto">;
   requestedUpscaler: Upscaler;
+  /** Active frame generator. Motion is the portable engine fallback. */
+  frameGenerator: "off" | "fsr3" | "motion";
   frameMs: number;
   cpuMs: number;
   acquireMs: number;

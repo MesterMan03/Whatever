@@ -133,7 +133,7 @@ provides autocomplete for supported key names. Existing `.includes()` checks wor
 - `Window.editText(text: string, maxLength?: number): Promise<string | null>` (Xbox)
 
 - `Window.setTitle(title)` — change the window title
-- [`Window.setPresentation(options?: PresentationOptions)`](../docs/SCRIPTING.md#windowsetpresentationoptions-presentationoptions) selects the render scale, sharpening, frame generation and `upscaler` (`"auto"`, `"nis"`, `"fsr1"` or `"catmullRom"`). Read `Profiler.latest()?.frame?.upscaler` for the effective method.
+- [`Window.setPresentation(options?: PresentationOptions)`](../docs/SCRIPTING.md#windowsetpresentationoptions-presentationoptions) selects the render scale, sharpening, frame generation and `upscaler` (`"auto"`, `"nis"`, `"fsr1"`, `"fsr3"` or `"catmullRom"`). On Windows x64 DX12, use `"fsr3"` at scale 1 for Native AA. AMD frame generation works with every upscaler. Read `Profiler.latest()?.frame?.upscaler` and `frameGenerator` for the effective methods.
 - `Window.resetPresentation()`
 - `Window.setSize(width, height)` — request a new inner size in physical pixels (no-op in fullscreen modes)
 - `Window.setMode(mode)` — set display mode: `"windowed"`, `"borderless"`, or `"fullscreen"`

@@ -396,6 +396,9 @@ impl Rows<'_> {
             "native" => "Native",
             "nis" => "NVIDIA NIS",
             "fsr1" => "AMD FSR 1",
+            "fsr3" => "AMD FSR 3.1",
+            "motion" => "Motion interpolation",
+            "off" => "Off",
             "catmullRom" => "Catmull-Rom",
             _ => "—",
         };
@@ -404,6 +407,12 @@ impl Rows<'_> {
             method(t.requested_upscaler.key()),
             "Active upscaler",
             method(&t.upscaler),
+        );
+        self.pair(
+            "Frame generation",
+            method(&t.frame_generator),
+            "Total presents",
+            t.presented_frames,
         );
         self.pair(
             "World frames",

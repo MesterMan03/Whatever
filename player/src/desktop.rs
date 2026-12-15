@@ -530,17 +530,22 @@ impl Engine {
                     renderer.mesh_upload_ms,
                     t.unbatched_draw_calls
                 )?;
-                if t.width != t.render_width
-                    || t.height != t.render_height
-                    || renderer.follow_up_pending()
+                let scaled = t.width != t.render_width || t.height != t.render_height;
+                if scaled
+                    || t.upscaler == "fsr3"
+                    || t.frame_generator != "off"
+                    || t.requested_upscaler.key() == "fsr3"
                 {
                     writeln!(
                         file,
-                        "upscaler,{},{},{}",
+                        "upscaler,{},{},{},{}",
                         t.frame_number,
                         t.requested_upscaler.key(),
-                        t.upscaler
+                        t.upscaler,
+                        t.frame_generator
                     )?;
+                }
+                if scaled || renderer.follow_up_pending() {
                     writeln!(
                         file,
                         "reconstruct,{},{},{},{},{},{}",

@@ -472,14 +472,22 @@ Window.setPresentation({ upscaler: "auto", renderScale: 2 / 3, sharpness: 0.35, 
 ```
 
 - `upscaler` selects `"auto"` (default), `"nis"` (NVIDIA Image Scaling),
-  `"fsr1"` (AMD FidelityFX Super Resolution 1) or `"catmullRom"`.
+  `"fsr1"` (AMD FidelityFX Super Resolution 1), `"fsr3"` (AMD FSR 3.1 temporal)
+  or `"catmullRom"`.
   On DX12 desktop Windows Auto chooses NIS on NVIDIA and FSR 1 elsewhere.
-  The portable Catmull-Rom path backs up unsupported devices and platforms.
+  At full resolution only FSR 3.1 requests temporal Native AA. On Windows x64
+  DX12, FSR 3.1 uses current depth, camera and mesh motion, a reactive mask
+  and a subpixel sample sequence. If unavailable, scaled output falls back
+  to FSR 1 on DX12, then portable Catmull-Rom.
 - `renderScale` sets the fraction of each dimension from 0.5 to 1 (default 1).
   A 3840 × 2160 panel at two thirds renders the scene at 2560 × 1440.
 - `sharpness` controls detail recovery during enlargement, 0 to 1 (default 0.35).
 - `frameGeneration` optionally inserts a motion-compensated midpoint between two
-  scene frames (default false). It needs a history frame, GPU time and display
+  scene frames (default false). The Windows x64 DX12 build uses the bundled
+  AMD FSR 3.1 optical flow and frame interpolation provider independently
+  of scaling. Portable motion interpolation backs up unsupported devices.
+  The UI is drawn at display resolution after each image. Generating frames
+  needs a history frame, GPU time and display
   headroom. It adds presentation latency. Very fast object motion, transparency
   and newly visible areas may show artifacts. The simulation rate and the
   rendered frame limit are unchanged. VSync limits the total presentation rate.
@@ -737,6 +745,7 @@ individual phases may not sum exactly to it. Initialization is excluded by bench
 `FrameTimings` carries `frameNumber` (rendered frames), `presentedFrames` (all successful presents),
 `generatedFrames` (interpolated presents), `renderWidth` and `renderHeight` (3D image),
 `requestedUpscaler` (the setting) and `upscaler` (the active method or `"native"`),
+`frameGenerator` (active `"fsr3"`, `"motion"` or `"off"`),
 `frameMs` (wall interval between rendered frame submissions to the display), `cpuMs`,
 `acquireMs`, `encodeMs`, `submitMs`, `presentMs`, `drawCalls` (scene submissions after batching),
 `unbatchedDrawCalls` (scene items before batching),

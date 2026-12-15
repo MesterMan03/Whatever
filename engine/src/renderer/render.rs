@@ -17,7 +17,7 @@ fn clipped_viewport(rect: [u32; 4], surface: [u32; 2]) -> Option<[u32; 4]> {
     (width > 0 && height > 0).then_some([x, y, width, height])
 }
 
-fn create_depth_view(
+pub(super) fn create_depth_view(
     device: &wgpu::Device,
     width: u32,
     height: u32,
@@ -789,8 +789,14 @@ impl Renderer {
         let mut saved_draws = 0;
         let vp = camera_vp.unwrap_or(Mat4::IDENTITY);
         let pos = camera_pos.unwrap_or(Vec3::ZERO);
+        // Keep visibility, feeds and the reprojection history unjittered.
+        let render_vp = if viewport.is_none() && camera_vp.is_some() {
+            self.reconstruction.jitter(vp)
+        } else {
+            vp
+        };
         self.main_view
-            .camera(&self.ctx.queue, vp, pos, &self.post.params);
+            .camera(&self.ctx.queue, render_vp, pos, &self.post.params);
         let frustum = super::visibility::Frustum::new(vp);
         let feed_frusta;
         let extents = self.reconstruction.size;
@@ -1182,6 +1188,7 @@ impl Renderer {
                 &self.depth_view,
                 &output,
                 sample,
+                Some(&self.scene),
                 content.timer,
             );
         }
@@ -1256,6 +1263,7 @@ impl Renderer {
             generated_frames: self.timings.generated_frames,
             render_width: extents[0],
             upscaler: self.reconstruction.provider().into(),
+            frame_generator: self.reconstruction.generator().into(),
             requested_upscaler: self.reconstruction.settings.upscaler,
             render_height: extents[1],
             gpu_frame: self.scene_gpu_samples.last().map(|s| s.0),
@@ -1396,9 +1404,11 @@ impl Renderer {
         if self.reconstruction.settings.upscaler != settings.upscaler {
             self.reset_presentation();
         }
+        let needs_depth =
+            |s: PresentationSettings| s.frame_generation || s.upscaler == super::Upscaler::Fsr3;
         if self.samples != samples
             || self.reconstruction.size != dimensions
-            || self.reconstruction.settings.frame_generation != settings.frame_generation
+            || needs_depth(self.reconstruction.settings) != needs_depth(settings)
         {
             self.reset_presentation();
             self.samples = samples;
@@ -1407,7 +1417,7 @@ impl Renderer {
                 dimensions[0],
                 dimensions[1],
                 samples,
-                settings.frame_generation,
+                needs_depth(settings),
             );
             self.post.resize(&self.ctx, samples, dimensions);
         }
@@ -1452,6 +1462,7 @@ impl Renderer {
     }
 
     pub fn configure_camera(&mut self, camera: Option<&crate::ecs::CameraComponent>) {
+        self.reconstruction.set_camera(camera);
         self.glass
             .configure(camera.and_then(|cam| cam.reflections).unwrap_or_default());
         let samples = if camera.is_some_and(|cam| cam.msaa == 4) {

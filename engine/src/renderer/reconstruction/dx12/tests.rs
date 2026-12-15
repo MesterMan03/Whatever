@@ -2,7 +2,7 @@ use super::super::{Color, Reconstruction};
 use super::*;
 use wgpu::{BufferUsages, TexelCopyBufferLayout};
 
-fn read(device: &Device, queue: &Queue, t: &Texture) -> Result<Vec<u8>> {
+pub(super) fn read(device: &Device, queue: &Queue, t: &Texture) -> Result<Vec<u8>> {
     let len = t.width() * 4;
     let stride = len.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
     let dst = device.create_buffer(&wgpu::BufferDescriptor {
@@ -134,7 +134,16 @@ fn dx12_provider_pixels_gamma_and_edges() -> Result<()> {
                 );
                 let mut encoder = device.create_command_encoder(&Default::default());
                 r.begin(&output);
-                r.resolve(&device, &queue, &mut encoder, &output, &output, None, None);
+                r.resolve(
+                    &device,
+                    &queue,
+                    &mut encoder,
+                    &output,
+                    &output,
+                    None,
+                    None,
+                    None,
+                );
                 queue.submit([encoder.finish()]);
                 assert_eq!(r.provider(), expected);
                 let bytes = read(&device, &queue, &target)?;

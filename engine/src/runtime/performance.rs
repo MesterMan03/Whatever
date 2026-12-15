@@ -39,6 +39,8 @@ pub struct FrameTimings {
     #[serde(default)]
     pub upscaler: String,
     #[serde(default)]
+    pub frame_generator: String,
+    #[serde(default)]
     pub requested_upscaler: crate::renderer::Upscaler,
     pub frame_ms: f64,
     pub cpu_ms: f64,

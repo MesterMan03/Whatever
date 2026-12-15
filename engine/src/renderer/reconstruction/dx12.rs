@@ -2,6 +2,8 @@
 //! commands are the vendor compute shaders and their internal UAV barrier.
 //! All inputs, outputs, dispatch boundaries and UI composition stay in wgpu.
 mod commands;
+#[cfg(target_arch="x86_64")]
+pub(super) mod fidelity;
 mod kernel;
 mod shaders;
 #[cfg(test)]
