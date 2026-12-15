@@ -74,7 +74,7 @@ impl Source {
                     return None;
                 }
                 if mirrored {
-                    for tri in out.chunks_exact_mut(3) {
+                    for tri in out.as_chunks_mut::<3>().0 {
                         tri.swap(1, 2);
                     }
                 }
@@ -266,7 +266,8 @@ mod tests {
                 assert_eq!(part.batch.back_cull, mat == 1);
                 let mut limbs = [0; 2];
                 for tri in out[part.batch.indices.start as usize..part.batch.indices.end as usize]
-                    .chunks_exact(3)
+                    .as_chunks::<3>()
+                    .0
                 {
                     let limb = joints[tri[0] as usize];
                     limbs[limb as usize] += 1;

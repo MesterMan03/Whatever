@@ -147,7 +147,7 @@ fn dx12_provider_pixels_gamma_and_edges() -> Result<()> {
                 queue.submit([encoder.finish()]);
                 assert_eq!(r.provider(), expected);
                 let bytes = read(&device, &queue, &target)?;
-                for (n, p) in bytes.chunks_exact(4).enumerate() {
+                for (n, p) in bytes.as_chunks::<4>().0.iter().enumerate() {
                     let x = n % 257;
                     let y = n / 257;
                     // Skip pixels whose directional filter can reach across

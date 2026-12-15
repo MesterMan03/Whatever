@@ -37,8 +37,11 @@ export default defineConfig({
         { label: "Scripting API", items: [{ autogenerate: { directory: "reference/api" } }] },
         { label: "Engine reference", items: [
           { slug: "reference/editor" },
+          { slug: "reference/web" },
+          { slug: "reference/profiling" },
           { slug: "reference/physics" },
           { slug: "reference/lighting" },
+          { slug: "reference/planar-reflections" },
           { slug: "reference/shaders" },
           { slug: "reference/sandbox" },
         ] },

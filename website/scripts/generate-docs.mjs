@@ -38,7 +38,7 @@ function sections(markdown) {
 
 const scripting = sections(await read("docs/SCRIPTING.md"));
 const groups = [
-  ["overview", "Scripting overview", ["Introduction", "Upgrading to 0.13.2", "Upgrading to 0.12.0", "Components and runtime", "Script mixins"]],
+  ["overview", "Scripting overview", ["Introduction", "Upgrading to 0.14.0", "Upgrading to 0.13.2", "Upgrading to 0.12.0", "Components and runtime", "Script mixins"]],
   ["engine", "Engine, input, and window", ["`Engine`", "`Input`", "Controllers and actions", "`Window`", "Window pointer and text", "Application lifecycle and saves"]],
   ["timing", "Ticks and snapshots", ["`Time`", "Tick order and direct calls", "Live scene access and retained snapshots", "`Profiler`"]],
   ["components", "Schemas and custom components", ["`Type`, `Struct`, and custom `Component` classes"]],
@@ -47,6 +47,7 @@ const groups = [
   ["physics", "Physics API", ["`Physics`"]],
   ["animation", "Animation and pose constraints", ["Animation and pose constraints"]],
   ["audio", "Audio and microphone", ["`Audio`", "`Microphone`"]],
+  ["discord", "Discord", ["`Discord`"]],
   ["files", "Persistent files", ["`File`"]],
   ["mods", "Mods and messaging", ["`Mods`", "`Message`"]],
   ["console", "Console commands", ["`Console`"]],
@@ -61,6 +62,9 @@ for (const [anchor, parent] of subheadings) {
 const docRoutes = new Map([
   ["docs/ASSETS.md", "reference/assets/"],
   ["docs/EDITOR.md", "reference/editor/"],
+  ["docs/WEB.md", "reference/web/"],
+  ["docs/PROFILING.md", "reference/profiling/"],
+  ["docs/PLANAR_REFLECTIONS.md", "reference/planar-reflections/"],
   ["docs/PHYSICS.md", "reference/physics/"],
   ["docs/LIGHTING.md", "reference/lighting/"],
   ["docs/SHADER.md", "reference/shaders/"],

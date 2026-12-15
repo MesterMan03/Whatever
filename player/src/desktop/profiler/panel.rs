@@ -593,14 +593,13 @@ impl Profiler {
         ui.horizontal_wrapped(|ui| {
             let adapter = self.selected().map_or("", |f| &f.timing.adapter);
             ui.label(RichText::new(adapter).size(11.5).color(SUB));
-            if let Some(file) = &self.last_save {
-                if ui
+            if let Some(file) = &self.last_save
+                && ui
                     .small_button("Copy report path")
                     .on_hover_text(file.display().to_string())
                     .clicked()
-                {
-                    ui.ctx().copy_text(file.display().to_string());
-                }
+            {
+                ui.ctx().copy_text(file.display().to_string());
             }
             if self.status.is_empty() {
                 ui.label(

@@ -43,7 +43,7 @@ impl ScriptSample {
     }
 
     /// Retain the operation kind only. Never copy IPC bodies or user values.
-    pub fn operation<'a>(request: &'a HostRequest) -> &'a str {
+    pub fn operation(request: &HostRequest) -> &str {
         match request {
             HostRequest::Json(value) => {
                 let op = value["op"].as_str().unwrap_or("query");

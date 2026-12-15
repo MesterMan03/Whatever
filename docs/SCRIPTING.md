@@ -1,5 +1,11 @@
 # Scripting API
 
+## Upgrading to 0.14.0
+
+Open the project in Studio or run `wmod project bind-sdk .` to refresh TypeScript bindings. Rebuild exports with the 0.14.0 player. For [web exports](WEB.md), disable pack password protection and keep private data out of client scripts and assets.
+
+The first enabled camera without a texture target supplies the initial view. Keep one such camera when adding [live camera textures](SCRIPTING.md#live-camera-textures). Volumetric lighting stays off until you enable it. Games that lower the render scale now use automatic upscaler selection by default. Set `upscaler: "catmullRom"` in `Window.setPresentation()` to explicitly select the portable filter.
+
 ## Upgrading to 0.13.2
 
 Upgrade directly from 0.12.0. Open the project in Studio or run `wmod project bind-sdk .` to refresh TypeScript bindings. Rebuild the game with the 0.13.2 player and matching native libraries. Rebuild any baked lighting that depends on a changed scene.
@@ -281,7 +287,7 @@ Designate an entity as the scene's active camera.  The entity must have both
 every frame to produce the view-projection matrix.
 
 Only this camera drives the screen. Additional cameras can render to
-[material textures](#live-camera-textures) without changing the active camera.
+[material textures](SCRIPTING.md#live-camera-textures) without changing the active camera.
 Accepts `Entity`, `EntityRef`, or an opaque ID string. Cameras
 can be created, configured and selected in the same synchronous callback.
 

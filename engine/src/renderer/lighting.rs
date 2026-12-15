@@ -39,11 +39,11 @@ pub fn expand_shader(source: &str) -> std::borrow::Cow<'_, str> {
         .take(8)
         .any(|line| line.trim() == "// whatever:clustered")
     {
-        expanded.to_mut().push_str("\n");
+        expanded.to_mut().push('\n');
         expanded.to_mut().push_str(include_str!("clustered.wgsl"));
     }
     if super::planar::Kind::from_source(source.as_bytes()) == super::planar::Kind::Glass {
-        expanded.to_mut().push_str("\n");
+        expanded.to_mut().push('\n');
         expanded
             .to_mut()
             .push_str(include_str!("planar/glass.wgsl"));

@@ -75,11 +75,12 @@ impl Tests {
             if ok {
                 {
                     let bytes = buffer.slice(..).get_mapped_range();
-                    let mut counts = bytes.chunks_exact(8);
+                    let (mut counts, _) = bytes.as_chunks::<8>();
                     for (id, n) in requests {
-                        let visible = counts.by_ref().take(n as usize).fold(false, |any, v| {
-                            any || bytemuck::pod_read_unaligned::<u64>(v) > 0
-                        });
+                        // Advance by the full request even if its first primitive is visible.
+                        let (samples, rest) = counts.split_at(n as usize);
+                        counts = rest;
+                        let visible = samples.iter().any(|&v| u64::from_ne_bytes(v) > 0);
                         if let Some(probe) = self.probes.get_mut(&id)
                             && probe.answer.is_none_or(|(t, _)| t <= at)
                         {

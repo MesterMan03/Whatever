@@ -90,7 +90,7 @@ fn amd_signed_temporal_upscale_and_real_midpoint() -> Result<()> {
         let start = 128 + j * 12;
         let end = start + 160;
         let mut pixels = vec![0u8; 640 * 360 * 4];
-        for (i, p) in pixels.chunks_exact_mut(4).enumerate() {
+        for (i, p) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let l = if (start..end).contains(&(i % 640)) {
                 221
             } else {
@@ -158,8 +158,9 @@ fn amd_signed_temporal_upscale_and_real_midpoint() -> Result<()> {
         queue.submit([encoder.finish()]);
         let bytes = read(&device, &queue, &generated)?;
         let mid = &bytes[640 * 180 * 4..640 * 181 * 4];
-        let first = mid.chunks_exact(4).position(|p| p[1] > 127);
-        let last = mid.chunks_exact(4).rposition(|p| p[1] > 127);
+        let (pixels, _) = mid.as_chunks::<4>();
+        let first = pixels.iter().position(|p| p[1] > 127);
+        let last = pixels.iter().rposition(|p| p[1] > 127);
         if j >= 3 {
             let lhs = first.expect("the generated edge should be visible");
             let rhs = last.expect("the generated edge should be visible");
@@ -366,14 +367,9 @@ fn temporal_pipeline_preserves_color_order_and_cuts() -> Result<()> {
                         &row[240..244]
                     );
                 }
-                let left = row
-                    .chunks_exact(4)
-                    .position(|p| p[1] > 165)
-                    .expect("left edge");
-                let right = row
-                    .chunks_exact(4)
-                    .rposition(|p| p[1] > 165)
-                    .expect("right edge");
+                let (pixels, _) = row.as_chunks::<4>();
+                let left = pixels.iter().position(|p| p[1] > 165).expect("left edge");
+                let right = pixels.iter().rposition(|p| p[1] > 165).expect("right edge");
                 assert!(
                     left.abs_diff(expected as usize) <= 3
                         && right.abs_diff(expected as usize + 95) <= 3,

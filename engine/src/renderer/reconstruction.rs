@@ -328,7 +328,7 @@ impl Reconstruction {
     fn has_fidelity(&self) -> bool {
         #[cfg(all(windows, not(target_vendor = "uwp"), target_arch = "x86_64"))]
         {
-            return self.fidelity.is_some();
+            self.fidelity.is_some()
         }
         #[cfg(not(all(windows, not(target_vendor = "uwp"), target_arch = "x86_64")))]
         {
