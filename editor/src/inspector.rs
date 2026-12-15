@@ -608,6 +608,18 @@ impl Editor {
                 changed |=
                     self.resource_field(ui, data, "post_shader", "Camera shader", &["wgsl"], true);
                 changed |= camera_target(ui, data);
+                let mut glass = data["reflections"].clone();
+                if enumeration(
+                    ui,
+                    &mut glass,
+                    "quality",
+                    "Planar glass",
+                    "balanced",
+                    &["off", "low", "balanced", "high"],
+                ) {
+                    data["reflections"] = glass;
+                    changed = true;
+                }
             }
             "core:mesh_renderer" => {
                 changed |= self.resource_field(

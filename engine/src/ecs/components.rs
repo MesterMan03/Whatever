@@ -322,6 +322,37 @@ pub struct CameraTarget {
     pub mirror: Option<[f32; 2]>,
 }
 
+/// A budget belongs to the screen camera, never to an individual pane.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReflectionQuality {
+    Off,
+    Low,
+    #[default]
+    Balanced,
+    High,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReflectionSettings {
+    pub quality: ReflectionQuality,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_distance: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scene_distance: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_hz: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_passes: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_pixels: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_triangles: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_draws: Option<u32>,
+}
+
 /// Camera component.  The entity whose ID is passed to `Engine.setMainCamera`
 /// is used as the scene camera.  The camera's position and orientation are
 /// read from the entity's `core:transform` each frame.
@@ -347,6 +378,9 @@ pub struct CameraComponent {
     pub msaa: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<CameraTarget>,
+    /// Optional per-frame limits shared by all planar materials.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reflections: Option<ReflectionSettings>,
 }
 fn one_sample() -> u32 {
     1
@@ -362,6 +396,7 @@ impl Default for CameraComponent {
             post_params: [0.; 8],
             msaa: 1,
             target: None,
+            reflections: None,
         }
     }
 }

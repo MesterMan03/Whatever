@@ -1501,6 +1501,7 @@ entity via `core:transform` orbits/tilts the camera accordingly.
 | `znear` | `number` | `0.1` | Near clip plane distance |
 | `zfar` | `number` | `1000` | Far clip plane distance |
 | `target` | `BuiltInComponents.CameraTarget \| null` | `null` | [Live texture output](#live-camera-textures) |
+| `reflections` | `BuiltInComponents.ReflectionSettings \| null` | `null` | Shared budget for planar glass in the main camera |
 
 | Method | Returns | Description |
 |---|---|---|
@@ -1510,6 +1511,22 @@ entity via `core:transform` orbits/tilts the camera accordingly.
 | `setZNear(v)` | `this` | Change the near clip distance |
 | `getZFar()` | `number` | Current far clip distance |
 | `setZFar(v)` | `this` | Change the far clip distance |
+
+Set `camera.reflections = { quality: "balanced", maxPixels: 65536, maxPasses: 1 }`
+to cap all planar materials together. `quality` accepts `"off"`, `"low"`,
+`"balanced"` or `"high"`. Optional overrides are `maxDistance` (eye to
+finite glass), `sceneDistance` (reflected scene range), `maxHz` (per plane)
+and whole-frame integer limits `maxPasses`, `maxPixels`, `maxTriangles`
+and `maxDraws` (before batching). Named camera outputs have independent limits.
+Assign `null` to restore the balanced defaults. Only materials that request
+planar reflections participate.
+
+`Profiler.latest()?.frame?.reflections` includes `candidates`, `occluded`,
+`visible`, `planes`, `cached`, `deferred`, `passes`, `pixels`, `draws`,
+`triangles`, `sourceTriangles`, `meshes`, `culledMeshes`, `lodMeshes`, `dropped`,
+`prepareMs` and `encodeMs`. The latter two measure CPU work. Optional
+`gpuMs` and `gpuFrame` identify a completed hardware sample, which can arrive
+several frames later. Both are null without a completed timing query.
 
 ```ts
 import { BuiltInComponents, Engine, Scene } from "@whatever-engine/api"

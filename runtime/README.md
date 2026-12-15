@@ -121,7 +121,7 @@ provides autocomplete for supported key names. Existing `.includes()` checks wor
 ### `Profiler`
 
 - `Profiler.now()` → monotonic milliseconds
-- `Profiler.latest()` → `DeepReadonly<TickTimings> | null` (frame counters include `drawCalls`, `unbatchedDrawCalls` and `lighting`)
+- `Profiler.latest()` → `DeepReadonly<TickTimings> | null` (frame counters include `drawCalls`, `unbatchedDrawCalls`, `lighting` and `reflections`)
 - `Profiler.runtime()` → previous VM tick/script timings (scene-replication fields remain zero)
 - `Profiler.memory()` → `Readonly<MemoryUsage>` — backend, linear memory or heap size and capacity
 - `SceneSnapshot.revision`, `.has(id)`, `.get(id)`, `.entities()`
@@ -305,7 +305,8 @@ Prefer direct field access on built-in components. Individual scalar, text and a
 
 ### `BuiltInComponents.Camera`
 
-- `new BuiltInComponents.Camera({ fovyDegrees?, znear?, zfar?, msaa?, postShader?, postParams?, target? })`
+- `new BuiltInComponents.Camera({ fovyDegrees?, znear?, zfar?, msaa?, postShader?, postParams?, target?, reflections? })`
+- `reflections: BuiltInComponents.ReflectionSettings | null` — shared planar glass quality and frame limits
 - `target: { name: string, size: [number, number], mirror?: [number, number] } | null`
 
 Makes an entity usable as a scene camera. Requires `core:transform` on the same entity. Activate with `Engine.setMainCamera(entity.id)`.

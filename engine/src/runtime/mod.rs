@@ -23,7 +23,7 @@ pub use editor::{
 pub use editor_transport::{EditorClient, EditorServer};
 
 mod performance;
-pub use performance::{FrameTimings, TickTimings};
+pub use performance::{FrameTimings, ReflectionStats, TickTimings};
 
 #[cfg(target_arch = "wasm32")]
 pub use bridge::RuntimeInput;

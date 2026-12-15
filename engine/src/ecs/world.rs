@@ -667,6 +667,31 @@ impl Default for World {
 mod presentation_tests {
     use super::*;
     #[test]
+    fn camera_reflection_overrides_round_trip_and_leave_legacy_cameras_alone() {
+        use serde_json::json;
+        let mut world = World::new();
+        let id = world.create_entity();
+        assert!(world.set_component(&id, COMPONENT_CAMERA, json!({})));
+        assert!(
+            world
+                .get_component(&id, COMPONENT_CAMERA)
+                .expect("camera")
+                .get("reflections")
+                .is_none()
+        );
+        let settings = json!({"quality":"low", "max_draws":110, "max_pixels":32768, "max_passes":1,
+            "max_hz":18.0, "max_distance":2.5, "scene_distance":11.0, "max_triangles":24000});
+        assert!(world.set_component(&id, COMPONENT_CAMERA, json!({"reflections":settings})));
+        let value = world.get_component(&id, COMPONENT_CAMERA).expect("camera");
+        assert_eq!(value["reflections"], settings);
+        assert!(!world.set_component(
+            &id,
+            COMPONENT_CAMERA,
+            json!({"reflections":{"max_passes":-1}})
+        ));
+    }
+
+    #[test]
     fn offscreen_views_are_explicit_and_preserve_legacy_components() {
         use serde_json::json;
         let mut world = World::new();

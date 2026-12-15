@@ -47,10 +47,14 @@ test("native presentation components preserve their scene field names and own th
 test("camera outputs and per-view renderers round-trip through native components", async () => {
   const { BuiltInComponents: C } = await import("../../runtime/dist/index.js");
   expect(new C.Camera().target).toBeNull();
+  expect(new C.Camera().reflections).toBeNull();
   const camera = new C.Camera({
     target: { name: "west_hall", size: [384, 640], mirror: [1.2, 2] },
+    reflections: { quality: "low", maxDistance: 1.8, maxTriangles: 20000, maxPasses: 1 },
   });
   const data = hostComponent(camera.id, camera);
+  expect(data.reflections).toEqual({ quality: "low", max_distance: 1.8, max_triangles: 20000, max_passes: 1 });
+  expect(scriptComponent(camera.id, data).reflections).toEqual(camera.reflections);
   expect(scriptComponent(camera.id, data).target).toEqual(camera.target);
   const monitor = new C.SpriteRenderer({ shader: "a://screen.wgsl", cameraFeed: "west_hall" });
   expect(hostComponent(monitor.id, monitor)).toMatchObject({

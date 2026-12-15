@@ -1,4 +1,29 @@
 use serde::{Deserialize, Serialize};
+/// Counts cover a single screen frame. GPU measurements arrive asynchronously.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ReflectionStats {
+    pub candidates: u32,
+    pub occluded: u32,
+    pub visible: u32,
+    pub planes: u32,
+    pub cached: u32,
+    pub deferred: u32,
+    pub passes: u32,
+    pub pixels: u32,
+    pub draws: u32,
+    pub triangles: u32,
+    pub source_triangles: u32,
+    pub meshes: u32,
+    pub culled_meshes: u32,
+    pub lod_meshes: u32,
+    pub dropped: u32,
+    pub prepare_ms: f64,
+    pub encode_ms: f64,
+    pub gpu_frame: Option<u64>,
+    pub gpu_ms: Option<f64>,
+}
+
 /// Native CPU timings in milliseconds. GPU execution is deliberately not inferred from submission.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct FrameTimings {
@@ -28,6 +53,8 @@ pub struct FrameTimings {
     pub gpu_ms: Option<f64>,
     #[serde(default)]
     pub lighting: crate::renderer::LightStats,
+    #[serde(default)]
+    pub reflections: ReflectionStats,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct TickTimings {

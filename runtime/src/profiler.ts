@@ -27,6 +27,28 @@ export interface FrameTimings {
   fpsCap: number | null;
   adapter: string;
   gpuMs: number | null;
+  /** Shared planar glass. Optional hardware times belong to gpuFrame. */
+  reflections: {
+    candidates: number;
+    occluded: number;
+    visible: number;
+    planes: number;
+    cached: number;
+    deferred: number;
+    passes: number;
+    pixels: number;
+    draws: number;
+    triangles: number;
+    sourceTriangles: number;
+    meshes: number;
+    culledMeshes: number;
+    lodMeshes: number;
+    dropped: number;
+    prepareMs: number;
+    encodeMs: number;
+    gpuFrame: number | null;
+    gpuMs: number | null;
+  };
   /** Local-light candidates after view culling. Tile counts precede the per-pixel depth test. */
   lighting: {
     active: number;

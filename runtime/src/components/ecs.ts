@@ -424,6 +424,23 @@ export namespace BuiltInComponents {
     mirror?: [number, number];
   };
 
+  /** Shared by all planar glass in the main view. Independent of named camera targets. */
+  export type ReflectionSettings = {
+    quality?: "off" | "low" | "balanced" | "high";
+    /** Nearest point of a pane to the viewer, in world units. */
+    maxDistance?: number;
+    /** Maximum range for reflected objects, in world units. */
+    sceneDistance?: number;
+    /** Maximum update frequency per plane. */
+    maxHz?: number;
+    /** Hard limits across the whole rendered frame. */
+    maxPasses?: number;
+    maxPixels?: number;
+    maxTriangles?: number;
+    /** Before instancing. */
+    maxDraws?: number;
+  };
+
   /**
    * Camera component.  Attach to any entity together with `core:transform` to
    * make it usable as a scene camera.  Call `Engine.setMainCamera(entity.id)`
@@ -434,6 +451,7 @@ export namespace BuiltInComponents {
    */
   export type CameraOptions = {
     target?: CameraTarget | null;
+    reflections?: ReflectionSettings | null;
     fovyDegrees?: number;
     znear?: number;
     zfar?: number;
@@ -445,6 +463,8 @@ export namespace BuiltInComponents {
     readonly id = CAMERA_ID;
     /** Optional live texture, independent of the screen camera. */
     target: CameraTarget | null;
+    /** Planar materials use balanced defaults when this is null. */
+    reflections: ReflectionSettings | null;
     /** Vertical field-of-view in **degrees**. Default: `45`. */
     fovyDegrees: number;
     /** Near clip plane distance. Default: `0.1`. */
@@ -460,6 +480,7 @@ export namespace BuiltInComponents {
     msaa: 1 | 4;
     constructor(init: CameraOptions = {}) {
       this.target = init.target ?? null;
+      this.reflections = init.reflections ?? null;
       this.postShader = init.postShader ?? null;
       this.postParams = init.postParams ?? [0, 0, 0, 0, 0, 0, 0, 0];
       this.msaa = init.msaa ?? 1;
