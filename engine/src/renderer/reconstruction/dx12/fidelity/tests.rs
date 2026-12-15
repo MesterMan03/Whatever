@@ -48,7 +48,13 @@ fn amd_signed_temporal_upscale_and_real_midpoint() -> Result<()> {
             let _fixture = super::inputs::Inputs::new(&device, input, samples, temporal);
         }
     }
-    let mut commands = Commands::new(&device, input, output, true, true)?;
+    let commands = Commands::new(&device, input, output, true, true);
+    if adapter.get_info().device_type == wgpu::DeviceType::Cpu {
+        let error = commands.err().expect("software adapter must reject FSR 3");
+        assert!(error.to_string().contains("hardware DX12 adapter"));
+        return Ok(());
+    }
+    let mut commands = commands?;
     let source = Usage::TEXTURE_BINDING | Usage::RENDER_ATTACHMENT;
     let dest = source | Usage::STORAGE_BINDING | Usage::COPY_SRC;
     let color = image(
@@ -270,6 +276,17 @@ fn temporal_pipeline_preserves_color_order_and_cuts() -> Result<()> {
             sharpness: 0.35,
         };
         r.configure(&device, &queue, format, dimensions, samples, settings);
+        if adapter.get_info().device_type == wgpu::DeviceType::Cpu {
+            let expected = match method {
+                _ if scale == 1. => "native",
+                Upscaler::Fsr3 => "fsr1",
+                _ => method.key(),
+            };
+            assert_eq!(r.provider(), expected);
+            assert_eq!(r.generator(), if generate { "motion" } else { "off" });
+            assert_eq!(r.jitter(Mat4::IDENTITY), Mat4::IDENTITY);
+            continue;
+        }
         let provider = if method == Upscaler::Auto {
             "native"
         } else {
