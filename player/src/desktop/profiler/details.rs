@@ -316,8 +316,23 @@ impl Rows<'_> {
         self.pair(
             "Mesh uploads",
             c.uploads,
-            "Vertex data",
+            "Total staged",
             format!("{:.1} KiB", c.bytes as f64 / 1024.),
+        );
+        self.pair(
+            "GPU skin dispatches",
+            c.skin_dispatches,
+            "Skinned vertices",
+            c.skinned_vertices,
+        );
+        self.pair(
+            "Joint palettes",
+            format!("{:.1} KiB", c.palette_bytes as f64 / 1024.),
+            "CPU vertex data",
+            format!(
+                "{:.1} KiB",
+                c.bytes.saturating_sub(c.palette_bytes) as f64 / 1024.
+            ),
         );
         self.pair("Pipeline keys", c.pipelines, "Camera feeds", c.cameras);
         self.pair(

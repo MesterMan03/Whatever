@@ -52,7 +52,7 @@ impl History {
     fn csv(&self, mut w: impl Write) -> Result<()> {
         writeln!(
             w,
-            "frame,tick,world_interval_ms,cpu_ms,acquire_ms,encode_ms,submit_ms,present_ms,gpu_ms,tick_ms,draws,triangles,instances,mesh_bytes,visible_meshes,world_width,world_height,output_width,output_height,glass_passes,glass_pixels,glass_gpu_ms,post_ms,reconstruction_ms,endpoint_cpu_ms,endpoint_gpu_ms,copy_gpu_ms"
+            "frame,tick,world_interval_ms,cpu_ms,acquire_ms,encode_ms,submit_ms,present_ms,gpu_ms,tick_ms,draws,triangles,instances,mesh_bytes,visible_meshes,world_width,world_height,output_width,output_height,glass_passes,glass_pixels,glass_gpu_ms,post_ms,reconstruction_ms,endpoint_cpu_ms,endpoint_gpu_ms,copy_gpu_ms,skin_dispatches,palette_bytes,skinned_vertices"
         )?;
         let value = |v: Option<f64>| v.map(|n| format!("{n:.5}")).unwrap_or_default();
         use crate::renderer::Submission;
@@ -69,7 +69,7 @@ impl History {
             };
             writeln!(
                 w,
-                "{},{},{:.5},{:.5},{:.5},{:.5},{:.5},{:.5},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+                "{},{},{:.5},{:.5},{:.5},{:.5},{:.5},{:.5},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
                 f.id(),
                 f.tick,
                 t.frame_ms,
@@ -104,7 +104,10 @@ impl History {
                 ),
                 value(f.endpoint_cpu_ms),
                 extra(Submission::Endpoint),
-                extra(Submission::Copy)
+                extra(Submission::Copy),
+                f.counters.skin_dispatches,
+                f.counters.palette_bytes,
+                f.counters.skinned_vertices,
             )?;
         }
         Ok(())

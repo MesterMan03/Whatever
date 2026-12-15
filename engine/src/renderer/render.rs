@@ -905,21 +905,18 @@ impl Renderer {
                 label: Some("render_encoder"),
             });
         let upload = web_time::Instant::now();
-        let upload_end = self.timestamps.as_ref().and_then(|t| {
+        if let Some(t) = &self.timestamps {
             t.begin();
-            t.command(&mut encoder, GpuStage::Upload, "")
-        });
-        let (uploads, bytes) = self.scene.upload_meshes(
+        }
+        let uploads = self.scene.upload_meshes(
             &mut encoder,
             &self.ctx.device,
             &frustum,
             &feed_frusta,
             &reflections.uploads,
+            self.timestamps.as_ref(),
         );
         self.mesh_upload_ms = upload.elapsed().as_secs_f64() * 1000.0;
-        if let Some(t) = &self.timestamps {
-            t.end_command(&mut encoder, upload_end);
-        }
         self.cpu.mark("Skinning and uploads");
         if self.main_view.clusters.stats.shadow_faces > 0 {
             self.shadows.render(
@@ -1055,8 +1052,11 @@ impl Renderer {
                             && frustum.contains(m.world_bounds)
                     })
                     .count() as u32,
-                uploads,
-                bytes,
+                uploads: uploads.count,
+                bytes: uploads.bytes,
+                skin_dispatches: uploads.dispatches,
+                palette_bytes: uploads.palette_bytes,
+                skinned_vertices: uploads.skinned_vertices,
                 cameras: feed_frusta.len() as u32,
                 pipelines: self.pipeline_cache.len() as u32,
                 msaa: self.samples,

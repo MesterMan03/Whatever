@@ -154,6 +154,7 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
       camera_pass.wgsl  Shared full-screen triangle and camera sampling helpers
       model.rs          glTF geometry, skin and base-color material import
       skinning.rs       Joint binding and deformation of skinned meshes
+      skinning/         Shared GPU bind poses, per-instance palettes and compute deformation
       surfaces.rs       Cached render targets for panels mapped onto mesh and sprite UVs
       model_tests.rs    Binary glTF fixtures and importer regression checks
       render.rs         Renderer, pipelines and render passes

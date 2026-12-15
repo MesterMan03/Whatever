@@ -105,7 +105,7 @@ const clamp=(x,a,b)=>Math.max(a,Math.min(x,b));
 const rank=(arr,p)=>arr[Math.ceil(arr.length*p)-1];
 const mean=arr=>arr.reduce((a,b)=>a+b,0)/arr.length;
 const canvas=$("graph");
-const stages={shadow:"Shadow depth",camera:"Camera feed",reflection:"Planar glass",scene:"Main view",post:"Post effects",analyse:"Image analysis",motion:"Motion estimate",interpolate:"Interpolation",upscale:"Upscale",ui:"Interface",transfer:"Present copy",upload:"Mesh uploads",depth:"Depth",material:"Material",text:"World text",sprites:"Sprites"};
+const stages={shadow:"Shadow depth",camera:"Camera feed",reflection:"Planar glass",scene:"Main view",post:"Post effects",analyse:"Image analysis",motion:"Motion estimate",interpolate:"Interpolation",upscale:"Upscale",ui:"Interface",transfer:"Present copy",upload:"Mesh uploads",skinning:"GPU skinning",depth:"Depth",material:"Material",text:"World text",sprites:"Sprites"};
 const label=s=>(stages[s.stage]||s.stage)+(s.label?" · "+s.label:"");
 const child=s=>s.parent!=null;
 const safe=x=>Number.isFinite(x)&&x>=0;
@@ -246,7 +246,9 @@ function table(){
      ["GPU · local",c.memory?.local?fmt(c.memory.local/1048576,1)+" MiB":"—","DXGI budget",c.memory?.budget?fmt(c.memory.budget/1048576,1)+" MiB":"—"],
      ["Visible meshes",int(c.visible),"Resident meshes",int(c.meshes)],
      ["Draw calls",int(t.draw_calls),"Saved by batching",int(t.unbatched_draw_calls-t.draw_calls)],
-     ["Uploads",int(c.uploads),"Mesh upload",fmt(c.bytes/1024,1)+" KiB"],
+     ["Uploads",int(c.uploads),"Total staged",fmt(c.bytes/1024,1)+" KiB"],
+     ["GPU skin dispatches",int(c.skinDispatches),"Skinned vertices",int(c.skinnedVertices)],
+     ["Joint palettes",fmt(c.paletteBytes/1024,1)+" KiB","CPU vertex data",fmt((c.bytes-c.paletteBytes)/1024,1)+" KiB"],
      ["Main batching",fmt(c.batchingMs,3)+" ms","Pipelines",int(c.pipelines)],
      ["Active lights",int(l.active),"Visible lights",int(l.visible)],
      ["Lights per tile · peak",int(l.maxTileLights),"Light overflow",int(l.overflow)],

@@ -11,6 +11,7 @@ const ROOT_RESERVE: u32 = 96;
 #[serde(rename_all = "camelCase")]
 pub enum GpuStage {
     Upload,
+    Skinning,
     Shadow,
     Camera,
     Reflection,
@@ -32,6 +33,7 @@ impl GpuStage {
     pub fn label(self) -> &'static str {
         match self {
             Self::Upload => "Mesh uploads",
+            Self::Skinning => "GPU skinning",
             Self::Shadow => "Shadow depth",
             Self::Camera => "Camera feed",
             Self::Reflection => "Planar glass",
@@ -306,6 +308,19 @@ impl Timestamps {
             .borrow_mut()
             .allocate(stage, label, false, clock.is_some(), work)?;
         Some(wgpu::RenderPassTimestampWrites {
+            query_set: &clock?.queries,
+            beginning_of_pass_write_index: Some(start),
+            end_of_pass_write_index: Some(start + 1),
+        })
+    }
+
+    pub fn compute(&self, stage: GpuStage) -> Option<wgpu::ComputePassTimestampWrites<'_>> {
+        let clock = self.clock();
+        let start =
+            self.plan
+                .borrow_mut()
+                .allocate(stage, "", false, clock.is_some(), Work::default())?;
+        Some(wgpu::ComputePassTimestampWrites {
             query_set: &clock?.queries,
             beginning_of_pass_write_index: Some(start),
             end_of_pass_write_index: Some(start + 1),

@@ -1,6 +1,8 @@
 //! Bind named glTF joints to transforms below a drawable. The skin is shared
 //! with the CPU mesh, while a palette belongs to exactly one instance. An
 //! incomplete or ambiguous binding leaves that primitive in its bind pose.
+pub(super) mod gpu;
+
 use super::scene::Vertex;
 use crate::ecs::{Transform, World};
 use anyhow::{Context, Result, ensure};

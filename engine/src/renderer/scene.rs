@@ -1,6 +1,7 @@
 use super::instancing::Mode;
 use super::mesh::load_mesh_scene;
 use super::planar;
+use super::skinning::gpu;
 use super::texture::{GpuTexture, load_from_vfs, upload_rgba};
 use super::visibility::{self, Bounds};
 use crate::ecs::{MeshRenderer, SpriteRenderer, Transform, ViewVisibility};
@@ -89,6 +90,7 @@ pub struct MeshDrawable {
     pub(super) transform: Transform,
     source: Arc<Vec<Vertex>>,
     skin: Option<super::skinning::Binding>,
+    deformation: Option<gpu::Instance>,
     dirty: bool,
     pub vertex_buffer: wgpu::Buffer,
     pub index_buffer: wgpu::Buffer,
@@ -141,6 +143,7 @@ pub struct MeshBatch {
 }
 
 struct CachedMesh {
+    bind_pose: Option<gpu::Input>,
     geometry: Arc<planar::Source>,
     bounds: Option<Bounds>,
     vertices: Arc<Vec<Vertex>>,
@@ -151,6 +154,7 @@ struct CachedMesh {
 }
 
 pub struct Scene {
+    deformation: Option<gpu::Pipeline>,
     // Shader variants only change when drawables enter, leave or switch
     // visibility. The sample count and active feeds still vary at draw time.
     mesh_variants: std::sync::OnceLock<std::collections::HashSet<(String, bool, bool, bool)>>,
@@ -191,6 +195,7 @@ pub struct MeshUpdateTarget<'a> {
 impl Scene {
     pub fn new() -> Self {
         Scene {
+            deformation: None,
             mesh_variants: Default::default(),
             panes: Default::default(),
             pending_reflection_meshes: Default::default(),
@@ -392,6 +397,7 @@ impl Scene {
             self.mesh_cpu_cache.insert(
                 key.clone(),
                 CachedMesh {
+                    bind_pose: None,
                     bounds: Bounds::from_vertices(&cpu.vertices),
                     vertices: Arc::new(cpu.vertices),
                     geometry: Arc::new(planar::Source::new(cpu.indices, cpu.skins)),
@@ -404,13 +410,22 @@ impl Scene {
         }
 
         let cached = self.mesh_cpu_cache.get_mut(&key).expect("just inserted");
+        if mode == Mode::Cpu && cached.bind_pose.is_none() && !cached.geometry.skins.is_empty() {
+            cached.bind_pose = gpu::Input::new(device, &cached.vertices, &cached.geometry.skins);
+        }
         let vertex_buffer = if mode == Mode::Cpu {
             let mut transformed = cached.vertices.as_ref().clone();
             bake(&cached.vertices, transform, &mut transformed);
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("mesh_vb"),
                 contents: bytemuck::cast_slice(&transformed),
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                usage: wgpu::BufferUsages::VERTEX
+                    | wgpu::BufferUsages::COPY_DST
+                    | if cached.bind_pose.is_some() {
+                        wgpu::BufferUsages::STORAGE
+                    } else {
+                        wgpu::BufferUsages::empty()
+                    },
             })
         } else {
             cached
@@ -471,6 +486,15 @@ impl Scene {
             None
         };
         let bounds = cached.bounds.and_then(|b| b.transform(transform));
+        let deformation = cached
+            .bind_pose
+            .as_ref()
+            .filter(|_| mode == Mode::Cpu)
+            .map(|input| {
+                self.deformation
+                    .get_or_insert_with(|| gpu::Pipeline::new(device))
+                    .bind(device, input, &vertex_buffer)
+            });
         self.mesh_variants.take();
         self.entity_meshes.insert(
             entity_idx,
@@ -487,6 +511,7 @@ impl Scene {
                 world_bounds: bounds.filter(|_| culling),
                 transform: transform.clone(),
                 source: cached.vertices.clone(),
+                deformation,
                 skin: if mode == Mode::Cpu {
                     super::skinning::Binding::new(&cached.geometry.skins)
                 } else {
@@ -580,15 +605,18 @@ impl Scene {
         camera: &visibility::Frustum,
         feeds: &[visibility::Frustum],
         reflected: &std::collections::HashSet<u32>,
-    ) -> (u32, u64) {
-        let mut uploads = (0, 0);
+        timer: Option<&super::timestamps::Timestamps>,
+    ) -> Uploads {
+        let mut uploads = Uploads::default();
+        let mut jobs = Vec::new();
+        let end = timer.and_then(|t| t.command(encoder, super::GpuStage::Upload, ""));
         if self.overrides.len() > self.entity_meshes.len() {
             self.overrides
                 .retain(|_, binding| binding.strong_count() > 0);
         }
         self.mesh_uploads.recall();
         for (&idx, mesh) in &mut self.entity_meshes {
-            // Defer CPU skinning and staging until the current pose can
+            // Defer skinning and staging until the current pose can
             // contribute. Keep the dirty bit even if the actor stops moving.
             // Off-screen casters may still be visible in a shadow camera.
             if mesh.dirty
@@ -601,10 +629,25 @@ impl Scene {
             }
             if std::mem::take(&mut mesh.dirty) {
                 let vertices = &mesh.source;
+                if let (Some(job), Some(skin)) = (&mesh.deformation, &mesh.skin) {
+                    let bytes = job.stage(
+                        &mut self.mesh_uploads,
+                        encoder,
+                        device,
+                        skin,
+                        &mesh.transform,
+                    );
+                    uploads.count += 1;
+                    uploads.bytes += bytes;
+                    uploads.palette_bytes += bytes;
+                    uploads.skinned_vertices += vertices.len() as u64;
+                    jobs.push(job);
+                    continue;
+                }
                 let bytes = std::mem::size_of_val(vertices.as_slice()) as u64;
                 if let Some(size) = wgpu::BufferSize::new(bytes) {
-                    uploads.0 += 1;
-                    uploads.1 += bytes;
+                    uploads.count += 1;
+                    uploads.bytes += bytes;
                     let mut view = self.mesh_uploads.write_buffer(
                         encoder,
                         &mesh.vertex_buffer,
@@ -622,8 +665,24 @@ impl Scene {
             }
         }
         self.mesh_uploads.finish();
+        if let Some(t) = timer {
+            t.end_command(encoder, end);
+        }
+        uploads.dispatches = jobs.len() as u32;
+        if let Some(pipeline) = &self.deformation {
+            pipeline.encode(encoder, &jobs, timer);
+        }
         uploads
     }
+}
+
+#[derive(Default)]
+pub(super) struct Uploads {
+    pub count: u32,
+    pub bytes: u64,
+    pub dispatches: u32,
+    pub palette_bytes: u64,
+    pub skinned_vertices: u64,
 }
 
 // --- helpers -----------------------------------------------------------------
