@@ -1,9 +1,9 @@
 // Opt-in development export for trusted projects only. Standard kits never
 // contain a native JavaScript engine or request the codeGeneration capability.
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { prepareJsc, runtimeFiles } from "./standalone-jsc";
 
 const root = resolve(import.meta.dir, "../..");
 const [projectArg, outputArg, consent] = process.argv.slice(2);
@@ -21,40 +21,13 @@ if (
 if (outputArg && existsSync(resolve(outputArg))) throw Error("Use a new output directory.");
 const work = join(root, "target/xbox-jsc");
 const x = join(root, "target/xbox-player");
-const jsc = join(work, "out22/bin/JavaScriptCore.dll");
 const release = join(root, "target/release");
 const kit = join(work, "kit");
 function run(command: string, ...args: string[]) {
   const result = spawnSync(command, args, { cwd: root, windowsHide: true, stdio: "inherit" });
   if (result.status !== 0) throw Error(`${command} failed`, { cause: result.error });
 }
-const build = join(import.meta.dir, "build-jsc.ps1");
-const patch = join(import.meta.dir, "jsc-uwp.patch");
-const marker = join(work, "jsc-inputs.sha256");
-const digest = createHash("sha256")
-  .update(readFileSync(build))
-  .update(readFileSync(patch))
-  .digest("hex");
-if (!existsSync(jsc) || !existsSync(marker) || readFileSync(marker, "utf8") !== digest) {
-  const cache = join(work, "out22/CMakeCache.txt");
-  const previous = existsSync(cache)
-    ? readFileSync(cache, "utf8")
-        .match(/^PYTHON_EXECUTABLE:FILEPATH=(.+)$/m)?.[1]
-        ?.trim()
-    : undefined;
-  const python =
-    process.env.WHATEVER_JSC_PYTHON ||
-    (previous && existsSync(previous) ? previous : Bun.which("python.exe"));
-  if (!python || /[\\/]WindowsApps[\\/]python.exe$/i.test(python))
-    throw Error(
-      "Set WHATEVER_JSC_PYTHON to the full path of a Windows x64 Python 3.12 executable.",
-    );
-  run("pwsh.exe", "-NoProfile", "-NonInteractive", "-File", build, "-Python", python);
-  writeFileSync(marker, digest);
-}
-if (!readFileSync(jsc).includes("WhateverJSCTierPeakMicros")) {
-  throw Error("Rebuild the Xbox JSC DLL with tools/xbox-player/build-jsc.ps1.");
-}
+const runtime = prepareJsc();
 run("powershell.exe", "-NoProfile", "-NonInteractive", "-File", "tools/setup-jsc.ps1");
 console.warn(
   "Trusted Xbox development export. Only load mods you trust. No hard Wasm memory or instruction limits.",
@@ -89,7 +62,7 @@ for (const name of [
   copyFileSync(join(standard, name), join(kit, name));
 }
 copyFileSync(engine, join(kit, "whatever_engine.dll"));
-copyFileSync(jsc, join(kit, "JavaScriptCore.dll"));
+for (const name of runtimeFiles) copyFileSync(join(runtime, name), join(kit, name));
 for (const name of [
   "icudt77.dll",
   "icuin77.dll",
@@ -101,11 +74,6 @@ for (const name of [
 ]) {
   copyFileSync(join(release, "jsc", name), join(kit, name));
 }
-copyFileSync(join(work, "icu/LICENSE"), join(kit, "ICU-LICENSE.txt"));
-copyFileSync(
-  join(work, "WebKit/Source/JavaScriptCore/COPYING.LIB"),
-  join(kit, "JSC-COPYING.LIB.txt"),
-);
 writeFileSync(
   join(kit, "kit.json"),
   JSON.stringify({

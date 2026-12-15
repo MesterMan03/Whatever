@@ -84,6 +84,15 @@ Deploy the resulting `Layout` as above. The package uses the locally built
 standalone JavaScriptCore DLL. The desktop setup supplies ICU and Visual C++
 dependencies. The helper keeps a separate trusted kit in `target/xbox-jsc/kit`.
 QuickJS builds keep their player, Cargo output and kit under `target/xbox-player`.
+Windows CI caches the standalone DLL, its two license files and a checksum in
+`target/xbox-jsc/runtime`. The cache survives engine version changes. Editing
+`build-jsc.ps1` (including its pinned WebKit revision or toolchain) or
+`jsc-uwp.patch` selects a new cache. The helper verifies the files before
+packaging. A clean runner rebuilds missing or damaged files from source.
+The WebKit checkout and CMake tree stay local. Cargo caches the VM compiler,
+the two Xbox player builds and WebGPU build outputs separately from this DLL.
+The editor still assembles and checks the kits for the current engine.
+
 Check for `"script_vm": "xbox-jsc-trusted"` in `build.json` and
 `Layout/JavaScriptCore.dll`. Press F1 on a keyboard to see the running VM.
 
