@@ -192,7 +192,8 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
     debug.rs            Debug switches and category logging
     logging.rs          Log files, rotation and tracing setup
     watchdog.rs         Slow-tick diagnostics
-  resources/RUNTIME-LICENSES.md  Embedded scripting third-party notices
+  vendor/               Pinned NVIDIA Image Scaling and AMD FidelityFX FSR 1 shader sources
+  resources/RUNTIME-LICENSES.md  Embedded scripting and graphics third-party notices
   resources/JSC-LICENSES.txt    JavaScriptCore and ICU notices for Windows exports
   resources/core/       Stock core template packaged with the editor
   resources/starter/    Official .wasset source: prefabs, meshes, surfaces, UI, audio and scripts
