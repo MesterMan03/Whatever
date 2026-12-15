@@ -32,7 +32,7 @@ jobs:
       - run: bun install --frozen-lockfile --ignore-scripts
       - name: Verify release version
         run: bun run check:versions -- --tag "$RELEASE_TAG"
-      - name: Find the verified three-platform editor build
+      - name: Find the verified editor builds for this release
         id: editor
         uses: actions/github-script@v7
         with:
@@ -40,29 +40,45 @@ jobs:
             const { execFileSync } = require('node:child_process');
             const { readFileSync } = require('node:fs');
             const sha = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+            const windowsLinuxOnly = process.env.RELEASE_TAG === 'v0.14.0';
+            const platforms = [
+              ['windows', 'x86_64', 'zip', 'msi'],
+              ['linux', 'x86_64', 'tar.gz', 'deb'],
+            ];
+            if (!windowsLinuxOnly) platforms.push(['macos', 'arm64', 'tar.gz', 'pkg']);
             const { data } = await github.rest.actions.listWorkflowRuns({
               ...context.repo, workflow_id: 'editor.yml', head_sha: sha,
               event: 'push', status: 'completed', per_page: 100
             });
+            // Only v0.14.0 can use a run where the macOS job failed.
             const run = data.workflow_runs.find(run => run.head_sha === sha &&
-              run.head_branch === 'main' && run.conclusion === 'success');
-            if (!run) throw Error(`No successful main-branch editor CI exists for ${sha}`);
+              run.head_branch === 'main' && (run.conclusion === 'success' ||
+                (windowsLinuxOnly && run.conclusion === 'failure')));
+            if (!run) throw Error(`No eligible main-branch editor CI exists for ${sha}`);
             const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
               ...context.repo, run_id: run.id, filter: 'latest', per_page: 100
             });
-            for (const platform of ['windows', 'linux', 'macos']) {
-              const matches = jobs.filter(job => job.name === `Editor (${platform})`);
-              if (matches.length !== 1 || matches[0].conclusion !== 'success')
-                throw Error(`${platform} editor build has not passed`);
-            }
+            if (jobs.some(job => job.conclusion !== 'success' &&
+                !(windowsLinuxOnly && job.name === 'Editor (macos)')))
+              throw Error('A required editor job did not pass');
             const artifacts = await github.paginate(github.rest.actions.listWorkflowRunArtifacts, {
               ...context.repo, run_id: run.id, per_page: 100
             });
-            for (const name of ['WhateverEditor-windows-x86_64',
-              'WhateverEditor-linux-x86_64', 'WhateverEditor-macos-arm64']) {
+            const files = [];
+            const ids = [];
+            for (const [platform, arch, archive, installer] of platforms) {
+              const builds = jobs.filter(job => job.name === `Editor (${platform})`);
+              if (builds.length !== 1 || builds[0].conclusion !== 'success')
+                throw Error(`${platform} editor build has not passed`);
+              const name = `WhateverEditor-${platform}-${arch}`;
               const matches = artifacts.filter(artifact => artifact.name === name && !artifact.expired);
               if (matches.length !== 1) throw Error(`Missing or ambiguous CI artifact: ${name}`);
+              ids.push(matches[0].id);
+              files.push(`${name}.${archive}`, `${name}.${installer}`);
             }
+            core.setOutput('artifact-ids', ids.join(','));
+            core.setOutput('files', files.join('\n'));
+            core.setOutput('uploads', [...files, 'SHA256SUMS'].map(f => `release-assets/${f}`).join('\n'));
             core.setOutput('run-id', run.id);
             core.setOutput('title', readFileSync(`docs/releases/${process.env.RELEASE_TAG}.md`, 'utf8')
               .split('\n')[0].replace(/^#+\s*/, '').trim());
@@ -71,25 +87,22 @@ jobs:
         with:
           github-token: ${{ github.token }}
           run-id: ${{ steps.editor.outputs.run-id }}
-          pattern: WhateverEditor-*
+          artifact-ids: ${{ steps.editor.outputs.artifact-ids }}
           merge-multiple: true
           path: release-assets
       - name: Hash archives and installers
         working-directory: release-assets
-        run: sha256sum WhateverEditor-windows-x86_64.zip WhateverEditor-linux-x86_64.tar.gz WhateverEditor-macos-arm64.tar.gz WhateverEditor-windows-x86_64.msi WhateverEditor-linux-x86_64.deb WhateverEditor-macos-arm64.pkg > SHA256SUMS
+        env:
+          FILES: ${{ steps.editor.outputs.files }}
+        run: |
+          mapfile -t files <<< "$FILES"
+          sha256sum "${files[@]}" > SHA256SUMS
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
           name: ${{ steps.editor.outputs.title }}
           body_path: docs/releases/${{ env.RELEASE_TAG }}.md
-          files: |
-            release-assets/WhateverEditor-windows-x86_64.zip
-            release-assets/WhateverEditor-linux-x86_64.tar.gz
-            release-assets/WhateverEditor-macos-arm64.tar.gz
-            release-assets/WhateverEditor-windows-x86_64.msi
-            release-assets/WhateverEditor-linux-x86_64.deb
-            release-assets/WhateverEditor-macos-arm64.pkg
-            release-assets/SHA256SUMS
+          files: ${{ steps.editor.outputs.uploads }}
           fail_on_unmatched_files: true
       # Releases created by GITHUB_TOKEN do not emit another workflow run.
       # An explicit workflow dispatch does, and keeps npm on this exact tag.

@@ -574,8 +574,9 @@ builds and tests the workspace in the release profile, then assembles a release
 archive and platform installer and runs relocation and installation checks. Windows
 uses MSI, Ubuntu/Debian uses DEB, and macOS uses PKG. Installers register
 `whatever-editor` and `wmod` for terminal use. Version tags publish the
-exact distributions from successful main-branch CI for the tagged commit; all three platforms
-must pass and their artifacts must still exist. Run `bun run package:editor` after `bun run build:native -- --release`
+exact distributions tested on the tagged commit on `main`. All three platforms
+must pass and their artifacts must still exist. The one exception is v0.14.0,
+which requires and ships only Windows and Linux. Run `bun run package:editor` after `bun run build:native -- --release`
 to reproduce packaging locally. See [EDITOR.md](docs/EDITOR.md) for distribution
 contents, platform requirements and live Scene/Play editing.
 
