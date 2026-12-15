@@ -186,7 +186,9 @@ export class AnimationController {
   update(dt: number) {
     check(dt);
     this.markers.length = 0;
-    this.pose = this.rig.pose();
+    // A single unmasked base layer overwrites the entire pose. Only allocate
+    // a bind pose for blending when a layer actually needs one.
+    let output: AnimationPose | undefined;
     for (const [layer, row] of this.layers) {
       const clip = this.clips[row.name]!;
       const prev = row.playhead;
@@ -218,9 +220,10 @@ export class AnimationController {
       if (row.from && row.age < row.fade) blend(row.pose, row.from, 1 - row.age / row.fade);
       else row.from = undefined;
       if (layer === "base" && weight === 1 && !row.mask && this.layers.size === 1)
-        this.pose = this.rig.pose(row.pose);
-      else blend(this.pose, row.pose, weight, row.mask);
+        output = this.rig.pose(row.pose);
+      else blend((output ??= this.rig.pose()), row.pose, weight, row.mask);
     }
+    this.pose = output ?? this.rig.pose();
     return this.pose;
   }
 }

@@ -14,3 +14,6 @@ pub use loader::discover_and_load;
 pub use manifest::ModManifest;
 pub use meta::GameMeta;
 pub use registry::ModRegistry;
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) use registry::LoadedMod;

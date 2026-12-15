@@ -1,8 +1,13 @@
 use anyhow::Context;
-use std::{sync::Arc, time::Instant};
+use std::sync::Arc;
+use web_time::Instant;
 pub struct WgpuContext {
     pub adapter_name: String,
+    // Only the desktop acquisition worker shares the surface across threads.
+    #[cfg(not(target_arch = "wasm32"))]
     pub surface: Arc<wgpu::Surface<'static>>,
+    #[cfg(target_arch = "wasm32")]
+    pub surface: wgpu::Surface<'static>,
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
     pub config: wgpu::SurfaceConfiguration,
@@ -66,6 +71,7 @@ impl WgpuContext {
             height,
             presenter,
         } = target;
+        #[cfg(not(target_arch = "wasm32"))]
         let surface = Arc::new(surface);
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
@@ -113,7 +119,13 @@ impl WgpuContext {
             height: height.max(1),
             present_mode: wgpu::PresentMode::Fifo,
             alpha_mode: caps.alpha_modes[0],
-            view_formats: vec![],
+            // WebGPU canvases expose unorm formats. Render through their sRGB
+            // views so linear lighting is encoded just like the desktop surface.
+            view_formats: if cfg!(target_arch = "wasm32") {
+                vec![format.add_srgb_suffix()]
+            } else {
+                Vec::new()
+            },
             desired_maximum_frame_latency: desired_latency(wgpu::PresentMode::Fifo),
         };
         surface.configure(&device, &config);
@@ -130,6 +142,24 @@ impl WgpuContext {
             config,
             presenter,
         })
+    }
+
+    pub(super) fn output_format(&self) -> wgpu::TextureFormat {
+        self.config
+            .view_formats
+            .first()
+            .copied()
+            .unwrap_or(self.config.format)
+    }
+
+    pub(super) fn output_view(&self, frame: &AcquiredFrame) -> wgpu::TextureView {
+        frame
+            .output
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor {
+                format: Some(self.output_format()),
+                ..Default::default()
+            })
     }
 
     pub fn acquire_frame(&self) -> anyhow::Result<Option<AcquiredFrame>> {

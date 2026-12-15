@@ -17,13 +17,14 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
         if temp == path {
             continue;
         }
-        let mut file = match fs::File::create_new(&temp) {
-            Ok(f) => f,
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(e),
+        let result = {
+            let mut file = match fs::File::create_new(&temp) {
+                Ok(f) => f,
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e),
+            };
+            file.write_all(bytes).and_then(|_| file.sync_all())
         };
-        let result = file.write_all(bytes).and_then(|_| file.sync_all());
-        drop(file);
         let result = result.and_then(|_| fs::rename(&temp, path));
         if result.is_err() {
             let _ = fs::remove_file(temp);

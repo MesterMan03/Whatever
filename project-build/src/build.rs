@@ -43,6 +43,39 @@ fn installed() -> anyhow::Result<Option<RuntimeFiles>> {
     Ok(project::distribution_root()?.map(|root| RuntimeFiles::from_bundle(&root)))
 }
 
+fn source_player_target(source: &Path, release: bool) -> anyhow::Result<PathBuf> {
+    // Ask Cargo to resolve config paths and workspace-specific placeholders.
+    let mut command = Command::new("cargo");
+    whatever_platform::tooling::background_command(&mut command);
+    let output = command
+        .current_dir(source)
+        .args(["metadata", "--locked", "--no-deps", "--format-version", "1"])
+        .output()
+        .context("resolve Cargo build directories")?;
+    ensure!(
+        output.status.success(),
+        "Cargo metadata failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let metadata: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+    let target = PathBuf::from(
+        metadata["target_directory"]
+            .as_str()
+            .context("Cargo target directory")?,
+    );
+    let separate_build = metadata["build_directory"]
+        .as_str()
+        .is_some_and(|build| Path::new(build) != target);
+    // On Windows a separate build directory can force Cargo to copy a DLL
+    // even for an up-to-date build. Never copy over a running editor or CLI.
+    // Debug Play also needs isolation from editor-only Cargo feature sets.
+    if cfg!(windows) && (!release || separate_build) {
+        Ok(target.join("editor-play"))
+    } else {
+        Ok(target)
+    }
+}
+
 fn prepare(
     release: bool,
     vm: ScriptVm,
@@ -70,23 +103,7 @@ fn prepare(
             && source.join("runtime/guest/src/lib.rs").is_file(),
         "This editor installation is missing its engine support files. Reinstall the complete Whatever editor distribution."
     );
-    let target = std::env::var_os("CARGO_TARGET_DIR")
-        .map(PathBuf::from)
-        .map(|path| {
-            if path.is_absolute() {
-                path
-            } else {
-                source.join(path)
-            }
-        })
-        .unwrap_or_else(|| source.join("target"));
-    // An editor-only Cargo build can leave a player linked against a different
-    // feature set. Rebuild that player away from all mapped development DLLs.
-    let target = if cfg!(windows) && !release {
-        target.join("editor-play")
-    } else {
-        target
-    };
+    let target = source_player_target(&source, release)?;
     let mut cargo = Command::new("bun");
     cargo.env("CARGO_TARGET_DIR", &target);
     cargo
@@ -152,6 +169,9 @@ pub fn build_game(
     destination: &Path,
     mut progress: impl FnMut(String),
 ) -> anyhow::Result<PathBuf> {
+    if project.build.target == BuildTarget::Web {
+        return crate::web::export(project, runtime_kit, destination, progress);
+    }
     let vm = project.build.script_vm;
     vm.check_host()?;
     progress(format!("Script runtime: {}", vm.label()));

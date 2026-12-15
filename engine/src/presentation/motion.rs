@@ -1,9 +1,6 @@
 use crate::ecs::{EntityId, Transform, World};
-use std::{
-    collections::HashMap,
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{collections::HashMap, sync::Arc};
+use web_time::{Duration, Instant};
 
 #[derive(Clone)]
 struct Pose {

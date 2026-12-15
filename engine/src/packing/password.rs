@@ -102,6 +102,7 @@ fn use_dialog(desktop_launch: bool, terminal: bool) -> bool {
 }
 
 fn request(message: &str) -> Result<PackPassword> {
+    #[cfg(not(target_arch = "wasm32"))]
     if std::io::stdin().is_terminal() {
         return PackPassword::new(rpassword::prompt_password(format!("{message} "))?);
     }

@@ -196,7 +196,11 @@ remain future work.
 
 **Project & Build Settings → Build target** selects the project default. **Desktop (host platform)** produces the launcher layout described below. On Windows, **Xbox (UWP x64)** produces an unsigned Developer Mode MSIX, its loose layout and its Visual C++ dependency. The installed Windows editor includes the Xbox player and uses MakeAppx from the Windows SDK. To override the saved target for one export, use `wmod package <project> --target xbox --output <folder>`. See [Xbox export and deployment](XBOX_UWP.md).
 
-**Project & Build Settings → Script runtime** applies to both Play and Build Game.
+**Web (WebGPU)** creates a static site and an itch.io ZIP. The browser runs QuickJS with a read-only asset bundle and browser-local saves. Password protection is unavailable. See [Web builds](WEB.md) for previewing, embedding and deployment.
+
+**Project & Build Settings → Platforms** accepts a public Discord application ID for [Rich Presence](SCRIPTING.md#discord). The core mod controls the activity on desktop clients. Leave it empty to disable the connection.
+
+**Project & Build Settings → Script runtime** applies to Play and to desktop or Xbox exports.
 QuickJS (Wasm) is the default. Windows x64 developers can choose
 **JavaScriptCore (trusted mods only)** for desktop and Xbox builds. Every loaded
 mod then runs without the Wasm memory and instruction limits. Press **F1** in

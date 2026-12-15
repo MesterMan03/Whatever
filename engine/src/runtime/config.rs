@@ -106,6 +106,7 @@ impl LaunchOptions {
     }
 }
 pub struct LoadedGame {
+    pub platform: crate::project::PlatformSettings,
     pub mode: RuntimeMode,
     pub network: crate::network::NetworkSettings,
     pub meta: GameMeta,
@@ -248,6 +249,7 @@ impl GameSource {
             network.directory = crate::network::NetworkSettings::for_game(&meta.game.id)?.directory;
         }
         Ok(LoadedGame {
+            platform: project.map(|p| p.platform).unwrap_or_default(),
             mode,
             network,
             meta,

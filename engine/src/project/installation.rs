@@ -51,6 +51,7 @@ pub(super) fn stage_jsc(source: &Path, destination: &Path) -> anyhow::Result<()>
 
 /// Only an exported player's own binary manifest can pin the desktop VM.
 /// Neither the working directory nor an opened project is trusted for this.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn installed_script_vm() -> anyhow::Result<Option<super::ScriptVm>> {
     if cfg!(target_vendor = "uwp") {
         return Ok(None); // The Xbox player pins its VM at compile time.
@@ -84,13 +85,20 @@ pub fn development_resource(relative: &str) -> Option<PathBuf> {
     let target = std::env::var_os("CARGO_TARGET_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| source.join("target"));
-    let target = source.join(target).canonicalize().ok()?;
-    if !std::env::current_exe()
-        .ok()?
+    let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
+    let in_target = source
+        .join(target)
         .canonicalize()
-        .ok()?
-        .starts_with(target)
-    {
+        .is_ok_and(|dir| exe.starts_with(dir));
+    // Cargo runs test harnesses directly from the build directory, which
+    // can live on another volume. Only trust harnesses of this checkout.
+    let cargo_test = || {
+        exe.parent().is_some_and(|p| p.ends_with("deps"))
+            && std::env::var_os("CARGO_MANIFEST_DIR")
+                .and_then(|dir| PathBuf::from(dir).canonicalize().ok())
+                .is_some_and(|dir| dir.starts_with(&source) && dir.join("Cargo.toml").is_file())
+    };
+    if !in_target && !cargo_test() {
         return None;
     }
     let resource = source.join(relative);

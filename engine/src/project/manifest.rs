@@ -22,6 +22,8 @@ pub struct Project {
     pub mods: Vec<String>,
     #[serde(default)]
     pub build: BuildSettings,
+    #[serde(default, skip_serializing_if = "super::PlatformSettings::is_empty")]
+    pub platform: super::PlatformSettings,
     #[serde(skip)]
     pub path: PathBuf,
 }
@@ -32,6 +34,7 @@ pub enum BuildTarget {
     #[default]
     Desktop,
     Xbox,
+    Web,
 }
 impl BuildTarget {
     fn is_desktop(&self) -> bool {
@@ -44,7 +47,8 @@ impl std::str::FromStr for BuildTarget {
         match s {
             "desktop" => Ok(Self::Desktop),
             "xbox" => Ok(Self::Xbox),
-            _ => anyhow::bail!("unknown build target '{s}' (expected desktop or xbox)"),
+            "web" => Ok(Self::Web),
+            _ => anyhow::bail!("unknown build target '{s}' (expected desktop, xbox or web)"),
         }
     }
 }
@@ -184,6 +188,7 @@ impl Project {
                 .into(),
             mods,
             build: BuildSettings::default(),
+            platform: Default::default(),
             path,
         })
     }
@@ -413,6 +418,7 @@ impl Project {
     }
 
     pub fn validate(&self) -> anyhow::Result<()> {
+        self.platform.discord.validate()?;
         ensure!(
             crate::sandbox::valid_storage_id(&self.game_id()),
             "invalid game ID"
@@ -502,6 +508,7 @@ impl Project {
     }
 
     pub fn save(&self) -> anyhow::Result<()> {
+        self.platform.discord.validate()?;
         self.roots()?;
         std::fs::write(&self.path, toml::to_string_pretty(self)?).context("save project")
     }

@@ -1,37 +1,8 @@
 //! VM-independent requests for hot paths. No guest pointers leave this module.
 use super::{HOST, HostState, MAX_BUFFER, memory, range};
+use super::{HostReply, HostRequest};
 use anyhow::{Context, Result, ensure};
-use serde_json::Value;
 use wasmtime::{Caller, Linker};
-
-pub enum HostRequest {
-    Json(Value),
-    Sync(Value),
-    Columns(Value),
-    Commit(Value, Vec<u8>),
-    ReadPose {
-        entity: String,
-        world: bool,
-    },
-    Pose {
-        entity: String,
-        field: i32,
-        values: [f32; 4],
-    },
-    Scalar {
-        entity: String,
-        kind: String,
-        instance: u64,
-        field: usize,
-        value: f64,
-    },
-    MoveMany(Vec<u8>),
-}
-
-pub enum HostReply {
-    Json(Value),
-    Bytes(Vec<u8>),
-}
 
 fn input(caller: &mut Caller<'_, HostState>, ptr: i32, len: i32, limit: usize) -> Result<Vec<u8>> {
     let (ptr, len) = range(ptr, len)?;

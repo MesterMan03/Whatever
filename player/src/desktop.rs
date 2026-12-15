@@ -15,11 +15,10 @@ use whatever_engine::ecs::{EntityId, World};
 use whatever_engine::logging::LogMirror;
 use whatever_engine::mods::ModRegistry;
 use whatever_engine::renderer::{
-    AcquiredFrame, EguiOutput, Renderer, WgpuContext, apply_render_command, collect_lights,
-    view_proj_from_entity,
+    AcquiredFrame, EguiOutput, Renderer, WgpuContext, collect_lights, view_proj_from_entity,
 };
 use whatever_engine::runtime::{LoadedGame, SimulationHandle};
-use whatever_engine::script::{RenderCommand, ipc::ScriptMessage};
+use whatever_engine::script::ipc::ScriptMessage;
 use whatever_engine::vfs::VfsHandle;
 use winit::{
     application::ApplicationHandler,
@@ -715,26 +714,13 @@ impl Engine {
             }
         }
         if let Some(renderer) = self.renderer.as_mut() {
-            for command in update.render_cmds.into_values() {
-                let index = command.key().1;
-                self.rendered_poses.invalidate(index, &self.motion);
-                // Active upserts will run against the interpolated world in this same
-                // frame. Don't bake the authoritative pose just to overwrite it.
-                if matches!(
-                    command,
-                    RenderCommand::UpsertMesh { .. }
-                        | RenderCommand::UpsertSprite { .. }
-                        | RenderCommand::UpsertText { .. }
-                ) && self
-                    .world
-                    .allocator
-                    .live_id(index)
-                    .is_some_and(|id| self.world.is_active(&id))
-                {
-                    continue;
-                }
-                apply_render_command(&command, renderer, &self.world, self.vfs.as_ref());
-            }
+            self.rendered_poses.apply_updates(
+                update.render_cmds.into_values(),
+                Some(&self.motion),
+                renderer,
+                &self.world,
+                self.vfs.as_ref(),
+            );
         }
     }
     fn console_capture_changed(&mut self) {

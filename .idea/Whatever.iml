@@ -13,6 +13,8 @@
       <sourceFolder url="file://$MODULE_DIR$/platform/src" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/player/uwp/src" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/project-build/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/editor/tests" isTestSource="true" />
+      <sourceFolder url="file://$MODULE_DIR$/player/web/src" isTestSource="false" />
       <excludeFolder url="file://$MODULE_DIR$/target" />
     </content>
     <orderEntry type="inheritedJdk" />

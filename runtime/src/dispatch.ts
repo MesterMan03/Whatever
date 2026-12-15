@@ -1,4 +1,5 @@
 import { scriptFields } from "./host-fields.ts";
+import { _textCallbacks } from "./components/window.ts";
 import { _performance, _runtimePerformance, type HostTimings } from "./profiler.ts";
 import { _now, _beginTurn } from "./transport.ts";
 import { _syncSceneComponents, _tickComponents, _shutdownComponents } from "./component.ts";
@@ -74,6 +75,7 @@ type _EngineMsg =
       controllers?: import("./controllers.ts").ControllerFrame;
       mouse_buttons_pressed?: import("./input.ts").MouseButtonCode[];
     }
+  | { type: "TextResponse"; request_id: string; text: string | null; error: string | null }
   | { type: "FileResponse"; request_id: string; data_base64: string | null; error: string | null }
   | {
       type: "ModMessageReceived";
@@ -237,6 +239,15 @@ export function _dispatch(msg: _EngineMsg): void {
       scriptMs: _now() - scriptStart,
     });
     if (failed) throw new Error("Mod tick failed");
+    return;
+  }
+
+  if (msg.type === "TextResponse") {
+    const cb = _textCallbacks.get(msg.request_id);
+    if (cb) {
+      _textCallbacks.delete(msg.request_id);
+      msg.error ? cb.reject(new Error(msg.error)) : cb.resolve(msg.text);
+    }
     return;
   }
 

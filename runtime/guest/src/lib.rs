@@ -9,6 +9,8 @@ const MAX_BUFFER: usize = 64 * 1024 * 1024;
 
 #[link(wasm_import_module = "whatever")]
 unsafe extern "C" {
+    #[cfg(feature = "browser")]
+    fn expired() -> i32;
     fn request(pointer: *const u8, length: usize) -> i32;
     fn response(pointer: *mut u8, length: usize) -> i32;
 }
@@ -17,6 +19,7 @@ struct Guest {
     // Context must be dropped before the runtime.
     context: Context,
     runtime: Runtime,
+    #[cfg(not(feature = "browser"))]
     compiler_loaded: std::cell::Cell<bool>,
     unhandled: std::sync::Arc<std::sync::Mutex<BTreeMap<String, String>>>,
 }
@@ -62,6 +65,10 @@ pub unsafe extern "C" fn deallocate(pointer: *mut u8, length: usize) {
 pub extern "C" fn initialize() -> i32 {
     let result = (|| {
         let runtime = Runtime::new()?;
+        // Browser WebAssembly has no Wasmtime fuel. The page supplies a
+        // monotonic, per-turn deadline, including the microtask queue.
+        #[cfg(feature = "browser")]
+        runtime.set_interrupt_handler(Some(Box::new(|| unsafe { expired() != 0 })));
         let unhandled = std::sync::Arc::new(std::sync::Mutex::new(BTreeMap::new()));
         let failures = unhandled.clone();
         runtime.set_host_promise_rejection_tracker(Some(Box::new(
@@ -92,6 +99,7 @@ pub extern "C" fn initialize() -> i32 {
             *slot = Some(Guest {
                 context,
                 runtime,
+                #[cfg(not(feature = "browser"))]
                 compiler_loaded: std::cell::Cell::new(false),
                 unhandled,
             })
@@ -209,6 +217,7 @@ impl Loader for Sources {
 }
 
 /// Parse/type-inspect/transpile mod sources inside the same Wasm sandbox. No mod code is evaluated.
+#[cfg(not(feature = "browser"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn compile_sources(pointer: *const u8, length: usize) -> i32 {
     if length > MAX_BUFFER {
@@ -349,6 +358,11 @@ pub extern "C" fn drain_jobs() -> i32 {
         };
         // Fuel covers the complete pump, including self-rescheduling microtasks.
         while guest.runtime.is_job_pending() {
+            #[cfg(feature = "browser")]
+            if unsafe { expired() != 0 } {
+                set_result("Script exceeded its time budget".into());
+                return 1;
+            }
             if guest.runtime.execute_pending_job().is_err() {
                 set_result("Unhandled JavaScript job exception".into());
                 return 1;

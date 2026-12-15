@@ -19,7 +19,7 @@ Usage:\n\
   wmod project check <project-or-directory>\n\
   wmod project bind-sdk <project-or-directory>\n\
   wmod project add <project-or-directory> <mod-directory>\n\
-  wmod package <project-or-directory> --output <build-directory> [--target desktop|xbox] [--script-vm wasm|jsc-trusted] [--runtime <kit>] [--encrypt] [--password-stdin]\n\
+  wmod package <project-or-directory> --output <build-directory> [--target desktop|xbox|web] [--script-vm wasm|jsc-trusted] [--runtime <kit>] [--encrypt] [--password-stdin]\n\
   wmod pak --help                                 Plan, build, inspect, verify and unpack WPAK files\n\
   wmod library pack <folder> --output <file.wasset>\n\
   wmod library inspect <file.wasset>\n\
@@ -324,6 +324,19 @@ fn main() -> anyhow::Result<()> {
             }
             if let Some(vm) = args.options.get("script-vm") {
                 collection.build.script_vm = vm.parse()?;
+                anyhow::ensure!(
+                    collection.build.target != project::BuildTarget::Web
+                        || collection.build.script_vm == project::ScriptVm::Wasm,
+                    "web builds only support --script-vm wasm"
+                );
+            }
+            if collection.build.target == project::BuildTarget::Web {
+                anyhow::ensure!(
+                    !collection.build.encrypt_packs
+                        && !args.options.contains_key("encrypt")
+                        && !args.options.contains_key("password-stdin"),
+                    "password protection is unavailable for web builds"
+                );
             }
             build_password(&mut collection, &args)?;
             let destination = Path::new(args.required("output")?);

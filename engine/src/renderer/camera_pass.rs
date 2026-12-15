@@ -6,10 +6,12 @@ use anyhow::{Context, ensure};
 use std::collections::HashMap;
 
 pub(super) fn source(effect: &str) -> anyhow::Result<String> {
-    use wgpu::naga::{
+    use naga::{
         front::wgsl,
         valid::{Capabilities, ValidationFlags, Validator},
     };
+    #[cfg(not(target_arch = "wasm32"))]
+    use wgpu::naga;
     let src = format!("{}\n{effect}", include_str!("camera_pass.wgsl"));
     let module =
         wgsl::parse_str(&src).map_err(|error| anyhow::anyhow!(error.emit_to_string(&src)))?;
@@ -46,7 +48,7 @@ fn color_target(ctx: &WgpuContext, samples: u32, [width, height]: [u32; 2]) -> w
                 depth_or_array_layers: 1,
             },
             dimension: wgpu::TextureDimension::D2,
-            format: ctx.config.format,
+            format: ctx.output_format(),
             mip_level_count: 1,
             sample_count: samples,
             usage,
@@ -197,7 +199,7 @@ impl CameraPass {
         };
         if !self.effects.contains_key(path) {
             let pipeline =
-                match Self::compile(&self.layout, &ctx.device, ctx.config.format, vfs, path) {
+                match Self::compile(&self.layout, &ctx.device, ctx.output_format(), vfs, path) {
                     Ok(p) => Some(p),
                     Err(e) => {
                         tracing::error!(shader = path, "camera shader disabled: {e:#}");

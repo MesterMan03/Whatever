@@ -91,6 +91,38 @@ test("the public source, declarations and executable SDK agree on value and type
   expect(Object.keys(api).sort()).toEqual(expected.filter((s) => s.value).map((s) => s.name).sort());
 });
 
+test("system text entry distinguishes edits, clears, cancellations and unavailable hosts", async () => {
+  const host = globalThis as typeof globalThis & { __engineCall?: (payload: string) => string };
+  const previous = host.__engineCall;
+  const calls: unknown[] = [];
+  const replies = ["Sára\n🎵", "", null, null];
+  host.__engineCall = (payload) => {
+    const message = JSON.parse(payload).message;
+    const text = replies[calls.length];
+    calls.push(message);
+    return JSON.stringify({ value: [{
+      type: "TextResponse", request_id: message.request_id, text,
+      error: calls.length === 4 ? "System text entry unavailable" : null,
+    }] });
+  };
+  try {
+    const path = "../../runtime/dist/index.js?systemtext";
+    const { Window } = await import(path) as typeof import("../../runtime/dist/index.js");
+    await expect(Window.editText("🎵", 1)).rejects.toThrow(RangeError);
+    await expect(Window.editText("", 16385)).rejects.toThrow(RangeError);
+    await expect(Window.editText("", 0)).rejects.toThrow(RangeError);
+    expect(await Window.editText("draft", 6000)).toBe("Sára\n🎵");
+    expect(await Window.editText("clear")).toBe("");
+    expect(await Window.editText("cancel")).toBeNull();
+    await expect(Window.editText("fallback")).rejects.toThrow("unavailable");
+    expect(calls).toHaveLength(4);
+    expect(calls[0]).toMatchObject({ type: "EditText", text: "draft", max_length: 6000 });
+  } finally {
+    if (previous) host.__engineCall = previous;
+    else delete host.__engineCall;
+  }
+});
+
 test("audio forwards millisecond offsets and returns a single state snapshot per query", async () => {
   const commands: unknown[] = [];
   const host = globalThis as typeof globalThis & { __engineCall?: (payload: string) => string };

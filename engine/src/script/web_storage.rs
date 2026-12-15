@@ -1,0 +1,43 @@
+//! An atomic localStorage key per file. The game and mod IDs always come
+//! from the host, never from a script-supplied path.
+use anyhow::{Result, ensure};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use wasm_bindgen::prelude::*;
+
+#[wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(catch,js_namespace=WhateverWeb,js_name=storage)]
+    fn operation(op: &str, key: &str, data: &str) -> Result<String, JsValue>;
+}
+
+fn call(op: &str, game: &str, owner: &str, path: &str, data: &str) -> Result<String> {
+    ensure!(
+        crate::sandbox::valid_storage_id(game) && crate::sandbox::valid_storage_id(owner),
+        "invalid save owner"
+    );
+    let path = if op == "list" {
+        path.trim_end_matches('/')
+    } else {
+        path
+    };
+    if !(op == "list" && path.is_empty()) {
+        crate::packing::portable(path)?;
+    }
+    let key = format!("whatever/{game}/{owner}/{path}");
+    operation(op, &key, data).map_err(|e| anyhow::anyhow!("browser storage: {e:?}"))
+}
+pub(super) fn write(game: &str, owner: &str, path: &str, data: &str, _atomic: bool) -> Result<()> {
+    STANDARD.decode(data)?;
+    call("write", game, owner, path, data).map(drop)
+}
+pub(super) fn read(game: &str, owner: &str, path: &str) -> Result<String> {
+    call("read", game, owner, path, "")
+}
+pub(super) fn list(game: &str, owner: &str, path: &str) -> Result<String> {
+    let mut names: Vec<String> = serde_json::from_str(&call("list", game, owner, path, "")?)?;
+    names.sort_unstable();
+    Ok(STANDARD.encode(serde_json::to_vec(&names)?))
+}
+pub(super) fn delete(game: &str, owner: &str, path: &str) -> Result<()> {
+    call("delete", game, owner, path, "").map(drop)
+}

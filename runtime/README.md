@@ -128,11 +128,24 @@ provides autocomplete for supported key names. Existing `.includes()` checks wor
 
 ### `Window`
 
+- `Window.editText(text: string, maxLength?: number): Promise<string | null>` (Xbox)
+
 - `Window.setTitle(title)` — change the window title
 - `Window.setPresentation(options?: PresentationOptions)`
 - `Window.resetPresentation()`
 - `Window.setSize(width, height)` — request a new inner size in physical pixels (no-op in fullscreen modes)
 - `Window.setMode(mode)` — set display mode: `"windowed"`, `"borderless"`, or `"fullscreen"`
+
+### `Discord`
+
+Community invites and desktop Rich Presence for the core mod. [Configure a public application ID](../docs/SCRIPTING.md#discord) for Rich Presence.
+
+- `Discord.openInvite(code: string)` → `boolean` · desktop and web, on player input
+- `Discord.available` → `boolean`
+- `Discord.connected` → `boolean`
+- `Discord.setActivity(activity: DiscordActivity)` → `boolean`
+- `DiscordActivity.buttons?: readonly DiscordButton[]` · up to two `{ label, url }` links
+- `Discord.clearActivity()` → `boolean`
 
 ### `Microphone`
 
@@ -467,7 +480,7 @@ Tick failures and budget traps stop the affected VM. Healthy mods and engine shu
 - `new Skeleton(joints)`, `rig.pose(source?)`, `rig.evaluate(pose, world?)`, `rig.socket(pose, name, world?)`
 - `rig.aim(pose, name, localAxis, target, weight?, maxDegrees?)`, `rig.twoBone(pose, end, goal)`
 - `PoseMath.euler(x, y, z)`, `PoseMath.slerp(a, b, weight)`, `PoseMath.compose(parent, local)`
-- `new AnimationController(rig, clips)`, `controller.play(name, options?)`, `controller.update(seconds)`
+- `new AnimationController(rig, clips)`, `controller.play(name, options?)`, `controller.update(seconds)` → writable pose
 - `controller.status(layer?)`, `controller.seek(seconds, layer?)`, `controller.stop(layer?, fade?)`, `controller.reset()`, `controller.markers`
 - `Window.setInputMode(mode)`, `Input.pointer`, `Input.focused`, `Input.consoleOpen`, `Window.close()`
 - `Scene.addScreenPanel({ font, letterSpacing, backgroundEnd })`

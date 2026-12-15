@@ -90,6 +90,9 @@ struct BodyEntry {
     handle: RigidBodyHandle,
     data: Value,
     last_pose: Pose,
+    // Exact solver pose from the last successful write. last_pose instead
+    // reflects the ECS round trip through local coordinates and may differ.
+    written_pose: Option<Pose>,
 }
 struct ColliderEntry {
     world: EntityId,
@@ -487,6 +490,8 @@ impl PhysicsRegistry {
         let Ok(next) = body_pose(world, id) else {
             return Ok(false);
         };
+        // Even a parent scale edit can change the local conversion.
+        entry.written_pose = None;
         if entry.last_pose != next {
             let Some(native) = self.worlds.get_mut(&entry.world) else {
                 return Ok(false);
@@ -631,6 +636,8 @@ impl PhysicsRegistry {
                 .get_mut(&world_id)
                 .context("validated physics world")?;
             if let Some(entry) = self.bodies.get_mut(&id) {
+                // A structural sync may have replaced or reparented the body.
+                entry.written_pose = None;
                 let body = native
                     .native
                     .bodies
@@ -661,6 +668,7 @@ impl PhysicsRegistry {
                         handle,
                         data: data.clone(),
                         last_pose: pose,
+                        written_pose: None,
                     },
                 );
             }
@@ -916,7 +924,21 @@ impl PhysicsRegistry {
                 .collect::<std::collections::HashMap<_, _>>()
                 .into(),
         );
-        self.refresh_states(world);
+        // Only a structural sync can remove a state. Ordinary steps replace
+        // each live state in place, including the tick of sleeping bodies.
+        for index in world
+            .rigid_body_states
+            .drain()
+            .map(|(index, _)| index)
+            .collect::<Vec<_>>()
+        {
+            if let Some(id) = world.allocator.live_id(index)
+                && !self.bodies.contains_key(&id)
+            {
+                world.mark_component(id, STATE);
+            }
+        }
+        self.refresh_states(world)?;
         self.pose_dependencies.clear();
         for (id, edit) in bodies
             .keys()
@@ -955,6 +977,9 @@ impl PhysicsRegistry {
             .bodies
             .get(&id)
             .context("entity has no active rigid body (inspect core:physics_status)")?;
+        self.entry_state(entry)
+    }
+    fn entry_state(&self, entry: &BodyEntry) -> anyhow::Result<RigidBodyState> {
         let native = self
             .worlds
             .get(&entry.world)
@@ -976,21 +1001,14 @@ impl PhysicsRegistry {
             tick_number: native.last_tick,
         })
     }
-    fn refresh_states(&self, world: &mut World) {
-        let old_states: Vec<_> = world.rigid_body_states.keys().copied().collect();
-        world.rigid_body_states.clear();
-        world.rigid_body_states.extend(
-            self.bodies
-                .keys()
-                .filter_map(|&id| self.body_state(id).ok().map(|state| (id.index, state))),
-        );
-        let mut state_ids = old_states;
-        state_ids.extend(world.rigid_body_states.keys().copied());
-        for index in state_ids {
-            if let Some(id) = world.allocator.live_id(index) {
-                world.mark_component(id, "core:rigid_body_state");
-            }
+    fn refresh_states(&self, world: &mut World) -> anyhow::Result<()> {
+        for (&id, entry) in &self.bodies {
+            world
+                .rigid_body_states
+                .insert(id.index, self.entry_state(entry)?);
+            world.mark_component(id, STATE);
         }
+        Ok(())
     }
     pub fn step(&mut self, world: &mut World, delta: f64) -> anyhow::Result<Vec<EntityId>> {
         self.synchronize(world)?;
@@ -1025,14 +1043,13 @@ impl PhysicsRegistry {
                 self.pending_events
                     .extend(native.drain_events(id, self.tick, substep, "step"));
             }
-            native.queries_dirty = true;
             native.last_tick = self.tick;
             native
                 .collider_ids
                 .retain(|handle, _| native.native.colliders.get(*handle).is_some());
         }
         self.write_poses(world)?;
-        self.refresh_states(world);
+        self.refresh_states(world)?;
         Ok(std::mem::take(&mut self.moved).into_iter().collect())
     }
     pub fn take_events(&mut self) -> Vec<Value> {
@@ -1042,22 +1059,40 @@ impl PhysicsRegistry {
     fn write_poses(&mut self, world: &mut World) -> anyhow::Result<Vec<EntityId>> {
         let mut poses = Vec::new();
         for (&id, entry) in &self.bodies {
-            let native = self
-                .worlds
-                .get(&entry.world)
-                .and_then(|world| world.native.bodies.get(entry.handle))
-                .context("body pose")?;
+            let arena = self.worlds.get_mut(&entry.world).context("body world")?;
+            let native = arena.native.bodies.get(entry.handle).context("body pose")?;
+            if entry.written_pose.as_ref() == Some(native.position()) {
+                continue;
+            }
+            // The solver already updated its colliders. Relocate only moving
+            // leaves in the separate query tree. Membership, shape and explicit
+            // pose edits still trigger a full rebuild on the next query.
+            if !arena.queries_dirty {
+                for &handle in native.colliders() {
+                    if let Some(collider) = arena.native.colliders.get(handle) {
+                        arena.query_bvh.reinsert_or_update_if_present(
+                            collider.compute_aabb(),
+                            handle.into_raw_parts().0,
+                            0.0,
+                        );
+                    }
+                }
+            }
             let mut depth = 0;
+            let mut independent = true;
             let mut parent = world.get_parent(&id);
             while let Some(id) = parent {
                 depth += 1;
+                // A moving physics ancestor can change the required local pose
+                // even if this body stays still in world space.
+                independent &= !self.bodies.contains_key(&id);
                 parent = world.get_parent(&id);
             }
-            poses.push((depth, id, *native.position()));
+            poses.push((depth, id, *native.position(), independent));
         }
-        poses.sort_by_key(|(depth, id, _)| (*depth, *id));
+        poses.sort_by_key(|(depth, id, ..)| (*depth, *id));
         let mut changed = Vec::new();
-        for (_, id, pose) in poses {
+        for (_, id, pose, independent) in poses {
             let mut position = pose.translation.to_array();
             let mut rotation = pose.rotation.to_array();
             if let Some(parent) = world.get_parent(&id) {
@@ -1093,6 +1128,7 @@ impl PhysicsRegistry {
                 // Match the actual ECS composition (including float rounding) to avoid false teleports.
                 let actual = world.world_transform(&id).unwrap_or_default();
                 entry.last_pose = super::config::pose(actual.position, actual.rotation)?;
+                entry.written_pose = independent.then_some(pose);
             }
         }
         Ok(changed)

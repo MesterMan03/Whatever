@@ -15,7 +15,7 @@ const INPUT_ROW_HEIGHT: f32 = 26.0;
 const MAX_COMPLETIONS: usize = 8;
 const COMPLETION_ROW_HEIGHT: f32 = 19.0;
 
-static SUGGEST_COUNTER: AtomicU64 = AtomicU64::new(0);
+static REQUEST_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 pub struct DevConsole {
     pub is_open: bool,
@@ -251,7 +251,7 @@ impl DevConsole {
         self.completions = completer::complete(&self.input_buf, &self.registry.roots, context);
         if let Some(context) = completer::arg_suggest_context(&self.input_buf, &self.registry.roots)
         {
-            let id = SUGGEST_COUNTER.fetch_add(1, Ordering::Relaxed);
+            let id = REQUEST_COUNTER.fetch_add(1, Ordering::Relaxed);
             let request_id = format!("suggest_{id}");
             self.pending_suggest_id = Some(request_id.clone());
             self.pending_suggest_prefix = context.prefix;
@@ -762,7 +762,7 @@ impl DevConsole {
                         crate::console::types::EngineCommandAction::LoadScene(path) => {
                             let request_id = format!(
                                 "scene_{}",
-                                SUGGEST_COUNTER.fetch_add(1, Ordering::Relaxed)
+                                REQUEST_COUNTER.fetch_add(1, Ordering::Relaxed)
                             );
                             self.pending_invoke = Some(PendingInvoke {
                                 request_id: request_id.clone(),
@@ -784,10 +784,7 @@ impl DevConsole {
             CommandSource::Mod(mod_id) => {
                 let request_id = format!(
                     "cmd_{mod_id}_{:x}",
-                    std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map(|d| d.as_nanos())
-                        .unwrap_or(0)
+                    REQUEST_COUNTER.fetch_add(1, Ordering::Relaxed)
                 );
                 let command_path = parser::mod_command_path(&tokens[..arg_start]);
                 let args_json: Vec<serde_json::Value> = parsed
@@ -1251,7 +1248,7 @@ mod argument_tests {
         let fixture = Fixture(std::env::temp_dir().join(format!(
             "whatever-console-{}-{}",
             std::process::id(),
-            SUGGEST_COUNTER.fetch_add(1, Ordering::Relaxed)
+            REQUEST_COUNTER.fetch_add(1, Ordering::Relaxed)
         )));
         std::fs::create_dir_all(&fixture.0).expect("fixture");
         for (name, sides) in [

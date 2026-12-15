@@ -48,15 +48,23 @@ function unit(a: Point3, fallback: Point3 = origin) {
 function lerp(a: Point3, b: Point3, t: number): Point3 {
   return plus(a, minus(b, a), t);
 }
-function inverse([x, y, z, w]: Rotation4): Rotation4 {
-  return [-x, -y, -z, w];
+function inverse(q: Rotation4): Rotation4 {
+  return [-q[0], -q[1], -q[2], q[3]];
 }
 function normalize(q: Rotation4): Rotation4 {
-  const n = Math.hypot(...q);
+  const n = Math.hypot(q[0], q[1], q[2], q[3]);
   if (n < epsilon) return [...identity];
   return [q[0] / n, q[1] / n, q[2] / n, q[3] / n];
 }
-function combine([x, y, z, w]: Rotation4, [a, b, c, d]: Rotation4): Rotation4 {
+function combine(left: Rotation4, right: Rotation4): Rotation4 {
+  const x = left[0],
+    y = left[1],
+    z = left[2],
+    w = left[3];
+  const a = right[0],
+    b = right[1],
+    c = right[2],
+    d = right[3];
   return [
     w * a + x * d + y * c - z * b,
     w * b + y * d + z * a - x * c,
@@ -68,14 +76,12 @@ function euler(x: number, y: number, z: number): Rotation4 {
   const hx = (x * radians) / 2,
     hy = (y * radians) / 2,
     hz = (z * radians) / 2;
-  const [a, b, c, d, e, f] = [
-    Math.sin(hx),
-    Math.cos(hx),
-    Math.sin(hy),
-    Math.cos(hy),
-    Math.sin(hz),
-    Math.cos(hz),
-  ];
+  const a = Math.sin(hx),
+    b = Math.cos(hx);
+  const c = Math.sin(hy),
+    d = Math.cos(hy);
+  const e = Math.sin(hz),
+    f = Math.cos(hz);
   return [
     a * d * f - b * c * e,
     b * c * f + a * d * e,
@@ -84,9 +90,19 @@ function euler(x: number, y: number, z: number): Rotation4 {
   ];
 }
 function rotate(q: Rotation4, v: Point3): Point3 {
-  const r: Point3 = [q[0], q[1], q[2]];
-  const t = cross(r, v);
-  return plus(plus(v, t, 2 * q[3]), cross(r, t), 2);
+  // v + 2 * (w * (q.xyz × v) + q.xyz × (q.xyz × v)), without scratch vectors.
+  const x = q[0],
+    y = q[1],
+    z = q[2],
+    w = 2 * q[3];
+  const a = y * v[2] - z * v[1];
+  const b = z * v[0] - x * v[2];
+  const c = x * v[1] - y * v[0];
+  return [
+    v[0] + w * a + 2 * (y * c - z * b),
+    v[1] + w * b + 2 * (z * a - x * c),
+    v[2] + w * c + 2 * (x * b - y * a),
+  ];
 }
 function ortho(a: Point3): Point3 {
   return unit(cross(a, Math.abs(a[0]) < 0.7 ? [1, 0, 0] : [0, 1, 0]));
@@ -104,7 +120,7 @@ function slerp(a: Rotation4, b: Rotation4, t: number): Rotation4 {
   d *= sign;
   let u = 1 - t,
     v = t;
-  if (d < 0.9995) {
+  if (t !== 0 && t !== 1 && d < 0.9995) {
     const arc = Math.acos(d),
       sin = Math.sin(arc);
     u = Math.sin(u * arc) / sin;
@@ -204,10 +220,13 @@ export class Skeleton {
     const out: AnimationPose = Object.create(null);
     for (const { name } of this.joints) {
       const row = source[name] ?? this.rest[name]!;
+      const p = row.position,
+        q = row.rotation,
+        s = row.scale;
       out[name] = {
-        position: [...row.position],
-        rotation: [...row.rotation],
-        scale: [...row.scale],
+        position: [p[0], p[1], p[2]],
+        rotation: [q[0], q[1], q[2], q[3]],
+        scale: [s[0], s[1], s[2]],
       };
     }
     return out;
@@ -255,7 +274,10 @@ export class Skeleton {
     const mid = this.parents[end];
     const start = mid && this.parents[mid];
     if (!mid || !start) throw new Error("End effector requires two ancestors: " + end);
-    const root = this.socket(pose, start),
+    // The solve only rotates this chain. Share the untouched ancestor path between both passes.
+    const ancestor = this.parents[start];
+    const parent = ancestor ? this.socket(pose, ancestor) : undefined;
+    const root = parent ? compose(parent, pose[start]!) : pose[start]!,
       middle = compose(root, pose[mid]!),
       tip = compose(middle, pose[end]!);
     const { target, pole, orientation, bend = [0, 180] } = goal;
@@ -297,7 +319,8 @@ export class Skeleton {
     const newMid = combine(inverse(solved), combine(second, combine(first, middle.rotation)));
     pose[start]!.rotation = slerp(pose[start]!.rotation, newStart, w);
     pose[mid]!.rotation = slerp(pose[mid]!.rotation, newMid, w);
-    const finalMid = this.socket(pose, mid);
+    const finalRoot = parent ? compose(parent, pose[start]!) : pose[start]!;
+    const finalMid = compose(finalRoot, pose[mid]!);
     if (orientation)
       pose[end]!.rotation = slerp(
         pose[end]!.rotation,

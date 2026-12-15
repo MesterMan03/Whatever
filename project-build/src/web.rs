@@ -1,0 +1,182 @@
+//! An embeddable site and an itch.io upload with index.html at the ZIP root.
+use anyhow::{Context, Result, ensure};
+use std::{
+    fs,
+    io::{BufWriter, Write},
+    path::{Path, PathBuf},
+};
+use whatever_engine::project::{self, Project};
+use zip::{ZipWriter, write::SimpleFileOptions};
+
+// Keep the runtime allowlist explicit. Never ship a developer's entire tool directory.
+const PLAYER: &[&str] = &[
+    "index.html",
+    "player.js",
+    "guest.js",
+    "audio.js",
+    "input.js",
+    "whatever.js",
+    "whatever_bg.wasm",
+    "guest.wasm",
+    "LICENSE.txt",
+];
+const GAME: &str = "game.bundle";
+
+fn runtime(kit: Option<&Path>) -> Result<PathBuf> {
+    let root = if let Some(path) = kit {
+        if path.join("web/version.txt").is_file() {
+            path.join("web")
+        } else {
+            path.to_owned()
+        }
+    } else if let Some(distribution) = project::distribution_root()? {
+        distribution.join("web")
+    } else {
+        let target = std::env::var_os("CARGO_TARGET_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| whatever_engine::development_root().join("target"));
+        target.join("web-player")
+    };
+    let version = fs::read_to_string(root.join("version.txt")).with_context(|| {
+        format!(
+            "Missing web player at {}. Run bun run build:web or specify --runtime <web-player>.",
+            root.display()
+        )
+    })?;
+    ensure!(
+        version.trim() == env!("CARGO_PKG_VERSION"),
+        "Web player version mismatch. Rebuild the web player for {}",
+        env!("CARGO_PKG_VERSION")
+    );
+    for file in PLAYER {
+        ensure!(root.join(file).is_file(), "web player is missing {file}");
+    }
+    Ok(root.canonicalize()?)
+}
+
+struct Stage(PathBuf);
+impl Drop for Stage {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn destination(project: &Project, runtime: &Path, path: &Path) -> Result<PathBuf> {
+    let path = std::path::absolute(path)?;
+    let parent = path
+        .parent()
+        .context("missing web build parent")?
+        .canonicalize()
+        .context("web build parent directory must exist")?;
+    let path = parent.join(path.file_name().context("missing web build name")?);
+    ensure!(
+        !project.path.canonicalize()?.starts_with(&path),
+        "web export would replace the project"
+    );
+    for root in project.roots()?.into_iter().chain([runtime.to_owned()]) {
+        let root = root.canonicalize()?;
+        ensure!(
+            !path.starts_with(&root) && !root.starts_with(&path),
+            "web build overlaps a mod or the runtime kit"
+        );
+    }
+    if path.try_exists()? {
+        ensure!(
+            fs::symlink_metadata(&path)?.is_dir(),
+            "web export requires an ordinary directory"
+        );
+        let empty = fs::read_dir(&path)?.next().is_none();
+        if !empty {
+            let metadata = fs::read(path.join("build.json"))
+                .ok()
+                .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+                .unwrap_or_default();
+            ensure!(
+                metadata["target"] == "web"
+                    && metadata["id"] == project.game_id()
+                    && path.join("site").join(GAME).is_file()
+                    && path.join("site/index.html").is_file(),
+                "choose an empty directory or a previous web build of this project"
+            );
+        }
+    }
+    Ok(path)
+}
+
+pub(super) fn export(
+    project: &Project,
+    kit: Option<&Path>,
+    output: &Path,
+    mut progress: impl FnMut(String),
+) -> Result<PathBuf> {
+    ensure!(
+        !project.build.encrypt_packs,
+        "disable password protection before exporting to the web"
+    );
+    let runtime = runtime(kit)?;
+    let destination = destination(project, &runtime, output)?;
+    let id = project.game_id();
+    ensure!(
+        whatever_engine::sandbox::valid_storage_id(&id),
+        "invalid game ID"
+    );
+    let stage = destination.with_file_name(format!(
+        ".whatever-web-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_nanos()
+    ));
+    fs::create_dir(&stage)?;
+    let stage = Stage(stage);
+    let site = stage.0.join("site");
+    fs::create_dir(&site)?;
+    progress("Compiling client scripts for QuickJS and packing mounted assets…".into());
+    project::write_web_bundle(project, &site.join(GAME))?;
+    for name in PLAYER {
+        fs::copy(runtime.join(name), site.join(name))?;
+    }
+    progress("Creating the itch.io upload ZIP…".into());
+    let upload = format!("{id}-web.zip");
+    let mut zip = ZipWriter::new(BufWriter::new(fs::File::create_new(stage.0.join(&upload))?));
+    let mut size = 0;
+    for name in PLAYER.iter().copied().chain([GAME]) {
+        let mut file = fs::File::open(site.join(name))?;
+        let length = file.metadata()?.len();
+        size += length;
+        if length > 200_000_000 {
+            progress(format!(
+                "Warning: {name} is over 200 MB and may exceed the itch.io file limit."
+            ));
+        }
+        let method = if name == GAME {
+            zip::CompressionMethod::Stored
+        } else {
+            zip::CompressionMethod::Deflated
+        };
+        zip.start_file(
+            name,
+            SimpleFileOptions::default().compression_method(method),
+        )?;
+        std::io::copy(&mut file, &mut zip)?;
+    }
+    zip.finish()?.flush()?;
+    if size > 500_000_000 {
+        progress("Warning: this site exceeds 500 MB uncompressed.".into());
+    }
+    fs::write(
+        stage.0.join("build.json"),
+        serde_json::to_vec_pretty(&serde_json::json!({
+            "target":"web","id":id,"version":project.build.version,"name":project.name,
+            "engine":env!("CARGO_PKG_VERSION"),"script_vm":"wasm","entry":"site/index.html","upload":upload
+        }))?,
+    )?;
+    project::publish(&stage.0, &destination)?;
+    progress(format!(
+        "Web build complete: {}",
+        project::display_path(&destination.join(&upload))
+    ));
+    Ok(destination)
+}
+#[cfg(test)]
+mod tests;

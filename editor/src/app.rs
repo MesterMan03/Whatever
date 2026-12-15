@@ -106,7 +106,9 @@ pub fn run() -> anyhow::Result<()> {
                 args.get(index + 1)
                     .context("--export needs an output directory")?,
             );
-            if project.build.encrypt_packs {
+            if project.build.encrypt_packs
+                && project.build.target != engine::project::BuildTarget::Web
+            {
                 project.build.password =
                     Some(if args.iter().any(|arg| arg == "--password-stdin") {
                         engine::packing::PackPassword::from_stdin()?

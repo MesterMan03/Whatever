@@ -1,8 +1,6 @@
 use crate::PresentationSurface;
 use std::{
-    fs,
-    future::Future,
-    io,
+    fs, io,
     path::{Path, PathBuf},
 };
 
@@ -13,6 +11,16 @@ pub trait Platform {
     const USE_BUNDLED_SCRIPT_CACHE: bool = false;
     const GRAPHICS: wgpu::Backends;
     fn create_surface(window: Self::Window) -> anyhow::Result<PresentationSurface>;
+    /// Hand off a validated link. Never run a shell command supplied by a script.
+    #[cfg(not(any(target_vendor = "uwp", target_arch = "wasm32")))]
+    fn open_link(url: &str) -> bool {
+        webbrowser::open(url).is_ok()
+    }
+    #[cfg(any(target_vendor = "uwp", target_arch = "wasm32"))]
+    fn open_link(_url: &str) -> bool {
+        false
+    }
+    #[cfg(not(target_arch = "wasm32"))]
     fn local_data() -> Option<PathBuf> {
         // Windows Known Folders ignore changes to LOCALAPPDATA in the
         // child's environment. Give non-interactive tests a private root.
@@ -24,12 +32,22 @@ pub trait Platform {
         }
         dirs::data_local_dir()
     }
+    #[cfg(not(target_arch = "wasm32"))]
     fn cache_dir() -> Option<PathBuf> {
         dirs::cache_dir()
     }
+    #[cfg(not(target_arch = "wasm32"))]
     fn open_audio_output()
     -> Result<(rodio::OutputStream, rodio::OutputStreamHandle), rodio::StreamError> {
         rodio::OutputStream::try_default()
+    }
+    #[cfg(target_arch = "wasm32")]
+    fn local_data() -> Option<PathBuf> {
+        None
+    }
+    #[cfg(target_arch = "wasm32")]
+    fn cache_dir() -> Option<PathBuf> {
+        None
     }
     fn game_root() -> Option<PathBuf> {
         None
@@ -37,11 +55,13 @@ pub trait Platform {
     fn resolve_existing(path: &Path) -> io::Result<PathBuf> {
         path.canonicalize()
     }
+    #[cfg(not(target_arch = "wasm32"))]
     fn private_file() -> fs::OpenOptions;
     /// Atomically publish a complete sibling file only if the destination is absent.
     /// The caller cleans up the temporary name if it still exists.
     fn publish_new_file(temporary: &Path, destination: &Path) -> io::Result<()> {
         fs::hard_link(temporary, destination)
     }
-    fn shutdown_signal() -> impl Future<Output = io::Result<()>>;
+    #[cfg(not(target_arch = "wasm32"))]
+    fn shutdown_signal() -> impl std::future::Future<Output = io::Result<()>>;
 }

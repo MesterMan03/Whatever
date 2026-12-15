@@ -1,6 +1,6 @@
 # Bundled runtime licenses
 
-The engine embeds QuickJS through rquickjs, Wasmtime, and the TypeScript compiler.
+All players embed QuickJS through rquickjs. Native tools and players also include Wasmtime and the TypeScript compiler.
 The Windows MSVC launcher embeds a DOS stub linked with Open Watcom's C and graphics libraries.
 
 ## Optional JavaScriptCore runtime

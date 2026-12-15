@@ -9,7 +9,10 @@ use crate::{
 use egui::{Rect, pos2, vec2};
 use std::collections::HashMap;
 
-const MAX_ROOTS: usize = 16;
+// Permit banks of small displays without increasing the texture budget.
+// The previous root cap could discard a small active panel with most of
+// the pixel budget still unused.
+const MAX_ROOTS: usize = 32;
 const MAX_TEXELS: u32 = 12 * 1024 * 1024;
 const TARGET: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const SAMPLE: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;

@@ -10,8 +10,6 @@ use crate::ecs::{
 };
 use crate::mods::ModRegistry;
 use crate::vfs::{Vfs, VfsPath};
-use base64::Engine as _;
-use whatever_platform::{NativePlatform, Platform};
 
 // --- Return types ------------------------------------------------------------
 
@@ -210,6 +208,40 @@ pub fn dispatch(mod_id: &str, msg: ScriptMessage, ctx: EngineContext) -> Dispatc
         }
 
         // --- Window ----------------------------------------------------------
+        ScriptMessage::EditText {
+            request_id,
+            text,
+            max_length,
+            ..
+        } => {
+            let error =
+                if !cfg!(target_vendor = "uwp") || mode != crate::runtime::RuntimeMode::Client {
+                    "System text entry unavailable"
+                } else if !(1..=16_384).contains(&max_length)
+                    || text.encode_utf16().count() > max_length as usize
+                {
+                    "Invalid system text length"
+                } else {
+                    return DispatchResult {
+                        client_commands: vec![ScriptMessage::EditText {
+                            owner: mod_id.to_owned(),
+                            request_id,
+                            text,
+                            max_length,
+                        }],
+                        ..Default::default()
+                    };
+                };
+            script_host.send(
+                mod_id,
+                &EngineMessage::TextResponse {
+                    request_id,
+                    text: None,
+                    error: Some(error.into()),
+                },
+                debug,
+            );
+        }
         command @ (ScriptMessage::Rumble { .. }
         | ScriptMessage::SetInputMode { .. }
         | ScriptMessage::CloseWindow
@@ -248,19 +280,7 @@ pub fn dispatch(mod_id: &str, msg: ScriptMessage, ctx: EngineContext) -> Dispatc
             path,
             data_base64,
         } => {
-            let result = (|| -> anyhow::Result<()> {
-                let full_path = resolve_mod_data_path(game_id, mod_id, &path)?;
-                let bytes = base64::engine::general_purpose::STANDARD.decode(&data_base64)?;
-                if let Some(parent) = full_path.parent() {
-                    std::fs::create_dir_all(parent)?;
-                }
-                if atomic {
-                    crate::sandbox::atomic_write(&full_path, &bytes)?;
-                } else {
-                    std::fs::write(&full_path, &bytes)?;
-                }
-                Ok(())
-            })();
+            let result = super::storage::write(game_id, mod_id, &path, &data_base64, atomic);
             script_host.send(
                 mod_id,
                 &EngineMessage::FileResponse {
@@ -272,11 +292,7 @@ pub fn dispatch(mod_id: &str, msg: ScriptMessage, ctx: EngineContext) -> Dispatc
             );
         }
         ScriptMessage::FileRead { request_id, path } => {
-            let result = (|| -> anyhow::Result<String> {
-                let full_path = resolve_mod_data_path(game_id, mod_id, &path)?;
-                let bytes = std::fs::read(&full_path)?;
-                Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
-            })();
+            let result = super::storage::read(game_id, mod_id, &path);
             script_host.send(
                 mod_id,
                 &EngineMessage::FileResponse {
@@ -288,11 +304,7 @@ pub fn dispatch(mod_id: &str, msg: ScriptMessage, ctx: EngineContext) -> Dispatc
             );
         }
         ScriptMessage::FileList { request_id, path } => {
-            let result = (|| -> anyhow::Result<String> {
-                let folder = resolve_mod_data_path(game_id, mod_id, &path)?;
-                let names = list_regular_files(&folder)?;
-                Ok(base64::engine::general_purpose::STANDARD.encode(serde_json::to_vec(&names)?))
-            })();
+            let result = super::storage::list(game_id, mod_id, &path);
             script_host.send(
                 mod_id,
                 &EngineMessage::FileResponse {
@@ -304,11 +316,7 @@ pub fn dispatch(mod_id: &str, msg: ScriptMessage, ctx: EngineContext) -> Dispatc
             );
         }
         ScriptMessage::FileDelete { request_id, path } => {
-            let result = (|| -> anyhow::Result<()> {
-                let full_path = resolve_mod_data_path(game_id, mod_id, &path)?;
-                std::fs::remove_file(&full_path)?;
-                Ok(())
-            })();
+            let result = super::storage::delete(game_id, mod_id, &path);
             script_host.send(
                 mod_id,
                 &EngineMessage::FileResponse {
@@ -1017,47 +1025,4 @@ fn audio_state_error(request_id: String, audio_id: String, error: String) -> Eng
         is_looping: false,
         error: Some(error),
     }
-}
-
-/// The directory has already gone through the same containment check as reads.
-fn list_regular_files(folder: &std::path::Path) -> anyhow::Result<Vec<String>> {
-    let dir = match std::fs::read_dir(folder) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(e.into()),
-    };
-    let mut files = Vec::new();
-    for entry in dir {
-        let entry = entry?;
-        if entry.file_type()?.is_file()
-            && let Ok(name) = entry.file_name().into_string()
-            && !name.contains(['\\', ':'])
-        {
-            files.push(name);
-        }
-    }
-    files.sort_unstable();
-    Ok(files)
-}
-
-/// Returns the root of a mod's persistent data directory.
-pub fn mod_data_root(game_id: &str, mod_id: &str) -> anyhow::Result<std::path::PathBuf> {
-    if !crate::sandbox::valid_storage_id(game_id) || !crate::sandbox::valid_storage_id(mod_id) {
-        anyhow::bail!(
-            "game and mod IDs must contain only lowercase letters, digits, underscores or hyphens"
-        );
-    }
-    let local = NativePlatform::local_data();
-    let base = local.ok_or_else(|| anyhow::anyhow!("could not determine local data directory"))?;
-    Ok(base.join("Whatever").join(game_id).join(mod_id))
-}
-
-fn resolve_mod_data_path(
-    game_id: &str,
-    mod_id: &str,
-    path: &str,
-) -> anyhow::Result<std::path::PathBuf> {
-    let root = mod_data_root(game_id, mod_id)?;
-    std::fs::create_dir_all(&root)?;
-    crate::sandbox::resolve_contained(&root, path)
 }

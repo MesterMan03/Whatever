@@ -66,8 +66,8 @@ pub(super) struct Draw<'a> {
     pub batch: &'a MeshBatch,
     pub instances: Range<u32>,
 }
-impl Draw<'_> {
-    pub fn material(&self) -> &wgpu::BindGroup {
+impl<'a> Draw<'a> {
+    pub fn material(&self) -> &'a wgpu::BindGroup {
         self.mesh
             .panel_material
             .as_ref()

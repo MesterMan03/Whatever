@@ -9,13 +9,13 @@ pub struct PresentationSurface {
     pub height: u32,
     pub presenter: Option<Arc<dyn PresentNotify>>,
 }
-#[cfg(not(target_vendor = "uwp"))]
+#[cfg(not(any(target_vendor = "uwp", target_arch = "wasm32")))]
 impl PresentNotify for winit::window::Window {
     fn pre_present_notify(&self) {
         self.pre_present_notify();
     }
 }
-#[cfg(not(target_vendor = "uwp"))]
+#[cfg(not(any(target_vendor = "uwp", target_arch = "wasm32")))]
 pub(crate) fn desktop(
     window: Arc<winit::window::Window>,
     backends: wgpu::Backends,

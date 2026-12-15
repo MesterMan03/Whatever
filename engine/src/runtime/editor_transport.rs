@@ -6,12 +6,14 @@ use super::{
 use crate::ecs::World;
 use anyhow::{Context, ensure};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+#[cfg(not(target_arch = "wasm32"))]
+use std::net::TcpListener;
 #[cfg(test)]
 use std::time::Instant;
 use std::{
     collections::VecDeque,
     io::{Read, Write},
-    net::{Shutdown, TcpListener, TcpStream},
+    net::{Shutdown, TcpStream},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -129,6 +131,7 @@ pub struct EditorServer {
     inspecting: AtomicBool,
 }
 impl EditorServer {
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn listen() -> anyhow::Result<Self> {
         let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?;
         listener.set_nonblocking(true)?;

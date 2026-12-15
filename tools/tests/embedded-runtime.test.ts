@@ -25,7 +25,7 @@ beforeAll(() => {
 });
 afterAll(() => rmSync(directory, { recursive: true, force: true }));
 
-async function run(source: string, files: Record<string, string> = {}, expected = "PORTABLE_OK", observer?: string, gameVersion?: string) {
+async function run(source: string, files: Record<string, string> = {}, expected = "PORTABLE_OK", observer?: string, gameVersion?: string, discordApplicationId?: string) {
   const project = mkdtempSync(join(directory, "game-"));
   const put = (name: string, value: string) => {
     const path = join(project, name);
@@ -44,6 +44,7 @@ name="Portable"
 mods=["mods/core","mods/observer"]
 [build]
 version="${gameVersion}"
+${discordApplicationId ? `[platform.discord]\napplication_id="${discordApplicationId}"` : ""}
 `);
   const game = gameVersion ? ["--project", project] : ["--mods", join(project, "mods")];
   const active = spawnCaptured([player, "--mode", "server", ...game], {
@@ -589,4 +590,16 @@ const off = Engine.on("tick", event => {
       typeof Profiler.memory().heapUsed !== "number" || !Number.isInteger(Profiler.runtime().tickNumber)) throw Error("metadata");
   Engine.log("info","PORTABLE_OK");
 });`);
+});
+test("Discord is inert in a server even when the game sets a public application ID", async () => {
+  await run(`
+    import { Discord, Engine } from "@whatever-engine/api";
+    Engine.on("init", () => {
+      if (Discord.openInvite("example") !== false || Discord.available !== false || Discord.connected !== false ||
+          Discord.setActivity({details:"Testing"}) !== false || Discord.clearActivity() !== false) {
+        throw Error("Unexpected desktop presence in a server");
+      }
+      Engine.log("info", "SERVER_PRESENCE_DISABLED");
+    });
+  `, {}, "SERVER_PRESENCE_DISABLED", undefined, "1.0.0", "123456789012345678");
 });

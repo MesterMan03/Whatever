@@ -5,26 +5,7 @@ use std::time::Duration;
 use anyhow::anyhow;
 use rodio::{Decoder, OutputStream, OutputStreamHandle, Sink, Source};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CloseStrategy {
-    Auto,
-    Manual,
-}
-
-#[derive(Debug, Clone)]
-pub struct AudioMetadata {
-    pub duration_ms: Option<u64>,
-    pub sample_rate: u32,
-    pub channels: u16,
-}
-
-pub struct AudioState {
-    pub position_ms: u64,
-    pub volume: f32,
-    pub speed: f32,
-    pub is_playing: bool,
-    pub is_looping: bool,
-}
+pub use super::types::{AudioMetadata, AudioState, CloseStrategy, LoadOpts};
 
 struct AudioHandle {
     sink: Sink,
@@ -35,15 +16,6 @@ struct AudioHandle {
     volume: f32,
     speed: f32,
     is_looping: bool,
-}
-
-pub struct LoadOpts {
-    pub seek_ms: u64,
-    pub play: bool,
-    pub volume: f32,
-    pub speed: f32,
-    pub loop_: bool,
-    pub close_strategy: CloseStrategy,
 }
 
 pub struct AudioManager {

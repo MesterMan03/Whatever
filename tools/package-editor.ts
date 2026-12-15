@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import {
   cpSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -13,6 +14,7 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { text } from "node:stream/consumers";
 import { checkVersions } from "./check-versions.ts";
+import { webRuntimeFiles } from "./web-files.ts";
 import { spawnCaptured } from "./process.ts";
 import { collectNativeLibraries } from "./native-libraries.ts";
 const releaseVersion = checkVersions();
@@ -35,6 +37,11 @@ const output = resolve(
 if (existsSync(output)) throw Error("Output already exists; choose a new distribution directory.");
 const extension = process.platform === "win32" ? ".exe" : "";
 const binaries = join(repository, "target", profile);
+const webPlayer = join(repository, "target", "web-player");
+if (!existsSync(join(webPlayer, "version.txt")) ||
+    readFileSync(join(webPlayer, "version.txt"), "utf8").trim() !== releaseVersion) {
+  throw Error("Build the matching web player first with bun run build:web");
+}
 function run([command, ...args]: string[], cwd = repository, env = process.env) {
   if (!command) throw Error("Missing package command");
   const result = spawnSync(command, args, {
@@ -80,6 +87,10 @@ run([
   "--output",
   payload,
 ]);
+mkdirSync(join(payload, "web"), { recursive: true });
+for (const name of [...webRuntimeFiles, "version.txt"]) {
+  copyFileSync(join(webPlayer, name), join(payload, "web", name));
+}
 if (platform === "windows") {
   cpSync(join(repository, "target/xbox-player/kit"), join(payload, "resources/xbox-x64"), {recursive: true});
   cpSync(join(repository, "target/xbox-jsc/kit"), join(payload, "resources/xbox-x64-jsc"), {recursive: true});
@@ -114,7 +125,7 @@ if (process.platform === "darwin") {
 }
 writeFileSync(
   join(output, "README.txt"),
-  `Whatever Editor portable distribution\n\n${process.platform === "darwin" ? "Open Whatever Editor.app. CLI tools and support files are inside Contents/MacOS." : "Run bin/whatever-editor" + extension + ". Keep bin/, mods/, resources/ and sdk/ together."}\nThe editor supplies all player, launcher and runtime files when building a game.\nNo JavaScript toolchain, Rust toolchain or source checkout is needed.\nLinux targets the build runner's glibc and uses the system graphics/display drivers.\nmacOS builds are ad hoc signed; these archives are not notarized.\n`,
+  `Whatever Editor portable distribution\n\n${process.platform === "darwin" ? "Open Whatever Editor.app. CLI tools and support files are inside Contents/MacOS." : "Run bin/whatever-editor" + extension + ". Keep bin/, mods/, resources/, web/ and sdk/ together."}\nThe editor supplies all player, launcher and runtime files when building a game.\nNo JavaScript toolchain, Rust toolchain or source checkout is needed.\nLinux targets the build runner's glibc and uses the system graphics/display drivers.\nmacOS builds are ad hoc signed; these archives are not notarized.\n`,
 );
 writeFileSync(
   join(output, "distribution.json"),
@@ -170,6 +181,13 @@ try {
     join(project, "mods/core/scripts/index.ts"),
     'import {Engine} from "@whatever-engine/api"; Engine.on("init",()=>Engine.log("info","PORTABLE_EDITOR_SMOKE_READY"));',
   );
+  const webBuild = join(temporary, "web-build");
+  run([join(installed, "wmod" + extension), "package", project, "--target", "web", "--output", webBuild],
+    temporary, installedEnvironment);
+  if (!existsSync(join(webBuild, "site/index.html")) || !existsSync(join(webBuild, "site/game.bundle")) ||
+      !existsSync(join(webBuild, "portable_smoke-web.zip"))) {
+    throw Error("Portable web export did not include both the site and upload archive.");
+  }
   const game = join(temporary, "build");
   if (platform === "windows") {
     const xbox = join(temporary, "xbox");

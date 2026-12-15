@@ -4,20 +4,17 @@ version.workspace = true
 edition = "2024"
 publish = false
 
-[target.'cfg(not(target_vendor = "uwp"))'.dependencies]
+[target.'cfg(not(any(target_vendor = "uwp", target_arch = "wasm32")))'.dependencies]
 gilrs = "0.11"
+webbrowser = "1"
 
 [dependencies]
 image = { version = "0.25", default-features = false, features = ["png"] }
 semver = "1"
-rodio = { version = "0.20", default-features = false }
 serde = { version = "1", features = ["derive"] }
 tracing = "0.1"
 anyhow = "1"
-dirs = "5"
-tokio = { version = "1", features = ["signal", "macros"] }
 wgpu = { version = "25", default-features = false }
-winit = "0.30"
 zeroize = "1"
 thiserror = "1"
 
@@ -37,3 +34,13 @@ features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security_Credential
 [target.'cfg(target_vendor = "uwp")'.dependencies.windows]
 version = "0.58"
 features = ["Win32_Foundation", "Win32_Storage_FileSystem"]
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+winit = "0.30"
+rodio = { version = "0.20", default-features = false }
+tokio = { version = "1", features = ["signal", "macros", "net"] }
+dirs = "5"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wgpu = { version = "25", default-features = false, features = ["webgpu"] }
+web-sys = { version = "0.3", features = ["HtmlCanvasElement", "Window"] }

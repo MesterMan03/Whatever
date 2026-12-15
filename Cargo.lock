@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "Whatever"
-version = "0.13.2"
+version = "0.14.0"
 dependencies = [
  "anyhow",
  "egui",
@@ -1520,9 +1520,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "899def5c37c4fd7b2664648c28120ecec138e4d395b459e5ca34f9cce2dd77fd"
 dependencies = [
  "cfg-if",
+ "js-sys",
  "libc",
  "r-efi 5.3.0",
  "wasip2",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -5329,6 +5331,7 @@ dependencies = [
  "hashbrown 0.15.5",
  "js-sys",
  "log",
+ "naga",
  "parking_lot",
  "portable-atomic",
  "profiling",
@@ -5336,6 +5339,7 @@ dependencies = [
  "smallvec",
  "static_assertions",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
  "web-sys",
  "wgpu-core",
  "wgpu-hal",
@@ -5445,7 +5449,7 @@ dependencies = [
 
 [[package]]
 name = "whatever-editor"
-version = "0.13.2"
+version = "0.14.0"
 dependencies = [
  "anyhow",
  "egui",
@@ -5469,7 +5473,7 @@ dependencies = [
 
 [[package]]
 name = "whatever-engine"
-version = "0.13.2"
+version = "0.14.0"
 dependencies = [
  "ab_glyph",
  "anyhow",
@@ -5480,10 +5484,13 @@ dependencies = [
  "egui",
  "egui-wgpu",
  "flate2",
+ "getrandom 0.3.4",
  "glam 0.29.3",
  "glob",
  "gltf",
  "image",
+ "js-sys",
+ "naga",
  "quinn",
  "rapier3d",
  "rcgen",
@@ -5503,6 +5510,10 @@ dependencies = [
  "toml",
  "tracing",
  "tracing-subscriber",
+ "url",
+ "wasm-bindgen",
+ "web-sys",
+ "web-time",
  "wgpu",
  "whatever-platform",
  "whatever-render-deps",
@@ -5514,11 +5525,11 @@ dependencies = [
 
 [[package]]
 name = "whatever-launcher"
-version = "0.13.2"
+version = "0.14.0"
 
 [[package]]
 name = "whatever-platform"
-version = "0.13.2"
+version = "0.14.0"
 dependencies = [
  "anyhow",
  "dirs",
@@ -5530,6 +5541,8 @@ dependencies = [
  "thiserror 1.0.69",
  "tokio",
  "tracing",
+ "web-sys",
+ "webbrowser",
  "wgpu",
  "windows 0.58.0",
  "winit",
@@ -5538,7 +5551,7 @@ dependencies = [
 
 [[package]]
 name = "whatever-project-build"
-version = "0.13.2"
+version = "0.14.0"
 dependencies = [
  "anyhow",
  "image",
@@ -5547,11 +5560,12 @@ dependencies = [
  "sha2",
  "whatever-engine",
  "whatever-platform",
+ "zip",
 ]
 
 [[package]]
 name = "whatever-render-deps"
-version = "0.13.2"
+version = "0.14.0"
 dependencies = [
  "cosmic-text",
  "egui",
@@ -5565,20 +5579,40 @@ dependencies = [
 
 [[package]]
 name = "whatever-script-vm"
-version = "0.13.2"
+version = "0.14.0"
 dependencies = [
  "anyhow",
+ "js-sys",
  "libloading",
  "scoped-tls-hkt",
  "serde",
  "serde_json",
  "sha2",
+ "wasm-bindgen",
  "wasmtime",
 ]
 
 [[package]]
+name = "whatever-web-player"
+version = "0.14.0"
+dependencies = [
+ "anyhow",
+ "egui",
+ "egui-wgpu",
+ "serde",
+ "serde_json",
+ "tracing-subscriber",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "web-time",
+ "whatever-engine",
+ "whatever-platform",
+]
+
+[[package]]
 name = "whatever-xbox-player"
-version = "0.13.2"
+version = "0.14.0"
 dependencies = [
  "anyhow",
  "egui",
@@ -6094,7 +6128,7 @@ checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 
 [[package]]
 name = "wmod"
-version = "0.13.2"
+version = "0.14.0"
 dependencies = [
  "anyhow",
  "inquire",

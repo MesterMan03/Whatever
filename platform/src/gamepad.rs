@@ -1,7 +1,7 @@
-#[cfg(not(target_vendor = "uwp"))]
+#[cfg(not(any(target_vendor = "uwp", target_arch = "wasm32")))]
 #[path = "desktop_gamepads.rs"]
 mod desktop;
-#[cfg(not(target_vendor = "uwp"))]
+#[cfg(not(any(target_vendor = "uwp", target_arch = "wasm32")))]
 pub use desktop::Gamepads;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -30,6 +30,10 @@ pub struct ControllerInput {
     pub keys_up: BTreeSet<String>,
 }
 impl ControllerInput {
+    pub fn has_button_press(&self) -> bool {
+        !self.keys_down.is_empty() || self.pads.values().any(|pad| !pad.pressed.is_empty())
+    }
+
     /// Full reading from a native controller provider. Preserve edges until the simulation consumes them.
     pub fn update_console_pad(&mut self, present: bool, buttons: u32, axes: [f32; 6]) {
         if !present {

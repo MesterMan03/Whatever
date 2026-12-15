@@ -117,13 +117,14 @@ pub(super) fn replace_file(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
         }
     }
     let guard = Temporary(temporary.clone());
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temporary)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    drop(file);
+    {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+    }
     std::fs::rename(&temporary, path)?;
     drop(guard);
     Ok(())

@@ -1,5 +1,10 @@
 import { _requireClient } from "../environment.ts";
-import { _send as _sendIpc } from "../shared.ts";
+import { _send as _sendIpc, nextReqId } from "../shared.ts";
+
+export const _textCallbacks = new Map<
+  string,
+  { resolve: (value: string | null) => void; reject: (error: Error) => void }
+>();
 const _send = (message: unknown): void => {
   _requireClient("Window");
   _sendIpc(message);
@@ -24,6 +29,28 @@ export const Window = {
   /** Select captured look, an absolute pointer, or a pointer with typed text. */
   setInputMode(mode: InputMode): void {
     _send({ type: "SetInputMode", mode });
+  },
+  /** Open the system text editor on Xbox. Cancel returns null. A host
+   * without a native editor rejects so the client can use its own UI. */
+  editText(text: string, maxLength = 4096): Promise<string | null> {
+    return new Promise((resolve, reject) => {
+      if (
+        typeof text !== "string" ||
+        !Number.isInteger(maxLength) ||
+        maxLength < 1 ||
+        maxLength > 16384 ||
+        text.length > maxLength
+      )
+        throw new RangeError("Expected text within a limit of 1 to 16384 UTF-16 code units");
+      const request_id = nextReqId();
+      _textCallbacks.set(request_id, { resolve, reject });
+      try {
+        _send({ type: "EditText", request_id, text, max_length: maxLength });
+      } catch (error) {
+        _textCallbacks.delete(request_id);
+        reject(error);
+      }
+    });
   },
   /** Request a normal desktop player shutdown. */
   close(): void {

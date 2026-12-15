@@ -254,7 +254,7 @@ impl Clusters {
         rect: [u32; 4],
         debug: bool,
     ) -> GpuLightingData {
-        let start = std::time::Instant::now();
+        let start = web_time::Instant::now();
         let view = View::new(vp);
         self.candidates.clear();
         for &(id, light) in &sources.local {

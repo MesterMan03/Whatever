@@ -28,6 +28,11 @@ pub fn background_command(command: &mut Command) -> &mut Command {
     command
 }
 pub const SUPPORTS_XBOX_EXPORT: bool = cfg!(all(windows, not(target_vendor = "uwp")));
+#[cfg(target_arch = "wasm32")]
+pub fn null_file() -> std::io::Result<std::io::Sink> {
+    Ok(std::io::sink())
+}
+#[cfg(not(target_arch = "wasm32"))]
 pub fn null_file() -> std::io::Result<std::fs::File> {
     std::fs::OpenOptions::new()
         .write(true)

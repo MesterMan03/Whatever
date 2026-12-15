@@ -1,7 +1,5 @@
-use std::{
-    collections::VecDeque,
-    time::{Duration, Instant},
-};
+use std::collections::VecDeque;
+use web_time::{Duration, Instant};
 
 /// Frame deadlines stay on their original phase rather than accumulating wake-up lateness.
 pub struct FrameClock {

@@ -51,6 +51,11 @@ struct App : ApplicationT<App> {
     using Key = int (*)(void*,uint32_t,uint32_t,int,int,uint32_t);
     using Character = void (*)(void*,uint32_t);
     Key key{}; Character character{};
+    using EditRequest = uint32_t (*)(void*, const char**, size_t*);
+    using EditFinish = void (*)(void*, int, const char*, size_t);
+    EditRequest editRequest{};
+    EditFinish editFinish{};
+    bool editing{}, waitForRelease{};
     uint32_t width{1280},height{720};
     hstring displayInfo;
     hstring previous;
@@ -93,6 +98,44 @@ struct App : ApplicationT<App> {
         SetBusy(true);
         StartFrames();
     }
+    // Let XAML handle composition, cursor movement and the Xbox software
+    // keyboard. The game loop keeps presenting behind the system dialog.
+    static fire_and_forget Edit(weak_ref<App> weak, std::string draft, uint32_t limit) {
+        int status = -1;
+        std::string result;
+        try {
+            TextBox box;
+            box.AcceptsReturn(true);
+            box.TextWrapping(TextWrapping::Wrap);
+            box.IsTextPredictionEnabled(true);
+            box.MaxLength(static_cast<int32_t>(limit));
+            box.MinHeight(110);
+            box.MaxHeight(230);
+            box.Text(to_hstring(draft));
+            box.Loaded([](auto const& sender, auto const&) {
+                auto input=sender.template as<TextBox>();
+                input.Focus(FocusState::Programmatic);
+                input.Select(static_cast<int32_t>(input.Text().size()),0);
+                try {
+                    Windows::UI::ViewManagement::InputPane::GetForCurrentView().TryShow();
+                } catch(hresult_error const&) { /* A still focuses the text box. */ }
+            });
+            ContentDialog dialog;
+            dialog.Content(box);
+            dialog.PrimaryButtonText(L"Done");
+            dialog.CloseButtonText(L"Cancel");
+            auto choice=co_await dialog.ShowAsync();
+            if (choice==ContentDialogResult::Primary) {
+                result=to_string(box.Text());
+                status=1;
+            } else status=0;
+        } catch (hresult_error const&) { /* Offer the caller its own editor. */ }
+        if (auto self=weak.get(); self && self->player) {
+            self->editFinish(self->player,status,result.c_str(),result.size());
+            self->editing=false;
+            self->waitForRelease=true;
+        }
+    }
     bool Tick(int& delayUs) {
         char text[1024]{};
         if (!started) {
@@ -106,7 +149,9 @@ struct App : ApplicationT<App> {
             close=reinterpret_cast<Close>(GetProcAddress(library,"whatever_close"));
             key=reinterpret_cast<Key>(GetProcAddress(library,"whatever_key"));
             character=reinterpret_cast<Character>(GetProcAddress(library,"whatever_character"));
-            if (!key || !character || !open || !frame || !suspend || !close) throw hresult_error(E_FAIL,L"Missing UWP player entry point");
+            editRequest=reinterpret_cast<EditRequest>(GetProcAddress(library,"whatever_edit_request"));
+            editFinish=reinterpret_cast<EditFinish>(GetProcAddress(library,"whatever_edit_finish"));
+            if (!key || !character || !open || !frame || !suspend || !close || !editRequest || !editFinish) throw hresult_error(E_FAIL,L"Missing UWP player entry point");
             auto root=to_string(Windows::ApplicationModel::Package::Current().InstalledLocation().Path()+L"\\Game");
             auto local=to_string(Windows::Storage::ApplicationData::Current().LocalFolder().Path());
             int unlock{};
@@ -121,9 +166,21 @@ struct App : ApplicationT<App> {
             auto g=pads.GetAt(0).GetCurrentReading();
             input={1,static_cast<uint32_t>(g.Buttons),{float(g.LeftThumbstickX),float(g.LeftThumbstickY),float(g.RightThumbstickX),float(g.RightThumbstickY),float(g.LeftTrigger),float(g.RightTrigger)}};
         }
+        if (editing || waitForRelease) {
+            if (!editing && !input.buttons) waitForRelease=false;
+            input=Reading{input.connected};
+        }
         auto result=frame(player,&input,text,sizeof(text));
         if (result==2) { StopFrames(); Exit(); return false; }
         if (result<0) throw hresult_error(E_FAIL,to_hstring(text));
+        if (!editing && presented) {
+            const char* data{};
+            size_t length{};
+            if (auto limit=editRequest(player,&data,&length)) {
+                editing=true;
+                Edit(get_weak(),length ? std::string(data,length) : std::string{},limit);
+            }
+        }
         // whatever_frame returns 3 for a generic retry, or 3 + the time
         // remaining until the Rust frame clock's next deadline.
         if (result>3) { delayUs=result-3; return false; }
@@ -161,10 +218,10 @@ struct App : ApplicationT<App> {
         // The pad is polled by the engine. A second Back action from XAML
         // would suspend the title when the game handles B in its own UI.
         SystemNavigationManager::GetForCurrentView().BackRequested(
-            [](auto&&, BackRequestedEventArgs const& e) { e.Handled(true); });
+            [this](auto&&, BackRequestedEventArgs const& e) { if (!editing) e.Handled(true); });
         auto window=Window::Current().CoreWindow();
         window.Dispatcher().AcceleratorKeyActivated([this,window](auto&&, AcceleratorKeyEventArgs const& e) {
-            if (!player) return;
+            if (!player || editing) return;
             auto type=e.EventType();
             bool down=type==CoreAcceleratorKeyEventType::KeyDown || type==CoreAcceleratorKeyEventType::SystemKeyDown;
             if (!down && type!=CoreAcceleratorKeyEventType::KeyUp && type!=CoreAcceleratorKeyEventType::SystemKeyUp) return;
@@ -178,7 +235,7 @@ struct App : ApplicationT<App> {
             if (key(player,scan,vk,down,state.WasKeyDown && down,mods)) e.Handled(true);
         });
         window.CharacterReceived([this](auto&&, CharacterReceivedEventArgs const& e) {
-            if (player) character(player,e.KeyCode());
+            if (player && !editing) character(player,e.KeyCode());
         });
         window.Activated([this](auto&&, WindowActivatedEventArgs const& e) {
             if (player && e.WindowActivationState()==CoreWindowActivationState::Deactivated)

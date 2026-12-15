@@ -129,6 +129,7 @@ impl MaterialSource {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) struct OpeningShaders {
     ready: HashMap<PipelineKey, MaterialPipelines>,
     errors: HashSet<PipelineKey>,
@@ -143,11 +144,13 @@ pub(super) struct MaterialCompiler {
     camera_bind_group_layout: wgpu::BindGroupLayout,
     texture_bind_group_layout: wgpu::BindGroupLayout,
     lighting_bind_group_layout: wgpu::BindGroupLayout,
+    #[cfg(not(target_arch = "wasm32"))]
     post_layout: wgpu::BindGroupLayout,
     samples: u32,
 }
 
 impl MaterialCompiler {
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn prepare(
         &self,
         scene: &Scene,
@@ -335,14 +338,49 @@ impl MaterialCompiler {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
+mod web;
+
+// Meshes are already sorted by the selected material pipeline. The same
+// commands can be recorded once in a WebGPU bundle or sent straight to a
+// native render pass. The depth-only phase precedes all colour draws.
+fn mesh_group<'a>(
+    encoder: &mut impl wgpu::util::RenderEncoder<'a>,
+    pipeline: &'a wgpu::RenderPipeline,
+    group: &[super::instancing::Draw<'a>],
+) {
+    encoder.set_pipeline(pipeline);
+    let mut material = None;
+    let mut vertices = None;
+    let mut indices = None;
+    for draw in group {
+        let mesh = draw.mesh;
+        if material != Some(draw.material()) {
+            material = Some(draw.material());
+            encoder.set_bind_group(1, material, &[]);
+        }
+        if vertices != Some(&mesh.vertex_buffer) {
+            vertices = Some(&mesh.vertex_buffer);
+            encoder.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
+        }
+        if indices != Some(&mesh.index_buffer) {
+            indices = Some(&mesh.index_buffer);
+            encoder.set_index_buffer(mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+        }
+        encoder.draw_indexed(draw.batch.indices.clone(), 0, draw.instances.clone());
+    }
+}
+
 pub struct Renderer {
+    #[cfg(target_arch = "wasm32")]
+    bundles: web::Bundles,
     timestamps: Option<super::timestamps::Timestamps>,
     instances: InstanceStream,
     pub mesh_upload_ms: f64,
     pub scene_gpu_samples: Vec<(u64, f64)>,
     pub ctx: WgpuContext,
     pub timings: crate::runtime::FrameTimings,
-    last_present: std::time::Instant,
+    last_present: web_time::Instant,
     staged_color: Option<wgpu::Texture>,
     reconstruction: Reconstruction,
     pending_ui: Option<EguiOutput>,
@@ -507,11 +545,13 @@ impl Renderer {
         let depth_view =
             create_depth_view(&ctx.device, ctx.config.width, ctx.config.height, 1, false);
         let egui_renderer =
-            egui_wgpu::Renderer::new(&ctx.device, ctx.config.format, None, 1, false);
+            egui_wgpu::Renderer::new(&ctx.device, ctx.output_format(), None, 1, false);
         let text = GlyphonText::new();
 
         Ok(Renderer {
             timestamps: super::timestamps::Timestamps::new(&ctx.device),
+            #[cfg(target_arch = "wasm32")]
+            bundles: Default::default(),
             instances: InstanceStream::default(),
             mesh_upload_ms: 0.0,
             scene_gpu_samples: Vec::new(),
@@ -540,7 +580,7 @@ impl Renderer {
             surfaces: Default::default(),
             text,
             timings: Default::default(),
-            last_present: std::time::Instant::now(),
+            last_present: web_time::Instant::now(),
             staged_color: None,
             reconstruction: Reconstruction::new([ctx.config.width, ctx.config.height]),
             pending_ui: None,
@@ -586,15 +626,17 @@ impl Renderer {
     pub(super) fn material_compiler(&self, samples: u32) -> MaterialCompiler {
         MaterialCompiler {
             device: self.ctx.device.clone(),
-            format: self.ctx.config.format,
+            format: self.ctx.output_format(),
             camera_bind_group_layout: self.camera_bind_group_layout.clone(),
             texture_bind_group_layout: self.texture_bind_group_layout.clone(),
             lighting_bind_group_layout: self.lighting_bind_group_layout.clone(),
+            #[cfg(not(target_arch = "wasm32"))]
             post_layout: self.post.layout.clone(),
             samples: if samples == 4 { 4 } else { 1 },
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn install_shaders(&mut self, shaders: OpeningShaders) {
         self.pipeline_cache.extend(shaders.ready);
         self.pipeline_errors.extend(shaders.errors);
@@ -631,7 +673,7 @@ impl Renderer {
         vfs: &dyn Vfs,
         viewport: Option<[u32; 4]>,
     ) -> anyhow::Result<()> {
-        let frame_start = std::time::Instant::now();
+        let frame_start = web_time::Instant::now();
         let Some(frame) = self.ctx.acquire_frame()? else {
             return Ok(());
         };
@@ -692,7 +734,7 @@ impl Renderer {
         vfs: &dyn Vfs,
         viewport: Option<[u32; 4]>,
     ) -> anyhow::Result<()> {
-        let frame_start = std::time::Instant::now();
+        let frame_start = web_time::Instant::now();
         let mut draws = 0;
         let mut saved_draws = 0;
         let passes = super::timestamps::Passes {
@@ -762,9 +804,9 @@ impl Renderer {
         } else {
             self.clusters.stats = Default::default();
         }
-        let encode_start = std::time::Instant::now();
+        let encode_start = web_time::Instant::now();
         let output = if let Some(frame) = &frame {
-            frame.output.texture.create_view(&Default::default())
+            self.ctx.output_view(frame)
         } else {
             let cfg = &self.ctx.config;
             let size = wgpu::Extent3d {
@@ -775,7 +817,7 @@ impl Renderer {
             if self
                 .staged_color
                 .as_ref()
-                .is_none_or(|t| t.size() != size || t.format() != cfg.format)
+                .is_none_or(|t| t.size() != size || t.format() != self.ctx.output_format())
             {
                 self.staged_color = None;
             }
@@ -787,7 +829,7 @@ impl Renderer {
                         mip_level_count: 1,
                         sample_count: 1,
                         dimension: wgpu::TextureDimension::D2,
-                        format: cfg.format,
+                        format: self.ctx.output_format(),
                         usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                             | wgpu::TextureUsages::COPY_SRC,
                         view_formats: &[],
@@ -802,7 +844,7 @@ impl Renderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("render_encoder"),
             });
-        let upload = std::time::Instant::now();
+        let upload = web_time::Instant::now();
         let frustum = super::visibility::Frustum::new(vp);
         self.scene
             .upload_meshes(&mut encoder, &self.ctx.device, &frustum);
@@ -892,7 +934,7 @@ impl Renderer {
         }
 
         let meshes = if camera_vp.is_some() {
-            let prepare = std::time::Instant::now();
+            let prepare = web_time::Instant::now();
             let meshes = self.instances.prepare(
                 self.scene
                     .entity_meshes
@@ -1013,49 +1055,18 @@ impl Renderer {
                     }
                 }
 
-                // --- Meshes grouped by shader -------------------------------------
+                // Meshes grouped by shader. WebGPU resets the pass's bindings
+                // after a render bundle, including the camera and lights.
+                let mut rebind = false;
                 if let Some(buffer) = &self.instances.buffer {
                     rpass.set_vertex_buffer(1, buffer.slice(..));
                 }
-                // Solid materials can submit the same vertex stream twice
-                // inside this pass, with a colourless first draw. Both
-                // pipelines use the same positions, culling, MSAA and rect.
-                // All other materials retain their normal ordering.
-                for group in meshes.chunk_by(|a, b| a.pipeline() == b.pipeline()) {
-                    let key = group[0].pipeline();
-                    let Some(depth) = self
-                        .pipeline_cache
-                        .get(&(key.0.to_owned(), key.1, key.2, self.samples))
-                        .and_then(|p| p.depth.as_ref())
-                    else {
-                        continue;
-                    };
-                    rpass.set_pipeline(depth);
-                    for draw in group {
-                        rpass.set_bind_group(1, draw.material(), &[]);
-                        rpass.set_vertex_buffer(0, draw.mesh.vertex_buffer.slice(..));
-                        rpass.set_index_buffer(
-                            draw.mesh.index_buffer.slice(..),
-                            wgpu::IndexFormat::Uint32,
-                        );
-                        rpass.draw_indexed(draw.batch.indices.clone(), 0, draw.instances.clone());
-                        draws += 1;
-                        saved_draws += draw.instances.len() as u32 - 1;
-                    }
-                }
-                let mut active_pipeline = None;
-                let mut active_material = None;
-                let mut active_indices = None;
-                for draw in &meshes {
-                    let drawable = draw.mesh;
-                    let batch = draw.batch;
-                    let key = (
-                        drawable.shader_path.as_str(),
-                        batch.back_cull,
-                        drawable.mode != Mode::Cpu,
-                    );
-                    if active_pipeline != Some(key) {
-                        let Some(pipeline) = self.pipeline_cache.get(&(
+                #[cfg(target_arch = "wasm32")]
+                self.bundles.begin();
+                for depth in [true, false] {
+                    for group in meshes.chunk_by(|a, b| a.pipeline() == b.pipeline()) {
+                        let key = group[0].pipeline();
+                        let Some(pipelines) = self.pipeline_cache.get(&(
                             key.0.to_owned(),
                             key.1,
                             key.2,
@@ -1063,25 +1074,48 @@ impl Renderer {
                         )) else {
                             continue;
                         };
-                        rpass.set_pipeline(&pipeline.color);
-                        active_pipeline = Some(key);
+                        let Some(pipeline) = (if depth {
+                            pipelines.depth.as_ref()
+                        } else {
+                            Some(&pipelines.color)
+                        }) else {
+                            continue;
+                        };
+                        draws += group.len() as u32;
+                        saved_draws += group
+                            .iter()
+                            .map(|d| d.instances.len() as u32 - 1)
+                            .sum::<u32>();
+                        #[cfg(target_arch = "wasm32")]
+                        if let Some(bundle) = self.bundles.prepare(
+                            &self.ctx,
+                            self.samples,
+                            pipeline,
+                            group,
+                            &self.camera_bind_group,
+                            &self.lighting_bind_group,
+                            self.instances.buffer.as_ref().filter(|_| key.2),
+                        ) {
+                            rpass.execute_bundles(std::iter::once(bundle));
+                            rebind = true;
+                            continue;
+                        }
+                        if rebind {
+                            rpass.set_bind_group(0, &self.camera_bind_group, &[]);
+                            rpass.set_bind_group(2, &self.lighting_bind_group, &[]);
+                            if let Some(buffer) = &self.instances.buffer {
+                                rpass.set_vertex_buffer(1, buffer.slice(..));
+                            }
+                            rebind = false;
+                        }
+                        mesh_group(&mut rpass, pipeline, group);
                     }
-                    let material = draw.material();
-                    if active_material != Some(material) {
-                        rpass.set_bind_group(1, material, &[]);
-                        active_material = Some(material);
-                    }
-                    rpass.set_vertex_buffer(0, drawable.vertex_buffer.slice(..));
-                    if active_indices != Some(&drawable.index_buffer) {
-                        rpass.set_index_buffer(
-                            drawable.index_buffer.slice(..),
-                            wgpu::IndexFormat::Uint32,
-                        );
-                        active_indices = Some(&drawable.index_buffer);
-                    }
-                    rpass.draw_indexed(batch.indices.clone(), 0, draw.instances.clone());
-                    saved_draws += draw.instances.len() as u32 - 1;
-                    draws += 1;
+                }
+                #[cfg(target_arch = "wasm32")]
+                self.bundles.end();
+                if rebind {
+                    rpass.set_bind_group(0, &self.camera_bind_group, &[]);
+                    rpass.set_bind_group(2, &self.lighting_bind_group, &[]);
                 }
 
                 // --- Text quads grouped by shader (no back-cull) ------------------
@@ -1158,7 +1192,7 @@ impl Renderer {
 
         let main_cmd = encoder.finish();
         let encode_ms = encode_start.elapsed().as_secs_f64() * 1000.0;
-        let submit_start = std::time::Instant::now();
+        let submit_start = web_time::Instant::now();
         self.ctx
             .queue
             .submit(egui_staging.into_iter().chain(std::iter::once(main_cmd)));
@@ -1212,13 +1246,13 @@ impl Renderer {
             ..Default::default()
         };
         if let Some(frame) = frame {
-            self.present(frame, std::time::Instant::now());
+            self.present(frame, web_time::Instant::now());
         }
         Ok(())
     }
 
     pub fn present_staged(&mut self, frame: AcquiredFrame) -> anyhow::Result<()> {
-        let begin = std::time::Instant::now();
+        let begin = web_time::Instant::now();
         let src = self
             .staged_color
             .as_ref()
@@ -1240,10 +1274,10 @@ impl Renderer {
         Ok(())
     }
 
-    fn present(&mut self, frame: AcquiredFrame, begin: std::time::Instant) {
+    fn present(&mut self, frame: AcquiredFrame, begin: web_time::Instant) {
         self.ctx.pre_present_notify();
         frame.output.present();
-        let now = std::time::Instant::now();
+        let now = web_time::Instant::now();
         self.timings.presented_frames += 1;
         self.timings.generated_frames += u64::from(self.reconstruction.pending);
         self.timings.frame_ms = now.duration_since(self.last_present).as_secs_f64() * 1000.;
@@ -1272,7 +1306,7 @@ impl Renderer {
             self.follow_up_pending(),
             "no reconstruction endpoint pending"
         );
-        let output = frame.output.texture.create_view(&Default::default());
+        let output = self.ctx.output_view(&frame);
         let mut encoder = self
             .ctx
             .device
@@ -1319,7 +1353,7 @@ impl Renderer {
         }
         self.reconstruction.configure(
             &self.ctx.device,
-            self.ctx.config.format,
+            self.ctx.output_format(),
             size,
             samples,
             settings,

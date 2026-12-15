@@ -1,10 +1,10 @@
 [workspace]
-members = ["engine", "platform", "project-build", "script-vm", "render-deps", "player", "player/uwp", "editor", "launcher", "wmod"]
+members = ["engine", "platform", "project-build", "script-vm", "render-deps", "player", "player/uwp", "player/web", "editor", "launcher", "wmod"]
 default-members = ["player"]
 resolver = "2"
 
 [workspace.package]
-version = "0.13.2"
+version = "0.14.0"
 
 [profile.dev]
 opt-level = 1

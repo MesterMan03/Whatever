@@ -238,6 +238,7 @@ mod tests {
             id: name.into(),
             mods: vec![],
             build: Default::default(),
+            platform: Default::default(),
             path: PathBuf::from(name).join("whatever.wproject"),
         }
     }

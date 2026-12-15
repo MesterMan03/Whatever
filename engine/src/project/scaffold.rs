@@ -154,6 +154,7 @@ pub fn create_project(
         name: name.into(),
         mods: vec!["mods/core".into()],
         build: super::BuildSettings::default(),
+        platform: Default::default(),
         path: directory.canonicalize()?.join("whatever.wproject"),
     };
     project.validate()?;

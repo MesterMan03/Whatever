@@ -163,6 +163,11 @@ pub enum EngineMessage {
         data_base64: Option<String>,
         error: Option<String>,
     },
+    TextResponse {
+        request_id: String,
+        text: Option<String>,
+        error: Option<String>,
+    },
     FileResponse {
         request_id: String,
         data_base64: Option<String>,
@@ -272,6 +277,13 @@ pub enum ScriptMessage {
     },
     SetInputMode {
         mode: InputMode,
+    },
+    EditText {
+        #[serde(skip)]
+        owner: String,
+        request_id: String,
+        text: String,
+        max_length: u32,
     },
     CloseWindow,
     SetWindowTitle {

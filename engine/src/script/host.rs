@@ -24,6 +24,9 @@ pub struct ScriptHost {
 }
 impl ScriptHost {
     pub fn new() -> anyhow::Result<Self> {
+        #[cfg(target_arch = "wasm32")]
+        let selected = Some(crate::project::ScriptVm::Wasm);
+        #[cfg(not(target_arch = "wasm32"))]
         let selected = crate::project::installed_script_vm()?;
         let runtime = SimulationRuntime::for_player(selected.map(crate::project::ScriptVm::id))?;
         if runtime.uses_jsc() {

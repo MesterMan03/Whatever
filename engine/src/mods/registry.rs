@@ -8,6 +8,8 @@ pub struct LoadedMod {
 }
 
 pub struct ModRegistry {
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) web_scripts: HashMap<String, crate::script::ScriptPackage>,
     pub(crate) packs: crate::packing::Catalog,
     pub(crate) review: Option<PathBuf>,
     /// User mods discovered automatically, after explicit Studio/CLI workspaces.
@@ -24,6 +26,8 @@ pub struct ModRegistry {
 impl ModRegistry {
     pub fn new() -> Self {
         ModRegistry {
+            #[cfg(target_arch = "wasm32")]
+            web_scripts: Default::default(),
             packs: Default::default(),
             review: None,
             installed: Default::default(),

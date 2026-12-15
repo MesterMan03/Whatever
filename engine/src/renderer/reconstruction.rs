@@ -2,7 +2,7 @@
 //! second display slot reads the unmodified current scene, without repeating
 //! world updates, transforms, camera effects or simulation.
 use glam::{Mat4, Vec3};
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 use wgpu::{BindingResource, Device, RenderPipeline, TextureFormat, TextureView};
 
 const SHADER: &str = include_str!("reconstruction.wgsl");

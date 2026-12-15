@@ -1,14 +1,24 @@
 //! Compile-time native services. Hosts create a presentation surface and drive the engine.
+#[cfg(not(target_arch = "wasm32"))]
 mod consent;
+#[cfg(all(not(target_vendor = "uwp"), any(windows, unix)))]
+pub mod discord;
 pub mod gamepad;
+#[cfg(not(target_arch = "wasm32"))]
 pub use consent::microphone_consent;
+#[cfg(not(target_arch = "wasm32"))]
 mod password;
 pub mod paths;
 mod services;
+#[cfg(target_arch = "wasm32")]
+mod web;
+#[cfg(target_arch = "wasm32")]
+pub use web::{PasswordCancelled, PromptWindow, Web as NativePlatform, prompt_password};
 mod surface;
 pub mod tooling;
 #[cfg(all(windows, not(target_vendor = "uwp")))]
 mod windows_branding;
+#[cfg(not(target_arch = "wasm32"))]
 pub use password::{PasswordCancelled, PromptWindow, prompt_password};
 pub use services::Platform;
 pub use surface::{PresentNotify, PresentationSurface};

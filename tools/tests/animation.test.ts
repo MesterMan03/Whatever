@@ -37,3 +37,36 @@ test("short path, markers across loops, seek, layers and independent playheads",
   expect(rig.rest.b.position[0]).toBe(1);
   expect(()=>c.update(-1)).toThrow();
 });
+test("single-layer results are independent of later samples, fades and rest",()=>{
+  const controller = new AnimationController(rig,{
+    idle:{duration:1,sample(p){p.b.position[0]=4;}},
+    reach:{duration:1,sample(p){p.b.position[0]=8;}},
+  }).play("idle");
+  const p=controller.update(.01);
+  p.b.position[0]=99;
+  p.a.scale[1]=0;
+  p.tip.rotation[3]=0;
+  controller.play("reach",{fade:1});
+  const mid=controller.update(.5);
+  expect(mid.b.position[0]).toBeCloseTo(6);
+  expect(mid.a.scale[1]).toBe(1);
+  expect(mid.tip.rotation[3]).toBe(1);
+  expect(p.b.position[0]).toBe(99);
+  expect(controller.stop().update(0)).toEqual(rig.rest);
+});
+test("twoBone composes the changed chain under its original parent",()=>{
+  const arm=new Skeleton([
+    {name:"pivot",position:[2,1,-1],rotation:PoseMath.euler(0,90,0)},
+    {name:"upper",position:[0,1,0],parent:"pivot"},
+    {name:"lower",position:[1,0,0],parent:"upper"},
+    {name:"tip",position:[1,0,0],parent:"lower"},
+  ]);
+  const p=arm.pose();
+  const orientation=PoseMath.euler(10,30,50);
+  const result=arm.twoBone(p,"tip",{target:[2,2,-2],pole:[3,2,-1],orientation});
+  expect(result.reached).toBe(true);
+  const socket=arm.socket(p,"tip");
+  expect(result.position).toEqual(socket.position);
+  expect(Math.abs(socket.rotation.reduce((s,n,i)=>s+n*orientation[i],0))).toBeCloseTo(1);
+  expect(p.pivot).toEqual(arm.rest.pivot);
+});

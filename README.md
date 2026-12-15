@@ -65,6 +65,10 @@ After `bun run build:native`, run `bun run test:studio` for the
 [windowless Studio walkthrough](docs/EDITOR.md#replay-the-studio-walkthrough).
 It builds three user mods through editor controls and produces a local HTML report.
 
+## Platform integrations
+
+[Web builds](docs/WEB.md) run a project's client mods in a WebGPU browser. Each export contains a static site and an upload ZIP for itch.io. [Discord Rich Presence](docs/SCRIPTING.md#discord) is an opt-in desktop feature configured per project.
+
 ## Project Layout
 
 ```text
@@ -79,9 +83,14 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
   src/
     lib.rs              Shared engine services and tooling
     uwp.rs              Rust host boundary for Xbox rendering, input and simulation
+    discord.rs          Project-scoped Rich Presence capability
+    discord/            Activity validation, Discord IPC worker and mock transport tests
+    logging_web.rs      Browser log writer for native debug interfaces
     runtime/            Simulation worker, tick clock, modes and headless runner
       component_rows.rs Active script membership, packed fields and revision deltas
       studio_client_tests.rs  Windowless player input and HUD verification
+      simulation/web.rs  Browser-driven fixed ticks and borrowed render state
+      simulation/web_microphone.rs  Unavailable browser capture capability
       simulation/columns.rs  Bulk field selection and validated commits
       simulation/input_steps.rs  Opt-in background test playback from the parent process
       simulation/typed.rs  Validated scalar and transform operations on the live world
@@ -96,6 +105,9 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
     packing/            WPAK routing, archives, build catalogs and VFS mounts
       user.rs           User mod workspaces, compatibility and WMOD packaging
     project/            Mod collections, scaffolding and managed game builds
+      platform.rs       Optional platform configuration and public application IDs
+      web.rs            Resolved client asset and script packaging
+      web/browser.rs    In-memory game bundle and read-only browser VFS
       bake.rs           Editable scene lighting jobs and checked atomic asset writes
       installation.rs   Distribution paths and private native-library manifests
       branding.rs       Game icon selection and launcher branding
@@ -112,6 +124,7 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
       geometry.rs       Transformed mesh collection, BVH and ray intersection
       tests.rs          Occlusion, encoding, mixed and cancelled bakes
     renderer/           wgpu, scene rendering, mesh instancing, panel surfaces and GPU timestamp queries
+      render/web.rs     WebGPU command reuse for unchanged mesh batches
       reconstruction.rs Scene scaling, frame interpolation and presentation history
       reconstruction.wgsl  Bounded cubic filtering, depth reprojection and optical flow
       opening.rs        First scene worker, model and shader loading progress
@@ -147,7 +160,10 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
       motion.rs         Fixed tick presentation, pose history and camera cuts
     physics/            Native Rapier configuration, state and lifecycle
     network/            QUIC, schemas/codecs, TLS and per-client data
+      web.rs            Native multiplayer fallback for web builds
     script/             Source compiler, native capabilities and synchronous dispatch
+      storage.rs        Contained desktop file operations
+      web_storage.rs    Per-game and per-mod browser storage
       sdk.rs            Public TypeScript modules and direct dependency imports
     sandbox/            Native file/VFS broker containment
     mods/               Manifests, discovery, deterministic ordering and registry
@@ -158,6 +174,8 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
       types.rs          VFS trait, paths, errors and handle type
     console/            Developer console, parser, completion and command registry
     audio/              Audio playback and handle management
+      types.rs          Shared audio state, metadata and options
+      web.rs            Browser Web Audio bridge
     debug.rs            Debug switches and category logging
     logging.rs          Log files, rotation and tracing setup
     watchdog.rs         Slow-tick diagnostics
@@ -167,6 +185,8 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
   resources/starter/    Official .wasset source: prefabs, meshes, surfaces, UI, audio and scripts
 script-vm/              Shared script runtime and compiler with an embedded QuickJS Wasm guest
   src/runtime.rs        Wasmtime instances, execution budgets and synchronous turns
+  src/runtime/request.rs  Shared capability request and response types
+  src/runtime/browser.rs  Browser-hosted QuickJS and typed host callbacks
   src/runtime/typed.rs  Typed Wasm imports and bounded transfer buffers
   src/runtime/jsc.rs    Trusted JavaScriptCore runtime for Windows x64 and Xbox
   src/runtime/jsc/      JavaScriptCore C bindings and in-memory module loader
@@ -176,7 +196,11 @@ script-vm/              Shared script runtime and compiler with an embedded Quic
 platform/               Native surfaces, storage paths, controllers, audio output and OS services
   src/consent.rs        Desktop microphone permission prompts
   src/services.rs       Platform interface implemented by windows.rs, linux.rs, macos.rs and xbox.rs
-project-build/          Desktop and Xbox game exporters used by the editor and wmod
+  src/discord.rs        Native named pipe and Unix socket discovery
+  src/web.rs            WebGPU canvas and browser services
+project-build/          Desktop, Web and Xbox game exporters used by the editor and wmod
+  src/web.rs            Static website and itch.io ZIP export
+  src/web/tests.rs      Site contents, protected destinations and rebuild checks
   src/build.rs          Runtime kit discovery and desktop export
   src/xbox.rs           Xbox package manifest, branding and MSIX export
   resources/xbox-manifest.xml    Template for exported Developer Mode games
@@ -185,6 +209,9 @@ player/                 Whatever executable; depends on shared engine crate
   src/main.rs           CLI, game loading, client/server entry point
   src/desktop.rs        Desktop client event loop and presentation
   src/desktop/          Window bootstrap, frame acquisition, keyboard/mouse input and cursor
+  web/                  WebAssembly player and browser event loop
+    src/                Rust entry point, input and console logging
+    site/               Embeddable page, guest bridge, input and audio
   uwp/                  Xbox XAML host, Rust player entry points, manifest and icons
 editor/                 Separate native editor application (own Cargo.toml)
   windows/editor.ico    Windows executable and installer icon
@@ -255,6 +282,7 @@ runtime/                @whatever-engine/api TypeScript package
     animation.ts        Layered clips, joint masks, fades, sockets and constraints
     pose.ts             Pose transforms, quaternion math and inverse kinematics
     host-fields.ts      Conversion between SDK and native field names
+    components/discord.ts  Core-only desktop Rich Presence
     components/microphone.ts  Mod-scoped microphone API
     dispatch.ts         Engine delivery and component/tick scheduling
     mixins.ts           Public hook markers and context types
@@ -277,6 +305,9 @@ tools/                  VM builds, generated assets and integration tests
   build-script-assets.ts Embedded SDK/compiler bundle generation
   build-script-guest.ts Reproducible QuickJS Wasm guest build and Windows LLVM support
   setup-jsc.ps1         Verify and stage Windows JavaScriptCore libraries
+  build-web.ts          Build and stage the browser player kit
+  serve-web.ts          Loopback-only preview of an exported site
+  web-files.ts          Browser player file list used by tools
   build-native.ts       Shared native build, loader setup and standalone game launcher
   xbox-player/          Xbox player kit, VM image and optional trusted JavaScriptCore builds
     shaders.ts          Stage the matching DX12 renderer and UI shader sources
@@ -302,6 +333,7 @@ docs/
   PACKING.md            Built-game archive format, routing and wmod commands
   XBOX_UWP.md           Xbox Developer Mode export, deployment and player source
   ASSETS.md             .wasset libraries, independent prefabs and official starter content
+  WEB.md                Building, hosting and embedding a WebGPU game
   EMBEDDED_SCRIPTING.md Embedded VM/compiler, live calls and component references
   SCRIPTING.md          Public API, scene format and IPC reference
   PHYSICS.md            Native physics configuration and lifecycle

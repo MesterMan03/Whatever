@@ -1,9 +1,13 @@
 //! Engine-owned Wasm VM instances and bounded synchronous capability calls.
-use anyhow::{Context, ensure};
+#[cfg(not(target_arch = "wasm32"))]
+use anyhow::Context;
+use anyhow::ensure;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 #[cfg(not(all(target_vendor = "uwp", feature = "xbox-player")))]
+#[cfg(not(target_arch = "wasm32"))]
 use wasmtime::Config;
+#[cfg(not(target_arch = "wasm32"))]
 use wasmtime::{
     Caller, Engine, Instance, Linker, Memory, Module, Store, StoreLimits, StoreLimitsBuilder,
 };
@@ -14,8 +18,12 @@ use wasmtime::{
     any(not(target_vendor = "uwp"), feature = "xbox-jsc-trusted")
 ))]
 mod jsc;
+mod request;
+#[cfg(not(target_arch = "wasm32"))]
 mod typed;
-pub use typed::{HostReply, HostRequest};
+pub use request::{HostReply, HostRequest};
+#[cfg(target_arch = "wasm32")]
+mod browser;
 
 #[derive(serde::Deserialize, Debug)]
 pub struct MixinTarget {
@@ -72,6 +80,7 @@ impl Default for EmbeddedLimits {
         }
     }
 }
+#[cfg(not(target_arch = "wasm32"))]
 struct HostState {
     active: bool,
     remaining_calls: usize,
@@ -79,6 +88,7 @@ struct HostState {
     limits: StoreLimits,
     started: std::time::Instant,
 }
+#[cfg(not(target_arch = "wasm32"))]
 struct Guest {
     store: Store<HostState>,
     instance: Instance,
@@ -187,18 +197,25 @@ impl SimulationRuntime {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
+use browser::Guest;
+
 pub struct EmbeddedRuntime {
+    #[cfg(not(target_arch = "wasm32"))]
     engine: Engine,
+    #[cfg(not(target_arch = "wasm32"))]
     module: Module,
     guests: HashMap<String, Guest>,
     limits: EmbeddedLimits,
 }
+#[cfg(not(target_arch = "wasm32"))]
 fn memory(caller: &mut Caller<'_, HostState>) -> anyhow::Result<Memory> {
     caller
         .get_export("memory")
         .and_then(|export| export.into_memory())
         .context("guest memory is missing")
 }
+#[cfg(not(target_arch = "wasm32"))]
 fn range(pointer: i32, length: i32) -> anyhow::Result<(usize, usize)> {
     ensure!(
         pointer >= 0 && length >= 0 && length as usize <= MAX_BUFFER,
@@ -212,6 +229,7 @@ impl EmbeddedRuntime {
         include_bytes!("../../runtime/dist/whatever-script-guest.wasm")
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn bundled() -> anyhow::Result<Self> {
         static COMPILED: std::sync::OnceLock<Result<(Engine, Module), String>> =
             std::sync::OnceLock::new();
@@ -359,6 +377,10 @@ impl EmbeddedRuntime {
         }
         result
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl EmbeddedRuntime {
     /// Accept a portable Wasm guest, never a serialized native-code cache from a mod.
     pub fn new(guest: &[u8], limits: EmbeddedLimits) -> anyhow::Result<Self> {
         ensure!(
@@ -608,7 +630,8 @@ impl EmbeddedRuntime {
         }
         result
     }
-
+}
+impl EmbeddedRuntime {
     pub fn reset(&mut self, mod_id: &str) {
         self.guests.remove(mod_id);
     }

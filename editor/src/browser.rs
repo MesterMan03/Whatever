@@ -623,6 +623,7 @@ mod layout_tests {
             id: "layout_test".into(),
             mods: vec![],
             build: Default::default(),
+            platform: Default::default(),
             path: PathBuf::from("layout-test/whatever.wproject"),
         });
         let ctx = editor.ctx.clone();

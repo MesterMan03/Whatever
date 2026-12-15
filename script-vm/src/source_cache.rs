@@ -83,7 +83,7 @@ impl SourceCacheKey {
             fs::create_dir_all(parent)?;
         }
         static SEQUENCE: AtomicU64 = AtomicU64::new(0);
-        let (temp, mut file) = loop {
+        let (temp, file) = loop {
             let id = SEQUENCE.fetch_add(1, Ordering::Relaxed);
             let temp = path.with_extension(format!("{}.{}.tmp", std::process::id(), id));
             match OpenOptions::new().create_new(true).write(true).open(&temp) {
@@ -93,11 +93,14 @@ impl SourceCacheKey {
             }
         };
         let result = (|| -> Result<()> {
-            file.write_all(MAGIC)?;
-            file.write_all(&self.0)?;
-            file.write_all(&Sha256::digest(&bytes))?;
-            file.write_all(&bytes)?;
-            drop(file);
+            {
+                // Close the temporary file before renaming on Windows.
+                let mut file = file;
+                file.write_all(MAGIC)?;
+                file.write_all(&self.0)?;
+                file.write_all(&Sha256::digest(&bytes))?;
+                file.write_all(&bytes)?;
+            }
             fs::rename(&temp, path)?;
             Ok(())
         })();

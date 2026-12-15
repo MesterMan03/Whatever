@@ -95,7 +95,7 @@ impl SceneDocument {
     }
 
     pub fn load(vfs: &dyn Vfs, path: &str, world: &mut World) -> anyhow::Result<LoadedScene> {
-        let start = std::time::Instant::now();
+        let start = web_time::Instant::now();
         let bytes = vfs.read(&scene_path(path)?)?;
         let document: Self = serde_json::from_slice(&bytes).context("parse .wscene JSON")?;
         let mut loaded = document.instantiate(world)?;
@@ -110,7 +110,7 @@ impl SceneDocument {
         world: &mut World,
         registry: &crate::mods::ModRegistry,
     ) -> anyhow::Result<LoadedScene> {
-        let start = std::time::Instant::now();
+        let start = web_time::Instant::now();
         let target = scene_path(path)?;
         let owner = registry
             .get(&target.mod_id)

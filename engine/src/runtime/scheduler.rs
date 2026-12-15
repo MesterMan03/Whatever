@@ -1,5 +1,5 @@
 use anyhow::{Context, bail};
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 const MAX_CATCH_UP_TICKS: u32 = 4;
 

@@ -169,11 +169,42 @@ pub fn collect_lights(world: &World) -> FrameLights {
 #[derive(Default)]
 pub struct RenderPoses {
     poses: PoseMap,
-    dirty: std::collections::HashMap<u32, Option<std::time::Instant>>,
+    dirty: std::collections::HashMap<u32, Option<web_time::Instant>>,
     initialized: bool,
 }
 type PoseMap = std::collections::HashMap<u32, (crate::ecs::EntityId, crate::ecs::Transform)>;
 impl RenderPoses {
+    /// Upserts for active entities will run against interpolated poses
+    /// during sync. Avoid uploading an authoritative pose just to overwrite it.
+    pub fn apply_updates(
+        &mut self,
+        commands: impl IntoIterator<Item = RenderCommand>,
+        history: Option<&crate::presentation::MotionHistory>,
+        renderer: &mut Renderer,
+        world: &World,
+        vfs: &dyn Vfs,
+    ) {
+        for command in commands {
+            let index = command.key().1;
+            self.poses.remove(&index);
+            self.dirty
+                .insert(index, history.and_then(|h| h.settled_at()));
+            if matches!(
+                command,
+                RenderCommand::UpsertMesh { .. }
+                    | RenderCommand::UpsertSprite { .. }
+                    | RenderCommand::UpsertText { .. }
+            ) && world
+                .allocator
+                .live_id(index)
+                .is_some_and(|id| world.is_active(&id))
+            {
+                continue;
+            }
+            apply_render_command(&command, renderer, world, vfs);
+        }
+    }
+
     pub fn invalidate(&mut self, index: u32, history: &crate::presentation::MotionHistory) {
         self.poses.remove(&index);
         self.dirty.insert(index, history.settled_at());
@@ -183,7 +214,7 @@ impl RenderPoses {
         renderer: &mut Renderer,
         world: &World,
         vfs: &dyn Vfs,
-        now: std::time::Instant,
+        now: web_time::Instant,
     ) {
         if !self.initialized {
             // The loading worker may have prepared just the meshes. Also

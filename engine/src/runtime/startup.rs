@@ -1,5 +1,5 @@
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 /// A phase can be timed without having a meaningful percentage. Counts
 /// describe only this phase, never a guess at total startup time.

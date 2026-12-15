@@ -5,11 +5,13 @@ pub use startup::{StartupProgress, StartupView};
 mod config;
 mod mode;
 mod scheduler;
+#[cfg(not(target_arch = "wasm32"))]
 mod server;
 mod simulation;
 pub use bridge::SimulationHandle;
 pub use config::{GameSource, LaunchOptions, LoadedGame, installation_root};
 pub use mode::RuntimeMode;
+#[cfg(not(target_arch = "wasm32"))]
 pub use server::run_server;
 
 mod editor;
@@ -22,3 +24,8 @@ pub use editor_transport::{EditorClient, EditorServer};
 
 mod performance;
 pub use performance::{FrameTimings, TickTimings};
+
+#[cfg(target_arch = "wasm32")]
+pub use bridge::RuntimeInput;
+#[cfg(target_arch = "wasm32")]
+pub use simulation::web::{WebFrame, WebSimulation};

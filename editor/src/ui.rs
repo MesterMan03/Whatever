@@ -291,6 +291,7 @@ impl Editor {
                 ui.selectable_value(&mut self.studio.settings,1,"Project");
                 ui.selectable_value(&mut self.studio.settings,0,"Build");
                 ui.selectable_value(&mut self.studio.settings,2,"Mods");
+                ui.selectable_value(&mut self.studio.settings,3,"Platforms");
             });
             ui.separator();
             egui::ScrollArea::vertical().id_salt(("settings",self.studio.settings)).max_height((ctx.screen_rect().height()-224.0).max(155.0)).show(ui, |ui| {
@@ -319,12 +320,15 @@ impl Editor {
                 if self.studio.settings==0{
                 let previous_target=project.build.target;
                 use engine::project::BuildTarget;
-                ui.horizontal(|ui|{ui.add_sized([144.,29.],egui::Label::new("Build target"));egui::ComboBox::from_id_salt("build_target").width(283.).selected_text(match previous_target {BuildTarget::Desktop=>"Desktop (host platform)",BuildTarget::Xbox=>"Xbox (UWP x64)"}).show_ui(ui,|ui|{
+                ui.horizontal(|ui|{ui.add_sized([144.,29.],egui::Label::new("Build target"));egui::ComboBox::from_id_salt("build_target").width(283.).selected_text(match previous_target {BuildTarget::Desktop=>"Desktop (host platform)",BuildTarget::Xbox=>"Xbox (UWP x64)",BuildTarget::Web=>"Web (WebGPU)"}).show_ui(ui,|ui|{
                     ui.selectable_value(&mut project.build.target,BuildTarget::Desktop,"Desktop (host platform)");
+                    ui.selectable_value(&mut project.build.target,BuildTarget::Web,"Web (WebGPU)");
                     ui.selectable_value(&mut project.build.target,BuildTarget::Xbox,"Xbox (UWP x64)");
                 });
                 });if previous_target!=project.build.target {changed=true; self.build_destination=None;}
+                if project.build.target==BuildTarget::Web {ui.weak("Browser builds use QuickJS, WebGPU and public assets. Includes an upload ZIP for itch.io.");}
                 if project.build.target==BuildTarget::Xbox {ui.weak("Builds a Developer Mode MSIX and deployable layout. Requires Windows and the Windows SDK.");}
+                if project.build.target!=BuildTarget::Web {
                 let native_available = ScriptVm::JscTrusted.check_host().is_ok();
                 ui.horizontal(|ui|{ui.add_sized([144.,29.],egui::Label::new("Script runtime"));egui::ComboBox::from_id_salt("script_runtime").width(283.)
                     .selected_text(previous_vm.label())
@@ -343,8 +347,25 @@ impl Editor {
                 } else {
                     ui.weak("Play and exported games use isolated Wasm instances with memory and instruction limits.");
                 }
+                }
+                if project.build.target != BuildTarget::Web || project.build.encrypt_packs {
                 changed |= ui.checkbox(&mut project.build.encrypt_packs, "Password-protect game packs").changed();
                 if project.build.encrypt_packs { ui.weak("Build Game will ask for a password. All mod content is packed, including files marked loose. Bootstrap manifests and branding remain public."); }
+                }
+                }else if self.studio.settings==3 {
+                    ui.strong("Discord Rich Presence");
+                    ui.label("The core mod can set the playing activity in the Discord desktop app.");
+                    let discord=&mut project.platform.discord;
+                    ui.horizontal(|ui|{
+                        ui.label("Application ID");
+                        changed |= ui.add(egui::TextEdit::singleline(&mut discord.application_id)
+                            .hint_text("Leave empty to disable")
+                            .desired_width(270.)).changed();
+                    });
+                    if let Err(e)=discord.validate() {
+                        ui.colored_label(egui::Color32::LIGHT_RED,e.to_string());
+                    }
+                    ui.weak("Use the public numeric application ID. Never enter a token or secret. Desktop clients only. Changes apply on the next launch.");
                 }else if self.studio.settings==2{ui.strong("Exclude from build");
                 for (id,_) in &self.mod_roots {
                     if id=="core" {continue;}

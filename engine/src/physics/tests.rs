@@ -1113,3 +1113,105 @@ fn body_membership_changes_fall_back_to_world_reconciliation() {
     physics.synchronize(&mut world).expect("remove");
     assert!(world.get_component(&actor, STATE).is_none());
 }
+
+#[test]
+fn unchanged_bodies_keep_fresh_states_and_rebase_under_a_teleported_parent() {
+    let mut world = World::new();
+    let mut physics = PhysicsRegistry::default();
+    let parent = body(&mut physics, &mut world, [2., 0., 0.], "fixed");
+    let group = world.create_entity();
+    transform(&mut world, group, [1., 0., 0.]);
+    let child = body(&mut physics, &mut world, [4., 0., 0.], "fixed");
+    assert!(world.set_parent(group, Some(parent)));
+    assert!(world.set_parent(child, Some(group)));
+    steps(&mut physics, &mut world, 3);
+    assert_eq!(world.rigid_body_states[&child.index].tick_number, 3);
+    assert_eq!(
+        world.world_transform(&child).expect("world").position,
+        [7., 0., 0.]
+    );
+
+    // The child's solver pose is unchanged. Its local transform still has to compensate.
+    command(&mut physics, &mut world, parent, "teleport", [5., 0., 0.]);
+    assert_eq!(world.transforms[&child.index].position, [1., 0., 0.]);
+    assert_eq!(
+        world.world_transform(&child).expect("world").position,
+        [7., 0., 0.]
+    );
+    command(&mut physics, &mut world, parent, "teleport", [2., 0., 0.]);
+    assert_eq!(world.transforms[&child.index].position, [4., 0., 0.]);
+
+    // An authored parent edit moves its physical descendants on the next sync.
+    transform(&mut world, group, [3., 0., 0.]);
+    physics.component_changed(&world, group, "core:transform");
+    steps(&mut physics, &mut world, 2);
+    assert_eq!(world.rigid_body_states[&child.index].position, [9., 0., 0.]);
+    assert_eq!(world.transforms[&child.index].position, [4., 0., 0.]);
+    assert!(world.set_parent(child, None));
+    physics.invalidate();
+    steps(&mut physics, &mut world, 2);
+    assert_eq!(world.rigid_body_states[&child.index].position, [4., 0., 0.]);
+    world.destroy_entity(child);
+    physics.invalidate();
+    steps(&mut physics, &mut world, 1);
+    assert!(!world.rigid_body_states.contains_key(&child.index));
+}
+
+#[test]
+fn queries_follow_solver_movement_without_refreshing_static_geometry() {
+    let mut world = World::new();
+    let mut physics = PhysicsRegistry::default();
+    let arena = physics.ensure_default(&mut world);
+    let at = |physics: &mut PhysicsRegistry, world: &mut World, x: f32| {
+        physics.request(world, json!({"op":"castRay","world":reference(arena),"origin":[x,9,0],"direction":[0,-1,0],"maxDistance":12})).expect("ray after motion")
+    };
+    let floor = body(&mut physics, &mut world, [0., 0., 0.], "fixed");
+    let lift = body(&mut physics, &mut world, [0., 4., 0.], "kinematicPosition");
+    let hidden = body(&mut physics, &mut world, [0., 7., 0.], "kinematicPosition");
+    set(
+        &mut physics,
+        &mut world,
+        hidden,
+        COLLIDER,
+        json!({"enabled":false, "shape":{"type":"box","size":[1,1,1]}}),
+    );
+    steps(&mut physics, &mut world, 1);
+    assert_eq!(
+        at(&mut physics, &mut world, 0.)["collider"],
+        reference(lift)
+    );
+    for tick in 2..40 {
+        let x = if tick % 2 == 0 {
+            tick as f32
+        } else {
+            -(tick as f32)
+        };
+        command(
+            &mut physics,
+            &mut world,
+            lift,
+            "setKinematicTarget",
+            [x, 4., 0.],
+        );
+        command(
+            &mut physics,
+            &mut world,
+            hidden,
+            "setKinematicTarget",
+            [x, 7., 0.],
+        );
+        physics.begin_tick(tick);
+        physics.step(&mut world, 1. / 60.).expect("move lift");
+        assert_eq!(
+            at(&mut physics, &mut world, 0.)["collider"],
+            reference(floor)
+        );
+        assert_eq!(at(&mut physics, &mut world, x)["collider"], reference(lift));
+    }
+    command(&mut physics, &mut world, lift, "teleport", [0., 5., 0.]);
+    assert_eq!(
+        at(&mut physics, &mut world, 0.)["collider"],
+        reference(lift)
+    );
+    assert!(at(&mut physics, &mut world, -39.).is_null());
+}

@@ -131,6 +131,12 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Build WebGPU player for the portable editor
+        shell: bash
+        run: |
+          cargo install wasm-bindgen-cli --version 0.2.121 --locked
+          bun run build:web
+          bun run test:web
       - name: Assemble, relocate, smoke-test and archive editor
         shell: bash
         run: bun run package:editor

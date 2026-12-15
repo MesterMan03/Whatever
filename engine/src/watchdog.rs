@@ -1,5 +1,5 @@
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 pub struct Watchdog {
     state: Arc<Mutex<Progress>>,
@@ -16,8 +16,12 @@ struct Progress {
 impl Watchdog {
     pub fn new(warn_after: Duration) -> Self {
         let state = Arc::new(Mutex::new(Progress::default()));
+        #[cfg(target_arch = "wasm32")]
+        let _ = warn_after;
+        #[cfg(not(target_arch = "wasm32"))]
         let weak = Arc::downgrade(&state);
 
+        #[cfg(not(target_arch = "wasm32"))]
         std::thread::spawn(move || {
             let mut last_probe = Instant::now();
             loop {

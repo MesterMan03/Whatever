@@ -48,7 +48,7 @@ impl PrefabDocument {
         world: &mut World,
         registry: &ModRegistry,
     ) -> anyhow::Result<LoadedScene> {
-        let start = std::time::Instant::now();
+        let start = web_time::Instant::now();
         let target = prefab_path(path)?;
         let owner = registry
             .get(&target.mod_id)

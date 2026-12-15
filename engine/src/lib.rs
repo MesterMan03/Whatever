@@ -2,17 +2,20 @@
 #![cfg_attr(target_vendor = "uwp", recursion_limit = "256")]
 
 // Keep graphics dependencies in their own shared library to fit Windows' export limit.
-#[cfg(feature = "shared-render-deps")]
+#[cfg(all(feature = "shared-render-deps", not(target_arch = "wasm32")))]
 use whatever_render_deps as _;
 
 pub mod audio;
 pub mod console;
 pub mod debug;
+mod discord;
 pub mod ecs;
 pub use whatever_platform::gamepad;
 pub mod lighting;
+#[cfg_attr(target_arch = "wasm32", path = "logging_web.rs")]
 pub mod logging;
 pub mod mods;
+#[cfg_attr(target_arch = "wasm32", path = "network/web.rs")]
 pub mod network;
 pub mod packing;
 pub mod physics;

@@ -25,7 +25,15 @@ use whatever_platform::{
 // when building a profiling kit. Regular exports have no GPU readbacks.
 const TRACE_FRAMES: bool = option_env!("WHATEVER_XBOX_TRACE").is_some();
 
+struct TextEdit {
+    owner: String,
+    request_id: String,
+    text: String,
+    max_length: u32,
+}
+
 struct Player {
+    edit: Option<TextEdit>,
     registry: Arc<whatever_engine::mods::ModRegistry>,
     switches: whatever_engine::debug::SharedDebugSwitches,
     console: whatever_engine::console::DevConsole,
@@ -120,6 +128,7 @@ impl Player {
             sim,
             vfs,
             world: World::new(),
+            edit: None,
             camera: None,
             motion: Default::default(),
             poses: Default::default(),
@@ -268,6 +277,31 @@ impl Player {
             for cmd in update.client_commands {
                 use whatever_engine::script::ipc::ScriptMessage;
                 match cmd {
+                    ScriptMessage::EditText {
+                        owner,
+                        request_id,
+                        text,
+                        max_length,
+                    } => {
+                        if self.edit.is_some() {
+                            self.sim.send(
+                                owner,
+                                whatever_engine::script::ipc::EngineMessage::TextResponse {
+                                    request_id,
+                                    text: None,
+                                    error: Some("System editor already in use".into()),
+                                },
+                            );
+                        } else {
+                            self.clear_keys();
+                            self.edit = Some(TextEdit {
+                                owner,
+                                request_id,
+                                text,
+                                max_length,
+                            });
+                        }
+                    }
                     ScriptMessage::SetVsync { enabled } => self.console.vsync = enabled,
                     ScriptMessage::CloseWindow => self.quit = true,
                     ScriptMessage::SetWindowSize { width, height } => {
@@ -496,6 +530,58 @@ unsafe extern "C" fn whatever_open(
         }
     }
 }
+// The XAML thread copies the UTF-8 draft before its next call into the player.
+// No clipboard or text from a different mod goes through the input snapshot.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn whatever_edit_request(
+    handle: *mut c_void,
+    data: *mut *const u8,
+    len: *mut usize,
+) -> u32 {
+    let Some(p) = (unsafe { handle.cast::<Player>().as_ref() }) else {
+        return 0;
+    };
+    let Some(edit) = &p.edit else { return 0 };
+    if data.is_null() || len.is_null() {
+        return 0;
+    }
+    unsafe {
+        *data = edit.text.as_ptr();
+        *len = edit.text.len();
+    }
+    edit.max_length
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn whatever_edit_finish(
+    handle: *mut c_void,
+    status: i32,
+    data: *const u8,
+    len: usize,
+) {
+    let Some(p) = (unsafe { handle.cast::<Player>().as_mut() }) else {
+        return;
+    };
+    let Some(edit) = p.edit.take() else { return };
+    let text = if status == 1 && !data.is_null() && len <= 4 * edit.max_length as usize {
+        std::str::from_utf8(unsafe { std::slice::from_raw_parts(data, len) })
+            .ok()
+            .map(|s| s.replace("\r\n", "\n").replace('\r', "\n"))
+            .filter(|s| s.encode_utf16().count() <= edit.max_length as usize)
+    } else {
+        None
+    };
+    let error = (status != 0 && text.is_none()).then(|| "System text entry failed".to_owned());
+    p.sim.send(
+        edit.owner,
+        whatever_engine::script::ipc::EngineMessage::TextResponse {
+            request_id: edit.request_id,
+            text,
+            error,
+        },
+    );
+}
+
 #[unsafe(no_mangle)]
 unsafe extern "C" fn whatever_frame(
     handle: *mut c_void,

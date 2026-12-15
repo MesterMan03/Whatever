@@ -1,0 +1,152 @@
+import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { controls } from "../../player/web/site/input.js";
+import { guestFactory } from "../../player/web/site/guest.js";
+
+// Test the exact JS bridge and compiler-free QuickJS guest staged by build:web.
+const target = resolve(import.meta.dir, "../..", process.env.CARGO_TARGET_DIR ?? "target");
+const guestModule = new WebAssembly.Module(readFileSync(resolve(target, "web-player/guest.wasm")));
+
+test("web mods have separate globals and no ambient browser or server APIs", () => {
+  const create = guestFactory(guestModule, {});
+  const first = create();
+  const second = create();
+  first("evaluate", "globalThis.privateValue = 7", 10);
+  const capabilities = second("evaluate", `[
+    typeof privateValue, typeof document, typeof localStorage, typeof navigator,
+    typeof fetch, typeof WebSocket, typeof process, typeof require
+  ]`, 10);
+  expect(JSON.parse(capabilities)).toEqual(Array(8).fill("undefined"));
+  expect(first("evaluate", "privateValue", 10)).toBe("7");
+  expect(() => first("compile", "", 10)).toThrow("Unknown VM command");
+});
+
+test("the web SDK routes Discord through the host and enforces a fresh call budget per turn", () => {
+  const requests = [];
+  const create = guestFactory(guestModule, {
+    webHostJson(bytes) {
+      requests.push(JSON.parse(new TextDecoder().decode(bytes)));
+      return new TextEncoder().encode('{"value":false}');
+    },
+  });
+  const guest = create();
+  const entry = "scripts/index.js";
+  const source = `
+    import { Discord } from "@whatever-engine/api";
+    globalThis.invite = () => Discord.openInvite("sample");
+    globalThis.activity = () => [
+      Discord.available, Discord.connected,
+      Discord.setActivity({details:"Visiting", buttons:[
+        {label:"Game",url:"https://example.com/game"},
+        {label:"Community",url:"https://example.org/forum"}
+      ]}), Discord.clearActivity()
+    ];`;
+  guest("load_package", JSON.stringify({
+    mode: "client", entry, modules: { [entry]: source }, definitions: [],
+  }), 8);
+  expect(guest("evaluate", "globalThis.__ready", 1)).toBe("true");
+  expect(guest("evaluate", "invite()", 1)).toBe("false");
+  expect(requests.pop()).toEqual({ op: "discord", action: "invite", code: "sample" });
+  for (let turn = 0; turn < 2; turn++) {
+    requests.length = 0;
+    expect(JSON.parse(guest("evaluate", "activity()", 4))).toEqual([false, false, false, false]);
+    expect(requests).toEqual([
+      { op: "discord", action: "available" },
+      { op: "discord", action: "connected" },
+      { op: "discord", action: "set", activity: { details: "Visiting", buttons: [
+        {label:"Game",url:"https://example.com/game"},
+        {label:"Community",url:"https://example.org/forum"}
+      ] } },
+      { op: "discord", action: "clear" },
+    ]);
+  }
+  expect(() => guest("evaluate", "activity()", 3)).toThrow("call budget exhausted");
+  expect(create()("evaluate", "2 + 2", 1)).toBe("4");
+});
+
+// Model only the events used by the exported input adapter. The browser owns
+// fullscreen, so this fixture deliberately allows Escape's default action.
+function withCanvas(run) {
+  const canvas = Object.assign(new EventTarget(), {
+    width: 1920, height: 1080, focus() {},
+    getBoundingClientRect: () => ({ left: 12, top: 20, width: 1152, height: 648 }),
+  });
+  const doc = Object.assign(new EventTarget(), {
+    hidden: false, hasFocus: () => true,
+    documentElement: { requestFullscreen() { doc.fullscreenElement = this; } },
+    exitFullscreen() { doc.fullscreenElement = null; },
+    exitPointerLock() { doc.pointerLockElement = null; },
+  });
+  const win = new EventTarget();
+  const scope = { document: doc, window: win, navigator: {} };
+  const old = Object.keys(scope).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]);
+  try {
+    for (const [key, value] of Object.entries(scope)) {
+      Object.defineProperty(globalThis, key, { configurable: true, value });
+    }
+    const input = controls(canvas, {}, () => {});
+    const key = (code, options = {}, type = "keydown") => {
+      const event = Object.assign(new Event(type, { cancelable: true }), { code, key: code }, options);
+      win.dispatchEvent(event);
+      return event;
+    };
+    run({ doc, win, canvas, key, input, sample: () => JSON.parse(input.sample()) });
+  } finally {
+    for (const [key, property] of old) {
+      if (property) Object.defineProperty(globalThis, key, property);
+      else delete globalThis[key];
+    }
+  }
+}
+
+test("function keys survive a quick tap, shortcuts and repeated keydown", () => {
+  withCanvas(({ input, sample, key, win }) => {
+    input.setMode(3);
+    for (const code of ["F1", "F2", "F4", "F9", "KeyF"]) {
+      expect(key(code).defaultPrevented).toBe(true);
+      key(code, { repeat: true });
+      key(code, {}, "keyup");
+      expect(sample()).toMatchObject({ keys: [], pressed: [code], released: [code] });
+      expect(sample()).toMatchObject({ pressed: [], released: [] });
+    }
+    key("KeyW", { ctrlKey: true });
+    expect(sample().keys).toEqual(["KeyW"]);
+    win.dispatchEvent(new Event("blur"));
+    expect(sample().keys).toEqual([]);
+  });
+});
+
+test("fullscreen shortcuts toggle once and Escape releases mouse capture", () => {
+  withCanvas(({ doc, canvas, input, sample, key }) => {
+    input.setMode(1);
+    key("F11");
+    key("F11", { repeat: true });
+    expect(doc.fullscreenElement).toBe(doc.documentElement);
+    key("F11", {}, "keyup");
+    key("KeyM", { key: "m" });
+    expect(sample().pressed).toEqual(["F11", "KeyM"]);
+    expect(doc.fullscreenElement).toBe(doc.documentElement);
+    doc.pointerLockElement = canvas;
+    expect(key("Escape").defaultPrevented).toBe(false);
+    expect(doc.pointerLockElement).toBeNull();
+    key("Enter", { altKey: true });
+    expect(doc.fullscreenElement).toBeNull();
+    expect(sample().pressed).toEqual(["Escape"]);
+  });
+});
+
+test("embedded pointer positions use the 720-line UI and text does not spill into play", () => {
+  withCanvas(({ input, canvas, sample, key }) => {
+    input.setMode(4);
+    canvas.dispatchEvent(Object.assign(new Event("mousemove"), { clientX: 588, clientY: 344 }));
+    key("KeyM", { key: "m" });
+    const data = sample();
+    expect(data.pointer).toMatchObject({ x: 640, y: 360, width: 1280, text: "m", inside: true });
+    expect(sample().pointer.text).toBe("");
+    input.setMode(5);
+    key("KeyA", { key: "a" });
+    input.setMode(1);
+    expect(sample()).toMatchObject({ keys: [], pressed: [], pointer: { text: "" } });
+  });
+});

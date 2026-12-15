@@ -47,6 +47,6 @@ pub struct TickTimings {
     pub platform: String,
     pub frame: Option<FrameTimings>,
 }
-pub fn elapsed(start: std::time::Instant) -> f64 {
+pub fn elapsed(start: web_time::Instant) -> f64 {
     start.elapsed().as_secs_f64() * 1000.0
 }

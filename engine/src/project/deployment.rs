@@ -193,6 +193,7 @@ pub fn export_files(
         name: project.name.clone(),
         mods: Vec::new(),
         build: project.build.clone(),
+        platform: project.platform.clone(),
         path: stage.join("whatever.wproject"),
     };
     deployed.build.icon = Some("branding/icon.png".into());

@@ -697,7 +697,8 @@ impl Editor {
         let Some(destination) = self.build_destination.clone() else {
             return Ok(());
         };
-        if project.build.encrypt_packs {
+        if project.build.encrypt_packs && project.build.target != engine::project::BuildTarget::Web
+        {
             project.build.password = Some(engine::packing::PackPassword::for_editor_build()?);
         }
         self.stop();

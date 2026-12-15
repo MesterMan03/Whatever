@@ -1,11 +1,17 @@
 mod columns;
+#[cfg(not(target_arch = "wasm32"))]
 mod consent;
 mod input_steps;
+#[cfg_attr(target_arch = "wasm32", path = "simulation/web_microphone.rs")]
 mod microphone;
 mod typed;
+#[cfg(target_arch = "wasm32")]
+pub mod web;
+#[cfg(not(target_arch = "wasm32"))]
+use super::bridge::Presentation;
 use super::{
     LoadedGame, RuntimeMode,
-    bridge::{Presentation, RuntimeCommand, Shared},
+    bridge::{RuntimeCommand, Shared},
     scheduler::TickClock,
 };
 use crate::script::RenderCommand;
@@ -22,10 +28,8 @@ use crate::{
     watchdog::Watchdog,
 };
 use anyhow::Context;
-use std::{
-    sync::{Arc, atomic::Ordering, mpsc},
-    time::{Duration, Instant},
-};
+use std::sync::{Arc, atomic::Ordering, mpsc};
+use web_time::{Duration, Instant};
 use whatever_platform::{NativePlatform, Platform};
 use whatever_script_vm::{HostReply, HostRequest};
 #[cfg(test)]
@@ -43,6 +47,8 @@ pub struct Simulation {
     script_host: ScriptHost,
     microphone: microphone::Microphone,
     network: crate::network::NetworkRegistry,
+    discord: crate::discord::Discord,
+    link_gesture: bool,
     console: crate::console::DevConsole,
     fatal_error: Option<String>,
     world: World,
@@ -56,12 +62,14 @@ pub struct Simulation {
     audio: AudioManager,
     clock: TickClock,
     scripted_input: Option<super::bridge::RuntimeInput>,
+    #[cfg(not(target_arch = "wasm32"))]
     tick_meter: crate::presentation::RateMeter,
     tick_number: u64,
     scripts_initialized: bool,
     pending_controls: Vec<RuntimeCommand>,
     editor_edits: Vec<super::editor::EditorControl>,
     editor_sequence: u64,
+    #[cfg(not(target_arch = "wasm32"))]
     editor_published: Instant,
     ready: bool,
     suspended: bool,
@@ -73,6 +81,7 @@ pub struct Simulation {
     client_commands: Vec<ScriptMessage>,
     main_camera: Option<EntityId>,
     changed: bool,
+    #[cfg(not(target_arch = "wasm32"))]
     motion: crate::presentation::MotionHistory,
 }
 impl Simulation {
@@ -96,6 +105,7 @@ impl Simulation {
         audio: AudioManager,
     ) -> anyhow::Result<Self> {
         let LoadedGame {
+            platform,
             mode,
             network,
             meta,
@@ -118,7 +128,10 @@ impl Simulation {
             active.label()
         );
         let _ = shared.script_vm.set(active);
+        #[cfg(not(target_arch = "wasm32"))]
         let mut microphone = microphone::Microphone::default();
+        #[cfg(target_arch = "wasm32")]
+        let microphone = microphone::Microphone;
         for loaded_mod in registry.iter() {
             let Some(ref script_cfg) = loaded_mod.manifest.script else {
                 continue;
@@ -127,12 +140,20 @@ impl Simulation {
                 continue;
             };
             let mod_id = &loaded_mod.manifest.meta.id;
+            #[cfg(target_arch = "wasm32")]
+            let package = registry
+                .web_scripts
+                .get(mod_id)
+                .context("missing web script package")?
+                .clone();
+            #[cfg(not(target_arch = "wasm32"))]
             let package = crate::script::compile_with_packs(
                 &registry,
                 mod_id,
                 system,
                 (mode == RuntimeMode::Client).then_some(&shared.startup),
             )?;
+            #[cfg(not(target_arch = "wasm32"))]
             if mode == RuntimeMode::Client && loaded_mod.manifest.permissions.microphone {
                 shared
                     .startup
@@ -200,6 +221,8 @@ impl Simulation {
             script_host,
             microphone,
             network: crate::network::NetworkRegistry::new(network),
+            discord: crate::discord::Discord::new(mode, &platform.discord),
+            link_gesture: false,
             console: crate::console::DevConsole::new(),
             fatal_error: None,
             world,
@@ -213,13 +236,17 @@ impl Simulation {
             audio,
             clock,
             scripted_input: None,
+            #[cfg(not(target_arch = "wasm32"))]
             tick_meter: Default::default(),
             tick_number: 0,
             scripts_initialized: false,
             pending_controls: vec![],
             editor_edits: vec![],
             editor_sequence: 0,
-            editor_published: Instant::now() - Duration::from_secs(1),
+            #[cfg(not(target_arch = "wasm32"))]
+            editor_published: Instant::now()
+                .checked_sub(Duration::from_secs(1))
+                .unwrap_or_else(Instant::now),
             ready: false,
             suspended: false,
             watchdog: Watchdog::new(Duration::from_millis(500)),
@@ -230,6 +257,7 @@ impl Simulation {
             client_commands: vec![],
             main_camera,
             changed: true,
+            #[cfg(not(target_arch = "wasm32"))]
             motion: Default::default(),
         })
     }
@@ -353,6 +381,9 @@ impl Simulation {
                 std::thread::sleep(wait);
             }
         }
+        self.shutdown()
+    }
+    fn shutdown(&mut self) -> anyhow::Result<()> {
         self.microphone.focus(false);
         self.network.shutdown();
         self.network_events();
@@ -374,8 +405,9 @@ impl Simulation {
             }
         }
         self.script_host.shutdown_all(0, &mut self.debug);
+        self.discord.shutdown();
         tracing::info!(ticks = self.tick_number, "simulation stopped");
-        if let Some(error) = self.fatal_error {
+        if let Some(error) = self.fatal_error.take() {
             anyhow::bail!(error);
         }
         Ok(())
@@ -613,6 +645,9 @@ impl Simulation {
         self.physics.begin_tick(self.tick_number);
         let tick_delta = self.clock.interval.as_secs_f64();
         for id in self.script_host.reap_exited() {
+            if id == "core" {
+                self.discord.shutdown();
+            }
             self.microphone.remove(&id);
             self.network.remove_mod(&id);
         }
@@ -659,6 +694,11 @@ impl Simulation {
         } else {
             Default::default()
         };
+        self.link_gesture = self.mode == RuntimeMode::Client
+            && self.scripted_input.is_none()
+            && !unfocused
+            && !console_open
+            && (pointer.as_ref().is_some_and(|p| p.pressed) || controllers.has_button_press());
         let tick = EngineMessage::Tick {
             tick_number: self.tick_number,
             delta_seconds: tick_delta,
@@ -688,6 +728,7 @@ impl Simulation {
                 self.script_host.terminate(id);
             }
         }
+        self.link_gesture = false;
         tick_delta
     }
 
@@ -755,6 +796,18 @@ impl Simulation {
             let HostRequest::Json(mut request) = operation else {
                 return self.typed_call(id, operation).map(HostReply::Bytes);
             };
+            if request["op"] == "discord" {
+                if request["action"] == "invite" {
+                    let sent = crate::discord::invite(
+                        id,
+                        request["code"].as_str().unwrap_or_default(),
+                        &mut self.link_gesture,
+                        NativePlatform::open_link,
+                    );
+                    return Ok(HostReply::Json(serde_json::Value::Bool(sent)));
+                }
+                return self.discord.call(id, &request).map(HostReply::Json);
+            }
             if request["op"] == "microphone" {
                 return self.microphone.call(id, &request).map(HostReply::Json);
             }
@@ -1087,6 +1140,7 @@ impl Simulation {
         self.publish();
         self.timings.presentation_ms = super::performance::elapsed(presentation_start);
     }
+    #[cfg(not(target_arch = "wasm32"))]
     fn publish(&mut self) {
         if !self.changed {
             return;
@@ -1134,6 +1188,7 @@ impl Simulation {
         }
         let update = Presentation {
             tick_number: self.tick_number,
+            #[cfg(not(target_arch = "wasm32"))]
             motion: self.motion.clone(),
             world,
             main_camera: self.main_camera,

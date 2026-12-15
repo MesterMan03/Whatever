@@ -3,6 +3,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+const browser = process.argv.includes("--browser");
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const manifest = join(root, "runtime/guest/Cargo.toml");
 const environment = { ...process.env };
@@ -39,8 +40,8 @@ if (process.platform === "win32") {
   environment.CC_SHELL_ESCAPED_FLAGS = "1";
 }
 
-run(["build", "--manifest-path", manifest, "--target", "wasm32-unknown-unknown", "--target-dir", join(root, "target/script-guest"), "--release", "--locked"]);
-const output = join(root, "runtime/dist/whatever-script-guest.wasm");
+run(["build", ...(browser ? ["--features","browser"] : []), "--manifest-path", manifest, "--target", "wasm32-unknown-unknown", "--target-dir", join(root, "target/script-guest"), "--release", "--locked"]);
+const output = join(root, browser ? "target/web-guest/guest.wasm" : "runtime/dist/whatever-script-guest.wasm");
 mkdirSync(dirname(output), { recursive: true });
 cpSync(join(root, "target/script-guest/wasm32-unknown-unknown/release/whatever_script_guest.wasm"), output);
 console.log(`Built ${output}`);
