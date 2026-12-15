@@ -150,13 +150,33 @@ impl Inspector {
         })
     }
 
-    fn poll(&mut self) -> Result<()> {
-        if self.occluded || self.acquire.pending || Instant::now() < self.next {
+    // Busy games can starve the second window's WM_PAINT, especially when
+    // the game has focus and continuously requests redraws. Treat the OS
+    // redraw as a wake-up hint. Always drain completed frames from the
+    // event-loop tick as well. take_ready consumes each result exactly once.
+    fn drain(&mut self, profiler: &mut Profiler) -> Result<()> {
+        if self.acquire.pending
+            && let Some(result) = self.acquire.take_ready()?
+            && !self.hidden()
+            && let Some(frame) = self.graphics.resolve_frame(result)?
+        {
+            self.paint(profiler, frame.output);
+        }
+        Ok(())
+    }
+
+    fn hidden(&self) -> bool {
+        self.window.is_minimized() == Some(true) || (self.occluded && !cfg!(windows))
+    }
+
+    fn poll(&mut self, profiler: &mut Profiler) -> Result<()> {
+        self.drain(profiler)?;
+        if profiler.mode != Mode::Separate || self.acquire.pending || Instant::now() < self.next {
             return Ok(());
         }
         self.next = Instant::now() + INTERVAL;
         let size = self.window.inner_size();
-        if size.width == 0 || size.height == 0 || self.window.is_minimized() == Some(true) {
+        if size.width == 0 || size.height == 0 || self.hidden() {
             return Ok(());
         }
         let config = &self.graphics.config;
@@ -191,18 +211,13 @@ impl Inspector {
                     _ => {}
                 }
             }
-            WindowEvent::Occluded(hidden) => self.occluded = *hidden,
-            WindowEvent::RedrawRequested => {
-                if let Some(result) = self.acquire.take_ready()? {
-                    if self.occluded {
-                        return Ok(());
-                    }
-                    if let Some(frame) = self.graphics.resolve_frame(result)? {
-                        self.paint(profiler, frame.output);
-                    }
+            WindowEvent::Occluded(hidden) => {
+                self.occluded = *hidden;
+                if !hidden {
+                    self.next = Instant::now();
                 }
-                return Ok(());
             }
+            WindowEvent::RedrawRequested => return self.drain(profiler),
             _ => {}
         }
         if self.state.on_window_event(&self.window, &event).repaint {
@@ -285,10 +300,11 @@ impl Profiler {
                 }
             }
         }
-        if let Some(window) = &mut self.secondary
-            && let Err(error) = window.poll()
-        {
-            self.window_failed(error);
+        if let Some(mut window) = self.secondary.take() {
+            if let Err(error) = window.poll(self) {
+                self.window_failed(error);
+            }
+            self.secondary = Some(window);
         }
     }
 
