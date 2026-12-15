@@ -22,7 +22,7 @@ export { Input, PressedKeys } from "./input.ts";
 export type { KeyCode, MouseButtonCode, PointerInput } from "./input.ts";
 export { Time } from "./time.ts";
 export type { MemoryUsage } from "./profiler.ts";
-export type { WindowMode, InputMode, PresentationOptions } from "./components/window.ts";
+export type { WindowMode, InputMode, PresentationOptions, Upscaler } from "./components/window.ts";
 export { Window } from "./components/window.ts";
 export { File } from "./components/file.ts";
 export { Discord } from "./components/discord.ts";

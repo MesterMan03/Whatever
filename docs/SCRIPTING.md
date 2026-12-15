@@ -468,12 +468,15 @@ Calling this method replaces the full configuration. Passing no argument restore
 native rendering. Repeating an unchanged configuration preserves history.
 
 ```ts
-Window.setPresentation({ renderScale: 2 / 3, sharpness: 0.35, frameGeneration: false });
+Window.setPresentation({ upscaler: "auto", renderScale: 2 / 3, sharpness: 0.35, frameGeneration: false });
 ```
 
+- `upscaler` selects `"auto"` (default), `"nis"` (NVIDIA Image Scaling),
+  `"fsr1"` (AMD FidelityFX Super Resolution 1) or `"catmullRom"`.
+  On DX12 desktop Windows Auto chooses NIS on NVIDIA and FSR 1 elsewhere.
+  The portable Catmull-Rom path backs up unsupported devices and platforms.
 - `renderScale` sets the fraction of each dimension from 0.5 to 1 (default 1).
-  Bounded cubic filtering reconstructs the output image. A 3840 × 2160 panel
-  at two thirds renders the scene at 2560 × 1440.
+  A 3840 × 2160 panel at two thirds renders the scene at 2560 × 1440.
 - `sharpness` controls detail recovery during enlargement, 0 to 1 (default 0.35).
 - `frameGeneration` optionally inserts a motion-compensated midpoint between two
   scene frames (default false). It needs a history frame, GPU time and display
@@ -733,6 +736,7 @@ and the telemetry message's own encoding;
 individual phases may not sum exactly to it. Initialization is excluded by benchmark warmup.
 `FrameTimings` carries `frameNumber` (rendered frames), `presentedFrames` (all successful presents),
 `generatedFrames` (interpolated presents), `renderWidth` and `renderHeight` (3D image),
+`requestedUpscaler` (the setting) and `upscaler` (the active method or `"native"`),
 `frameMs` (wall interval between rendered frame submissions to the display), `cpuMs`,
 `acquireMs`, `encodeMs`, `submitMs`, `presentMs`, `drawCalls` (scene submissions after batching),
 `unbatchedDrawCalls` (scene items before batching),
@@ -2259,7 +2263,7 @@ returns immediate replies; asynchronous network/mod events use later deliveries.
 | `Log` | `level`, `message` |
 | `SetWindowTitle` | `title` |
 | `SetWindowSize` | `width`, `height` |
-| `SetPresentation` | `render_scale`, `sharpness`, `frame_generation` |
+| `SetPresentation` | `upscaler`, `render_scale`, `sharpness`, `frame_generation` |
 | `ResetPresentation` | none |
 | `SetWindowMode` | `mode` (`"windowed"` \| `"borderless"` \| `"fullscreen"`) |
 | `SetTickRate` | `ticks_per_second` |

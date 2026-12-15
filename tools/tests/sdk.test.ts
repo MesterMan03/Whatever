@@ -121,6 +121,39 @@ test("the public source, declarations and executable SDK agree on value and type
   expect(Object.keys(api).sort()).toEqual(expected.filter((s) => s.value).map((s) => s.name).sort());
 });
 
+test("presentation reports the requested method and validates options before IPC", async () => {
+  const host = globalThis as typeof globalThis & { __engineCall?: (payload: string) => string };
+  const old = host.__engineCall;
+  const messages: unknown[] = [];
+  host.__engineCall = (payload) => {
+    messages.push(JSON.parse(payload).message);
+    return JSON.stringify({ value: [] });
+  };
+  try {
+    const path = "../../runtime/dist/index.js?presentation";
+    const { Window } = await import(path) as typeof import("../../runtime/dist/index.js");
+    Window.setPresentation();
+    for (const upscaler of ["nis", "fsr1", "catmullRom"] as const) {
+      Window.setPresentation({ upscaler, renderScale: 0.67, sharpness: 0.7, frameGeneration: true });
+    }
+    for (const upscaler of ["vendor", null, 2, ["nis"]])
+      expect(() => Window.setPresentation({ upscaler: upscaler as never })).toThrow("Unknown upscaler");
+    expect(() => Window.setPresentation({ renderScale: 0.49 })).toThrow("renderScale");
+    expect(() => Window.setPresentation({ sharpness: Number.NaN })).toThrow("sharpness");
+    Window.resetPresentation();
+    expect(messages).toEqual([
+      { type: "SetPresentation", upscaler: "auto", render_scale: 1, sharpness: 0.35, frame_generation: false },
+      ...["nis", "fsr1", "catmullRom"].map((upscaler) => ({
+        type: "SetPresentation", upscaler, render_scale: 0.67, sharpness: 0.7, frame_generation: true,
+      })),
+      { type: "ResetPresentation" },
+    ]);
+  } finally {
+    if (old) host.__engineCall = old;
+    else delete host.__engineCall;
+  }
+});
+
 test("local quaternion writes skip transform reads and preserve other fields", async () => {
   const host = globalThis as typeof globalThis & {
     __writePose?: (...args: unknown[]) => string;

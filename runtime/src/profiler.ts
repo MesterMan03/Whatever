@@ -1,4 +1,5 @@
 import { scriptFields, type HostFields } from "./host-fields.ts";
+import type { Upscaler } from "./components/window.ts";
 import { _now, _memory, _native } from "./transport.ts";
 import { immutable, type DeepReadonly } from "./scene-store.ts";
 export interface FrameTimings {
@@ -11,6 +12,9 @@ export interface FrameTimings {
   /** 3D resolution before reconstruction and native-size UI. */
   renderWidth: number;
   renderHeight: number;
+  /** Effective provider after hardware and scale checks. */
+  upscaler: "native" | Exclude<Upscaler, "auto">;
+  requestedUpscaler: Upscaler;
   frameMs: number;
   cpuMs: number;
   acquireMs: number;
