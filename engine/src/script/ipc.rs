@@ -394,6 +394,8 @@ pub enum ScriptMessage {
         component_type: String,
     },
     SetPresentation {
+        #[serde(default)]
+        upscaler: crate::renderer::Upscaler,
         render_scale: f32,
         sharpness: f32,
         frame_generation: bool,

@@ -536,6 +536,13 @@ impl Engine {
                 {
                     writeln!(
                         file,
+                        "upscaler,{},{},{}",
+                        t.frame_number,
+                        t.requested_upscaler.key(),
+                        t.upscaler
+                    )?;
+                    writeln!(
+                        file,
                         "reconstruct,{},{},{},{},{},{}",
                         t.frame_number,
                         t.render_width,
@@ -750,6 +757,7 @@ impl Engine {
                     }
                 }
                 ScriptMessage::SetPresentation {
+                    upscaler,
                     render_scale,
                     sharpness,
                     frame_generation,
@@ -757,6 +765,7 @@ impl Engine {
                     if let Some(renderer) = self.renderer.as_mut() {
                         renderer.set_presentation(
                             whatever_engine::renderer::PresentationSettings {
+                                upscaler,
                                 render_scale,
                                 sharpness,
                                 frame_generation,

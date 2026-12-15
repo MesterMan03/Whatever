@@ -1,7 +1,7 @@
 //! Scene-only reconstruction. A generated picture is presented first. The
 //! second display slot reads the unmodified current scene, without repeating
 //! world updates, transforms, camera effects or simulation.
-#[cfg(all(test, windows, not(target_vendor = "uwp")))]
+#[cfg(all(windows, not(target_vendor = "uwp")))]
 mod dx12;
 
 use glam::{Mat4, Vec3};
@@ -11,8 +11,30 @@ use wgpu::{BindingResource, Device, RenderPipeline, TextureFormat, TextureView};
 const SHADER: &str = include_str!("reconstruction.wgsl");
 const FLOW_FORMAT: TextureFormat = TextureFormat::Rgba16Float;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Upscaler {
+    #[default]
+    Auto,
+    Nis,
+    Fsr1,
+    CatmullRom,
+}
+
+impl Upscaler {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Nis => "nis",
+            Self::Fsr1 => "fsr1",
+            Self::CatmullRom => "catmullRom",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PresentationSettings {
+    pub upscaler: Upscaler,
     pub render_scale: f32,
     pub sharpness: f32,
     pub frame_generation: bool,
@@ -20,6 +42,7 @@ pub struct PresentationSettings {
 impl Default for PresentationSettings {
     fn default() -> Self {
         Self {
+            upscaler: Upscaler::Auto,
             render_scale: 1.,
             sharpness: 0.35,
             frame_generation: false,
@@ -83,14 +106,59 @@ struct Motion {
 }
 
 struct History {
-    previous: TextureView,
+    previous: Color,
+    midpoint: Option<Color>,
     analysis: TextureView,
     motion: TextureView,
 }
 
 struct Images {
-    current: TextureView,
+    current: Color,
     history: Option<History>,
+}
+
+struct Color {
+    view: TextureView,
+    #[cfg(all(windows, not(target_vendor = "uwp")))]
+    texture: wgpu::Texture,
+}
+
+impl Color {
+    fn new(device: &Device, name: &str, format: TextureFormat, [width, height]: [u32; 2]) -> Self {
+        // The native shader reads display-referred UNORM bytes from the same
+        // texture that receives sRGB render writes. No format-conversion copy.
+        let alias = cfg!(all(windows, not(target_vendor = "uwp"))) && format.is_srgb();
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some(name),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            dimension: wgpu::TextureDimension::D2,
+            format: if alias {
+                format.remove_srgb_suffix()
+            } else {
+                format
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: if alias {
+                std::slice::from_ref(&format)
+            } else {
+                &[]
+            },
+        });
+        Self {
+            view: texture.create_view(&wgpu::TextureViewDescriptor {
+                format: Some(format),
+                ..Default::default()
+            }),
+            #[cfg(all(windows, not(target_vendor = "uwp")))]
+            texture,
+        }
+    }
 }
 
 struct Filters {
@@ -102,6 +170,9 @@ struct Filters {
 
 #[derive(Default)]
 pub(super) struct Reconstruction {
+    #[cfg(all(windows, not(target_vendor = "uwp")))]
+    native: Option<Box<dx12::Native>>,
+    output: [u32; 2],
     filters: Option<Filters>,
     images: Option<Images>,
     last: Option<Sample>,
@@ -222,6 +293,7 @@ impl Reconstruction {
     pub fn new(size: [u32; 2]) -> Self {
         Self {
             size,
+            output: size,
             ..Self::default()
         }
     }
@@ -233,9 +305,21 @@ impl Reconstruction {
         self.images.is_some()
     }
 
+    pub fn provider(&self) -> &'static str {
+        if self.size == self.output {
+            return "native";
+        }
+        #[cfg(all(windows, not(target_vendor = "uwp")))]
+        if let Some(native) = &self.native {
+            return native.provider().key();
+        }
+        Upscaler::CatmullRom.key()
+    }
+
     pub fn configure(
         &mut self,
         device: &Device,
+        queue: &wgpu::Queue,
         format: TextureFormat,
         output: [u32; 2],
         samples: u32,
@@ -245,11 +329,31 @@ impl Reconstruction {
         let size = settings.size(output);
         let temporal = settings.frame_generation;
         let active = temporal || size != output;
+        let scaled = size != output;
         let realloc = size != self.size
             || active != self.active()
+            || output != self.output
+            || self.settings.upscaler != settings.upscaler
             || temporal != self.settings.frame_generation;
+        #[cfg(all(windows, not(target_vendor = "uwp")))]
+        let native_change = realloc || settings.sharpness != self.settings.sharpness;
+        self.output = output;
         self.size = size;
         self.settings = settings;
+        #[cfg(all(windows, not(target_vendor = "uwp")))]
+        if native_change {
+            self.native = None;
+            if scaled && settings.upscaler != Upscaler::CatmullRom {
+                match dx12::Native::new(device, queue, format, size, output, settings) {
+                    Ok(native) => self.native = Some(Box::new(native)),
+                    Err(error) => {
+                        tracing::warn!("native upscaler unavailable, using Catmull-Rom: {error:#}")
+                    }
+                }
+            }
+        }
+        #[cfg(not(all(windows, not(target_vendor = "uwp"))))]
+        let _ = queue;
         if !active {
             self.reset();
             self.images = None;
@@ -290,9 +394,11 @@ impl Reconstruction {
             self.reset();
             self.images = None;
             self.images = Some(Images {
-                current: image(device, "current scene", format, size),
+                current: Color::new(device, "current scene", format, size),
                 history: temporal.then(|| History {
-                    previous: image(device, "previous scene", format, size),
+                    previous: Color::new(device, "previous scene", format, size),
+                    midpoint: (scaled && self.provider() != "catmullRom")
+                        .then(|| Color::new(device, "interpolated scene", format, size)),
                     analysis: image(
                         device,
                         "paired luminance and camera motion",
@@ -318,26 +424,53 @@ impl Reconstruction {
         if let Some(history) = &mut images.history {
             std::mem::swap(&mut images.current, &mut history.previous);
         }
-        images.current.clone()
+        images.current.view.clone()
     }
 
     pub fn spatial(
-        &self,
+        &mut self,
         device: &Device,
+        queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         output: &TextureView,
-        writes: Option<wgpu::RenderPassTimestampWrites<'_>>,
+        timer: Option<&super::timestamps::Timestamps>,
+        midpoint: bool,
     ) {
         let (Some(filters), Some(images)) = (&self.filters, &self.images) else {
             return;
         };
+        let source = images
+            .history
+            .as_ref()
+            .and_then(|h| h.midpoint.as_ref())
+            .filter(|_| midpoint)
+            .unwrap_or(&images.current);
+        #[cfg(all(windows, not(target_vendor = "uwp")))]
+        if let Some(native) = &mut self.native {
+            match native.encode(device, queue, encoder, &source.texture, output, timer) {
+                Ok(()) => return,
+                Err(error) => {
+                    tracing::warn!("native upscale failed, using Catmull-Rom: {error:#}");
+                    self.native = None;
+                }
+            }
+        }
+        #[cfg(not(all(windows, not(target_vendor = "uwp"))))]
+        let _ = queue;
+        let writes = timer.and_then(|t| {
+            t.pass(
+                super::GpuStage::Upscale,
+                self.provider(),
+                Default::default(),
+            )
+        });
         draw(
             device,
             encoder,
             &filters.spatial,
             output,
             [
-                (0, BindingResource::TextureView(&images.current)),
+                (0, BindingResource::TextureView(&source.view)),
                 (1, BindingResource::Sampler(&filters.sampler)),
                 (2, filters.params.as_entire_binding()),
             ],
@@ -379,14 +512,14 @@ impl Reconstruction {
         queue.write_buffer(&filters.params, 0, bytemuck::cast_slice(&constants));
         let (Some(_), Some(pipes), Some(history)) = (transform, &filters.temporal, &images.history)
         else {
-            self.spatial(device, encoder, output, timing(super::GpuStage::Upscale));
+            self.spatial(device, queue, encoder, output, timer, false);
             return 1;
         };
         use wgpu::BindingResource::TextureView as Texture;
         let sampler = || (1, BindingResource::Sampler(&filters.sampler));
         let params = || (2, filters.params.as_entire_binding());
-        let current = || (0, Texture(&images.current));
-        let previous = || (3, Texture(&history.previous));
+        let current = || (0, Texture(&images.current.view));
+        let previous = || (3, Texture(&history.previous.view));
         draw(
             device,
             encoder,
@@ -413,7 +546,7 @@ impl Reconstruction {
             device,
             encoder,
             &pipes.interpolate,
-            output,
+            history.midpoint.as_ref().map_or(output, |c| &c.view),
             [
                 current(),
                 sampler(),
@@ -425,7 +558,12 @@ impl Reconstruction {
             timing(super::GpuStage::Interpolate),
         );
         self.pending = true;
-        3
+        if history.midpoint.is_some() {
+            self.spatial(device, queue, encoder, output, timer, true);
+            4
+        } else {
+            3
+        }
     }
 }
 
@@ -511,6 +649,7 @@ mod tests {
         ] {
             r.configure(
                 &device,
+                &queue,
                 format,
                 [W, H],
                 samples,
@@ -561,8 +700,11 @@ mod tests {
                     },
                     src_size,
                 );
-                r.images.as_mut().expect("scene target").current =
-                    texture.create_view(&Default::default());
+                r.images.as_mut().expect("scene target").current = Color {
+                    view: texture.create_view(&Default::default()),
+                    #[cfg(all(windows, not(target_vendor = "uwp")))]
+                    texture,
+                };
                 let mut encoder = device.create_command_encoder(&Default::default());
                 let dx = if pan {
                     2. * (i * movement) as f32 / w as f32
@@ -611,7 +753,7 @@ mod tests {
                 verify(32. + (i * movement) as f32 * 0.5)?;
                 if r.pending {
                     let mut encoder = device.create_command_encoder(&Default::default());
-                    r.spatial(&device, &mut encoder, &output, None);
+                    r.spatial(&device, &queue, &mut encoder, &output, None, false);
                     queue.submit([encoder.finish()]);
                     verify(left as f32)?;
                 }

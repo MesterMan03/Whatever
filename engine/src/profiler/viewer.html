@@ -242,6 +242,7 @@ function table(){
    heads=["Counter","Value","Counter","Value"];
    const r=t.reflections,l=t.lighting;
    rows=[
+     ["Requested upscaler",esc(t.requested_upscaler),"Active upscaler",esc(t.upscaler)],
      ["Resident RAM",c.memory?.resident?fmt(c.memory.resident/1048576,1)+" MiB":"—","Private commit",c.memory?.private?fmt(c.memory.private/1048576,1)+" MiB":"—"],
      ["GPU · local",c.memory?.local?fmt(c.memory.local/1048576,1)+" MiB":"—","DXGI budget",c.memory?.budget?fmt(c.memory.budget/1048576,1)+" MiB":"—"],
      ["Visible meshes",int(c.visible),"Resident meshes",int(c.meshes)],

@@ -269,10 +269,12 @@ impl Player {
             ScriptMessage::SetInputMode { mode } => self.mode = mode,
             ScriptMessage::SetWindowTitle { title } => self.title = title,
             ScriptMessage::SetPresentation {
+                upscaler,
                 render_scale,
                 sharpness,
                 ..
             } => self.renderer.set_presentation(PresentationSettings {
+                upscaler,
                 render_scale,
                 sharpness,
                 frame_generation: false,

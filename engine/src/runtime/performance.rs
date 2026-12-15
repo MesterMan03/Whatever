@@ -36,6 +36,10 @@ pub struct FrameTimings {
     pub render_width: u32,
     #[serde(default)]
     pub render_height: u32,
+    #[serde(default)]
+    pub upscaler: String,
+    #[serde(default)]
+    pub requested_upscaler: crate::renderer::Upscaler,
     pub frame_ms: f64,
     pub cpu_ms: f64,
     pub acquire_ms: f64,

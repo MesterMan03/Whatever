@@ -288,12 +288,12 @@ impl Rows<'_> {
             }
         }
         self.title(
-            "Display and pacing    ·    Surface waits can overlap the render thread",
+            "Display and pacing    ·    GPU work overlaps the display wait",
             SUB,
         );
         self.row(
             "Acquire",
-            "Surface acquisition",
+            "Inside Wait for surface when staged",
             Some(f.timing.acquire_ms),
             SUB,
             0,
@@ -390,6 +390,20 @@ impl Rows<'_> {
             format!("{} × {}", t.width, t.height),
             "3D image",
             format!("{} × {}", t.render_width, t.render_height),
+        );
+        let method = |name| match name {
+            "auto" => "Auto",
+            "native" => "Native",
+            "nis" => "NVIDIA NIS",
+            "fsr1" => "AMD FSR 1",
+            "catmullRom" => "Catmull-Rom",
+            _ => "—",
+        };
+        self.pair(
+            "Upscaler requested",
+            method(t.requested_upscaler.key()),
+            "Active upscaler",
+            method(&t.upscaler),
         );
         self.pair(
             "World frames",

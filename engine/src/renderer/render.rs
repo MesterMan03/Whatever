@@ -1255,6 +1255,8 @@ impl Renderer {
             presented_frames: self.timings.presented_frames,
             generated_frames: self.timings.generated_frames,
             render_width: extents[0],
+            upscaler: self.reconstruction.provider().into(),
+            requested_upscaler: self.reconstruction.settings.upscaler,
             render_height: extents[1],
             gpu_frame: self.scene_gpu_samples.last().map(|s| s.0),
             gpu_ms: self.scene_gpu_samples.last().map(|s| s.1),
@@ -1352,12 +1354,14 @@ impl Renderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("real endpoint"),
             });
-        let writes = self
-            .timestamps
-            .as_ref()
-            .and_then(|t| t.pass(GpuStage::Upscale, "", Work::default()));
-        self.reconstruction
-            .spatial(&self.ctx.device, &mut encoder, &output, writes);
+        self.reconstruction.spatial(
+            &self.ctx.device,
+            &self.ctx.queue,
+            &mut encoder,
+            &output,
+            self.timestamps.as_ref(),
+            false,
+        );
         if let Some(ui) = &self.pending_ui {
             draw_overlay(
                 &mut encoder,
@@ -1389,6 +1393,9 @@ impl Renderer {
         let settings = settings.bounded();
         let size = [self.ctx.config.width, self.ctx.config.height];
         let dimensions = settings.size(size);
+        if self.reconstruction.settings.upscaler != settings.upscaler {
+            self.reset_presentation();
+        }
         if self.samples != samples
             || self.reconstruction.size != dimensions
             || self.reconstruction.settings.frame_generation != settings.frame_generation
@@ -1406,6 +1413,7 @@ impl Renderer {
         }
         self.reconstruction.configure(
             &self.ctx.device,
+            &self.ctx.queue,
             self.ctx.output_format(),
             size,
             samples,

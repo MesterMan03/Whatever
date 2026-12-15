@@ -34,7 +34,7 @@ pub use mesh::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use opening::OpeningScene;
-pub use reconstruction::PresentationSettings;
+pub use reconstruction::{PresentationSettings, Upscaler};
 pub use scene::{MeshUpdateTarget, RenderContext, Scene, SpriteUpdateTarget, Vertex};
 pub use text::GlyphonText;
 pub use timestamps::{GpuSpan, GpuStage, GpuTimes, Submission, Work};

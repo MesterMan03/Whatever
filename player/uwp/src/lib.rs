@@ -308,12 +308,14 @@ impl Player {
                         self.request_size(width, height)
                     }
                     ScriptMessage::SetPresentation {
+                        upscaler,
                         render_scale,
                         sharpness,
                         frame_generation,
                     } => {
                         self.renderer.set_presentation(
                             whatever_engine::renderer::PresentationSettings {
+                                upscaler,
                                 render_scale,
                                 sharpness,
                                 frame_generation,
