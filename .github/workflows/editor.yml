@@ -11,6 +11,10 @@ permissions:
 concurrency:
   group: portable-editor-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_BUILD_JOBS: 2
+  WHATEVER_TEST_PROFILE: release
 jobs:
   editor:
     name: Editor (${{ matrix.platform }})
@@ -18,12 +22,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: windows-2025
-            platform: windows
-            architecture: x86_64
-            package: msi
-            previous_version: 0.12.0
-            previous_digest: 9f21084ef451088fc677bf2ee78a99431834864eb3146530aa7cb553e79b19cb
           - os: ubuntu-24.04
             platform: linux
             architecture: x86_64
@@ -39,70 +37,13 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 180
     env:
-      CARGO_TERM_COLOR: always
-      CARGO_BUILD_JOBS: 2
-      WHATEVER_TEST_PROFILE: release
       PREVIOUS_VERSION: ${{ matrix.previous_version }}
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        id: rust
-        with:
-          components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
-        with:
-          # The Windows target tree also holds a sparse WebKit checkout and
-          # native Xbox tools. Rust cache cleanup leaves those trees incomplete.
-          # Keep the Cargo registry and the dedicated target/release cache below.
-          key: ${{ runner.os == 'Windows' && 'registry-only-editor' || 'portable-editor' }}
-          cache-targets: ${{ runner.os != 'Windows' }}
-          cache-on-failure: true
-      - name: Restore optimized build outputs
-        uses: actions/cache/restore@v4
-        id: release-cache
-        with:
-          path: target/release
-          key: editor-release-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml', '.cargo/config*') }}
-      - name: Linux desktop and packaging dependencies
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends pkg-config patchelf libxkbcommon-dev libwayland-dev libx11-dev libxrandr-dev libxi-dev libxinerama-dev libxcursor-dev libasound2-dev libudev-dev libgl1 libegl1 libvulkan1 mesa-vulkan-drivers
-      - name: Install Open Watcom for the DOS launcher stub
-        if: runner.os == 'Windows'
-        uses: open-watcom/setup-watcom@v1
-        with:
-          version: '2.0-64'
-          tag: '2026-11-01-Build'
-          target: dos
-      - uses: ./.github/actions/build-embedded-runtime
-      - name: Check graphics backend selection
-        run: bun tools/check-graphics-backends.ts
-      - name: Check Xbox graphics backend selection
-        if: runner.os == 'Windows'
-        run: bun tools/check-graphics-backends.ts x86_64-uwp-windows-msvc
-      - name: Check Rust formatting and lints
-        shell: bash
-        run: |
-          cargo fmt --all -- --check
-          cargo clippy --workspace --all-targets --release --locked -- -D warnings
-      - name: Check mod formatting
-        shell: bash
-        run: bun run format:check
-      - name: Build release workspace
-        shell: bash
-        run: bun tools/build-native.ts --release
-      - name: Save optimized build outputs before testing and packaging
-        if: steps.release-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: target/release
-          key: ${{ steps.release-cache.outputs.cache-primary-key }}
+      - uses: ./.github/actions/build-editor
       - name: Test the release build
         shell: bash
         run: |
-          cargo test --workspace --release --locked -- --include-ignored
           bun run test:network
           bun run test:runtime
           bun run test:embedded
@@ -114,88 +55,15 @@ jobs:
           bun run test:mods
           bun run test:project
           bun run test:markbench
-      - name: Test Windows JavaScriptCore with the embedded API, Markbench and Coinwatch
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          ./tools/setup-jsc.ps1
-          bun run test:jsc
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $env:WHATEVER_SCRIPT_VM = "jsc-trusted"
-          bun run test:coinwatch
-      - name: Install Rust sources for the Xbox player
-        if: runner.os == 'Windows'
-        run: rustup toolchain install nightly-2026-09-15 --profile minimal --component rust-src
-      # The DLL and both license files are independent of Whatever's version.
-      # An exact key avoids mixing WebKit revisions, compiler flags or UWP patches.
-      - name: Restore standalone Xbox JavaScriptCore
-        if: runner.os == 'Windows'
-        id: xbox-jsc
-        uses: actions/cache/restore@v4
-        with:
-          path: target/xbox-jsc/runtime
-          key: xbox-jsc-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/xbox-player/build-jsc.ps1', 'tools/xbox-player/jsc-uwp.patch') }}
-      - name: Set up Python for the standalone Xbox JavaScriptCore build
-        if: runner.os == 'Windows'
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - name: Verify or build standalone Xbox JavaScriptCore
-        if: runner.os == 'Windows'
-        run: |
-          bun test tools/tests/xbox-jsc.test.ts
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          bun tools/xbox-player/standalone-jsc.ts
-      - name: Save standalone Xbox JavaScriptCore before packaging
-        if: runner.os == 'Windows' && steps.xbox-jsc.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: target/xbox-jsc/runtime
-          key: ${{ steps.xbox-jsc.outputs.cache-primary-key }}
-      # Cargo rechecks the dependencies and sources for each build. Keep the
-      # two feature sets separate and never restore the kit completion markers.
-      - name: Cache Windows cross-compilation outputs
-        if: runner.os == 'Windows'
-        uses: actions/cache@v4
-        with:
-          path: |
-            target/xbox-player/cargo/host
-            target/xbox-player/cargo/target
-            target/xbox-jsc/cargo/target
-            target/wasm32-unknown-unknown/release
-            target/web-tools
-          key: editor-cross-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('tools/xbox-player/build-engine.ts') }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: |
-            editor-cross-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('tools/xbox-player/build-engine.ts') }}-
       - name: Build WebGPU player for the portable editor
         shell: bash
         run: |
-          if [[ "$RUNNER_OS" == Windows ]]; then
-            export CARGO_INSTALL_ROOT="$PWD/target/web-tools"
-            export PATH="$CARGO_INSTALL_ROOT/bin:$PATH"
-          fi
           cargo install wasm-bindgen-cli --version 0.2.121 --locked
           bun run build:web
           bun run test:web
       - name: Assemble, relocate, smoke-test and archive editor
         shell: bash
         run: bun run package:editor
-      - uses: actions/setup-dotnet@v4
-        if: runner.os == 'Windows'
-        with:
-          dotnet-version: '10.0.x'
-      - name: Install Windows MSI build tools
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          # Rust cache cleanup removes NuGet metadata inside target/. Keep tools separate.
-          $wixTools = Join-Path $env:RUNNER_TEMP 'whatever-wix'
-          dotnet tool install wix --version 5.0.2 --tool-path $wixTools
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $wix = Join-Path $wixTools 'wix.exe'
-          & $wix extension add -g WixToolset.UI.wixext/5.0.2
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          (Split-Path $wix) >> $env:GITHUB_PATH
       - name: Build the platform installer
         shell: bash
         run: bun run package:installers -- --source "dist/WhateverEditor-${{ matrix.platform }}-${{ matrix.architecture }}"
@@ -213,15 +81,6 @@ jobs:
           else
             echo "$DIGEST  $file" | sha256sum -c -
           fi
-      - name: Verify Windows upgrade, repair, downgrade rejection and removal
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $upgrade = Join-Path $env:RUNNER_TEMP 'WhateverEditor-upgrade.msi'
-          bun tools/package-installers.ts --source dist/WhateverEditor-windows-x86_64 --output $upgrade
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
-          ./tools/test-msi.ps1 -Package dist/WhateverEditor-windows-x86_64.msi -PreviousPackage "$env:RUNNER_TEMP/previous.msi" -PreviousVersion $env:PREVIOUS_VERSION -Version $version -RebuiltPackage $upgrade
       - name: Verify Linux package upgrade and command registration
         if: runner.os == 'Linux'
         shell: bash
@@ -261,7 +120,6 @@ jobs:
           path: |
             dist/*.zip
             dist/*.tar.gz
-            dist/*.msi
             dist/*.deb
             dist/*.pkg
           if-no-files-found: error
@@ -275,9 +133,306 @@ jobs:
           path: |
             target/ci-server-failures/
             target/coinwatch-qa/
-            target/release/Whatever.exe
             target/release/Whatever
-            target/release/*.dll
             target/release/*.so
             target/release/*.dylib
           if-no-files-found: ignore
+
+  windows-native:
+    name: Windows native build and project tests
+    runs-on: windows-2025
+    timeout-minutes: 90
+    outputs:
+      artifact: ${{ steps.native.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/build-editor
+      # The source export test also stages JSC. Download the pinned desktop
+      # archive once and verify its SHA-256 on every use, including cache hits.
+      - name: Cache desktop WebKit
+        uses: actions/cache@v4
+        with:
+          path: target/jsc/*.zip
+          key: desktop-webkit-${{ runner.arch }}-${{ hashFiles('tools/setup-jsc.ps1') }}
+      - name: Stage desktop JavaScriptCore
+        shell: pwsh
+        run: ./tools/setup-jsc.ps1
+      - name: Verify the SDK and source editor
+        shell: bash
+        run: |
+          bun run test:network
+          bun run test:runtime
+          bun run test:components
+          bun run test:snapshots
+          bun run test:project
+      - uses: actions/upload-artifact@v4
+        id: native
+        with:
+          name: windows-native-${{ github.run_attempt }}
+          retention-days: 3
+          compression-level: 1
+          if-no-files-found: error
+          path: |
+            runtime/dist/
+            target/release/*.exe
+            target/release/*.dll
+            target/release/jsc/
+
+      - name: Preserve failed native build diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: editor-diagnostics-windows-native-${{ github.run_attempt }}
+          retention-days: 3
+          path: |
+            target/release/Whatever.exe
+            target/release/*.dll
+          if-no-files-found: ignore
+
+  # Run the same binaries through the runtime suites while the installer builds.
+  windows-tests:
+    name: Windows runtime (${{ matrix.suite }})
+    needs: windows-native
+    runs-on: windows-2025
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [wasm, server, jsc]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.2'
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.windows-native.outputs.artifact }}
+          merge-multiple: true
+      - name: Embedded Wasm, Coinwatch, mods and Markbench
+        if: matrix.suite == 'wasm'
+        shell: bash
+        run: |
+          bun run test:embedded
+          bun run test:coinwatch
+          bun run test:modding
+          bun run test:markbench
+      - name: Server and shipped mods
+        if: matrix.suite == 'server'
+        shell: bash
+        run: |
+          bun run test:server -- --bail=1
+          bun run test:mods
+      - name: JavaScriptCore, Markbench and Coinwatch
+        if: matrix.suite == 'jsc'
+        shell: bash
+        run: |
+          bun run test:jsc
+          WHATEVER_SCRIPT_VM=jsc-trusted bun run test:coinwatch
+      - name: Preserve failed player diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: editor-diagnostics-windows-${{ matrix.suite }}-${{ github.run_attempt }}
+          retention-days: 3
+          path: |
+            target/ci-server-failures/
+            target/coinwatch-qa/
+            target/markbench-qa/
+          if-no-files-found: ignore
+
+  windows-xbox:
+    name: Windows Xbox players
+    runs-on: windows-2025
+    timeout-minutes: 150
+    outputs:
+      artifact: ${{ steps.players.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        id: rust
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: editor
+          key: registry-only-editor
+          cache-targets: false
+      - uses: ./.github/actions/build-embedded-runtime
+      - name: Install Rust sources for the Xbox player
+        id: nightly
+        shell: bash
+        run: |
+          toolchain=nightly-2026-09-15
+          rustup toolchain install "$toolchain" --profile minimal --component rust-src
+          echo "library=$(rustc +$toolchain --print sysroot)/lib/rustlib/src/rust/library" >> "$GITHUB_OUTPUT"
+      # The DLL and both license files are independent of Whatever's version.
+      # An exact key avoids mixing WebKit revisions, compiler flags or UWP patches.
+      - name: Restore standalone Xbox JavaScriptCore
+        id: xbox-jsc
+        uses: actions/cache/restore@v4
+        with:
+          path: target/xbox-jsc/runtime
+          key: xbox-jsc-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/xbox-player/build-jsc.ps1', 'tools/xbox-player/jsc-uwp.patch') }}
+      - name: Set up Python for the standalone Xbox JavaScriptCore build
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify or build standalone Xbox JavaScriptCore
+        run: |
+          bun test tools/tests/xbox-jsc.test.ts
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          bun tools/xbox-player/standalone-jsc.ts
+      - name: Save standalone Xbox JavaScriptCore before packaging
+        if: steps.xbox-jsc.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: target/xbox-jsc/runtime
+          key: ${{ steps.xbox-jsc.outputs.cache-primary-key }}
+      - name: Restore desktop WebKit for the kit's ICU and CRT libraries
+        uses: actions/cache/restore@v4
+        with:
+          path: target/jsc/*.zip
+          key: desktop-webkit-${{ runner.arch }}-${{ hashFiles('tools/setup-jsc.ps1') }}
+      # Cargo still uses mtimes for build-script inputs in rust-src. Restore
+      # the pinned sources with their matching intermediates. Each VM gets
+      # its own final DLL and the kit completion markers stay out of the cache.
+      - name: Cache Xbox Rust dependencies and pinned standard library sources
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ steps.nightly.outputs.library }}
+            target/xbox-player/cargo/host
+            target/xbox-player/cargo/build
+          key: editor-xbox-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('tools/xbox-player/build-engine.ts') }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            editor-xbox-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('tools/xbox-player/build-engine.ts') }}-
+      - name: Build and verify both Xbox runtime kits
+        env:
+          WHATEVER_XBOX_BUILD_DIR: ${{ github.workspace }}/target/xbox-player/cargo/build
+        run: bun tools/xbox-player/package-jsc.ts --kit-only
+      - uses: actions/upload-artifact@v4
+        id: players
+        with:
+          name: windows-xbox-${{ github.run_attempt }}
+          retention-days: 3
+          compression-level: 1
+          if-no-files-found: error
+          path: |
+            target/xbox-player/kit/
+            target/xbox-jsc/kit/
+
+  windows-web:
+    name: Windows WebGPU player
+    runs-on: windows-2025
+    timeout-minutes: 60
+    outputs:
+      artifact: ${{ steps.web.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        id: rust
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: editor
+          cache-targets: false
+      - uses: ./.github/actions/build-embedded-runtime
+      # Keep host proc macros and their wasm dependents from the same build.
+      - name: Cache WebGPU dependencies and wasm-bindgen
+        uses: actions/cache@v4
+        with:
+          path: |
+            target/release
+            target/wasm32-unknown-unknown/release
+            target/web-tools
+          key: editor-web-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            editor-web-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.cachekey }}-
+      - name: Build WebGPU player for the portable editor
+        shell: bash
+        run: |
+          export CARGO_INSTALL_ROOT="$PWD/target/web-tools"
+          export PATH="$CARGO_INSTALL_ROOT/bin:$PATH"
+          cargo install wasm-bindgen-cli --version 0.2.121 --locked
+          bun run build:web
+          bun run test:web
+      - uses: actions/upload-artifact@v4
+        id: web
+        with:
+          name: windows-web-${{ github.run_attempt }}
+          retention-days: 3
+          compression-level: 1
+          if-no-files-found: error
+          path: target/web-player/
+
+  windows:
+    name: Editor (windows)
+    needs: [windows-native, windows-xbox, windows-web]
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      PREVIOUS_VERSION: 0.12.0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.2'
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.windows-native.outputs.artifact }}
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.windows-xbox.outputs.artifact }}
+          merge-multiple: true
+          path: target
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.windows-web.outputs.artifact }}
+          merge-multiple: true
+          path: target/web-player
+      - name: Assemble, relocate, smoke-test and archive editor
+        run: bun tools/package-editor.ts --prebuilt-xbox
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Install Windows MSI build tools
+        shell: pwsh
+        run: |
+          $wixTools = Join-Path $env:RUNNER_TEMP 'whatever-wix'
+          dotnet tool install wix --version 5.0.2 --tool-path $wixTools
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $wix = Join-Path $wixTools 'wix.exe'
+          & $wix extension add -g WixToolset.UI.wixext/5.0.2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          (Split-Path $wix) >> $env:GITHUB_PATH
+      - name: Build the platform installer
+        shell: bash
+        run: bun run package:installers -- --source "dist/WhateverEditor-windows-x86_64"
+      - name: Fetch and verify the previous published installer
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        env:
+          ASSET: WhateverEditor-windows-x86_64.msi
+          DIGEST: 9f21084ef451088fc677bf2ee78a99431834864eb3146530aa7cb553e79b19cb
+        run: |
+          file=previous.${ASSET##*.}
+          curl --retry 3 -fsSL "https://github.com/MesterMan03/Whatever/releases/download/v$PREVIOUS_VERSION/$ASSET" -o "$file"
+          echo "$DIGEST  $file" | sha256sum -c -
+      - name: Verify Windows upgrade, repair, downgrade rejection and removal
+        shell: pwsh
+        run: |
+          $upgrade = Join-Path $env:RUNNER_TEMP 'WhateverEditor-upgrade.msi'
+          bun tools/package-installers.ts --source dist/WhateverEditor-windows-x86_64 --output $upgrade
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          ./tools/test-msi.ps1 -Package dist/WhateverEditor-windows-x86_64.msi -PreviousPackage "$env:RUNNER_TEMP/previous.msi" -PreviousVersion $env:PREVIOUS_VERSION -Version $version -RebuiltPackage $upgrade
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WhateverEditor-windows-x86_64
+          path: |
+            dist/*.zip
+            dist/*.msi
+          if-no-files-found: error
+          compression-level: 0

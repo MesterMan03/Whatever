@@ -4,6 +4,8 @@ param(
     [string]$Destination
 )
 $ErrorActionPreference = "Stop"
+# Rendering download progress in Windows PowerShell slows down unattended exports.
+$ProgressPreference = "SilentlyContinue"
 # An editor started under PowerShell 7 can pass its module path to Windows
 # PowerShell 5.1. Resolve the matching hashing and download cmdlets locally.
 Import-Module (Join-Path $PSHOME "Modules/Microsoft.PowerShell.Utility")

@@ -442,8 +442,17 @@ platforms pass on the tagged commit on `main`. For v0.14.0 only, the release
 requires and ships the verified Windows and Linux builds. Missing or expired
 artifacts for a required platform block publication. The release workflow also supports retrying an existing tag through
 manual dispatch. The Wasm guest is built before native engine checks. Optimized Rust outputs
-are cached by platform, compiler and Cargo configuration immediately after the
-release build, before packaging starts. Artifacts include:
+are cached by platform, compiler and Cargo configuration after the release
+build. When a version bump changes the manifests, Cargo can recheck outputs
+from the previous build with the same compiler and platform.
+
+On Windows, the native editor and the Xbox and WebGPU players build in
+parallel. The runtime suites and installer checks use the same native binaries.
+The packaging job takes the two Xbox kits from that run with `--prebuilt-xbox`
+and tests both by exporting games from a relocated editor. Local packaging
+still builds the kits by default. All Windows jobs must pass for publication.
+
+Each editor distribution includes the following files.
 
 - `bin/whatever-editor`, `bin/wmod`, `bin/Whatever` and `bin/whatever-launcher`.
 - Shared engine, VM, graphics, Rust standard library and required native libraries in `bin/`.
