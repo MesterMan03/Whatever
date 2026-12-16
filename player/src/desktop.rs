@@ -157,6 +157,7 @@ impl Engine {
         self.egui_state = Some(state);
         self.renderer = Some(renderer);
         self.window = Some(window.clone());
+        self.sync_viewport();
         self.set_cursor_captured(false);
         self.focused = window.has_focus();
         self.simulation.set_focused(self.focused);
@@ -833,6 +834,26 @@ impl Engine {
         self.sync_input();
     }
 
+    fn sync_viewport(&self) {
+        let Some(window) = &self.window else { return };
+        let size = window.inner_size();
+        if size.width == 0 || size.height == 0 {
+            return;
+        }
+        let refresh = window
+            .current_monitor()
+            .and_then(|m| m.refresh_rate_millihertz());
+        let viewport = whatever_engine::script::ipc::Viewport::native(
+            size.width,
+            size.height,
+            window.scale_factor() as f32,
+            refresh.map(|r| r as f32 / 1000.),
+        );
+        if let Ok(mut input) = self.simulation.shared.input.lock() {
+            input.viewport = Some(viewport);
+        }
+    }
+
     fn sync_input(&mut self) {
         let captured_by_ui = self.console.is_open || self.profiler.interactive();
         if let Ok(mut input) = self.simulation.shared.input.lock() {
@@ -1166,7 +1187,9 @@ impl ApplicationHandler for Engine {
                 }
                 event_loop.exit();
             }
+            WindowEvent::Moved(_) | WindowEvent::ScaleFactorChanged { .. } => self.sync_viewport(),
             WindowEvent::Resized(size) => {
+                self.sync_viewport();
                 self.debug
                     .window(&format!("resized to {}x{}", size.width, size.height));
                 if self.frame_acquirer.as_ref().is_some_and(|a| a.pending) {

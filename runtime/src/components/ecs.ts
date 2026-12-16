@@ -738,6 +738,8 @@ export namespace BuiltInComponents {
     background?: [number, number, number, number];
     border?: [number, number, number, number];
     borderWidth?: number;
+    /** Inscribe a circular fill and border in the panel. Layout stays rectangular. */
+    circle?: boolean;
     padding?: number;
     fontSize?: number;
     /** VFS path to a TTF or OTF. Defaults to the host typeface. */
@@ -749,7 +751,7 @@ export namespace BuiltInComponents {
     align?: "left" | "center" | "right";
     order?: number;
   };
-  /** Passive 2D text and rectangles, in a 720-unit-high viewport. Parent
+  /** Passive 2D text, circles and rectangles, in a 720-unit-high viewport. Parent
    * directly to another panel for local coordinates, clipping and stacking. */
   export class ScreenPanel implements NativeComponentData {
     readonly id = SCREEN_PANEL_ID;
@@ -762,6 +764,7 @@ export namespace BuiltInComponents {
     background: [number, number, number, number];
     border: [number, number, number, number];
     borderWidth: number;
+    circle: boolean;
     padding: number;
     fontSize: number;
     font: string;
@@ -780,6 +783,7 @@ export namespace BuiltInComponents {
       this.background = init.background ?? [0, 0, 0, 0];
       this.border = init.border ?? [1, 1, 1, 1];
       this.borderWidth = init.borderWidth ?? 0;
+      this.circle = init.circle ?? false;
       this.padding = init.padding ?? 8;
       this.fontSize = init.fontSize ?? 18;
       this.font = init.font ?? "";

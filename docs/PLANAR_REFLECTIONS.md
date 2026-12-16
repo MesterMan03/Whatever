@@ -83,9 +83,11 @@ not elapsed time. Misbehaving custom shaders can still be expensive.
 
 - The camera clips the aperture to the screen, including cases where every
   corner is outside the viewport. It rejects distant or tiny apertures
-  below 0.1% screen coverage. Occlusion queries on the actual glass draws
-  avoid repeatedly updating panes hidden by other geometry. Results are
-  asynchronous and can lag by a few frames.
+  below 0.1% screen coverage. Native players also use asynchronous occlusion
+  queries on the glass draws to skip hidden panes. Results can lag by a few
+  frames. The WebGPU player uses geometric visibility and the same camera
+  budget because wgpu 25 skips occlusion queries in the browser. A nearby
+  pane behind a wall can still use part of that budget.
 - Coplanar apertures share an off-axis view through their visible bounds.
   The near plane clips at the glass. Reuse preserves the projection paired
   with the cached pixels. The scheduler favors screen coverage, proximity,

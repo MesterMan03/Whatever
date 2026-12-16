@@ -68,7 +68,8 @@ if (bake.exitCode) throw Error(`Xbox build step failed: ${bakeArgs[0]}`);
     return (source.includes("[lib]") ? source.replace("[lib]", lib) : source + "\n" + lib + "\n")
       .replace(/crate-type = \[.*?\]/, `crate-type = ["${type}"]`);
   }
-  write(join(stage, "Cargo.toml"), '[workspace]\nmembers=["engine","script-vm","platform","xbox-player"]\ndefault-members=["xbox-player"]\nexclude=["cpal","wgpu-hal"]\nresolver="2"\n[patch.crates-io]\ncpal={path="cpal"}\nwgpu-hal={path="wgpu-hal"}\n');
+  write(join(stage, "Cargo.toml"), '[workspace]\nmembers=["engine","orchestra","script-vm","platform","xbox-player"]\ndefault-members=["xbox-player"]\nexclude=["cpal","wgpu-hal"]\nresolver="2"\n[patch.crates-io]\ncpal={path="cpal"}\nwgpu-hal={path="wgpu-hal"}\n');
+  write(join(stage, "orchestra/Cargo.toml"), local("orchestra","rlib"));
   write(join(stage, "platform/Cargo.toml"), local("platform","rlib"));
   write(join(stage, "xbox-player/Cargo.toml"), local("player/uwp","cdylib").replaceAll('path = "../../', 'path = "../'));
   write(join(stage, "script-vm/Cargo.toml"), local("script-vm","rlib").replace(/\[\[example\]\][\s\S]*?\[dependencies\]/,"[dependencies]"));

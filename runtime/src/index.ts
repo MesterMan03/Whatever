@@ -28,8 +28,17 @@ export type { Schema, SchemaValue as Infer } from "./schema.ts";
 export { Engine } from "./components/engine.ts";
 export type { PadButton, GamepadSnapshot } from "./controllers.ts";
 export type { BindingPrompt } from "./actions.ts";
-export { Input, PressedKeys } from "./input.ts";
-export type { KeyCode, MouseButtonCode, PointerInput } from "./input.ts";
+export { GestureTracker, type Gesture } from "./gestures.ts";
+export { Input, PressedKeys, Platform, Display } from "./input.ts";
+export type {
+  KeyCode,
+  MouseButtonCode,
+  PointerInput,
+  PlatformCapabilities,
+  PlatformOS,
+  SafeArea,
+  TouchPoint,
+} from "./input.ts";
 export { Time } from "./time.ts";
 export type { MemoryUsage } from "./profiler.ts";
 export type { WindowMode, InputMode, PresentationOptions, Upscaler } from "./components/window.ts";

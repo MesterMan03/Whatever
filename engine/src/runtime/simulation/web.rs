@@ -169,6 +169,11 @@ impl WebSimulation {
         }
     }
 
+    /// Latest completed tick. Browser diagnostics read this on demand.
+    pub fn latest_tick(&self) -> &crate::runtime::TickTimings {
+        &self.simulation.timings
+    }
+
     pub fn record_frame(&self, timings: &crate::runtime::FrameTimings) {
         if let Ok(mut slot) = self.simulation.shared.frame_timings.lock() {
             *slot = Some(timings.clone());

@@ -313,7 +313,8 @@ runtime/                @whatever-engine/api TypeScript package
     dispatch.ts         Engine delivery and component/tick scheduling
     mixins.ts           Public hook markers and context types
     live.ts             Checked nested component field handles
-    input.ts            Current tick input, physical key codes and immutable keyboard snapshots
+    input.ts            Tick input, touch contacts, display metrics and platform capabilities
+    gestures.ts         Optional tap, drag, swipe and two-finger gesture tracking
     actions.ts          Typed button, scalar and vector bindings
     controllers.ts      Immutable gamepad snapshots and device activity
     time.ts             Read-only simulation tick number and interval

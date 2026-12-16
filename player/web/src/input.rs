@@ -2,7 +2,7 @@ use serde::Deserialize;
 use wasm_bindgen::prelude::*;
 use whatever_engine::{
     runtime::RuntimeInput,
-    script::ipc::{InputMode, PointerInput},
+    script::ipc::{InputMode, PointerInput, TouchInput, Viewport},
 };
 
 #[wasm_bindgen]
@@ -23,6 +23,8 @@ pub struct Frame {
     captured: bool,
     focused: bool,
     pointer: PointerInput,
+    touches: Vec<TouchInput>,
+    viewport: Viewport,
     pad: Option<(u32, [f32; 6])>,
 }
 
@@ -111,12 +113,17 @@ impl Frame {
         if console {
             *input = RuntimeInput {
                 console_open: true,
+                viewport: Some(self.viewport),
                 unfocused: !self.focused,
                 ..Default::default()
             };
             return;
         }
         input.unfocused = !self.focused;
+        input.viewport = Some(self.viewport);
+        for touch in self.touches {
+            input.push_touch(touch);
+        }
         input.update_keys(self.keys);
         input.controllers.keys_down.extend(self.pressed);
         input.controllers.keys_up.extend(self.released);

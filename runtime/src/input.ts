@@ -301,6 +301,110 @@ export interface PointerInput {
 }
 let pointer: PointerInput | null = null;
 
+export interface TouchPoint {
+  readonly id: number;
+  readonly phase: "began" | "moved" | "stationary" | "ended" | "cancelled";
+  readonly position: readonly [number, number];
+  readonly delta: readonly [number, number];
+  readonly pressure: number;
+  readonly pen: boolean;
+}
+export interface PlatformCapabilities {
+  readonly touch: boolean;
+  readonly mouse: boolean;
+  readonly keyboard: boolean;
+  readonly gamepad: boolean;
+  readonly haptics: boolean;
+  readonly microphone: boolean;
+}
+export type PlatformOS = "android" | "ios" | "windows" | "linux" | "macos" | "xbox" | "unknown";
+export interface SafeArea {
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
+  readonly left: number;
+}
+export interface ViewportInput extends PlatformCapabilities {
+  readonly os: PlatformOS;
+  readonly web: boolean;
+  readonly pixelRatio: number;
+  readonly width: number;
+  readonly refreshRate: number | null;
+  readonly insets: readonly [number, number, number, number];
+}
+const noTouches: readonly TouchPoint[] = Object.freeze([]);
+let touches = noTouches;
+let screen: ViewportInput | undefined;
+let safeArea = Object.freeze<SafeArea>({ top: 0, right: 0, bottom: 0, left: 0 });
+let capabilities = Object.freeze<PlatformCapabilities>({
+  touch: false,
+  mouse: false,
+  keyboard: false,
+  gamepad: false,
+  haptics: false,
+  microphone: false,
+});
+
+/** Logical canvas coordinates match Input.pointer and Input.touches. */
+export const Display = Object.freeze({
+  get width() {
+    return screen?.width ?? pointer?.width ?? 1280;
+  },
+  height: 720,
+  get pixelRatio() {
+    return screen?.pixelRatio ?? 1;
+  },
+  get refreshRate() {
+    return screen?.refreshRate ?? null;
+  },
+  get safeArea() {
+    return safeArea;
+  },
+  get orientation(): "portrait" | "landscape" {
+    return Display.width < 720 ? "portrait" : "landscape";
+  },
+});
+export const Platform = Object.freeze({
+  get os(): PlatformOS {
+    return screen?.os ?? "unknown";
+  },
+  get runtime(): "native" | "web" {
+    return screen?.web ? "web" : "native";
+  },
+  get capabilities() {
+    return capabilities;
+  },
+});
+
+/** @internal Initialize once per mod, then update only when the viewport changes. */
+export function _updateViewport(value?: ViewportInput) {
+  const [top, right, bottom, left] = value?.insets ?? [0, 0, 0, 0];
+  if (
+    top !== safeArea.top ||
+    right !== safeArea.right ||
+    bottom !== safeArea.bottom ||
+    left !== safeArea.left
+  )
+    safeArea = Object.freeze({ top, right, bottom, left });
+  if (
+    value?.touch !== screen?.touch ||
+    value?.mouse !== screen?.mouse ||
+    value?.keyboard !== screen?.keyboard ||
+    value?.gamepad !== screen?.gamepad ||
+    value?.haptics !== screen?.haptics ||
+    value?.microphone !== screen?.microphone
+  )
+    capabilities = Object.freeze({
+      touch: !!value?.touch,
+      mouse: !!value?.mouse,
+      keyboard: !!value?.keyboard,
+      gamepad: !!value?.gamepad,
+      haptics: !!value?.haptics,
+      microphone: !!value?.microphone,
+    });
+  screen = value;
+}
+
 /** @internal Refresh before any component lifecycle hooks or public tick handlers. */
 export function _updateInput(
   keys: readonly KeyCode[],
@@ -313,7 +417,22 @@ export function _updateInput(
   cursor?: PointerInput,
   focused = true,
   consoleOpen = false,
+  contacts?: readonly TouchPoint[],
+  viewport?: ViewportInput,
 ): void {
+  if (viewport) _updateViewport(viewport);
+  touches =
+    contacts?.length && !consoleOpen
+      ? Object.freeze(
+          contacts.map((t) =>
+            Object.freeze({
+              ...t,
+              position: Object.freeze([...t.position] as [number, number]),
+              delta: Object.freeze([...t.delta] as [number, number]),
+            }),
+          ),
+        )
+      : noTouches;
   windowFocused = focused;
   nativeConsoleOpen = consoleOpen;
   pointer = cursor ? Object.freeze({ ...cursor }) : null;
@@ -347,6 +466,10 @@ export const Input = Object.freeze({
   /** Absolute pointer in 720-height screen units when a window requests pointer or text mode. */
   get pointer(): PointerInput | null {
     return pointer;
+  },
+  /** Ordered contact samples, including taps that begin and end in one tick. */
+  get touches(): readonly TouchPoint[] {
+    return touches;
   },
   ...actionBindings,
   get gamepads() {

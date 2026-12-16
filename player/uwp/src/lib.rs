@@ -113,6 +113,11 @@ impl Player {
             .block_on(Renderer::new(context))
             .context("initialize scene renderer")?;
         let sim = SimulationHandle::spawn_with_progress(game, progress.clone())?;
+        if let Ok(mut input) = sim.shared.input.lock() {
+            input.viewport = Some(whatever_engine::script::ipc::Viewport::native(
+                width, height, 1., None,
+            ));
+        }
         sim.ready();
         Ok(Self {
             registry,

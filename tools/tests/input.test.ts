@@ -1,6 +1,99 @@
 import { expect, test } from "bun:test";
-import { Input, PressedKeys, _updateInput, type KeyCode } from "../../runtime/src/input.ts";
+import {
+  Display,
+  Platform,
+  Input,
+  PressedKeys,
+  _updateInput,
+  _updateViewport,
+  type KeyCode,
+} from "../../runtime/src/input.ts";
+import { GestureTracker } from "../../runtime/src/gestures.ts";
 import { Time, _updateTime } from "../../runtime/src/time.ts";
+
+test("touch snapshots and viewport metadata are immutable and reset without a client", () => {
+  const point = {
+    id: 8,
+    phase: "began" as const,
+    position: [3, 4] as [number, number],
+    delta: [0, 0] as [number, number],
+    pressure: 0.5,
+    pen: true,
+  };
+  _updateInput([], [0, 0], false, [], [], undefined, [], undefined, true, false, [point], {
+    width: 360,
+    pixelRatio: 3,
+    refreshRate: null,
+    insets: [8, 2, 16, 2],
+    os: "ios",
+    web: true,
+    touch: true,
+    mouse: false,
+    keyboard: false,
+    gamepad: true,
+    microphone: false,
+    haptics: false,
+  });
+  const held = Input.touches;
+  point.position[0] = 123;
+  expect(held[0].position).toEqual([3, 4]);
+  for (const value of [
+    held,
+    held[0],
+    held[0].position,
+    held[0].delta,
+    Display.safeArea,
+    Platform.capabilities,
+  ])
+    expect(Object.isFrozen(value)).toBe(true);
+  expect([Platform.runtime, Platform.os, Platform.capabilities.touch]).toEqual([
+    "web",
+    "ios",
+    true,
+  ]);
+  expect([
+    Display.width,
+    Display.height,
+    Display.orientation,
+    Display.pixelRatio,
+    Display.refreshRate,
+  ]).toEqual([360, 720, "portrait", 3, null]);
+  expect(Display.safeArea.bottom).toBe(16);
+  _updateInput([], [0, 0], false);
+  expect(Input.touches).toHaveLength(0);
+  expect(Platform.capabilities.touch).toBe(true);
+  _updateViewport();
+  expect(Platform.capabilities.touch).toBe(false);
+  expect(Display.safeArea.bottom).toBe(0);
+  expect(held[0].id).toBe(8);
+});
+
+test("gesture trackers isolate contacts, cancel taps and combine pinch and rotation", () => {
+  const gestures = new GestureTracker();
+  const point = (
+    id: number,
+    phase: import("../../runtime/src/input.ts").TouchPoint["phase"],
+    x = 0,
+    y = 0,
+  ) => ({ id, phase, position: [x, y], delta: [x, y], pen: false, pressure: 0.5 }) as const;
+  const tap = [point(1, "began"), point(1, "ended")];
+  gestures.update([], 20);
+  expect(gestures.update(tap, 0)[0].kind).toBe("tap");
+  expect(gestures.update(tap, 0.4)[0].kind).toBe("tap");
+  expect(gestures.update(tap, 0.2)[0].kind).toBe("doubleTap");
+  gestures.update([point(1, "began")], 0);
+  expect(gestures.update([point(1, "stationary")], 0.5)[0].kind).toBe("longPress");
+  expect(gestures.update([point(1, "ended")], 0.1)).toEqual([]);
+  gestures.update([point(1, "began"), point(2, "began", 20)], 0);
+  const transform = gestures.update([point(1, "stationary"), point(2, "moved", 0, 40)], 0.01);
+  expect(transform).toMatchObject([
+    { kind: "transform", scale: 2, rotation: Math.PI / 2, center: [0, 20] },
+  ]);
+  expect(gestures.update([point(1, "ended"), point(2, "cancelled")], 0.01)).toEqual([]);
+  gestures.update([point(4, "began")], 0);
+  expect(gestures.update([point(4, "moved", 90)], 0.1)[0].kind).toBe("drag");
+  expect(gestures.update([point(4, "ended", 100)], 0.1).at(-1)?.kind).toBe("swipe");
+});
 
 test("held keys support typed queries, alternatives, chords and existing includes checks", () => {
   const keys = new PressedKeys(["KeyW", "ShiftRight", "NumpadEnter"]);

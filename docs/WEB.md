@@ -31,7 +31,7 @@ For a page you control, place the export under a directory such as `/games/my-ga
   src="/games/my-game/index.html"
   title="My game"
   width="1280" height="720"
-  style="display:block;width:100%;height:auto;aspect-ratio:16/9;border:0"
+  style="display:block;width:100%;height:auto;aspect-ratio:16/9;border:0;-webkit-user-select:none;user-select:none"
   allow="fullscreen; autoplay; gamepad"
   allowfullscreen
 ></iframe>
@@ -39,6 +39,9 @@ For a page you control, place the export under a directory such as `/games/my-ga
 
 If you sandbox an iframe, it needs script execution, a usable origin for module loads and saves, and `allow-pointer-lock` for relative mouse control. An isolated origin is preferable for content you did not author.
 
+For edge-to-edge mobile play, open the export directly over HTTPS or set `viewport-fit=cover` on the **outer** page and size the fullscreen iframe to fill that page. Keep safe-area padding on the game controls. The export already fills its viewport and disables selection and long-press callouts on the canvas. A child page cannot paint over margins outside its frame or disable selection of the iframe element in the parent.
+
+- Touch or drag on the canvas to use [touch and pen input](SCRIPTING.md#touch-input-display-and-platform). Browser scrolling and zoom gestures are disabled on the game canvas. In pointer and text modes the first contact can operate existing menus. In game mode the mod supplies movement, aiming and action controls. Handle touch cancellation and keep controls inside the safe insets. Test rotation, two fingers, focus loss and embeds on real devices.
 - Click the canvas to focus it or to recapture the pointer. The player forwards keyboard, mouse and a standard gamepad when permitted by the host. **F1** toggles the performance overlay. **F2** opens the command console. **F11** and **Alt+Enter** request fullscreen where the browser delivers those keys.
 - Reserve a second pause/back control for web players. **Esc** can release pointer lock or exit fullscreen at the host level. An embedded game cannot [lock Escape on the parent page](https://developer.mozilla.org/en-US/docs/Web/API/Keyboard/lock). Until No One Dies accepts **M** outside text entry.
 - For [Discord community invite links](SCRIPTING.md#community-invites), a sandboxed iframe needs `allow-popups` to open a new tab. Prefer a visible invite address as a fallback.
@@ -62,6 +65,14 @@ The browser VM omits the TypeScript compiler. Desktop and Xbox runtime preferenc
 The browser downloads the bundle and expands assets into a read-only in-memory file system. The exporter and loader cap expanded content at 512 MiB. Allow additional memory for the download, decoded textures, audio, scripts and GPU buffers. Check the [host's current upload limits](https://itch.io/docs/creators/html5) before distributing a large game.
 
 `File` writes use a separate browser store. Each file occupies one Base64-encoded `localStorage` item under `whatever/<game-id>/<mod-id>/<path>`. The host supplies both IDs. A single write replaces the previous item, including for `File.writeAtomic`. Quota failures reject the write. When the browser blocks storage access at startup, the session falls back to memory and displays a warning. A refresh then discards those changes. Saves follow browser storage boundaries, so a localhost preview and an itch.io embed do not share progress. Keep IDs stable across releases.
+
+## On-device timing
+
+A diagnostic page can call `JSON.parse(player.profileSample())` after `player.frame(...)` on its own WebGPU player instance. Ordinary exports skip this serialization. Compare the returned `frame` counter before recording a new interval. The browser may call the player without rendering. Use a monotonic wall clock between completed frames and start a new interval after resize or visibility changes. Keep long stalls in the data.
+
+The sample includes the latest simulation tick, script and physics milliseconds, render CPU, encoding and submission milliseconds, draw calls, reflection passes, canvas and render dimensions. Tick costs describe the last completed tick even if several ran. Some timings overlap. A null `gpuMs` means GPU timestamps are unavailable. A null `fpsCap` means the player has no requested frame limit. Compare browser animation callbacks per second with completed frames to distinguish browser pacing from skipped renders. Submission intervals do not directly measure display scanout.
+
+For a controlled comparison, a diagnostic page can call `player.profileView(singleSample, skipVolumetrics, skipPost, skipScene)` before rendering. These four booleans apply to subsequent frames. They select one sample per pixel, omit volumetric lighting, omit the camera post shader, or omit the 3D camera while keeping simulation and screen panels active. Pass four `false` values to restore the mod's requested view. The overrides leave the mod's camera and preferences unchanged. Allow the pipeline and queued work to settle after each switch. Compare the same camera pose and canvas size. The sample reports `shadowDraws` and `visibleLights` separately from `draws`.
 
 ## Build the web player from source
 

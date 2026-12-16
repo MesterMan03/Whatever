@@ -13,6 +13,7 @@ const inputs = [
   "Cargo.toml", "Cargo.lock", ".cargo/config.toml", "package.json", "LICENSE",
   "platform/Cargo.toml", "platform/src/**/*", "player/uwp/Cargo.toml", "player/uwp/src/**/*",
   "engine/Cargo.toml", "engine/src/**/*", "engine/resources/**/*",
+  "orchestra/Cargo.toml", "orchestra/src/**/*",
   "script-vm/Cargo.toml", "script-vm/src/**/*", "runtime/dist/**/*",
   "player/uwp/*.{cpp,vcxproj,appxmanifest}", "player/uwp/Assets/*.png",
   "tools/xbox-player/*.{rs,ts}",

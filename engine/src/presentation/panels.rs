@@ -193,7 +193,16 @@ fn paint_panel(
 ) {
     let painter = painter.with_clip_rect(frame.clip);
     let rect = frame.rect;
-    if let Some(end) = panel.background_end {
+    let half = rect.width().min(rect.height()) * 0.5;
+    let border = (panel.border_width * scale).clamp(0., half);
+    if panel.circle {
+        painter.circle(
+            rect.center(),
+            half - border * 0.5,
+            color(panel.background),
+            Stroke::new(border, color(panel.border)),
+        );
+    } else if let Some(end) = panel.background_end {
         let mut m = egui::Mesh::default();
         m.colored_vertex(rect.left_top(), color(panel.background));
         m.colored_vertex(rect.right_top(), color(end));
@@ -205,9 +214,7 @@ fn paint_panel(
     } else if panel.background[3] > 0. {
         painter.rect_filled(rect, 0., color(panel.background));
     }
-    let half = rect.width().min(rect.height()) * 0.5;
-    let border = (panel.border_width * scale).clamp(0., half);
-    if border > 0. && panel.border[3] > 0. {
+    if !panel.circle && border > 0. && panel.border[3] > 0. {
         painter.rect_stroke(
             rect,
             0.,
@@ -380,7 +387,7 @@ mod tests {
         let mut world = World::new();
         let id = add(
             &mut world,
-            json!({"text":"First","fontSize":24,"borderWidth":2,"align":"right"}),
+            json!({"text":"First","fontSize":24,"borderWidth":2,"circle":true,"align":"right"}),
         );
         let copy = world.clone_entity(id, true, None)?;
         assert_eq!(
@@ -391,6 +398,7 @@ mod tests {
         let value = &snapshot.components[COMPONENT_SCREEN_PANEL];
         assert_eq!(value["text"], "First");
         assert_eq!(value["borderWidth"], 2.);
+        assert_eq!(value["circle"], true);
         assert_eq!(value["align"], "right");
         assert!(world.remove_component(&copy, COMPONENT_SCREEN_PANEL));
         assert!(world.destroy_entity(id));

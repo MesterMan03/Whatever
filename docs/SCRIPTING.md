@@ -1,5 +1,9 @@
 # Scripting API
 
+## Upgrading to 0.16.1
+
+Refresh project bindings and rebuild WebGPU exports with the matching player. [Touch input, display and platform](#touch-input-display-and-platform) are available through the existing API package. Games choose their own control layout.
+
 ## Upgrading to 0.16.0
 
 Refresh the SDK binding with Studio or `wmod project bind-sdk .` and rebuild exports with matching player libraries. Existing scripts keep their tick and scene access behavior. [Orchestra](#orchestra) adds optional native computation workers. Keep a local implementation for web exports.
@@ -410,6 +414,43 @@ tick. To retain the original input, save `const keys = Input.keysPressed` and
 `const mouse = Input.mouseDelta` before awaiting; those snapshots never change.
 Mouse deltas in this object cover one tick, while a busy tick handler's existing
 `mouseDelta` argument still accumulates motion from skipped ticks.
+
+## Touch input, display and platform
+
+WebGPU players collect touch and pen contacts in game, default, pointer and text modes. Read `Input.touches` before awaiting. It is an immutable list of `TouchPoint` samples for this simulation tick. Other players currently return an empty list. A contact may begin and end in the same tick, so process samples in order. Retain ownership by ID until the contact ends or is cancelled. Release any controls when the console opens or the game loses focus or suspends.
+
+| TouchPoint member | Meaning |
+| --- | --- |
+| `id` | Numeric browser pointer ID for this contact. It can be reused after release. |
+| `phase` | `began`, `moved`, `stationary`, `ended` or `cancelled`. Movement between ticks can be combined with the final sample. |
+| `position`, `delta` | Read-only pairs in logical screen units. The origin is at the top left. Right and down are positive. A captured finger can travel beyond the canvas. |
+| `pressure`, `pen` | Normalized browser pressure from 0 to 1 and whether the device reports a pen. Pressure may be constant. |
+
+In pointer and text modes the first finger also operates `Input.pointer`. Use one source per control to avoid double activation. In game mode touches never press a mouse button or request pointer lock. A second finger can control a camera while the first moves a character.
+
+```ts
+import { Display, Engine, GestureTracker, Input, Platform, Time } from "@whatever-engine/api";
+
+const gestures = new GestureTracker();
+Engine.on("tick", () => {
+  if (!Input.focused || Input.consoleOpen) {
+    gestures.reset();
+    return;
+  }
+  if (Platform.capabilities.touch) {
+    for (const gesture of gestures.update(Input.touches, Time.deltaSeconds)) {
+      if (gesture.kind === "tap" && gesture.position[1] >= Display.safeArea.top)
+        Engine.log("info", "Tapped at " + gesture.position.join(", "));
+    }
+  }
+});
+```
+
+A `GestureTracker` is optional. Feed each tracker one complete input tick at a time and reset it when changing screens. The returned `Gesture` list contains `tap`, `doubleTap`, `longPress`, `drag`, `swipe` or `transform`. Two taps finishing within 0.32 s and 32 logical units of each other produce a tap followed by a double tap. Long presses start at 0.45 s. Drag deltas cover a sample and swipe deltas cover the whole stroke (at least 80 units within 0.4 s). Two contacts produce a transform with center, relative pinch scale and signed rotation in radians. A shared contact cannot also trigger a tap.
+
+`Display.width` and `Display.height` are logical dimensions with a fixed height of 720. `Display.safeArea` is a read-only `SafeArea` containing top, right, bottom and left **insets** in that same space. For example, anchor the right edge at `Display.width - Display.safeArea.right`. `Display.orientation` is `portrait` or `landscape`. `Display.pixelRatio` describes device scaling independently of render resolution. `Display.refreshRate` is in Hz or null when unavailable, including in browsers.
+
+Read `Platform.runtime` (`web` or `native`), `Platform.os` (`PlatformOS`) and `Platform.capabilities` (`PlatformCapabilities`) from init or tick. The OS is one of android, ios, windows, macos, linux, xbox or unknown. Browser OS detection is best effort. Use the boolean touch, mouse, keyboard, gamepad, haptics and microphone flags for UI decisions. They describe likely host support. Actual device connections, permission and output availability can differ. The browser uses advertised touch points and fine pointers plus observed input. Native mobile exports are outside this version. Without a display the defaults are 1280 × 720, scale 1, no insets, unknown OS and no capabilities.
 
 ## `Orchestra`
 
@@ -1750,6 +1791,7 @@ container, then adds the offset. A half anchor centers that axis.
 | `text`, `fontSize`, `monospace` | empty, 18, false | Top-aligned, word-wrapped plain text. The painter handles up to 8192 characters and 512 rows |
 | `align` | `"left"` | Horizontal alignment of each line, also `"center"` or `"right"` |
 | `color`, `background`, `border` | white, transparent, white | Linear RGBA arrays in 0–1 with unpremultiplied alpha |
+| `circle` | `false` | Draw the solid background and border as a centered circle using the shorter side as diameter. Ignores `backgroundEnd`. Text, child layout and clipping keep the rectangular bounds. |
 | `borderWidth`, `padding` | 0, 8 | Inside border and additional text inset. Children use the full outer rectangle |
 | `order` | 0 | Signed 32-bit integer. Higher values draw later among siblings, ties use entity index. All children draw above their parent inside its group |
 | `surfaceScale` | 0 | Positive pixels per logical unit start a material surface on this entity |

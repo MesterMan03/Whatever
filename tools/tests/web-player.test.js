@@ -90,7 +90,7 @@ test("the web SDK routes Discord through the host and enforces a fresh call budg
 
 // Model only the events used by the exported input adapter. The browser owns
 // fullscreen, so this fixture deliberately allows Escape's default action.
-function withCanvas(run) {
+function withCanvas(run, navigator = {}) {
   const canvas = Object.assign(new EventTarget(), {
     width: 1920, height: 1080, focus() {},
     getBoundingClientRect: () => ({ left: 12, top: 20, width: 1152, height: 648 }),
@@ -102,7 +102,7 @@ function withCanvas(run) {
     exitPointerLock() { doc.pointerLockElement = null; },
   });
   const win = new EventTarget();
-  const scope = { document: doc, window: win, navigator: {} };
+  const scope = { document: doc, window: win, navigator };
   const old = Object.keys(scope).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]);
   try {
     for (const [key, value] of Object.entries(scope)) {
@@ -122,6 +122,101 @@ function withCanvas(run) {
     }
   }
 }
+
+function touch(canvas, type, id, x, y, pointerType = "touch") {
+  const e = Object.assign(new Event(type, { cancelable: true }), {
+    pointerId: id,
+    clientX: x,
+    clientY: y,
+    pressure: 0.6,
+    pointerType,
+  });
+  canvas.dispatchEvent(e);
+  return e;
+}
+
+test("long presses cannot select the iOS canvas or block copying a report outside it", () => {
+  withCanvas(({ input, sample, canvas, doc }) => {
+    input.setMode(3);
+    for (const type of ["touchstart", "selectstart", "dragstart", "contextmenu"]) {
+      expect(canvas.dispatchEvent(new Event(type, { cancelable: true }))).toBe(false);
+      expect(doc.dispatchEvent(new Event(type, { cancelable: true }))).toBe(true);
+    }
+    touch(canvas, "pointerdown", 1, 150, 240);
+    touch(canvas, "pointerup", 1, 150, 240);
+    expect(sample().pointer).toMatchObject({ pressed: true, released: true, down: false });
+  }, { userAgent: "Mozilla/5.0 (iPhone)", maxTouchPoints: 5 });
+});
+
+test("independent game touches never request mouse capture or lose fast taps", () => {
+  withCanvas(({ input, canvas, sample, win }) => {
+    let locks = 0;
+    canvas.requestPointerLock = () => {
+      locks++;
+    };
+    input.setMode(2);
+    expect(touch(canvas, "pointerdown", 4, 12, 20).defaultPrevented).toBe(true);
+    input.lock();
+    expect(locks).toBe(0);
+    touch(canvas, "pointerdown", 7, 588, 344, "pen");
+    touch(canvas, "pointermove", 4, 21, 29);
+    touch(canvas, "pointermove", 4, 30, 38);
+    touch(canvas, "pointerup", 7, 588, 344, "pen");
+    const data = sample();
+    expect(data.viewport).toMatchObject({ web: true, touch: true, width: 1280 });
+    expect(data.touches.map((t) => [t.id, t.phase])).toEqual([
+      [4, "began"],
+      [7, "began"],
+      [4, "moved"],
+      [7, "ended"],
+    ]);
+    expect(data.touches[1]).toMatchObject({ position: [640, 360], pressure: 0.6, pen: true });
+    expect(data.touches[2].delta).toEqual([20, 20]);
+    expect(data.pointer.pressed).toBe(false);
+    expect(sample().touches).toEqual([]);
+    win.dispatchEvent(new Event("blur"));
+    expect(sample().touches.map((t) => t.phase)).toEqual(["cancelled"]);
+    expect(sample().touches).toEqual([]);
+  });
+});
+
+test("resizing cancels live contacts and reports the new display and pixel ratio", () => {
+  withCanvas(({ input, canvas, sample, win }) => {
+    input.setMode(2);
+    touch(canvas, "pointerdown", 1, 150, 240);
+    sample();
+    canvas.width = 540;
+    win.devicePixelRatio = 2;
+    win.dispatchEvent(new Event("resize"));
+    const next = sample();
+    expect(next.viewport).toMatchObject({ width: 360, pixelRatio: 2 });
+    expect(next.touches.map((t) => t.phase)).toEqual(["cancelled"]);
+    touch(canvas, "pointermove", 1, 160, 240);
+    expect(sample().touches).toHaveLength(0);
+  });
+});
+
+test("touch menus use the first finger only and drop cancelled gestures", () => {
+  withCanvas(({ input, canvas, sample }) => {
+    input.setMode(3);
+    touch(canvas, "pointerdown", 8, 588, 344);
+    touch(canvas, "pointerdown", 9, 12, 20);
+    touch(canvas, "pointerup", 8, 588, 344);
+    touch(canvas, "pointermove", 9, 66, 74);
+    expect(sample().pointer).toMatchObject({
+      x: 640,
+      y: 360,
+      pressed: true,
+      released: true,
+      down: false,
+    });
+    touch(canvas, "pointercancel", 9, 66, 74);
+    touch(canvas, "pointerdown", 10, 588, 344);
+    touch(canvas, "lostpointercapture", 10, 0, 0);
+    expect(sample().pointer).toMatchObject({ inside: false, down: false, pressed: false });
+    expect(sample().touches).toHaveLength(0);
+  });
+});
 
 test("function keys survive a quick tap, shortcuts and repeated keydown", () => {
   withCanvas(({ input, sample, key, win }) => {

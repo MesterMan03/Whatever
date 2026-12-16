@@ -10,6 +10,7 @@ use web_sys::HtmlCanvasElement;
 use web_time::Instant;
 use whatever_engine::{
     console::{ConsoleAction, DevConsole},
+    ecs::{CameraComponent, VolumetricQuality},
     presentation::{RateMeter, ScreenPanels, render_debug_overlay},
     renderer::{
         EguiOutput, PresentationSettings, RenderPoses, Renderer, WgpuContext, collect_lights,
@@ -44,6 +45,32 @@ pub struct Player {
     presented_tick: Option<u64>,
     frame_interval: f64,
     next_frame: f64,
+    profile_view: Option<ProfileView>,
+}
+
+// Only an opt-in diagnostic page sets these. Keep the mod's camera and
+// persisted settings unchanged when comparing render passes on a device.
+struct ProfileView {
+    single_sample: bool,
+    skip_volumetrics: bool,
+    skip_post: bool,
+    skip_scene: bool,
+}
+
+impl ProfileView {
+    fn camera(&self, source: &CameraComponent) -> CameraComponent {
+        let mut camera = source.clone();
+        if self.single_sample {
+            camera.msaa = 1;
+        }
+        if self.skip_volumetrics {
+            camera.volumetrics = VolumetricQuality::Off;
+        }
+        if self.skip_post {
+            camera.post_shader = None;
+        }
+        camera
+    }
 }
 
 fn error(e: anyhow::Error) -> JsError {
@@ -76,6 +103,7 @@ pub async fn open_player(canvas: HtmlCanvasElement, bytes: Vec<u8>) -> Result<Pl
         presented_tick: None,
         frame_interval: 0.,
         next_frame: 0.,
+        profile_view: None,
         title,
     })
 }
@@ -104,6 +132,53 @@ impl Player {
     ) -> Result<u32, JsError> {
         self.draw(width.max(1), height.max(1), seconds, state)
             .map_err(error)
+    }
+
+    #[wasm_bindgen(js_name = profileView)]
+    pub fn profile_view(
+        &mut self,
+        single_sample: bool,
+        skip_volumetrics: bool,
+        skip_post: bool,
+        skip_scene: bool,
+    ) {
+        self.profile_view = (single_sample || skip_volumetrics || skip_post || skip_scene)
+            .then_some(ProfileView {
+                single_sample,
+                skip_volumetrics,
+                skip_post,
+                skip_scene,
+            });
+    }
+
+    /// The frame counter advances only when draw actually submits a scene.
+    /// Keep diagnostic serialization off the normal presentation path.
+    #[wasm_bindgen(js_name = profileSample)]
+    pub fn profile_sample(&self) -> String {
+        let tick = self.simulation.latest_tick();
+        let frame = &self.renderer.timings;
+        serde_json::json!({
+            "frame": frame.frame_number,
+            "fpsCap": self.console.fps_cap,
+            "tick": tick.tick_number,
+            "tickMs": tick.total_ms,
+            "scriptsMs": tick.scripts_ms,
+            "physicsMs": tick.physics_ms,
+            "renderCpuMs": frame.cpu_ms,
+            "encodeMs": frame.encode_ms,
+            "submitMs": frame.submit_ms,
+            "gpuMs": frame.gpu_ms,
+            "draws": frame.draw_calls,
+            "shadowDraws": frame.lighting.shadow_draws,
+            "visibleLights": frame.lighting.visible,
+            "reflectionPasses": frame.reflections.passes,
+            "entities": tick.entities,
+            "width": frame.width,
+            "height": frame.height,
+            "renderWidth": frame.render_width,
+            "renderHeight": frame.render_height,
+        })
+        .to_string()
     }
 
     pub fn shutdown(&mut self) -> Result<(), JsError> {
@@ -215,6 +290,12 @@ impl Player {
             let now = Instant::now();
             let camera = frame
                 .main_camera
+                .filter(|_| {
+                    !self
+                        .profile_view
+                        .as_ref()
+                        .is_some_and(|view| view.skip_scene)
+                })
                 .as_ref()
                 .filter(|id| world.is_active(id))
                 .and_then(|id| {
@@ -228,7 +309,14 @@ impl Player {
                 .map(|(pose, cam)| view_proj_from_entity(pose, cam, self.renderer.aspect));
             let pos = camera.as_ref().map(|(pose, _)| pose.position.into());
             self.poses.sync(&mut self.renderer, world, vfs, now);
-            self.renderer.configure_camera(camera.map(|(_, cam)| cam));
+            let source = camera.map(|(_, cam)| cam);
+            let override_camera = self
+                .profile_view
+                .as_ref()
+                .zip(source)
+                .map(|(view, cam)| view.camera(cam));
+            self.renderer
+                .configure_camera(override_camera.as_ref().or(source));
             self.renderer.update_lighting(collect_lights(world));
             self.renderer.render(vp, pos, Some(&ui), vfs)?;
             self.renderer.timings.vsync = true;

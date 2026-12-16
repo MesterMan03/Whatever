@@ -6,6 +6,64 @@ use crate::mods::ModManifest;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TouchPhase {
+    Began,
+    Moved,
+    Stationary,
+    Ended,
+    Cancelled,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TouchInput {
+    pub id: i32,
+    pub phase: TouchPhase,
+    pub position: [f32; 2],
+    pub delta: [f32; 2],
+    pub pressure: f32,
+    pub pen: bool,
+}
+
+/// Dimensions and safe insets are in the same logical space as PointerInput.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Viewport {
+    pub width: f32,
+    pub pixel_ratio: f32,
+    pub refresh_rate: Option<f32>,
+    pub insets: [f32; 4],
+    pub os: String,
+    pub web: bool,
+    pub touch: bool,
+    pub mouse: bool,
+    pub keyboard: bool,
+    pub gamepad: bool,
+    pub haptics: bool,
+    pub microphone: bool,
+}
+
+impl Viewport {
+    pub fn native(width: u32, height: u32, pixel_ratio: f32, refresh_rate: Option<f32>) -> Self {
+        let xbox = cfg!(target_vendor = "uwp");
+        Self {
+            width: width as f32 * 720. / height.max(1) as f32,
+            pixel_ratio,
+            refresh_rate,
+            insets: [0.; 4],
+            os: if xbox { "xbox" } else { std::env::consts::OS }.to_owned(),
+            web: false,
+            touch: false,
+            mouse: !xbox,
+            keyboard: true,
+            gamepad: true,
+            haptics: true,
+            microphone: true,
+        }
+    }
+}
+
 /// Optional viewport-relative pointer and text input. Kept separate from
 /// captured mouse motion so legacy scripts never see menu clicks as gameplay.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -124,6 +182,8 @@ pub enum EngineMessage {
         error: Option<String>,
     },
     Init {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        viewport: Option<Viewport>,
         initial_scene: Option<crate::scene::LoadedScene>,
         mod_id: String,
         engine_version: String,
@@ -155,6 +215,10 @@ pub enum EngineMessage {
         mouse_buttons_released: Box<[String]>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pointer: Option<PointerInput>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        touches: Vec<TouchInput>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        viewport: Option<Viewport>,
         controllers: crate::gamepad::ControllerInput,
     },
     AssetResponse {

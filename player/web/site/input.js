@@ -24,7 +24,42 @@ export function rumble(low, high, duration) {
   })?.catch(() => {});
 }
 
+// Keep browser identification best-effort. The input policy uses observed
+// capabilities, including touch on a desktop and a mouse on a tablet.
+function viewport(canvas) {
+  const agent = navigator.userAgent || "";
+  const os = /Android/.test(agent) ? "android"
+    : /iPad|iPhone|iPod/.test(agent) || (/Macintosh/.test(agent) && navigator.maxTouchPoints > 1) ? "ios"
+    : /Windows/.test(agent) ? "windows" : /Macintosh/.test(agent) ? "macos"
+    : /Linux/.test(agent) ? "linux" : "unknown";
+  const mouse = !!window.matchMedia?.("(any-pointer: fine)").matches;
+  const touch = navigator.maxTouchPoints > 0;
+  const info = {
+    os, web: true, touch, mouse, keyboard: !touch || mouse, gamepad: !!navigator.getGamepads,
+    microphone: false, haptics: false, refreshRate: null,
+    pixelRatio: 1, width: 1280, insets: [0, 0, 0, 0],
+  };
+  function measure() {
+    info.pixelRatio = window.devicePixelRatio || 1;
+    const probe = document.getElementById?.("insets");
+    if (!probe) return;
+    const style = getComputedStyle(probe);
+    const scale = 720 / Math.max(1, canvas.getBoundingClientRect().height);
+    info.insets = ["Top", "Right", "Bottom", "Left"].map(side =>
+      (parseFloat(style["padding" + side]) || 0) * scale);
+  }
+  measure();
+  window.addEventListener("resize", measure);
+  window.visualViewport?.addEventListener("resize", measure);
+  return info;
+}
+
 export function controls(canvas, hint, unlock) {
+  const screen = viewport(canvas);
+  const contacts = new Map();
+  let touches = [];
+  let primary = null;
+  let usingTouch = screen.touch && !screen.mouse;
   const keys = new Set();
   const buttons = new Set();
   const pointer = { x: 0, y: 0, width: 1280, inside: false, down: false, text: "" };
@@ -45,17 +80,25 @@ export function controls(canvas, hint, unlock) {
     pointer.scroll = 0;
   }
   function clear() {
+    for (const [id, contact] of contacts) {
+      touches.push({ ...contact, id, phase: "cancelled", delta: [0, 0], pressure: 0 });
+    }
+    contacts.clear();
+    primary = null;
     keys.clear();
     buttons.clear();
     pointer.down = false;
     resetEdges();
   }
   clear();
+  window.addEventListener("resize", () => {
+    if (contacts.size) clear();
+  });
   function showHint() {
-    hint.hidden = !mode || pointing() || captured() || lockPending;
+    hint.hidden = usingTouch || !mode || pointing() || captured() || lockPending;
   }
   function lock() {
-    if (pointing() || !mode || captured() || lockPending) return;
+    if (usingTouch || pointing() || !mode || captured() || lockPending) return;
     if (!canvas.requestPointerLock) {
       hint.textContent = "Mouse capture requires a browser with pointer lock.";
       showHint();
@@ -78,6 +121,7 @@ export function controls(canvas, hint, unlock) {
   window.addEventListener("blur", clear);
   document.addEventListener("visibilitychange", clear);
   window.addEventListener("keydown", event => {
+    screen.keyboard = true;
     if (mode && !event.repeat) unlock();
     if (!mode || event.metaKey || (event.altKey && event.code !== "Enter")) return;
     if ((event.code === "Enter" && event.altKey) || event.code === "F11") {
@@ -104,7 +148,62 @@ export function controls(canvas, hint, unlock) {
     pointer.y = (event.clientY - rect.top) * scale;
     pointer.inside = true;
   }
-  canvas.addEventListener("contextmenu", event => event.preventDefault());
+  function contact(event, phase) {
+    if ((event.pointerType !== "touch" && event.pointerType !== "pen") || !mode) return;
+    const id = event.pointerId;
+    const old = contacts.get(id);
+    if (!old && phase !== "began") return;
+    if (event.cancelable) event.preventDefault();
+    if (phase === "began") {
+      if (old) return;
+      canvas.focus({ preventScroll: true });
+      usingTouch = screen.touch = true;
+      showHint();
+      if (captured()) document.exitPointerLock();
+      unlock();
+      if (!contacts.size && pointing()) primary = id;
+      canvas.setPointerCapture?.(id);
+    }
+    const rect = canvas.getBoundingClientRect();
+    const scale = 720 / Math.max(1, rect.height);
+    const position = phase === "cancelled" ? old.position :
+      [(event.clientX - rect.left) * scale, (event.clientY - rect.top) * scale];
+    const delta = old ? [position[0] - old.position[0], position[1] - old.position[1]] : [0, 0];
+    const down = phase !== "ended" && phase !== "cancelled";
+    const sample = { id, position, delta, phase, pressure: event.pressure ?? 0, pen: event.pointerType === "pen" };
+    if (old?.phase === "moved" && touches.includes(old)) {
+      old.delta[0] += delta[0];
+      old.delta[1] += delta[1];
+      old.position = position;
+      old.pressure = sample.pressure;
+      old.phase = phase;
+    } else {
+      touches.push(sample);
+      if (down) contacts.set(id, sample);
+    }
+    if (!down) contacts.delete(id);
+    // Only the first finger in pointer/text mode emulates UI clicks.
+    // Never promote an already-held second finger or synthesize gameplay fire.
+    if (id === primary) {
+      [pointer.x, pointer.y] = position;
+      pointer.down = down;
+      pointer.inside = phase !== "cancelled";
+      if (phase === "began") pointer.pressed = true;
+      if (phase === "ended") pointer.released = true;
+      if (phase === "cancelled") pointer.pressed = false;
+      if (!down) primary = null;
+    }
+  }
+  for (const [type, phase] of Object.entries({
+    pointerdown: "began", pointermove: "moved", pointerup: "ended",
+    pointercancel: "cancelled", lostpointercapture: "cancelled",
+  })) canvas.addEventListener(type, event => contact(event, phase), { passive: false });
+  // A long press can select the canvas itself in WebKit. Pointer events
+  // already handle game taps. Leave the loader and copyable reports alone.
+  const prevent = event => { if (event.cancelable) event.preventDefault(); };
+  for (const type of ["contextmenu", "selectstart", "dragstart"])
+    canvas.addEventListener(type, prevent);
+  if (screen.os === "ios") canvas.addEventListener("touchstart", prevent, { passive: false });
   canvas.addEventListener("mousemove", event => {
     if (captured()) {
       motion[0] += event.movementX;
@@ -113,6 +212,9 @@ export function controls(canvas, hint, unlock) {
   });
   canvas.addEventListener("mouseleave", () => { pointer.inside = false; });
   canvas.addEventListener("mousedown", event => {
+    if (event.sourceCapabilities?.firesTouchEvents) return;
+    usingTouch = false;
+    screen.mouse = true;
     canvas.focus({ preventScroll: true });
     unlock();
     if (pointing()) {
@@ -142,8 +244,9 @@ export function controls(canvas, hint, unlock) {
     setMode(next) {
       if (next === mode) return;
       if (mode === 5 || next === 5 || !next) clear();
+      if (next < 3 || mode < 3) primary = null;
       mode = next;
-      pointer.down = false;
+      if (primary === null) pointer.down = false;
       buttons.clear();
       if (pointing() || !mode) {
         if (captured()) document.exitPointerLock();
@@ -153,10 +256,14 @@ export function controls(canvas, hint, unlock) {
     sample() {
       const focused = document.hasFocus() && !document.hidden;
       pointer.width = 720 * canvas.width / Math.max(1, canvas.height);
+      screen.width = pointer.width;
+      screen.pixelRatio = window.devicePixelRatio || 1;
       const data = JSON.stringify({
+        touches, viewport: screen,
         keys: [...keys], pressed, released, buttons: [...buttons], down, up,
         motion, captured: captured(), focused, pointer, pad: focused ? samplePad() : null,
       });
+      touches = [];
       resetEdges();
       return data;
     },

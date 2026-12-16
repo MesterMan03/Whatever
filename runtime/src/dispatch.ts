@@ -30,7 +30,7 @@ import {
 } from "./components/audio.ts";
 
 import { _installDispatcher } from "./transport.ts";
-import { Input, _updateInput, type KeyCode } from "./input.ts";
+import { Input, _updateInput, _updateViewport, type KeyCode } from "./input.ts";
 import { _updateTime } from "./time.ts";
 import { _advanceOrchestra, _stopOrchestra } from "./orchestra.ts";
 
@@ -50,6 +50,7 @@ type _EngineMsg =
     }
   | {
       type: "Init";
+      viewport?: import("./input.ts").ViewportInput;
       initial_scene?: {
         path?: string;
         entity_ids: string[];
@@ -71,6 +72,8 @@ type _EngineMsg =
       focused?: boolean;
       console_open?: boolean;
       pointer?: import("./input.ts").PointerInput;
+      touches?: readonly import("./input.ts").TouchPoint[];
+      viewport?: import("./input.ts").ViewportInput;
       mouse_buttons?: import("./input.ts").MouseButtonCode[];
       mouse_buttons_released?: import("./input.ts").MouseButtonCode[];
       controllers?: import("./controllers.ts").ControllerFrame;
@@ -176,6 +179,8 @@ export function _dispatch(msg: _EngineMsg): void {
       msg.pointer,
       msg.focused,
       msg.console_open,
+      msg.touches,
+      msg.viewport,
     );
     const fail = (error: unknown): void => {
       _send({ type: "Log", level: "error", message: "Tick handler failed: " + String(error) });
@@ -330,6 +335,7 @@ export function _dispatch(msg: _EngineMsg): void {
   }
 
   if (msg.type === "Init") {
+    _updateViewport(msg.viewport);
     _startupScene.data = msg.initial_scene ? scriptFields(msg.initial_scene) : null;
     initialized = true;
   }

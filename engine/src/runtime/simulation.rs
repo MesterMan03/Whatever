@@ -724,6 +724,8 @@ impl Simulation {
             pointer,
             unfocused,
             console_open,
+            touches,
+            viewport,
         ) = if let Some(input) = &mut self.scripted_input {
             input.take_tick()
         } else if let Ok(mut input) = self.shared.input.lock() {
@@ -749,6 +751,8 @@ impl Simulation {
             controllers,
             mouse_buttons_released: mouse_buttons_released.into_boxed_slice(),
             pointer,
+            touches,
+            viewport,
         };
         self.profile.mark("Audio and input");
         // The registry supplies dependency/load order.
@@ -798,6 +802,12 @@ impl Simulation {
             self.script_host.send(
                 &id,
                 &EngineMessage::Init {
+                    viewport: self
+                        .shared
+                        .input
+                        .lock()
+                        .ok()
+                        .and_then(|i| i.viewport.clone()),
                     initial_scene: self.initial_scene.clone(),
                     mod_id: id.clone(),
                     engine_version: env!("CARGO_PKG_VERSION").into(),

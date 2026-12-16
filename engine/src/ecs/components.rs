@@ -52,6 +52,7 @@ pub struct ScreenPanel {
     pub background: [f32; 4],
     pub border: [f32; 4],
     pub border_width: f32,
+    pub circle: bool,
     pub padding: f32,
     pub font_size: f32,
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -75,6 +76,7 @@ impl Default for ScreenPanel {
             background: [0.; 4],
             border: [1.; 4],
             border_width: 0.,
+            circle: false,
             padding: 8.,
             font_size: 18.,
             font: String::new(),

@@ -13,6 +13,10 @@ sets `Engine.mode` before module evaluation, and delivers `Init` when native
 runtime/window readiness permits. Modules must finish evaluating before `Init`;
 move work waiting for later events/timers into an init handler.
 
+## Viewport and touch delivery
+
+Client `Init` and changed `Tick` messages carry an optional `viewport` with logical width, device pixel ratio, nullable refresh rate, safe insets (top, right, bottom, left), OS, web flag and capability flags. The SDK retains the previous metrics across unchanged ticks and suspension. The WebGPU adapter supplies `touches` separately from the optional menu pointer. Each tick drains ordered contact samples and retains stationary contacts with zero delta. Ending or cancelling a contact removes it from the next tick. The SDK updates these values before component hooks.
+
 ## Wasm boundary
 
 The engine-owned guest exports `initialize`, `allocate`, `deallocate`,

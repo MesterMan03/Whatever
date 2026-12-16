@@ -204,14 +204,19 @@ impl Glass {
                 continue;
             };
             stats.candidates += 1;
-            let tests = self.tests.get_or_insert_with(|| Tests::new(&ctx.device));
-            let (query, visible) = tests.test(id, mesh.batches.len(), now);
-            if let Some(receiver) = mesh.receiver.as_deref_mut() {
-                receiver.query = query;
-            }
-            if !visible {
-                stats.occluded += 1;
-                continue;
+            // wgpu 25's browser backend stubs both occlusion query commands.
+            // Resolving an unwritten slot returns zero even for visible glass.
+            // On WebGPU use the clipped aperture and normal budget alone.
+            if !cfg!(target_arch = "wasm32") {
+                let tests = self.tests.get_or_insert_with(|| Tests::new(&ctx.device));
+                let (query, visible) = tests.test(id, mesh.batches.len(), now);
+                if let Some(receiver) = mesh.receiver.as_deref_mut() {
+                    receiver.query = query;
+                }
+                if !visible {
+                    stats.occluded += 1;
+                    continue;
+                }
             }
             stats.visible += 1;
             Group::insert(&mut groups, pane);

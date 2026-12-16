@@ -3,7 +3,7 @@ use crate::{
     ecs::{EntityId, World},
     script::{
         RenderCommand,
-        ipc::{EngineMessage, PointerInput, ScriptMessage},
+        ipc::{EngineMessage, PointerInput, ScriptMessage, TouchInput, TouchPhase, Viewport},
     },
 };
 use std::sync::{
@@ -21,6 +21,9 @@ pub struct RuntimeInput {
     pub unfocused: bool,
     pub console_open: bool,
     pub pointer: Option<PointerInput>,
+    pub viewport: Option<Viewport>,
+    pub last_viewport: Option<Viewport>,
+    pub touches: Vec<TouchInput>,
     pub mouse_buttons: Vec<String>,
     pub mouse_buttons_pressed: Vec<String>,
     pub mouse_buttons_released: Vec<String>,
@@ -36,6 +39,8 @@ type TickInput = (
     Option<PointerInput>,
     bool,
     bool,
+    Vec<TouchInput>,
+    Option<Viewport>,
 );
 impl RuntimeInput {
     pub fn update_keys(&mut self, mut keys: Vec<String>) {
@@ -52,7 +57,42 @@ impl RuntimeInput {
         }
         self.keys = keys;
     }
+    // A render frame can span zero or several ticks. Coalesce motion while
+    // retaining ordered begin/end pairs, including taps between two ticks.
+    pub fn push_touch(&mut self, touch: TouchInput) {
+        if let Some(last) = self.touches.iter_mut().rev().find(|t| t.id == touch.id)
+            && matches!(last.phase, TouchPhase::Stationary | TouchPhase::Moved)
+        {
+            let [x, y] = last.delta;
+            *last = touch;
+            last.delta[0] += x;
+            last.delta[1] += y;
+        } else {
+            self.touches.push(touch);
+        }
+    }
     pub fn take_tick(&mut self) -> TickInput {
+        // The SDK retains the most recent metrics. Avoid sending the same
+        // metadata through every mod VM on every simulation step.
+        let viewport = if self.viewport != self.last_viewport {
+            self.last_viewport.clone_from(&self.viewport);
+            self.viewport.clone()
+        } else {
+            None
+        };
+        let touches = std::mem::take(&mut self.touches);
+        for touch in &touches {
+            match touch.phase {
+                TouchPhase::Ended | TouchPhase::Cancelled => {
+                    self.touches.retain(|t| t.id != touch.id)
+                }
+                _ => self.push_touch(TouchInput {
+                    phase: TouchPhase::Stationary,
+                    delta: [0.; 2],
+                    ..touch.clone()
+                }),
+            }
+        }
         let pointer = self.pointer.clone();
         if let Some(p) = &mut self.pointer {
             p.pressed = false;
@@ -86,6 +126,8 @@ impl RuntimeInput {
             pointer,
             self.unfocused,
             self.console_open,
+            touches,
+            viewport,
         )
     }
 }
@@ -244,6 +286,34 @@ mod tests {
             events: vec![],
             client_commands: vec![],
         }
+    }
+    #[test]
+    fn touch_taps_and_motion_cross_frame_boundaries_once() {
+        let mut input = RuntimeInput::default();
+        let sample = |id, phase, x| TouchInput {
+            id,
+            phase,
+            position: [x, 7.],
+            delta: [x, 0.],
+            pressure: 0.5,
+            pen: false,
+        };
+        input.push_touch(sample(1, TouchPhase::Began, 0.));
+        input.push_touch(sample(2, TouchPhase::Began, 0.));
+        input.push_touch(sample(1, TouchPhase::Ended, 0.));
+        input.push_touch(sample(2, TouchPhase::Moved, 2.));
+        input.push_touch(sample(2, TouchPhase::Moved, 3.));
+        let samples = input.take_tick().10;
+        assert_eq!(samples.len(), 4);
+        assert_eq!(samples[2].phase, TouchPhase::Ended);
+        assert_eq!(samples[3].delta, [5., 0.]);
+        let held = input.take_tick().10;
+        assert_eq!(held.len(), 1);
+        assert_eq!(held[0].phase, TouchPhase::Stationary);
+        assert_eq!(held[0].delta, [0.; 2]);
+        input.push_touch(sample(2, TouchPhase::Cancelled, 0.));
+        assert_eq!(input.take_tick().10[0].phase, TouchPhase::Cancelled);
+        assert!(input.take_tick().10.is_empty());
     }
     #[test]
     fn button_edges_are_drained_once_and_capture_loss_discards_them() {

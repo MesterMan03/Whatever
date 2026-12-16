@@ -85,7 +85,19 @@ Prefab JSON and library imports: [`docs/ASSETS.md`](../docs/ASSETS.md).
 Tick payloads include `mouseCaptured`; `mouseDelta` is `[0, 0]` while uncaptured.
 Pending mouse motion is discarded on release, including for busy async handlers.
 
+### Display and platform
+
+- `Display.width`, `Display.height`, `Display.pixelRatio`, `Display.refreshRate`
+- `Display.orientation`, `Display.safeArea: SafeArea`
+- `Platform.os: PlatformOS`, `Platform.runtime`, `Platform.capabilities: PlatformCapabilities`
+
 ### `Input`
+
+- `Input.touches: readonly TouchPoint[]`
+- `const gestures = new GestureTracker()`
+- `gestures.update(samples, deltaSeconds): readonly Gesture[]`
+- `gestures.reset()`
+- [Touch and display conventions](../docs/SCRIPTING.md#touch-input-display-and-platform)
 
 Read-only input for the current tick, available in component hooks and any other
 function without a tick listener.
@@ -366,7 +378,7 @@ Omnidirectional point light. Position comes from `core:transform`.
 
 ### `BuiltInComponents.ScreenPanel`
 
-- `new BuiltInComponents.ScreenPanel({ surfaceScale?, anchor?, offset?, size?, text?, color?, background?, border?, borderWidth?, padding?, fontSize?, monospace?, align?, order? })` for `core:screen_panel`
+- `new BuiltInComponents.ScreenPanel({ surfaceScale?, anchor?, offset?, size?, text?, color?, background?, border?, borderWidth?, circle?, padding?, fontSize?, monospace?, align?, order? })` for `core:screen_panel`
 
 ### `BuiltInComponents.SpotLight`
 

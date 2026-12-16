@@ -164,8 +164,9 @@ Engine.on('init', () => {
   const layer = bar.getComponent(C.ScreenPanel)!;
   if (layer.surfaceScale !== 2) throw Error("missing surface density");
   layer.surfaceScale = 1.5;
-  const child = Scene.addScreenPanel({ text: "Child", borderWidth: 1, order: 2 }).setParent(bar);
+  const child = Scene.addScreenPanel({ text: "Child", borderWidth: 1, circle: true, order: 2 }).setParent(bar);
   const view = child.getComponent(C.ScreenPanel)!;
+  if (!view.circle || layer.circle) throw Error("circle option");
   view.offset[0] = 17;
   view.text = "Saved";
   if(child.getComponent("core:screen_panel")?.offset[0] !== 17) throw Error("live panel");
