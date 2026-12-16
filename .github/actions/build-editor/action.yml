@@ -1,0 +1,65 @@
+name: Build and test native editor
+description: Compile the release workspace and run platform and Rust checks
+runs:
+  using: composite
+  steps:
+    - uses: dtolnay/rust-toolchain@stable
+      id: rust
+      with:
+        components: rustfmt, clippy
+    - uses: Swatinem/rust-cache@v2
+      with:
+        shared-key: editor
+        # Windows uses dedicated target caches to keep native tools intact.
+        key: ${{ runner.os == 'Windows' && 'registry-only-editor' || 'portable-editor' }}
+        cache-targets: ${{ runner.os != 'Windows' }}
+        cache-on-failure: true
+    - name: Restore optimized build outputs
+      uses: actions/cache/restore@v4
+      id: release-cache
+      with:
+        path: target/release
+        key: editor-release-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml', '.cargo/config*') }}
+        restore-keys: |
+          editor-release-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.cachekey }}-
+    - name: Linux desktop and packaging dependencies
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y --no-install-recommends pkg-config patchelf libxkbcommon-dev libwayland-dev libx11-dev libxrandr-dev libxi-dev libxinerama-dev libxcursor-dev libasound2-dev libudev-dev libgl1 libegl1 libvulkan1 mesa-vulkan-drivers
+    - name: Install Open Watcom for the DOS launcher stub
+      if: runner.os == 'Windows'
+      uses: open-watcom/setup-watcom@v1
+      with:
+        version: '2.0-64'
+        tag: '2026-11-01-Build'
+        target: dos
+    - uses: ./.github/actions/build-embedded-runtime
+    - name: Check graphics backend selection
+      shell: bash
+      run: bun tools/check-graphics-backends.ts
+    - name: Check Xbox graphics backend selection
+      shell: bash
+      if: runner.os == 'Windows'
+      run: bun tools/check-graphics-backends.ts x86_64-uwp-windows-msvc
+    - name: Check Rust formatting and lints
+      shell: bash
+      run: |
+        cargo fmt --all -- --check
+        cargo clippy --workspace --all-targets --release --locked -- -D warnings
+    - name: Check mod formatting
+      shell: bash
+      run: bun run format:check
+    - name: Build release workspace
+      shell: bash
+      run: bun tools/build-native.ts --release
+    - name: Save optimized build outputs before testing and packaging
+      if: steps.release-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: target/release
+        key: ${{ steps.release-cache.outputs.cache-primary-key }}
+    - name: Run release Rust tests
+      shell: bash
+      run: cargo test --workspace --release --locked -- --include-ignored

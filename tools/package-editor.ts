@@ -68,8 +68,9 @@ for (const name of ["wmod", "Whatever", "whatever-launcher", "whatever-editor"])
 }
 if (run([wmod, "--version"]).trim() !== `wmod ${releaseVersion}`)
   throw Error("wmod binary does not match the release version; rebuild the workspace.");
-// The runtime kit contains the player and its shared native libraries.
-if (platform === "windows") {
+// CI builds both kits on a parallel runner. The relocated exports below
+// check the engine version and VM selection in each kit on either path.
+if (platform === "windows" && !process.argv.includes("--prebuilt-xbox")) {
   const kitBuild = spawnSync(process.execPath, [join(repository, "tools/xbox-player/package-jsc.ts"), "--kit-only"], {
     cwd: repository, stdio: "inherit", windowsHide: true,
   });

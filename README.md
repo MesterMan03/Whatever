@@ -346,6 +346,9 @@ tools/                  VM builds, generated assets and integration tests
   tests/studio.ts       Packed-game Studio workflow and headless player checks
   tests/studio-report.ts  Local walkthrough, screenshots and validation results
   generate-starter.py   Reproducible official library content generation
+.github/actions/
+  build-embedded-runtime/  Build the SDK, compiler and embedded Wasm guest
+  build-editor/         Shared native release build, cache and Rust checks
 .github/workflows/
   editor.yml            Build/test portable archives and installers on Windows/Linux/macOS
   release.yml           Publish the same tested distributions on version tags
