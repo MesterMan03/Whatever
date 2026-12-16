@@ -235,8 +235,8 @@ jobs:
             target/markbench-qa/
           if-no-files-found: ignore
 
-  windows-exports:
-    name: Windows Xbox and WebGPU players
+  windows-xbox:
+    name: Windows Xbox players
     runs-on: windows-2025
     timeout-minutes: 150
     outputs:
@@ -252,7 +252,12 @@ jobs:
           cache-targets: false
       - uses: ./.github/actions/build-embedded-runtime
       - name: Install Rust sources for the Xbox player
-        run: rustup toolchain install nightly-2026-09-15 --profile minimal --component rust-src
+        id: nightly
+        shell: bash
+        run: |
+          toolchain=nightly-2026-09-15
+          rustup toolchain install "$toolchain" --profile minimal --component rust-src
+          echo "library=$(rustc +$toolchain --print sysroot)/lib/rustlib/src/rust/library" >> "$GITHUB_OUTPUT"
       # The DLL and both license files are independent of Whatever's version.
       # An exact key avoids mixing WebKit revisions, compiler flags or UWP patches.
       - name: Restore standalone Xbox JavaScriptCore
@@ -276,30 +281,60 @@ jobs:
         with:
           path: target/xbox-jsc/runtime
           key: ${{ steps.xbox-jsc.outputs.cache-primary-key }}
-      # Cargo rechecks the dependencies and sources for each build. Keep the
-      # two feature sets separate and never restore the kit completion markers.
-      - name: Cache Windows cross-compilation outputs
+      # Cargo still uses mtimes for build-script inputs in rust-src. Restore
+      # the pinned sources with their matching intermediates. Each VM gets
+      # its own final DLL and the kit completion markers stay out of the cache.
+      - name: Cache Xbox Rust dependencies and pinned standard library sources
         uses: actions/cache@v4
         with:
           path: |
+            ${{ steps.nightly.outputs.library }}
             target/xbox-player/cargo/host
-            target/xbox-player/cargo/target
-            target/xbox-jsc/cargo/target
-            target/wasm32-unknown-unknown/release
-            target/web-tools
-          key: editor-cross-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('tools/xbox-player/build-engine.ts') }}-${{ hashFiles('Cargo.lock') }}
+            target/xbox-player/cargo/build
+          key: editor-xbox-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('tools/xbox-player/build-engine.ts') }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
-            editor-cross-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('tools/xbox-player/build-engine.ts') }}-
-      # Host proc macros for the wasm target live outside its target directory.
-      - name: Cache WebGPU host dependencies
+            editor-xbox-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('tools/xbox-player/build-engine.ts') }}-
+      - name: Build and verify both Xbox runtime kits
+        env:
+          WHATEVER_XBOX_BUILD_DIR: ${{ github.workspace }}/target/xbox-player/cargo/build
+        run: bun tools/xbox-player/package-jsc.ts --kit-only
+      - uses: actions/upload-artifact@v4
+        id: players
+        with:
+          name: windows-xbox-${{ github.run_attempt }}
+          retention-days: 3
+          compression-level: 1
+          if-no-files-found: error
+          path: |
+            target/xbox-player/kit/
+            target/xbox-jsc/kit/
+
+  windows-web:
+    name: Windows WebGPU player
+    runs-on: windows-2025
+    timeout-minutes: 60
+    outputs:
+      artifact: ${{ steps.web.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        id: rust
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: editor
+          cache-targets: false
+      - uses: ./.github/actions/build-embedded-runtime
+      # Keep host proc macros and their wasm dependents from the same build.
+      - name: Cache WebGPU dependencies and wasm-bindgen
         uses: actions/cache@v4
         with:
           path: |
             target/release
-            !target/release/jsc
-          key: editor-web-host-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}
+            target/wasm32-unknown-unknown/release
+            target/web-tools
+          key: editor-web-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
-            editor-web-host-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.cachekey }}-
+            editor-web-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.cachekey }}-
       - name: Build WebGPU player for the portable editor
         shell: bash
         run: |
@@ -308,23 +343,18 @@ jobs:
           cargo install wasm-bindgen-cli --version 0.2.121 --locked
           bun run build:web
           bun run test:web
-      - name: Build and verify both Xbox runtime kits
-        run: bun tools/xbox-player/package-jsc.ts --kit-only
       - uses: actions/upload-artifact@v4
-        id: players
+        id: web
         with:
-          name: windows-players-${{ github.run_attempt }}
+          name: windows-web-${{ github.run_attempt }}
           retention-days: 3
           compression-level: 1
           if-no-files-found: error
-          path: |
-            target/web-player/
-            target/xbox-player/kit/
-            target/xbox-jsc/kit/
+          path: target/web-player/
 
   windows:
     name: Editor (windows)
-    needs: [windows-native, windows-exports]
+    needs: [windows-native, windows-xbox, windows-web]
     runs-on: windows-2025
     timeout-minutes: 45
     env:
@@ -342,9 +372,14 @@ jobs:
           merge-multiple: true
       - uses: actions/download-artifact@v4
         with:
-          artifact-ids: ${{ needs.windows-exports.outputs.artifact }}
+          artifact-ids: ${{ needs.windows-xbox.outputs.artifact }}
           merge-multiple: true
           path: target
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.windows-web.outputs.artifact }}
+          merge-multiple: true
+          path: target/web-player
       - name: Assemble, relocate, smoke-test and archive editor
         run: bun tools/package-editor.ts --prebuilt-xbox
       - uses: actions/setup-dotnet@v4

@@ -88,12 +88,19 @@ const pins = new Set(packages(lock).map(p => [p.name, p.version, p.checksum].joi
 for (const p of packages(read(join(stage, "Cargo.lock")))) {
   if (p.checksum && !pins.has([p.name, p.version, p.checksum].join("/"))) throw Error(`Unpinned package ${p.name}`);
 }
-// A fresh runner reinstalls rust-src and restages the local crates. Compare
-// their contents so new timestamps do not force a full rebuild of std and
-// every Xbox dependency in a restored Cargo target directory.
+// The nightly flag enables the content fingerprint method, but Cargo
+// defaults to mtime unless we select it. CI shares dependency intermediates
+// across the two VM feature sets while keeping their final DLLs separate.
+const buildDir = process.env.WHATEVER_XBOX_BUILD_DIR;
 const build = Bun.spawnSync([...cargo, "build", "--locked", "--release", "-Zbuild-std=std,panic_abort", "-Zchecksum-freshness", "--target", target], {
   cwd: stage, stdout: "inherit", stderr: "inherit",
-  env: { ...hostEnv, RUSTFLAGS: "-C panic=abort", CARGO_TARGET_DIR: join(stage, "target"), WHATEVER_LINKED_GUEST: join(stage,"engine-guest.bin") },
+  env: {
+    ...hostEnv,
+    RUSTFLAGS: "-C panic=abort",
+    CARGO_TARGET_DIR: join(stage, "target"),
+    ...(buildDir && { CARGO_BUILD_BUILD_DIR: buildDir, CARGO_BUILD_FINGERPRINT: "content" }),
+    WHATEVER_LINKED_GUEST: join(stage, "engine-guest.bin"),
+  },
 });
 if (build.exitCode === 0) {
   // Verify the final linker output, including section permissions. An ordinary

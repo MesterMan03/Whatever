@@ -91,9 +91,12 @@ Windows CI caches the standalone DLL, its two license files and a checksum in
 packaging. A clean runner rebuilds missing or damaged files from source.
 The WebKit checkout and CMake tree stay local. Cargo caches the VM compiler,
 the two Xbox player builds and WebGPU build outputs separately from this DLL.
-The pinned Xbox nightly checks source contents so a fresh installation of
-`rust-src` can reuse the same standard library and its dependents.
-The editor still assembles and checks the kits for the current engine.
+Windows CI selects content fingerprints on the pinned Xbox nightly. It
+restores the matching `rust-src` files alongside the dependencies because
+Cargo still checks build script inputs by timestamp. The two Xbox builds
+share Cargo intermediates via `WHATEVER_XBOX_BUILD_DIR`, keep separate DLLs
+and check the VM and linked guest in each one. The editor still assembles
+and checks both kits for the current engine.
 
 Check for `"script_vm": "xbox-jsc-trusted"` in `build.json` and
 `Layout/JavaScriptCore.dll`. Press F1 on a keyboard to see the running VM.
