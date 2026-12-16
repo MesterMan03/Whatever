@@ -89,7 +89,9 @@ Windows CI caches the standalone DLL, its two license files and a checksum in
 `build-jsc.ps1` (including its pinned WebKit revision or toolchain) or
 `jsc-uwp.patch` selects a new cache. The helper verifies the files before
 packaging. A clean runner rebuilds missing or damaged files from source.
-The WebKit checkout and CMake tree stay local. Cargo caches the VM compiler,
+The WebKit checkout and CMake tree stay local. The desktop WebKit archive
+used for ICU and CRT libraries has a separate cache. `setup-jsc.ps1` checks
+its pinned SHA-256 on each use. Cargo caches the VM compiler,
 the two Xbox player builds and WebGPU build outputs separately from this DLL.
 Windows CI selects content fingerprints on the pinned Xbox nightly. It
 restores the matching `rust-src` files alongside the dependencies because

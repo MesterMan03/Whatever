@@ -147,6 +147,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/build-editor
+      # The source export test also stages JSC. Download the pinned desktop
+      # archive once and verify its SHA-256 on every use, including cache hits.
+      - name: Cache desktop WebKit
+        uses: actions/cache@v4
+        with:
+          path: target/jsc/*.zip
+          key: desktop-webkit-${{ runner.arch }}-${{ hashFiles('tools/setup-jsc.ps1') }}
+      - name: Stage desktop JavaScriptCore
+        shell: pwsh
+        run: ./tools/setup-jsc.ps1
       - name: Verify the SDK and source editor
         shell: bash
         run: |
@@ -155,9 +165,6 @@ jobs:
           bun run test:components
           bun run test:snapshots
           bun run test:project
-      - name: Stage desktop JavaScriptCore
-        shell: pwsh
-        run: ./tools/setup-jsc.ps1
       - uses: actions/upload-artifact@v4
         id: native
         with:
@@ -281,6 +288,11 @@ jobs:
         with:
           path: target/xbox-jsc/runtime
           key: ${{ steps.xbox-jsc.outputs.cache-primary-key }}
+      - name: Restore desktop WebKit for the kit's ICU and CRT libraries
+        uses: actions/cache/restore@v4
+        with:
+          path: target/jsc/*.zip
+          key: desktop-webkit-${{ runner.arch }}-${{ hashFiles('tools/setup-jsc.ps1') }}
       # Cargo still uses mtimes for build-script inputs in rust-src. Restore
       # the pinned sources with their matching intermediates. Each VM gets
       # its own final DLL and the kit completion markers stay out of the cache.
