@@ -140,7 +140,7 @@ function createLoader(modules, sdkImports = {}) {
   }
   return load;
 }
-async function boot({ modules, definitions, mode, entry, sdk_imports }) {
+async function boot({ modules, definitions, mode, entry, sdk_imports, worker }) {
   const load = createLoader(modules, sdk_imports);
   api.__mode(mode);
   globalThis.console = Object.freeze(Object.fromEntries(
@@ -152,7 +152,8 @@ async function boot({ modules, definitions, mode, entry, sdk_imports }) {
     const source = await load(definition.source);
     api.__register(source[definition.export], definition);
   }
-  await load(entry);
+  const exports = await load(entry);
+  if (worker) globalThis.__perform = job => api.__perform(exports, job);
   globalThis.__ready = true;
 }
 return (operation, input) => {

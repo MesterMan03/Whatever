@@ -1,4 +1,4 @@
-//! Conservative mesh rejection for shaders that opt in to ordinary geometry
+//! Conservative mesh and sprite rejection for shaders that opt in to ordinary geometry
 //! bounds. Runs on the same interpolated pose used for the vertex stream.
 use super::Vertex;
 use crate::ecs::Transform;

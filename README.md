@@ -94,6 +94,7 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
       simulation/web_microphone.rs  Unavailable browser capture capability
       simulation/columns.rs  Bulk field selection and validated commits
       simulation/input_steps.rs  Opt-in background test playback from the parent process
+      simulation/orchestra.rs  Per-mod queues, isolated worker VMs and graph results
       simulation/typed.rs  Validated scalar and transform operations on the live world
       simulation/consent.rs  Per-game and per-mod microphone decisions
       simulation/microphone.rs  Foreground audio capture and PCM buffers
@@ -131,7 +132,7 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
       history.rs        Frame, tick and GPU correlation plus percentiles
       export.rs         CSV, JSON, HTML and Perfetto writers
       viewer.html       Offline timeline and material inspector
-    renderer/           wgpu, camera feeds, mesh instancing, panel surfaces and GPU timestamp queries
+    renderer/           wgpu, camera feeds, instancing, panel surfaces and GPU timestamp queries
       planar/           Apertures, budgets, reflected mesh selection, detail levels and glass shaders
       render/feeds.rs   Named output cameras and full-quality planar mirrors
       render/reflections.rs  Scheduled planar textures shared by nearby glass
@@ -154,7 +155,8 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
       volume.rs         VFS light volume validation and resident GPU storage
       volumetrics.rs    Camera light selection, 3D noise and mist integration
       volumetrics.wgsl  Bounded ray integration and depth-aware compositing
-      visibility.rs     Conservative frustum tests for opt-in mesh materials
+      sprites.rs        Per-view sprite batching and shared quad uploads
+      visibility.rs     Conservative frustum tests for opt-in meshes and sprites
       camera_pass.rs    Optional camera effects after multisample resolve
       camera_pass.wgsl  Shared full-screen triangle and camera sampling helpers
       model.rs          glTF geometry, skin and base-color material import
@@ -202,6 +204,7 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
   resources/JSC-LICENSES.txt    JavaScriptCore and ICU notices for Windows exports
   resources/core/       Stock core template packaged with the editor
   resources/starter/    Official .wasset source: prefabs, meshes, surfaces, UI, audio and scripts
+orchestra/              Native job graphs, Conductor scheduling and Musician threads
 script-vm/              Shared script runtime and compiler with an embedded QuickJS Wasm guest
   src/runtime.rs        Wasmtime instances, execution budgets and synchronous turns
   src/runtime/request.rs  Shared capability request and response types
@@ -286,6 +289,7 @@ games/                  Ordinary game mod collections
   lane_duel/            Two-player lane shooter with a headless QUIC server and desktop/Xbox clients
   physics_demo/         Standalone Rapier playground with an authored startup scene
   coinwatch/            Starter-library FPS survival game with script navigation
+  riverkin/             God simulator with survival AI and live Orchestra comparison
     whatever.wproject   Editable single-core game project
     mods/core/          Arena, game components and imported Whatever Starter assets
   coinwatch_prism/      Standalone Coinwatch mod demonstrating all edit methods
@@ -313,6 +317,8 @@ runtime/                @whatever-engine/api TypeScript package
     actions.ts          Typed button, scalar and vector bindings
     controllers.ts      Immutable gamepad snapshots and device activity
     time.ts             Read-only simulation tick number and interval
+    orchestra.ts        Compositions, scores and structured task scopes
+    orchestra-wire.ts   Data snapshots and typed array transport
     schema.ts           Shared Type descriptors and value validation
     component.ts        Custom Component classes and lifecycle scheduling
     columns.ts          Live query reuse and detached numeric batches
@@ -321,6 +327,10 @@ runtime/                @whatever-engine/api TypeScript package
     profiler.ts         Native tick/frame measurements and monotonic clock
   dist/                 Built API, declarations and embedded Wasm guest (gitignored)
 tools/                  VM builds, generated assets and integration tests
+  riverkin.ts           Paired survival planning and pathfinding benchmark
+  riverkin-client.ts    Desktop replay with complete simulation timings
+  riverkin-render.ts    Frame, pose and draw comparisons with optional Auto stress run
+  tests/riverkin.test.ts  Survival, navigation and deterministic partition tests
   markbench.ts          Isolated desktop benchmark runner
   markbench-trace.ts    Frame and GPU timing analysis
   markbench-vms.ts      Headless release comparisons of both Windows script runtimes
@@ -505,6 +515,8 @@ my_game://textures/player.png
 4. `cargo run` â€” the mod is discovered and loaded automatically
 
 ## Scripting
+
+[Orchestra](docs/SCRIPTING.md#orchestra) runs independent computations in isolated native workers. The engine uses the same scheduler for CPU lighting bakes. Play [Riverkin](games/riverkin/README.md) to compare parallel and inline survival decisions and pathfinding in a live valley.
 
 By default scripted mods run in isolated QuickJS Wasm instances inside Wasmtime. On Windows x64, choose **Project & Build Settings → Script runtime → JavaScriptCore (trusted mods only)** for [native scripting](docs/EMBEDDED_SCRIPTING.md#trusted-windows-development) in Play, desktop games and Xbox exports. The CLI accepts `--script-vm jsc-trusted` or `--script-vm wasm` for a single build. Press F1 in the game to see the active VM. The engine discovers raw JS/TS/JSON sources, extracts metadata and compiles them on the destination machine using its embedded TypeScript compiler. Installed games are self-contained and mods distribute source. Entity/component operations and physics queries execute immediately against native state. See [embedded scripting](docs/EMBEDDED_SCRIPTING.md).
 

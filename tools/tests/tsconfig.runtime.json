@@ -2,6 +2,8 @@
   "extends": "./tsconfig.network.json",
   "files": [
     "runtime-types.ts",
+    "../../games/riverkin/mods/core/scripts/client.ts",
+    "../../games/riverkin/mods/core/scripts/benchmark.ts",
     "../../games/test/mods/markbench/scripts/index.ts",
     "../../games/test/mods/debug/scripts/client.ts",
     "../../games/test/mods/debug/scripts/server.ts",

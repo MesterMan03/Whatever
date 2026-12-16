@@ -162,25 +162,42 @@ impl InstanceStream {
             first.instances.end = next.instances.end;
             true
         });
-        if !self.data.is_empty() {
-            let bytes = bytemuck::cast_slice(&self.data);
-            let size = bytes.len() as u64;
-            let limit = device.limits().max_buffer_size;
-            anyhow::ensure!(size <= limit, "instance stream exceeds device buffer limit");
-            if self.buffer.as_ref().is_none_or(|b| b.size() < size) {
-                self.buffer = Some(device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("mesh instances"),
-                    size: size.next_power_of_two().min(limit),
-                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
-                }));
-            }
-            if let Some(buffer) = &self.buffer {
-                queue.write_buffer(buffer, 0, bytes);
-            }
-        }
+        upload(
+            &mut self.buffer,
+            bytemuck::cast_slice(&self.data),
+            device,
+            queue,
+            "mesh instances",
+        )?;
         Ok(draws)
     }
+}
+
+pub(super) fn upload(
+    buffer: &mut Option<wgpu::Buffer>,
+    bytes: &[u8],
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    label: &str,
+) -> anyhow::Result<()> {
+    if bytes.is_empty() {
+        return Ok(());
+    }
+    let size = bytes.len() as u64;
+    let limit = device.limits().max_buffer_size;
+    anyhow::ensure!(size <= limit, "{label} exceeds device buffer limit");
+    if buffer.as_ref().is_none_or(|b| b.size() < size) {
+        *buffer = Some(device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(label),
+            size: size.next_power_of_two().min(limit),
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        }));
+    }
+    if let Some(buffer) = buffer {
+        queue.write_buffer(buffer, 0, bytes);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

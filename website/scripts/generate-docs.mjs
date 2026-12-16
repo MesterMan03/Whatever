@@ -38,7 +38,8 @@ function sections(markdown) {
 
 const scripting = sections(await read("docs/SCRIPTING.md"));
 const groups = [
-  ["overview", "Scripting overview", ["Introduction", "Upgrading to 0.14.0", "Upgrading to 0.13.2", "Upgrading to 0.12.0", "Components and runtime", "Script mixins"]],
+  ["overview", "Scripting overview", ["Introduction", "Upgrading to 0.16.0", "Upgrading to 0.14.0", "Upgrading to 0.13.2", "Upgrading to 0.12.0", "Components and runtime", "Script mixins"]],
+  ["orchestra", "Orchestra jobs and scores", ["`Orchestra`"]],
   ["engine", "Engine, input, and window", ["`Engine`", "`Input`", "Controllers and actions", "`Window`", "Window pointer and text", "Application lifecycle and saves"]],
   ["timing", "Ticks and snapshots", ["`Time`", "Tick order and direct calls", "Live scene access and retained snapshots", "`Profiler`"]],
   ["components", "Schemas and custom components", ["`Type`, `Struct`, and custom `Component` classes"]],

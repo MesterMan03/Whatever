@@ -99,13 +99,13 @@ Alpha blending is always enabled — the alpha channel is respected.
 
 ## Mesh visibility
 
-Put `// whatever:frustum-cull` within the first eight lines of a mesh shader to
+Put `// whatever:frustum-cull` within the first eight lines of a mesh or sprite shader to
 reject instances entirely outside the view before drawing. Keep an instancing
 marker on line one if present. The renderer caches local mesh bounds, updates
 their world extents with the interpolated transform and keeps any box touching
 a clip plane. This works with both CPU and instanced transforms.
 
-Use the marker only if the shader projects geometry within its mesh bounds.
+Use the marker only if the shader projects geometry within its local bounds.
 Leave it off for billboards, displaced vertices and screen-space effects that
 can move beyond those bounds. The feature has no effect on simulation, physics,
 shadows in the baker, or the enabled state of the entity. Use
@@ -117,9 +117,9 @@ The starter mesh shaders opt in to GPU instancing. Give multiple entities the
 same mesh, scene, shader and texture override to let the renderer share geometry
 and combine compatible primitives automatically. No script changes are needed.
 Older shaders and existing copies of starter assets keep their original behavior
-until you opt them in. Sprites and text use their existing paths.
+until you opt them in. Text retains its own draw path.
 
-Choose one directive on the **first line** of a mesh shader.
+Choose one directive on the **first line** of a mesh or sprite shader.
 
 | First line | Behavior |
 |---|---|
@@ -183,6 +183,23 @@ then unset it to restore automatic batching. Compare
 `bun run markbench standard` with and without `--no-instancing`.
 Instancing saves CPU work but shifts vertex transforms to the GPU. Measure
 both time and submission counts on the target hardware.
+
+## Sprite instancing
+
+Sprites can use the same directives and `mesh_vertex` contract. The local
+quad lies in the XZ plane and measures one unit on each side. The renderer
+streams the visible transforms once per camera. Matching shader and resolved
+texture bindings can share a draw, including when a panel or camera feed
+overrides the texture. A different binding starts a new batch.
+
+See [Riverkin's cutout shader](../games/riverkin/mods/core/assets/settler.wgsl)
+for an opaque example. It discards transparent texels and writes solid color
+for the rest. Use the ordered directive for blended sprites. Keep unmarked
+shaders for custom vertex inputs or effects that need the legacy vertex data.
+They still share the upload but receive four world-space vertices per sprite.
+The instanced shader transforms the local +Z normal by the inverse transpose.
+Legacy sprites rotate +Z directly, so check the normal if you light a mirrored
+sprite. The frustum marker assumes all vertices stay within the rotated quad.
 
 ## Minimal working example
 

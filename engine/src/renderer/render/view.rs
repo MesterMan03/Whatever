@@ -34,6 +34,7 @@ pub(super) struct View {
     lighting_bind_group: wgpu::BindGroup,
     pub clusters: Clusters,
     instances: InstanceStream,
+    sprites: crate::renderer::sprites::Stream,
     #[cfg(target_arch = "wasm32")]
     bundles: super::web::Bundles,
 }
@@ -136,6 +137,7 @@ impl View {
             lighting_bind_group,
             clusters: Default::default(),
             instances: Default::default(),
+            sprites: Default::default(),
             #[cfg(target_arch = "wasm32")]
             bundles: Default::default(),
         }
@@ -189,6 +191,7 @@ impl View {
         } else {
             Pass::Scene(samples)
         };
+        let mut sprite_draws = Vec::new();
         let meshes = if output.rect.is_some() {
             let prepare = web_time::Instant::now();
             let meshes = if let Some(selection) = output.reflection {
@@ -206,6 +209,15 @@ impl View {
                     &content.ctx.queue,
                 )?
             };
+            if !planar {
+                sprite_draws = self.sprites.prepare(
+                    content.scene,
+                    content.surfaces,
+                    secondary,
+                    frustum,
+                    content.ctx,
+                )?;
+            }
             prepare_ms = prepare.elapsed().as_secs_f64() * 1000.0;
             meshes
         } else {
@@ -279,69 +291,54 @@ impl View {
                 rpass.set_scissor_rect(x, y, width, height);
                 rpass.set_bind_group(2, &self.lighting_bind_group, &[]);
 
-                // --- Sprites grouped by shader ------------------------------------
-                // Collect (shader_path, entity_idx) pairs so we can sort by shader.
-                let mut sprite_by_shader: Vec<(&str, u32)> = content
-                    .scene
-                    .entity_sprites
-                    .iter()
-                    .take(if planar { 0 } else { usize::MAX })
-                    .filter(|(_, quad)| quad.visible_in(secondary))
-                    .map(|(&idx, q)| (q.shader_path.as_str(), idx))
-                    .collect();
-                sprite_by_shader.sort_unstable_by_key(|(s, _)| *s);
-
-                let mut current_shader: Option<&str> = None;
-                let sprites = content.timer.filter(|_| !sprite_by_shader.is_empty());
-                let end = sprites.and_then(|t| {
-                    t.group(
-                        &mut rpass,
-                        GpuStage::Sprites,
-                        "",
-                        Work::quads(sprite_by_shader.len() as u32),
-                    )
-                });
-                for (shader, idx) in &sprite_by_shader {
-                    if current_shader != Some(shader) {
-                        match content
-                            .pipelines
-                            .get(&(shader.to_string(), false, false, pass))
-                        {
-                            Some(pipeline) => {
-                                rpass.set_pipeline(&pipeline.color);
-                                if pipeline.glass {
-                                    rpass.set_bind_group(3, content.blank_glass, &[]);
-                                }
-                                current_shader = Some(shader);
+                if !sprite_draws.is_empty()
+                    && let (Some(vertices), Some(indices)) =
+                        (&self.sprites.vertices, &self.sprites.indices)
+                {
+                    let end = content.timer.and_then(|t| {
+                        let count = sprite_draws.iter().map(|d| d.range.len() as u32).sum();
+                        t.group(
+                            &mut rpass,
+                            GpuStage::Sprites,
+                            "",
+                            Work {
+                                draws: sprite_draws.len() as u32,
+                                ..Work::quads(count)
+                            },
+                        )
+                    });
+                    rpass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint16);
+                    if let Some(buffer) = &self.sprites.instances {
+                        rpass.set_vertex_buffer(1, buffer.slice(..));
+                    }
+                    let mut offset = None;
+                    for group in sprite_draws.chunk_by(|a, b| a.shader == b.shader) {
+                        let Some(pipeline) = content.pipelines.get(&(
+                            group[0].shader.to_owned(),
+                            false,
+                            group[0].instanced(),
+                            pass,
+                        )) else {
+                            continue;
+                        };
+                        rpass.set_pipeline(&pipeline.color);
+                        if pipeline.glass {
+                            rpass.set_bind_group(3, content.blank_glass, &[]);
+                        }
+                        for draw in group {
+                            if offset != Some(draw.offset) {
+                                rpass.set_vertex_buffer(0, vertices.slice(draw.offset..));
+                                offset = Some(draw.offset);
                             }
-                            None => {
-                                current_shader = None;
-                                continue;
-                            }
+                            rpass.set_bind_group(1, draw.material, &[]);
+                            draws += 1;
+                            saved_draws += draw.range.len() as u32 - 1;
+                            rpass.draw_indexed(0..6, 0, draw.range.clone());
                         }
                     }
-                    if current_shader.is_none() {
-                        continue;
+                    if let Some(t) = content.timer {
+                        t.end_group(&mut rpass, end);
                     }
-                    if let Some(quad) = content.scene.entity_sprites.get(idx) {
-                        let material = quad
-                            .feed_material
-                            .as_ref()
-                            .or_else(|| content.surfaces.material(*idx))
-                            .unwrap_or(&quad.bind_group);
-                        rpass.set_bind_group(1, material, &[]);
-                        rpass.set_vertex_buffer(0, quad.vertex_buffer.slice(..));
-                        rpass.set_index_buffer(
-                            quad.index_buffer.slice(..),
-                            wgpu::IndexFormat::Uint16,
-                        );
-                        draws += 1;
-                        rpass.draw_indexed(0..6, 0, 0..1);
-                    }
-                }
-
-                if let Some(t) = sprites {
-                    t.end_group(&mut rpass, end);
                 }
 
                 // Meshes grouped by shader. WebGPU resets the pass's bindings

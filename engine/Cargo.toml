@@ -16,6 +16,7 @@ default = ["shared-render-deps"]
 shared-render-deps = ["dep:whatever-render-deps"]
 
 [dependencies]
+whatever-orchestra = { path = "../orchestra" }
 whatever-platform = { path = "../platform" }
 ring = "0.17.14"
 web-time = "1"

@@ -7,6 +7,12 @@ interact directly with its objects. An independent script entry still has its ow
 By default each scripted mod runs inside its own QuickJS Wasm instance hosted
 by Wasmtime. Games distribute ordinary JavaScript, TypeScript and JSON sources.
 
+## Orchestra workers
+
+The embedded TypeScript transform tags each exported `Orchestra.compose` declaration with its source path and export name. A Musician loads that worker module and its imports from the owning script package. The worker bootstrap skips component registration and the normal mod entry. Keep initialization and side effects out of the imported module graph.
+
+The Conductor dispatches ready nodes and routes dependencies without waiting for another simulation tick. Each Musician loads its own VM on first use, caches at most one module context and drops that VM after 20 idle seconds. A different package, entry or failed call requires a fresh context. QuickJS workers reuse the compiled Wasm module and have separate stores. The trusted backend uses independent JavaScriptCore contexts. The simulation VM polls completed batches during tick delivery. [Orchestra](SCRIPTING.md#orchestra) describes scheduling, limits and the browser fallback.
+
 ## Trusted Windows development
 
 On Windows x64, open **Project & Build Settings → Script runtime** and choose

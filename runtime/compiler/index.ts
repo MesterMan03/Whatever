@@ -89,6 +89,67 @@ function commonJs(
 
 declare const __engineCall: (request: string) => string;
 
+// Keep the original module graph and closure over module-local helpers.
+// The worker will load this export through the same contained loader.
+function compositions(path: string): ts.TransformerFactory<ts.SourceFile> {
+  return (ctx) => (source) => {
+    const names = new Set<string>();
+    for (const statement of source.statements) {
+      if (
+        !ts.isImportDeclaration(statement) ||
+        !ts.isStringLiteral(statement.moduleSpecifier) ||
+        statement.moduleSpecifier.text !== "@whatever-engine/api"
+      )
+        continue;
+      const bindings = statement.importClause?.namedBindings;
+      if (bindings && ts.isNamedImports(bindings))
+        for (const entry of bindings.elements)
+          if ((entry.propertyName ?? entry.name).text === "Orchestra") names.add(entry.name.text);
+    }
+    if (!names.size) return source;
+    const visit: ts.Visitor = (node) => {
+      if (
+        ts.isVariableDeclaration(node) &&
+        ts.isIdentifier(node.name) &&
+        node.initializer &&
+        ts.isCallExpression(node.initializer)
+      ) {
+        const call = node.initializer,
+          target = call.expression;
+        if (
+          ts.isPropertyAccessExpression(target) &&
+          ts.isIdentifier(target.expression) &&
+          names.has(target.expression.text) &&
+          target.name.text === "compose"
+        ) {
+          const statement = node.parent.parent;
+          if (
+            !ts.isVariableStatement(statement) ||
+            statement.parent !== source ||
+            !statement.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) ||
+            !(node.parent.flags & ts.NodeFlags.Const) ||
+            call.arguments.length !== 1
+          )
+            throw Error(path + ": Orchestra.compose requires a top-level exported const");
+          return ctx.factory.updateVariableDeclaration(
+            node,
+            node.name,
+            node.exclamationToken,
+            node.type,
+            ctx.factory.updateCallExpression(call, target, call.typeArguments, [
+              ...call.arguments,
+              ctx.factory.createStringLiteral(path),
+              ctx.factory.createStringLiteral(node.name.text),
+            ]),
+          );
+        }
+      }
+      return ts.visitEachChild(node, visit, ctx);
+    };
+    return ts.visitEachChild(source, visit, ctx);
+  };
+}
+
 export function compileSources(
   files: Record<string, string>,
   owner: string,
@@ -161,6 +222,7 @@ export function compileSources(
     // Only CommonJS wrappers generate fresh ESM that needs a second pass.
     const direct = system && !adapter;
     const result = ts.transpileModule(text, {
+      transformers: text.includes("compose") ? { before: [compositions(key)] } : undefined,
       fileName: name,
       reportDiagnostics: true,
       compilerOptions: {

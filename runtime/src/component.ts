@@ -13,6 +13,7 @@ import {
   type ComponentRow,
 } from "./transport.ts";
 import { liveValue } from "./live.ts";
+import { Cancelled, _componentScope, _disposeScope } from "./orchestra.ts";
 
 export interface FieldEditor {
   label?: string;
@@ -49,6 +50,9 @@ export type ComponentData<T> = {
 
 /** Extend this class to create a custom, persisted component with lifecycle hooks. */
 export abstract class Component {
+  get orchestra() {
+    return _componentScope(this);
+  }
   toJSON(): { $entity: string; $component: string } {
     return { $entity: this.entity.id, $component: this.id };
   }
@@ -292,6 +296,8 @@ function invoke(binding: Binding, callback: () => void | Promise<void>): void {
 }
 function fail(binding: Binding, error: unknown): void {
   binding.busy = false;
+  if (error instanceof Cancelled && (binding.dead || binding.disposing)) return;
+  _disposeScope(binding.instance);
   binding.faulted = true;
   _send({
     type: "Log",
@@ -304,6 +310,7 @@ function dispose(binding: Binding): void {
   binding.disposing = true;
   if (binding.active) invoke(binding, () => binding.instance.onDisable());
   invoke(binding, () => binding.instance.destroy());
+  _disposeScope(binding.instance);
   binding.dead = true;
   binding.disposing = false;
 }

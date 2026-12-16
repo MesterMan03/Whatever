@@ -13,6 +13,7 @@ mod reconstruction;
 mod scene;
 mod shadows;
 mod skinning;
+mod sprites;
 mod surfaces;
 mod text;
 mod texture;

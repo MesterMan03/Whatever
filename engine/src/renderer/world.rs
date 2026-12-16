@@ -55,8 +55,6 @@ fn apply_at_pose(
             if let Err(e) = renderer.scene.update_sprite(vfs, target, ctx) {
                 tracing::warn!("update_sprite error (entity {}): {e}", entity_idx);
             }
-            // Pre-warm pipeline so the first render frame has no stall.
-            renderer.get_or_build_pipeline(vfs, &sprite.shader, false);
         }
         (
             RenderCommand::RemoveSprite { entity_idx } | RenderCommand::UpsertSprite { entity_idx },

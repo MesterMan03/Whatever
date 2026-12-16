@@ -11,8 +11,9 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use glam::Vec3;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::thread;
+use whatever_orchestra::{Conductor, Job};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BakeQuality {
@@ -22,8 +23,8 @@ pub enum BakeQuality {
 
 #[derive(Default)]
 pub struct BakeControl {
-    cancelled: AtomicBool,
-    completed: AtomicUsize,
+    cancelled: Arc<AtomicBool>,
+    completed: Arc<AtomicUsize>,
     total: AtomicUsize,
 }
 
@@ -165,6 +166,16 @@ pub fn bake_lighting(
     quality: BakeQuality,
     control: &BakeControl,
 ) -> Result<BakeReport> {
+    bake_with(world, vfs, quality, control, dispatch)
+}
+
+fn bake_with(
+    world: &World,
+    vfs: &dyn Vfs,
+    quality: BakeQuality,
+    control: &BakeControl,
+    execute: impl FnOnce(Sampler, usize, &BakeControl) -> Result<Vec<[u32; 6]>>,
+) -> Result<BakeReport> {
     control.check()?;
     let mut volumes = world.light_volumes.iter().filter_map(|(&idx, settings)| {
         let id = world.allocator.live_id(idx)?;
@@ -224,6 +235,72 @@ pub fn bake_lighting(
         albedo: settings.indirect,
         distance: Vec3::from(settings.size).length(),
     };
+    let samples = execute(sampler, count, control)?;
+    control.check()?;
+    let volume = BakedVolume { grid, samples };
+    Ok(BakeReport {
+        asset: settings.asset.clone(),
+        volume,
+        triangles,
+        baked,
+        mixed,
+    })
+}
+
+fn dispatch(sampler: Sampler, count: usize, control: &BakeControl) -> Result<Vec<[u32; 6]>> {
+    if count < 256 || cfg!(target_arch = "wasm32") {
+        return (0..count)
+            .map(|i| {
+                control.check()?;
+                let pixel = sampler.sample(i);
+                control.completed.fetch_add(1, Ordering::Relaxed);
+                Ok(pixel)
+            })
+            .collect();
+    }
+    let sampler = Arc::new(sampler);
+    let completed = control.completed.clone();
+    let cancelled = control.cancelled.clone();
+    let pool = Conductor::new(12, move || {
+        let (sampler, completed, cancelled) =
+            (sampler.clone(), completed.clone(), cancelled.clone());
+        move |range: std::ops::Range<usize>, _: Vec<Arc<Vec<[u32; 6]>>>| {
+            let mut rows = Vec::with_capacity(range.len());
+            for i in range {
+                if cancelled.load(Ordering::Relaxed) {
+                    return Err("lighting bake cancelled".into());
+                }
+                rows.push(sampler.sample(i));
+                if rows.len().is_multiple_of(32) {
+                    completed.fetch_add(32, Ordering::Relaxed);
+                }
+            }
+            completed.fetch_add(rows.len() % 32, Ordering::Relaxed);
+            Ok(rows)
+        }
+    })?;
+    // Occluded probes cost more. Give idle musicians another range instead
+    // of partitioning the whole grid into one static slice per core.
+    let size = count.div_ceil(pool.width() * 8).max(16);
+    let jobs = (0..count)
+        .step_by(size)
+        .map(|i| Job::new(i..(i + size).min(count), vec![]))
+        .collect();
+    let report = pool
+        .play(jobs)
+        .map_err(anyhow::Error::msg)?
+        .finished
+        .recv()?;
+    let mut samples = Vec::with_capacity(count);
+    for batch in report.results {
+        samples.extend_from_slice(&batch.map_err(anyhow::Error::msg)?);
+    }
+    Ok(samples)
+}
+
+#[cfg(test)]
+fn previous(sampler: Sampler, count: usize, control: &BakeControl) -> Result<Vec<[u32; 6]>> {
+    use std::thread;
     let workers = thread::available_parallelism()
         .map_or(2, |n| n.get().saturating_sub(1))
         .clamp(1, 12);
@@ -242,13 +319,16 @@ pub fn bake_lighting(
             });
         }
     });
-    control.check()?;
-    let volume = BakedVolume { grid, samples };
-    Ok(BakeReport {
-        asset: settings.asset.clone(),
-        volume,
-        triangles,
-        baked,
-        mixed,
-    })
+    Ok(samples)
+}
+
+#[cfg(test)]
+pub(super) fn previous_bake(world: &World, vfs: &dyn Vfs) -> Result<BakeReport> {
+    bake_with(
+        world,
+        vfs,
+        BakeQuality::Final,
+        &BakeControl::default(),
+        previous,
+    )
 }

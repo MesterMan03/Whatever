@@ -38,6 +38,23 @@ Mods may import local JS/TS/JSON source inside their own directory. Use the engi
 
 ## API
 
+### `Orchestra`
+
+- `Orchestra.available`, `Orchestra.musicians`, `Orchestra.latest()`
+- `Orchestra.compose(fn)`, `Orchestra.composition(module, name)`
+- `Orchestra.play(task, ...args)`, `Orchestra.perform(task, ...args)`
+- `Orchestra.play(block, options?)`, `Orchestra.ensemble(block, options?)`, `Orchestra.supervise(block)`
+- `Orchestra.map(items, task, ...extra)`, `Orchestra.reduce(items, task, initial)`
+- `Orchestra.rest(ms)`, `Orchestra.refrain(hz, block)`
+- `Orchestra.harmony(value)`, `Orchestra.pass(value)`, `Harmony.release()`
+- `Orchestra.chord(tasks).finale(task).play()`
+- `Orchestra.score<I, R>((builder, input) => builder.add(task, input))`
+- `Composition.play(...args)`, `Composition.schedule(...args)`, `Score.play(input, scope?, options?)`
+- `Component.orchestra`, `Ensemble.active`, `Ensemble.cancel()`, `Ensemble.join()`
+- `Performance.status`, `Performance.completed`, `Performance.result`, `Performance.stats`, `Performance.cancel()`, `Performance.join()`
+
+See [workers, scopes, data and profiling](../docs/SCRIPTING.md#orchestra).
+
 ### Component reference fields
 
 - `session: RunSession | null = null` — infer a reference to a concrete mod-local component; call its methods directly

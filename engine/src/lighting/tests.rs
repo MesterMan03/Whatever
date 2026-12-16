@@ -8,6 +8,37 @@ use glam::Vec3;
 use serde_json::json;
 
 struct Wall;
+
+#[test]
+fn scheduled_volume_matches_static_partitions() {
+    let mut world = scene("baked", true);
+    for volume in world.light_volumes.values_mut() {
+        volume.spacing = 0.0625;
+    }
+    let mut reference = None;
+    for i in 0..if std::env::var_os("WHATEVER_PROFILE_BAKE").is_some() {
+        14
+    } else {
+        2
+    } {
+        let start = std::time::Instant::now();
+        let report = if i % 2 == 0 {
+            super::bake::previous_bake(&world, &Wall)
+        } else {
+            bake_lighting(&world, &Wall, BakeQuality::Final, &BakeControl::default())
+        }
+        .expect("bake");
+        let elapsed = start.elapsed();
+        let bytes = report.volume.encode().expect("encode");
+        assert_eq!(reference.get_or_insert_with(|| bytes.clone()), &bytes);
+        if std::env::var_os("WHATEVER_PROFILE_BAKE").is_some() {
+            tracing::subscriber::with_default(
+                tracing_subscriber::fmt().with_test_writer().finish(),
+                || tracing::info!(i, probes = report.volume.samples().len(), ?elapsed, "bake"),
+            );
+        }
+    }
+}
 impl Vfs for Wall {
     fn read(&self, path: &VfsPath) -> Result<Vec<u8>, VfsError> {
         if !self.exists(path) {

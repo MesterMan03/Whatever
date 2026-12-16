@@ -79,6 +79,84 @@ ${discordApplicationId ? `[platform.discord]\napplication_id="${discordApplicati
   }
 }
 
+test("Orchestra scopes, scores and isolated module workers run inside the portable player", async () => {
+  const log = await run(`import { Engine, Orchestra, Cancelled, Scene, Component } from '@whatever-engine/api';
+import { triple, sum, total, forbidden, broken, copy, read } from "./jobs.ts";
+function check(test, name) { if (!test) throw Error(name); }
+export class Fish extends Component {}
+globalThis.localFlag=42;
+Engine.on('init', async () => {
+  try {
+    const result = await Orchestra.ensemble(async scope => {
+      const a = scope.perform(triple, 3);
+      const b = scope.perform(triple, 4);
+      return scope.perform(sum, a, b);
+    });
+    check(result === 21, "fan-in");
+    check(Orchestra.musicians>=1 && Orchestra.musicians<=32 && Orchestra.latest().musicians===Orchestra.musicians, "automatic width");
+    const many=await Orchestra.map(Array.from({length:128},(_,i)=>i),triple);
+    check(many.every((v,i)=>v===i*3) && Orchestra.latest().jobs===32, "wide map");
+    check(await Orchestra.reduce(many,sum,0)===24384,"wide reduce");
+    const graph = Orchestra.score((s,x) => s.add(sum, s.add(triple,x), s.add(triple, x)));
+    const job=graph.play(7);
+    check(await job === 42 && await graph.play(2) === 12, "reusable score");
+    const tasks=Array.from({length:9},(_,i)=>graph.play(i));
+    check(await tasks[8].then(()=>false,e=>String(e).includes("queue full")), "backpressure");
+    check((await Promise.all(tasks.slice(0,8))).join(",")==="0,6,12,18,24,30,36,42", "queue drain");
+    const stale=graph.play(8,undefined,{supersede:"path"});
+    const latest=graph.play(9,undefined,{supersede:"path", urgency:"urgent"});
+    check(await latest===54 && stale.status==="cancelled", "superseded score");
+    const helper=Orchestra.composition("scripts/helper.ts","helper");
+    check(await helper.play(11)===33, "named export");
+    check(await triple.play(1)===3, "module switch");
+    check(job.stats.jobs===3 && job.stats.peak>=1 && job.stats.startMs[2]>=job.stats.startMs[0]+job.stats.jobMs[0]-0.00001,"timings");
+    const chord = await Orchestra.chord({a:triple.schedule(2), b:triple.schedule(3)}).finale(total).play();
+    check(chord===15, "chord");
+    const mapped=await Orchestra.map([1,2,3,4], triple);
+    check(await Orchestra.reduce(mapped,sum,0)===30, "map/reduce");
+    const original=new Float32Array([1,2,3]);
+    const shared=Orchestra.harmony(original);
+    original[1]=7;
+    const buffer=await copy.play(shared);
+    check(buffer instanceof Float32Array && buffer[1]===3 && original[1]===7, "data isolation");
+    shared.release();
+    const baton=Orchestra.pass(original);
+    await copy.play(baton);
+    check(await copy.play(baton).then(()=>false,()=>true), "baton reuse");
+    check(await read.play()===0, "module isolation");
+    const stop=Orchestra.play(async scope=>{await scope.rest(1500);throw Error("cancelled job resumed");});
+    stop.cancel();await stop.join();check(stop.status==="cancelled","cancel");
+    const fish=Scene.createEntity().setComponent(new Fish());
+    const task=fish.getComponent(Fish).orchestra.rest(1000);
+    fish.destroy();
+    check(await task.then(()=>false,e=>e instanceof Cancelled), "component destruction");
+    const caught=await Orchestra.ensemble(async scope=>{
+      scope.perform(broken);
+      await scope.rest(3000);
+    }).then(()=>false,e=>String(e).includes("test fault"));
+    check(caught, "failure did not cancel siblings");
+    await Orchestra.supervise(async scope=>{
+      const denied=scope.perform(forbidden);
+      check(await scope.perform(triple,5)===15, "supervisor");
+      check(await denied.then(()=>false,()=>true), "worker reached ECS");
+    });
+    const repeat=Orchestra.refrain(60,()=>{});
+    await Orchestra.rest(50);repeat.cancel();await repeat.join();
+    Engine.log("info","ORCHESTRA_TEST OK");
+  } catch(e) {Engine.log("error","ORCHESTRA_TEST FAIL "+e);}
+});`,{"scripts/jobs.ts":`import { Orchestra, Scene } from "@whatever-engine/api";
+import { helper } from "./helper.ts";
+export const triple = Orchestra.compose((n:number) => helper(n));
+export const sum = Orchestra.compose((a:number,b:number) => a+b);
+export const total = Orchestra.compose(({a,b}) => a+b);
+export const broken=Orchestra.compose(()=>{throw Error("test fault");});
+export const forbidden=Orchestra.compose(()=>Scene.createEntity().id);
+export const copy=Orchestra.compose((a:Float32Array)=>{a[1]++;return a;});
+export const read=Orchestra.compose(()=>Number(globalThis.localFlag??0));`,
+    "scripts/helper.ts":"export function helper(x:number){return x*3;}"}, "ORCHESTRA_TEST");
+  expect(log).toContain("ORCHESTRA_TEST OK");
+});
+
 test("native screen panels, lens settings and light modes survive live edits and cloning", async () => {
   await run(`import { Engine, Scene, BuiltInComponents as C } from '@whatever-engine/api';
 Engine.on('init', () => {

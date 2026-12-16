@@ -297,9 +297,11 @@ pub unsafe extern "C" fn load_package(pointer: *const u8, length: usize) -> i32 
             api.__mode({mode});globalThis.__deliver=api.__deliver;
             globalThis.console=Object.freeze(Object.fromEntries(['log','info','warn','error','debug','trace'].map(level=>[level,(...values)=>api.Engine.log(level==='error'?'error':level==='warn'?'warn':'info',values.map(v=>typeof v==='string'?v:JSON.stringify(v)).join(' '))])));
             try{{for(const definition of {definitions}){{const module=await import('/'+definition.source);api.__register(module[definition.export],definition);}}
-            await import('/'+{entry});globalThis.__ready=true;}}
+            const exports=await import('/'+{entry});
+            if({worker})globalThis.__perform=job=>api.__perform(exports,job);
+            globalThis.__ready=true;}}
             catch(error){{globalThis.__bootError=String(error)+'\n'+(error.stack??'');}}
-        "#,mode=input["mode"],definitions=input["definitions"],entry=input["entry"]);
+        "#,mode=input["mode"],definitions=input["definitions"],entry=input["entry"],worker=input["worker"]);
         guest.context.with(|ctx|{
             Module::evaluate(ctx.clone(),"@engine/bootstrap",script).map_err(|e|exception(&ctx,e))?;
             Ok("null".into())

@@ -4,6 +4,8 @@ mod consent;
 mod input_steps;
 #[cfg_attr(target_arch = "wasm32", path = "simulation/web_microphone.rs")]
 mod microphone;
+#[cfg(not(target_arch = "wasm32"))]
+mod orchestra;
 mod typed;
 #[cfg(target_arch = "wasm32")]
 pub mod web;
@@ -46,6 +48,8 @@ pub struct Simulation {
     vfs: VfsHandle,
     debug: DebugLogger,
     script_host: ScriptHost,
+    #[cfg(not(target_arch = "wasm32"))]
+    orchestra: orchestra::Orchestra,
     microphone: microphone::Microphone,
     network: crate::network::NetworkRegistry,
     discord: crate::discord::Discord,
@@ -219,6 +223,10 @@ impl Simulation {
             registry,
             vfs,
             debug,
+            #[cfg(not(target_arch = "wasm32"))]
+            orchestra: orchestra::Orchestra::new(
+                script_host.runtime.as_ref().context("missing VM")?,
+            ),
             script_host,
             microphone,
             network: crate::network::NetworkRegistry::new(network),
@@ -670,6 +678,8 @@ impl Simulation {
         self.physics.begin_tick(self.tick_number);
         let tick_delta = self.clock.interval.as_secs_f64();
         for id in self.script_host.reap_exited() {
+            #[cfg(not(target_arch = "wasm32"))]
+            self.orchestra.remove(&id);
             if id == "core" {
                 self.discord.shutdown();
             }
@@ -825,6 +835,20 @@ impl Simulation {
             let HostRequest::Json(mut request) = operation else {
                 return self.typed_call(id, operation).map(HostReply::Bytes);
             };
+            if request["op"] == "orchestra" {
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    let script = self.script_host.scripts.get(id).context("unknown script")?;
+                    return self
+                        .orchestra
+                        .call(id, &script.package, script.mode.to_string(), request)
+                        .map(HostReply::Json);
+                }
+                #[cfg(target_arch = "wasm32")]
+                return Ok(HostReply::Json(
+                    serde_json::json!({"available": false, "musicians": 0}),
+                ));
+            }
             if request["op"] == "discord" {
                 if request["action"] == "invite" {
                     let sent = crate::discord::invite(
@@ -884,7 +908,19 @@ impl Simulation {
                 return Ok(HostReply::Json(serde_json::Value::Null));
             }
             if let Some(s) = &mut sample {
-                s.call(operation, &mut dispatch)
+                let poll = matches!(
+                    &operation,
+                    HostRequest::Json(r) if r["op"] == "orchestra" && r["action"] == "poll"
+                );
+                let result = s.call(operation, &mut dispatch);
+                if poll
+                    && s.orchestra.len() < 4
+                    && let Ok(HostReply::Json(reply)) = &result
+                    && let Some(stats) = reply.get("stats")
+                {
+                    s.orchestra.push(stats.clone());
+                }
+                result
             } else {
                 dispatch(operation)
             }

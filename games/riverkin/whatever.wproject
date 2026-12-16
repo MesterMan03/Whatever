@@ -1,0 +1,8 @@
+version = 1
+name = "Riverkin"
+id = "riverkin"
+mods = ["mods/core"]
+
+[build]
+icon = "branding/game-icon.png"
+version = "1.0.0"

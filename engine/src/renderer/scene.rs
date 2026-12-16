@@ -38,16 +38,22 @@ impl Vertex {
 }
 
 pub struct TexturedQuad {
+    pub vertex_buffer: wgpu::Buffer,
+    pub index_buffer: wgpu::Buffer,
+    pub bind_group: wgpu::BindGroup,
+    pub shader_path: String,
+}
+
+pub struct SpriteDrawable {
     pub(super) feed: Option<String>,
     pub(super) feed_material: Option<wgpu::BindGroup>,
     pub(super) visibility: ViewVisibility,
     pub(super) bounds: Option<Bounds>,
-    pub vertex_buffer: wgpu::Buffer,
-    pub index_buffer: wgpu::Buffer,
-    pub bind_group: wgpu::BindGroup,
-    /// Cached VFS path; used to skip texture reloads when only the transform changed.
+    pub(super) cull: bool,
+    pub(super) mode: Mode,
+    pub(super) transform: Transform,
+    pub bind_group: Arc<wgpu::BindGroup>,
     pub texture_path: String,
-    /// Shader VFS path; used to look up the right pipeline at draw time.
     pub shader_path: String,
 }
 
@@ -59,7 +65,7 @@ fn in_view(visibility: ViewVisibility, has_feed: bool, secondary: bool) -> bool 
     }
 }
 
-impl TexturedQuad {
+impl SpriteDrawable {
     pub(super) fn visible_in(&self, secondary: bool) -> bool {
         in_view(self.visibility, self.feed.is_some(), secondary)
     }
@@ -161,7 +167,7 @@ pub struct Scene {
     pub(super) panes: std::collections::BTreeSet<u32>,
     pub(super) pending_reflection_meshes: std::collections::HashSet<u32>,
     /// Entity index → GPU sprite resources.
-    pub entity_sprites: HashMap<u32, TexturedQuad>,
+    pub entity_sprites: HashMap<u32, SpriteDrawable>,
     /// Entity index → GPU mesh resources.
     pub entity_meshes: HashMap<u32, MeshDrawable>,
     /// VFS path → parsed CPU-side mesh (avoids re-parsing on every transform change).
@@ -210,71 +216,81 @@ impl Scene {
         }
     }
 
-    /// Create or update the sprite for `entity_idx`.
-    ///
-    /// - If the entity already has a quad and the texture / shader paths are
-    ///   unchanged, only the vertex buffer is updated (cheap `queue.write_buffer`).
-    /// - If the texture path changed or the entity is new, GPU resources are
-    ///   (re)created.
+    fn shader_flags(
+        &mut self,
+        vfs: &dyn Vfs,
+        shader: &str,
+    ) -> anyhow::Result<(Mode, bool, planar::Kind)> {
+        if let Some(flags) = self.modes.get(shader) {
+            return Ok(*flags);
+        }
+        let path = VfsPath::parse(shader).ok_or_else(|| anyhow::anyhow!("invalid shader path"))?;
+        let src = vfs.read(&path)?;
+        let mode = if self.allow_instancing {
+            Mode::from_source(&src)
+        } else {
+            Mode::Cpu
+        };
+        let flags = (
+            mode,
+            self.allow_culling && visibility::enabled(&src),
+            planar::Kind::from_source(&src),
+        );
+        self.modes.insert(shader.to_owned(), flags);
+        Ok(flags)
+    }
+
+    /// Keep pose updates CPU-only. Each camera uploads its visible sprites
+    /// in bulk, after interpolation, culling and material resolution.
     pub fn update_sprite(
         &mut self,
         vfs: &dyn Vfs,
         target: SpriteUpdateTarget,
         ctx: RenderContext,
     ) -> anyhow::Result<()> {
-        let RenderContext { device, queue, bgl } = ctx;
         let SpriteUpdateTarget {
             entity_idx,
             transform,
             sprite,
         } = target;
-        let verts = build_vertices(transform);
-
-        if let Some(quad) = self.entity_sprites.get_mut(&entity_idx) {
-            queue.write_buffer(&quad.vertex_buffer, 0, bytemuck::cast_slice(&verts));
-            if quad.texture_path != sprite.texture {
-                let tex = load_texture(device, queue, vfs, &sprite.texture)?;
-                quad.bind_group = tex.bind_group(device, bgl);
-                quad.texture_path = sprite.texture.clone();
-            }
-            quad.shader_path = sprite.shader.clone();
+        if let Some(quad) = self.entity_sprites.get_mut(&entity_idx)
+            && quad.shader_path == sprite.shader
+            && quad.texture_path == sprite.texture
+        {
+            quad.transform.clone_from(transform);
             if quad.feed != sprite.camera_feed {
                 quad.feed.clone_from(&sprite.camera_feed);
                 quad.feed_material = None;
             }
             quad.visibility = sprite.visibility;
-            quad.bounds = sprite
-                .camera_feed
-                .as_ref()
-                .and_then(|_| Bounds::from_vertices(&verts));
+            quad.bounds = sprite_bounds(transform, quad.cull || quad.feed.is_some());
             return Ok(());
         }
-
-        let tex = load_texture(device, queue, vfs, &sprite.texture)?;
-        let indices: [u16; 6] = [0, 1, 2, 0, 2, 3];
-        let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("quad_vb"),
-            contents: bytemuck::cast_slice(&verts),
-            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-        });
-        let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("quad_ib"),
-            contents: bytemuck::cast_slice(&indices),
-            usage: wgpu::BufferUsages::INDEX,
-        });
+        let (mode, cull, _) = self.shader_flags(vfs, &sprite.shader)?;
+        let bind_group = if let Some(binding) = self
+            .overrides
+            .get(&sprite.texture)
+            .and_then(std::sync::Weak::upgrade)
+        {
+            binding
+        } else {
+            let tex = load_texture(ctx.device, ctx.queue, vfs, &sprite.texture)?;
+            let binding = Arc::new(tex.bind_group(ctx.device, ctx.bgl));
+            self.overrides
+                .insert(sprite.texture.clone(), Arc::downgrade(&binding));
+            binding
+        };
         self.entity_sprites.insert(
             entity_idx,
-            TexturedQuad {
+            SpriteDrawable {
                 feed: sprite.camera_feed.clone(),
                 feed_material: None,
                 visibility: sprite.visibility,
-                bounds: sprite
-                    .camera_feed
-                    .as_ref()
-                    .and_then(|_| Bounds::from_vertices(&verts)),
-                vertex_buffer,
-                index_buffer,
-                bind_group: tex.bind_group(device, bgl),
+                mode,
+                cull,
+                bounds: sprite_bounds(transform, cull || sprite.camera_feed.is_some()),
+                transform: transform.clone(),
+                bind_group,
                 texture_path: sprite.texture.clone(),
                 shader_path: sprite.shader.clone(),
             },
@@ -303,26 +319,7 @@ impl Scene {
             mesh_renderer,
         } = target;
 
-        let (mode, culling, reflection) = if let Some(mode) = self.modes.get(&mesh_renderer.shader)
-        {
-            *mode
-        } else {
-            let path = VfsPath::parse(&mesh_renderer.shader)
-                .ok_or_else(|| anyhow::anyhow!("invalid shader path"))?;
-            let src = vfs.read(&path)?;
-            let mode = if self.allow_instancing {
-                Mode::from_source(&src)
-            } else {
-                Mode::Cpu
-            };
-            let flags = (
-                mode,
-                self.allow_culling && visibility::enabled(&src),
-                planar::Kind::from_source(&src),
-            );
-            self.modes.insert(mesh_renderer.shader.clone(), flags);
-            flags
-        };
+        let (mode, culling, reflection) = self.shader_flags(vfs, &mesh_renderer.shader)?;
         let mirrored = transform.scale.iter().product::<f32>() < 0.0;
         let casts = mesh_renderer.cast_shadows && mesh_renderer.visibility == ViewVisibility::Both;
         if let Some(drawable) = self.entity_meshes.get_mut(&entity_idx)
@@ -617,7 +614,7 @@ impl Scene {
         let mut uploads = Uploads::default();
         let mut jobs = Vec::new();
         let end = timer.and_then(|t| t.command(encoder, super::GpuStage::Upload, ""));
-        if self.overrides.len() > self.entity_meshes.len() {
+        if self.overrides.len() > self.entity_meshes.len() + self.entity_sprites.len() {
             self.overrides
                 .retain(|_, binding| binding.strong_count() > 0);
         }
@@ -694,8 +691,19 @@ pub(super) struct Uploads {
 
 // --- helpers -----------------------------------------------------------------
 
+fn sprite_bounds(transform: &Transform, enabled: bool) -> Option<Bounds> {
+    if !enabled {
+        return None;
+    }
+    Bounds {
+        center: Vec3A::ZERO,
+        radius: Vec3A::new(0.5, 0., 0.5),
+    }
+    .transform(transform)
+}
+
 /// Build the four vertices of a textured quad from a `Transform`.
-fn build_vertices(transform: &Transform) -> [Vertex; 4] {
+pub(super) fn build_vertices(transform: &Transform) -> [Vertex; 4] {
     let origin = Vec3::from(transform.position);
     let [sx, _, sz] = transform.scale;
     let hw = sx * 0.5;
@@ -799,6 +807,31 @@ mod tests {
         assert!(in_view(Both, true, false));
         assert!(!in_view(Both, true, true) && !in_view(Camera, true, true));
     }
+    #[test]
+    fn unit_sprite_and_bounds_match_rotated_and_mirrored_cpu_quads() {
+        let local = build_vertices(&Transform::default());
+        let rotation = Quat::from_rotation_x(0.7) * Quat::from_rotation_y(0.3);
+        for scale in [[3., 1., -4.], [-1., 1., 3.], [1., 0., 0.]] {
+            let pose = Transform {
+                position: [-31., 1.2, 22.],
+                rotation: rotation.to_array(),
+                scale,
+            };
+            let vertices = build_vertices(&pose);
+            let bounds = sprite_bounds(&pose, true).expect("finite sprite");
+            let expected = Bounds::from_vertices(&vertices).expect("finite corners");
+            assert!(bounds.center.abs_diff_eq(expected.center, 1e-5));
+            assert!(bounds.radius.abs_diff_eq(expected.radius, 1e-5));
+            assert!(sprite_bounds(&pose, false).is_none());
+            for (unit, cpu) in local.iter().zip(vertices) {
+                let position = Vec3::from_array(pose.position)
+                    + rotation * (Vec3::from_array(unit.position) * Vec3::from_array(scale));
+                assert!(Vec3::from_array(cpu.position).abs_diff_eq(position, 1e-5));
+                assert_eq!(unit.tex_coords, cpu.tex_coords);
+            }
+        }
+    }
+
     #[test]
     fn upload_preserves_material_and_inverse_transpose_normals() {
         let v = Vertex {

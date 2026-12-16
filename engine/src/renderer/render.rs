@@ -993,7 +993,14 @@ impl Renderer {
                 .scene
                 .entity_sprites
                 .values()
-                .map(|q| (q.shader_path.as_str(), false, false, self.samples))
+                .map(|q| {
+                    (
+                        q.shader_path.as_str(),
+                        false,
+                        q.mode != super::instancing::Mode::Cpu,
+                        self.samples,
+                    )
+                })
                 .chain(
                     self.text
                         .quads()

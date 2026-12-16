@@ -32,6 +32,7 @@ import {
 import { _installDispatcher } from "./transport.ts";
 import { Input, _updateInput, type KeyCode } from "./input.ts";
 import { _updateTime } from "./time.ts";
+import { _advanceOrchestra, _stopOrchestra } from "./orchestra.ts";
 
 // Internal delivery types — match Rust serde tags exactly, not part of the public API.
 type _EngineMsg =
@@ -182,6 +183,7 @@ export function _dispatch(msg: _EngineMsg): void {
     };
     if (initialized && !failed) {
       _syncSceneComponents();
+      _advanceOrchestra(msg.delta_seconds);
       _tickComponents(msg.delta_seconds);
       const ticks = _handlers.get("tick");
       for (const handler of ticks ? [...ticks] : []) {
@@ -338,7 +340,10 @@ export function _dispatch(msg: _EngineMsg): void {
       state.mouse = [0, 0];
     }
   }
-  if (msg.type === "Shutdown") _shutdownComponents();
+  if (msg.type === "Shutdown") {
+    _shutdownComponents();
+    _stopOrchestra();
+  }
   // Init / Shutdown / any future broadcast-style messages.
   for (const [event, msgType] of Object.entries(_EVENT_SUBSCRIBE) as [EventName, string][]) {
     if (msg.type !== msgType) continue;

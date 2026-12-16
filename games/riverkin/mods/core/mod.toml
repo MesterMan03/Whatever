@@ -1,0 +1,13 @@
+[mod]
+id = "core"
+name = "Riverkin"
+version = "1.0.0"
+description = "Shape a valley and watch its people work to survive."
+sides = ["client","server"]
+
+[assets]
+root = "assets"
+
+[script]
+client = "scripts/client.ts"
+server = "scripts/benchmark.ts"

@@ -108,6 +108,36 @@ enum Backend {
 }
 
 impl SimulationRuntime {
+    /// Share the immutable compiled guest. Stores, context groups, module
+    /// instances and the host callback stay on the creating musician.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn worker_factory(&self) -> impl Fn() -> anyhow::Result<Self> + Send + Sync + use<> {
+        let compiled = match &self.0 {
+            Backend::Wasm(vm) => Some((vm.engine.clone(), vm.module.clone())),
+            #[cfg(all(
+                windows,
+                target_arch = "x86_64",
+                any(not(target_vendor = "uwp"), feature = "xbox-jsc-trusted")
+            ))]
+            Backend::Jsc(_) => None,
+        };
+        move || {
+            if let Some((engine, module)) = &compiled {
+                return Ok(Self(Backend::Wasm(EmbeddedRuntime {
+                    engine: engine.clone(),
+                    module: module.clone(),
+                    guests: HashMap::new(),
+                    limits: EmbeddedLimits {
+                        memory_bytes: 96 * 1024 * 1024,
+                        calls_per_turn: 128,
+                        ..EmbeddedLimits::default()
+                    },
+                })));
+            }
+            Self::for_player(Some("jsc-trusted"))
+        }
+    }
+
     pub fn for_player(_packaged: Option<&str>) -> anyhow::Result<Self> {
         // Only a dedicated trusted player can select native execution on
         // Xbox. Neither mod content nor a runtime setting can enable it.

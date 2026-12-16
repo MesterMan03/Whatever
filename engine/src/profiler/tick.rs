@@ -27,6 +27,9 @@ pub struct ScriptSample {
     pub calls: BTreeMap<String, CallStats>,
     pub scopes: Vec<Span>,
     pub memory: Option<serde_json::Value>,
+    /// Recent worker intervals relative to each submitted score, without any arguments.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub orchestra: Vec<serde_json::Value>,
     #[serde(skip)]
     stack: Vec<usize>,
     #[serde(skip)]

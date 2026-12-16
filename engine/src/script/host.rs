@@ -10,7 +10,7 @@ pub struct PendingReply {
     pub original_request_id: String,
 }
 pub struct LoadedScript {
-    pub package: ScriptPackage,
+    pub package: std::sync::Arc<ScriptPackage>,
     pub entry: String,
     pub mode: crate::runtime::RuntimeMode,
     pub booted: bool,
@@ -57,7 +57,7 @@ impl ScriptHost {
         self.scripts.insert(
             id.into(),
             LoadedScript {
-                package,
+                package: std::sync::Arc::new(package),
                 entry: entry.into(),
                 mode,
                 booted: false,

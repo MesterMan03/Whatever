@@ -24,6 +24,12 @@ The engine owns the VM, SDK and TypeScript compiler. Source compilation and
 metadata inspection happen on the destination machine without evaluating mod code
 or loading project plugins. See [embedded scripting](EMBEDDED_SCRIPTING.md).
 
+## Orchestra isolation
+
+Only compiled exports in the submitting mod's package can be selected as [worker jobs](SCRIPTING.md#orchestra). Each Musician uses an isolated context with the same import policy. Its host callback rejects live engine services, including scene access, file operations and nested submissions. A worker can retain module state across jobs from the same package and entry. Jobs must communicate through arguments and results.
+
+The simulation enforces queue and encoded payload limits and validates dependency indices before dispatch. QuickJS workers have a 96 MiB linear memory ceiling per VM and use the normal execution fuel budget. The trusted JavaScriptCore caveats above also apply to workers. Cancelling a performance prevents late delivery. Execution limits still apply to a job already in progress.
+
 ## Imports and globals
 
 Scripts can resolve `@whatever-engine/api`, local JS/TS/JSON and `@mods/<id>`

@@ -15,6 +15,10 @@
 | Export or Ctrl + F3 | Write a copy of the retained history. Export works during play or while paused. |
 | Copy report path | Copy the path of the finished offline viewer. |
 
+## Orchestra in Scripts
+
+Select **Scripts** in F3 to see the last [Orchestra](SCRIPTING.md#orchestra) batches delivered for each mod up to the selected tick in the retained history. Each summary shows graph elapsed time, job count, pool size and peak concurrent jobs. The first 32 nodes show the Musician index, start offset and duration. Overlap means the job intervals intersected. These wall-clock intervals include preemption and VM setup. Compare them with simulation tick time separately.
+
 ## Using another monitor
 
 On desktop, click **Pop out**. When the OS allows window placement, the inspector starts on a different monitor if available. Drag or resize it as usual. Docking and opening it again keeps its most recent reachable position and size for this session. Graph history, the selected frame, filters and pause state stay together. The game retains its own display settings and renders once per world frame. To interact with the inspector during mouse-look, switch to its window with the OS task switcher. Return focus to the game to play.
@@ -31,6 +35,10 @@ The separate window only draws the profiler. It shares the game's GPU device and
 6. **Materials** ranks shader groups in the current range by mean GPU time in frames where they drew. Use **Scene** to inspect culling, draws, instancing, uploads, local lights, shadows, camera counts, window budget drops and LODs. **Statistics** shows mean, nearest-rank percentiles and the longest frame.
 
 ### Animated geometry
+
+To measure sprite submission, run `bun run bench:riverkin:render` with a release player. It compares individual draws and GPU instancing in the same populated scene. **Entity poses** measures pose synchronization. **Main view** includes culling, staging and draw encoding. In the **Sprites** GPU span, instances count visible quads and draws count their batches. The unbatched counter excludes culled sprites. Use `--stress` for the 240-camp full-map run or `--full` for the 6,000-person cap. Use `--pools` to repeat the 240-camp workload with Musician limits of 6, 12, 20 and the automatic capacity.
+
+To compare [Riverkin](../games/riverkin/README.md#simulation-frequency) runs across tick rates, set `WHATEVER_RIVERKIN_PROJECT` to the source directory for each run. After two seconds of warm-up, the profiler samples six seconds of scheduled ticks. Compare `simulatedSeconds` with `wallSeconds` to spot slowdowns. The report divides total tick time and summed worker busy time by the scheduled duration. Worker times overlap. Missed budgets use each game's tick interval. The report also includes observed concurrency, median graph time and process resident memory.
 
 On desktop and WebGPU, large skinned meshes share an immutable bind pose. The CPU resolves joints once per hierarchy and stages their transforms. One compute pass writes ordinary vertex buffers for every view. Unchanged meshes reuse their last deformation. Off-screen meshes stay dirty until a view or shadow needs them. Small meshes, buffers above device limits and Xbox retain the CPU path. Set `WHATEVER_CPU_SKINNING=1` before startup to compare paths on desktop.
 

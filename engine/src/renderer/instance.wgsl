@@ -1,4 +1,4 @@
-// Appended only to mesh shaders that opt in. Keep the CPU fallback entry point
+// Appended only to mesh and sprite shaders that opt in. Keep the CPU fallback entry point
 // in the mod so the same shader also works in a player without instancing.
 fn whatever_rotate(q: vec4f, v: vec3f) -> vec3f {
     return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);

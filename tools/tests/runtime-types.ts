@@ -1,5 +1,32 @@
 import { Component, Type, field, BuiltInComponents, Engine, Entity, EntityRef, Physics, Scene, type ComponentSnapshot } from "@whatever-engine/api";
 import { Input, Time, PressedKeys, type KeyCode } from "@whatever-engine/api";
+import { Orchestra, type Performance, type OrchestraStats } from "@whatever-engine/api";
+
+export const square = Orchestra.compose((a: number) => a * a);
+export const add = Orchestra.compose((a: number, b: number) => a + b);
+export const combine = Orchestra.compose(({ a, b }: { a: number; b: number }) => a + b);
+async function checkOrchestra(owner: Component): Promise<number> {
+  const score = Orchestra.score<number, number>((s, x) => s.add(add, s.add(square, x), x));
+  const job: Performance<number> = score.play(3, owner.orchestra, { urgency: "urgent" });
+  const sum: number = await Orchestra.chord({ a: square.schedule(2), b: square.schedule(3) })
+    .finale(combine).play();
+  const timing: OrchestraStats | undefined = job.stats;
+  const total: number = await Orchestra.ensemble(async scope => {
+    const first = scope.perform(square, Orchestra.harmony(sum));
+    return scope.play(add, first, job);
+  });
+  // @ts-expect-error The argument must match the composition's input.
+  square.play("wrong");
+  // @ts-expect-error Snapshot values must match the receiving composition.
+  square.play(Orchestra.harmony("wrong"));
+  // @ts-expect-error Only the owning scope coordinates asynchronous work.
+  Orchestra.compose(async (value: number) => value * value);
+  // @ts-expect-error Thread selection belongs to the Conductor.
+  score.play(3, owner.orchestra, { musician: 1 });
+  // @ts-expect-error The dependency must supply a number.
+  Orchestra.score<string, number>((s, input) => s.add(square, input));
+  return total + (timing?.jobs ?? 0);
+}
 
 class ReferencedSession extends Component {
   score = 0;

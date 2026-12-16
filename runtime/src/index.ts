@@ -12,6 +12,16 @@ export type {
 } from "./types.ts";
 export type { ColumnBatch, ColumnQuery, ColumnSelector, ColumnSpec } from "./columns.ts";
 export { Component, field } from "./component.ts";
+export {
+  Orchestra,
+  Ensemble,
+  type Performance,
+  Composition,
+  Score,
+  Cancelled,
+} from "./orchestra.ts";
+export { Harmony, Baton } from "./orchestra-wire.ts";
+export type { OrchestraStats, PerformanceOptions } from "./orchestra.ts";
 export type { ComponentClass, ComponentData, FieldEditor } from "./component.ts";
 export { Type, DataType, defineStruct as Struct } from "./schema.ts";
 export type { Schema, SchemaValue as Infer } from "./schema.ts";

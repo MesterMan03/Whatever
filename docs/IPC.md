@@ -37,6 +37,19 @@ The [generated message catalogue](/protocol/messages/) follows
 `engine/src/script/ipc.rs`; physics/network payloads follow their native schemas.
 Regular mods should use the public SDK rather than this private ABI.
 
+## Orchestra requests
+
+The SDK uses the scoped JSON operation `orchestra` with an `action` field. The simulation supplies the mod identity and source package. Workers have no live host capability.
+
+| Action | Request | Reply |
+|---|---|---|
+| `available` | None | `{ available, musicians }` with the automatic pool capacity. A browser returns false and zero |
+| `submit` | `id`, `nodes`, `values`, `latency` in ms | `{ available: true }` on acceptance |
+| `cancel` | `id`, optional node `index` | null |
+| `poll` | None | null or `{ id, results, stats }` |
+
+A node names a compiled `module`, export `name`, argument references `args`, an optional `operation` (empty, map, reduce, finale), a `cost` estimate and `hidden` flag. Nonnegative arguments index earlier nodes. Negative arguments index the encoded input table starting at −1. A result carries a serialized `value`, an `error` or null for a successful hidden node. The SDK measures delivery locally. See [limits and statistics](SCRIPTING.md#orchestra).
+
 ## Ordering and failure
 
 The simulation samples input and external events, executes mods in dependency/load

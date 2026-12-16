@@ -543,6 +543,43 @@ impl Profiler {
                 })
                 .unwrap_or_else(|| "Manual heap snapshot available".into());
             rows.title(format!("{}    /    {memory}", script.id), SIM);
+            if let Some(scores) = self
+                .history
+                .ticks
+                .iter()
+                .rev()
+                .filter(|tick| tick.number <= t.number)
+                .flat_map(|tick| &tick.scripts)
+                .find(|other| other.id == script.id && !other.orchestra.is_empty())
+                .map(|other| &other.orchestra)
+            {
+                for score in scores {
+                    rows.title(
+                        format!(
+                            "Orchestra   /   last {} jobs    ·    peak {} of {} musicians    ·    {:.2} ms",
+                            score["jobs"],
+                            score["peak"],
+                            score["musicians"],
+                            score["elapsedMs"].as_f64().unwrap_or_default()
+                        ),
+                        SIM,
+                    );
+                    if let Some(times) = score["jobMs"].as_array() {
+                        for (i, duration) in times.iter().take(32).enumerate() {
+                            rows.row(
+                                &format!("Job {}    /    musician {}", i + 1, score["lanes"][i]),
+                                &format!(
+                                    "+{:.2} ms",
+                                    score["startMs"][i].as_f64().unwrap_or_default()
+                                ),
+                                duration.as_f64(),
+                                SIM,
+                                1,
+                            );
+                        }
+                    }
+                }
+            }
             let host: f64 = script.calls.values().map(|c| c.ms).sum();
             rows.row(
                 &script.id,

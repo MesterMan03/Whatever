@@ -22,6 +22,29 @@ test("web mods have separate globals and no ambient browser or server APIs", () 
   expect(() => first("compile", "", 10)).toThrow("Unknown VM command");
 });
 
+test("the browser SDK can choose a local fallback without submitting worker jobs", () => {
+  const requests = [];
+  const guest = guestFactory(guestModule, {
+    webHostJson(bytes) {
+      requests.push(JSON.parse(new TextDecoder().decode(bytes)));
+      return new TextEncoder().encode('{"value":{"available":false,"musicians":0}}');
+    },
+  })();
+  const entry = "scripts/index.js";
+  const source = `
+    import { Orchestra } from "@whatever-engine/api";
+    const local = x => x * x;
+    const job = Orchestra.composition("scripts/index.js", "local");
+    globalThis.plan = x => Orchestra.available ? job.play(x) : local(x);
+    globalThis.capacity = Orchestra.musicians;`;
+  guest("load_package", JSON.stringify({
+    mode: "client", entry, modules: { [entry]: source }, definitions: [],
+  }), 8);
+  expect(guest("evaluate", "plan(6)", 1)).toBe("36");
+  expect(guest("evaluate", "capacity", 1)).toBe("0");
+  expect(requests).toEqual(Array(2).fill({ op: "orchestra", action: "available" }));
+});
+
 test("the web SDK routes Discord through the host and enforces a fresh call budget per turn", () => {
   const requests = [];
   const create = guestFactory(guestModule, {
