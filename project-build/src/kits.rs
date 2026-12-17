@@ -13,15 +13,28 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub(super) struct Stage(pub PathBuf);
 impl Stage {
     pub fn new(parent: &Path) -> Result<Self> {
-        let path = parent.join(format!(
+        let prefix = format!(
             ".whatever-stage-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)?
                 .as_nanos()
-        ));
-        fs::create_dir(&path)?;
-        Ok(Self(path))
+        );
+        Self::create(parent, &prefix)
+    }
+
+    fn create(parent: &Path, prefix: &str) -> Result<Self> {
+        // Concurrent exports can observe the same clock tick. Only own a directory
+        // after creating it exclusively, so cleanup never touches another export.
+        for attempt in 0..64 {
+            let path = parent.join(format!("{prefix}-{attempt}"));
+            match fs::create_dir(&path) {
+                Ok(()) => return Ok(Self(path)),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e).context("create player staging directory"),
+            }
+        }
+        anyhow::bail!("could not reserve a unique player staging directory")
     }
 }
 impl Drop for Stage {
@@ -184,6 +197,20 @@ mod tests {
     use super::*;
     use std::io::Write;
     use zip::write::SimpleFileOptions;
+
+    #[test]
+    fn simultaneous_stages_keep_separate_files_and_cleanup() -> Result<()> {
+        let parent = Stage::new(&std::env::temp_dir())?;
+        let first = Stage::create(&parent.0, "same-tick")?;
+        fs::write(first.0.join("player"), "first")?;
+        let second = Stage::create(&parent.0, "same-tick")?;
+        assert_ne!(first.0, second.0);
+        let second_path = second.0.clone();
+        drop(second);
+        assert!(!second_path.try_exists()?);
+        assert_eq!(fs::read_to_string(first.0.join("player"))?, "first");
+        Ok(())
+    }
 
     #[test]
     fn exact_release_names() {
