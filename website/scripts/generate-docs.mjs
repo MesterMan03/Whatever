@@ -76,6 +76,12 @@ const docRoutes = new Map([
 
 function links(markdown, source) {
   return markdown.replace(/\]\(([^\s)]+)\)/g, (all, href) => {
+    // The scripting reference is split across pages. A local anchor in
+    // the source can therefore point to a different generated page.
+    if (source === "docs/SCRIPTING.md" && href.startsWith("#")) {
+      const route = sectionRoutes.get(href.slice(1));
+      return route ? `](/${route}${href})` : all;
+    }
     if (/^(?:[a-z]+:|#|\/)/i.test(href)) return all;
     const [filename, fragment] = href.split("#");
     const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(source), filename));
