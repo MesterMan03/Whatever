@@ -40,8 +40,12 @@ function Assert-Installation([string]$ExpectedVersion) {
     }
     # A system-wide VC runtime could otherwise hide a missing private DLL on a CI runner.
     $libraries = Get-Content -Raw -LiteralPath (Join-Path $bin 'native-libraries.json') | ConvertFrom-Json
-    $expectedDlls = @($libraries.player; foreach ($program in $libraries.programs.PSObject.Properties) { $program.Value }) |
-        Sort-Object -Unique
+    $expectedDlls = @(
+        $libraries.player
+        foreach ($program in $libraries.programs.PSObject.Properties) { $program.Value }
+        # Older editor packages have no optional runtime extensions.
+        if ($libraries.extensions) { $libraries.extensions }
+    ) | Sort-Object -Unique
     $installedDlls = Get-ChildItem -LiteralPath $bin -Filter '*.dll' -File | Select-Object -ExpandProperty Name
     $difference = Compare-Object @($expectedDlls) @($installedDlls)
     if ($difference) { throw "Installed DLLs differ from the package manifest: $($difference.InputObject -join ', ')" }

@@ -197,6 +197,13 @@ pub(super) fn write_library_manifest(
         if vm == super::ScriptVm::JscTrusted {
             info["jsc"] = serde_json::to_value(JSC_LIBRARIES)?;
         }
+    } else if let Some((bridge, _, _)) =
+        whatever_platform::gaming::steam_files(std::env::consts::OS)
+        && directory.join(bridge).is_file()
+    {
+        // Player kits carry the bridge for later exports. Only games that
+        // opt in to Steam include it in their player dependencies.
+        info["extensions"] = serde_json::json!([bridge]);
     }
     std::fs::write(
         directory.join("native-libraries.json"),

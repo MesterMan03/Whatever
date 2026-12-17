@@ -242,6 +242,7 @@ export function collectNativeLibraries(
     closures[program] = [...libraries].sort();
   }
   const files = [...programs, ...[...staged.values()].map((file) => file.name)];
+  const extensions: string[] = [];
   // The optional bridge has a separate lifetime. Only Steam exports supply
   // Valve's binary, so don't walk its imports or add it to the base closure.
   const bridge = process.platform === "win32" ? "whatever_steam.dll" : "libwhatever_steam.so";
@@ -250,6 +251,7 @@ export function collectNativeLibraries(
     if (resolve(sourceDirectory) !== resolve(output))
       copyFileSync(join(sourceDirectory, bridge), join(output, bridge));
     files.push(bridge);
+    extensions.push(bridge);
   }
   if (process.platform === "linux") {
     for (const file of files) run("patchelf", ["--set-rpath", "$ORIGIN", join(output, file)]);
@@ -274,7 +276,7 @@ export function collectNativeLibraries(
   ].sort();
   writeFileSync(
     join(output, "native-libraries.json"),
-    JSON.stringify({ format: 1, player, programs: closures }, null, 2),
+    JSON.stringify({ format: 1, player, programs: closures, extensions }, null, 2),
   );
 }
 

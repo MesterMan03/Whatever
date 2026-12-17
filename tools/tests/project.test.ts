@@ -54,6 +54,7 @@ test("CLI scaffolding, editor validation, branded deployment and relocated scene
   try {
     const kit = join(directory, "kit");
     await wmod(["runtime-kit", "--player", binary("Whatever"), "--launcher", binary("whatever-launcher"), "--source",repository,"--output",kit]);
+    const kitLibraries = JSON.parse(readFileSync(join(kit, "bin/native-libraries.json"), "utf8"));
     collectNativeLibraries(dirname(binary("Whatever")), join(kit, "bin"), ["wmod", "whatever-editor", "Whatever", "whatever-launcher"].map(name => name + extension));
     const installedWmod=join(kit,"bin/wmod"+extension);
     const project = join(directory, "source");
@@ -97,6 +98,11 @@ Engine.on("init", () => {
       const windows = process.platform === "win32";
       const plugin = windows ? "whatever_steam.dll" : "libwhatever_steam.so";
       const library = windows ? "steam_api64.dll" : "libsteam_api.so";
+      const editorLibraries = JSON.parse(readFileSync(join(kit, "bin/native-libraries.json"), "utf8"));
+      for (const manifest of [kitLibraries, editorLibraries]) {
+        expect(manifest.extensions).toContain(plugin);
+        expect(manifest.player).not.toContain(plugin);
+      }
       const sdk = join(directory, "sdk");
       const libs = join(sdk, "redistributable_bin", windows ? "win64" : "linux64");
       mkdirSync(libs, { recursive: true });
