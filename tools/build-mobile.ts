@@ -28,7 +28,12 @@ function androidJsc(ndk: string, tool: (name: string) => string) {
   }
   try {
     const archive = existsSync(cache) ? cache : join(stage, "jsc.aar");
-    if (archive !== cache) run("curl", ["-fsSL", "--retry", "3", url, "-o", archive]);
+    if (archive !== cache) {
+      // Some Central edges return a transient 404. Verify either mirror's bytes below.
+      const args = ["-fsSL", "--retry", "3", "-o", archive];
+      const download = spawnSync("curl", [...args, url], { cwd: stage, stdio: "inherit", windowsHide: true });
+      if (download.status !== 0) run("curl", [...args, url.replace("repo.maven.apache.org", "repo1.maven.org")]);
+    }
     if (createHash("sha256").update(readFileSync(archive)).digest("hex") !== sha256)
       throw Error("Unexpected Android JavaScriptCore checksum for " + archive);
     if (archive !== cache) copyFileSync(archive, cache);
