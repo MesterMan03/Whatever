@@ -30,7 +30,10 @@ test("Prism runs from source and as a WMOD on a packed Coinwatch install", async
       const cursor = command ? out.length : 0;
       if (command) p.stdin.write(command + "\n");
       for (let i = 0; i < 1000 && p.exitCode === null; i++) {
-        if (out.slice(cursor).includes(text)) return;
+        const lines = out.slice(cursor).split("\n");
+        lines.pop(); // The last line can still be arriving across stdout chunks.
+        const match = lines.find((line) => line.includes(text));
+        if (match) return match;
         await sleep(30);
       }
       throw Error(text + " missing\n" + out.slice(-2000) + (p.exitCode === null ? "" : await err));
@@ -43,9 +46,15 @@ test("Prism runs from source and as a WMOD on a packed Coinwatch install", async
       }
       await wait("hitscan", "prism");
       await wait("Teleported", "coinwatch teleport 0 9");
+      await wait("Spawning false", "coinwatch spawning false");
       await wait("Spawned", "coinwatch enemy 0 0");
-      await sleep(200);
-      await wait("Fired", "coinwatch shoot 0 1 0");
+      // The sentinel can roam sideways before the next command. Use its current
+      // position after physics has registered it, instead of guessing a delay.
+      const line = await wait('"states":', "coinwatch status");
+      const { states } = JSON.parse(line.slice(line.indexOf("{")));
+      expect(states).toHaveLength(1);
+      const aim = states[0].position.map((v: number) => v.toFixed(4)).join(" ");
+      await wait("Fired", `coinwatch shoot ${aim}`);
       await sleep(250);
       await wait('"kills":1', "coinwatch status");
       await wait("projectile", "prism");

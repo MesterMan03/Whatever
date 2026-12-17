@@ -61,9 +61,12 @@ jobs:
         if: matrix.platform == 'ios'
         run: |
           cargo build --locked --release -p wmod
-          printf '\n[platform]\ngame_center = true\n' >> games/coinwatch/whatever.wproject
-          target/release/wmod package games/coinwatch --target ios --runtime WhateverPlayer-ios-arm64.zip --output target/ios-smoke
-          xcodebuild -project target/ios-smoke/Game.xcodeproj -target Game -configuration Release -sdk iphoneos CODE_SIGNING_ALLOWED=NO build
+          # A restored Cargo cache can contain an old Xcode build under target/.
+          smoke=$(mktemp -d "$RUNNER_TEMP/ios-smoke.XXXXXX")
+          printf '\n[platform]\ngame_center = true\nios_build_number = 2\n' >> games/coinwatch/whatever.wproject
+          target/release/wmod package games/coinwatch --target ios --runtime WhateverPlayer-ios-arm64.zip --output "$smoke"
+          test "$(plutil -extract CFBundleVersion raw -o - "$smoke/Info.plist")" = 2
+          xcodebuild -project "$smoke/Game.xcodeproj" -target Game -configuration Release -sdk iphoneos CODE_SIGNING_ALLOWED=NO build
       - uses: actions/upload-artifact@v4
         with:
           name: WhateverPlayer-${{ matrix.platform }}-${{ matrix.arch }}
