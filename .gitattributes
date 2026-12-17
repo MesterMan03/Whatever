@@ -1,3 +1,5 @@
+project-build/resources/ios/*.sh text eol=lf
+
 # Keep formatted mod sources stable across Windows and Unix checkouts.
 biome.json text eol=lf
 mods/**/*.js text eol=lf

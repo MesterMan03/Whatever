@@ -12,11 +12,21 @@ pub trait Platform {
     const GRAPHICS: wgpu::Backends;
     fn create_surface(window: Self::Window) -> anyhow::Result<PresentationSurface>;
     /// Hand off a validated link. Never run a shell command supplied by a script.
-    #[cfg(not(any(target_vendor = "uwp", target_arch = "wasm32")))]
+    #[cfg(not(any(
+        target_os = "android",
+        target_os = "ios",
+        target_vendor = "uwp",
+        target_arch = "wasm32"
+    )))]
     fn open_link(url: &str) -> bool {
         webbrowser::open(url).is_ok()
     }
-    #[cfg(any(target_vendor = "uwp", target_arch = "wasm32"))]
+    #[cfg(any(
+        target_os = "android",
+        target_os = "ios",
+        target_vendor = "uwp",
+        target_arch = "wasm32"
+    ))]
     fn open_link(_url: &str) -> bool {
         false
     }

@@ -12,6 +12,11 @@ See `bin/jsc/JSC-LICENSES.txt`. Xbox JSC builds use a standalone
 with the engine's `tools/xbox-player/jsc-uwp.patch`. The Xbox package includes
 `JSC-COPYING.LIB.txt` and `ICU-LICENSE.txt` beside the DLLs.
 
+Android builds using JavaScriptCore include the dynamically loaded
+[React Native Community JSC Android 2026004.0.1](https://central.sonatype.com/artifact/io.github.react-native-community/jsc-android/2026004.0.1)
+and the Android NDK C++ runtime. See the [JSC build scripts and source references](https://github.com/react-native-community/jsc-android-buildscripts),
+`assets/JSC-LICENSES.txt` and `assets/NOTICE.toolchain` in the APK.
+
 ## Open Watcom DOS runtime (Windows MSVC launcher)
 
 The Open Watcom runtime source is available under the Sybase Open Watcom Public

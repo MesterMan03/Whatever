@@ -211,14 +211,14 @@ pub fn init(cwd: &Path, mirror: LogMirror) -> anyhow::Result<SharedLogWriter> {
     let mirror_layer = ConsoleMirrorLayer { mirror };
 
     let stdout_layer = tracing_subscriber::fmt::layer()
-        .with_ansi(true)
+        .with_ansi(!cfg!(target_os = "ios"))
         .with_target(false)
         .compact();
 
     // Keep the default filter on engine and player code.
     let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
         tracing_subscriber::EnvFilter::new(
-            "whatever_engine=info,whatever_platform=info,Whatever=info,whatever_xbox_player=info",
+            "whatever_engine=info,whatever_platform=info,Whatever=info,whatever_xbox_player=info,whatever_mobile=info",
         )
     });
 

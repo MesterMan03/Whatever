@@ -108,6 +108,31 @@ pub struct World {
 }
 
 impl World {
+    // The native phone player consumes only render data and hierarchy. Avoid
+    // copying script definitions, component handles and physics state at 60 Hz.
+    #[cfg(any(target_os = "android", target_os = "ios", test))]
+    pub(crate) fn mobile_render_snapshot(&self) -> World {
+        World {
+            allocator: self.allocator.clone(),
+            disabled: self.disabled.clone(),
+            parents: self.parents.clone(),
+            children: self.children.clone(),
+            names: self.names.clone(),
+            transforms: self.transforms.clone(),
+            sprite_renderers: self.sprite_renderers.clone(),
+            text_renderers: self.text_renderers.clone(),
+            screen_panels: self.screen_panels.clone(),
+            camera_components: self.camera_components.clone(),
+            mesh_renderers: self.mesh_renderers.clone(),
+            ambient_lights: self.ambient_lights.clone(),
+            directional_lights: self.directional_lights.clone(),
+            point_lights: self.point_lights.clone(),
+            spot_lights: self.spot_lights.clone(),
+            light_volumes: self.light_volumes.clone(),
+            ..World::new()
+        }
+    }
+
     pub fn new() -> Self {
         World {
             script_state: Default::default(),
@@ -771,6 +796,35 @@ mod presentation_tests {
         assert_eq!(restored.tags[&id.index], ["open"]);
         Ok(())
     }
+    #[test]
+    fn mobile_snapshot_keeps_render_hierarchy_without_simulation_rows() {
+        let mut world = World::new();
+        let parent = world.create_entity();
+        let joint = world.create_entity();
+        world.names.insert(joint.index, "hand".into());
+        world.transforms.insert(
+            parent.index,
+            Transform {
+                position: [1., 2., 3.],
+                ..Default::default()
+            },
+        );
+        world.transforms.insert(joint.index, Transform::default());
+        world
+            .component_instances
+            .entry("example".into())
+            .or_default()
+            .insert(joint.index, 42);
+        assert!(world.set_parent(joint, Some(parent)));
+        let frame = world.mobile_render_snapshot();
+        assert!(frame.component_instances.is_empty());
+        assert_eq!(frame.world_transform(&joint), world.world_transform(&joint));
+        world.destroy_entity(parent);
+        assert!(frame.is_active(&joint));
+        assert_eq!(frame.names[&joint.index], "hand");
+        assert_eq!(frame.get_children(&parent), [joint]);
+    }
+
     #[test]
     fn parent_chains_beyond_inline_storage_still_compose_root_first() {
         let mut world = World::new();

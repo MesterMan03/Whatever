@@ -15,6 +15,7 @@
       <sourceFolder url="file://$MODULE_DIR$/project-build/src" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/editor/tests" isTestSource="true" />
       <sourceFolder url="file://$MODULE_DIR$/orchestra/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/player/mobile/src" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/player/web/src" isTestSource="false" />
       <excludeFolder url="file://$MODULE_DIR$/target" />
     </content>

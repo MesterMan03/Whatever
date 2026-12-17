@@ -1,6 +1,37 @@
 use super::*;
 use serde_json::{Value, json};
 
+fn target_path(project: &Project) -> anyhow::Result<PathBuf> {
+    let root = project.path.parent().context("project directory")?;
+    engine::sandbox::resolve_contained(root, ".whatever/build-target.json")
+}
+
+pub(super) fn load_build_target(project: &Project) -> BuildTarget {
+    if let Some(target) = target_path(project)
+        .ok()
+        .and_then(|path| std::fs::read(path).ok())
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+    {
+        return target;
+    }
+    // Keep an old project's selection across its next metadata save.
+    let legacy = project.build.target;
+    if legacy != BuildTarget::Desktop
+        && !project.build.packed
+        && let Err(error) = save_build_target(project, legacy)
+    {
+        tracing::warn!("Could not migrate build target: {error:#}");
+    }
+    legacy
+}
+
+pub(super) fn save_build_target(project: &Project, target: BuildTarget) -> anyhow::Result<()> {
+    let path = target_path(project)?;
+    std::fs::create_dir_all(path.parent().context("local settings directory")?)?;
+    engine::sandbox::atomic_write(&path, &serde_json::to_vec(&target)?)?;
+    Ok(())
+}
+
 pub(super) struct Preferences {
     pub editor: String,
     pub custom: String,

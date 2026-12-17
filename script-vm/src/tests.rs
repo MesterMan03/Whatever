@@ -19,6 +19,36 @@ fn bundled_compiler_accepts_typescript_without_a_toolchain_or_mod_evaluation() {
 }
 
 #[test]
+fn android_jsc_downlevels_only_its_own_system_modules() -> anyhow::Result<()> {
+    let mut runtime = EmbeddedRuntime::bundled()?;
+    let files = std::collections::BTreeMap::from([(
+        "index.ts".into(),
+        "export class Demo { value = 42; read(x?: Demo) { return x?.value ?? this.value; } }"
+            .into(),
+    )]);
+    let wasm = runtime.compile("demo", &files)?;
+    let android = runtime.compile_android_jsc("demo", &files)?;
+    let modern = runtime.compile_modules("demo", &files, true)?;
+    let source = android["modules"]["index.ts"].as_str().expect("Android JS");
+    assert!(source.contains("System.register("));
+    assert!(!source.contains("?.") && !source.contains("??"));
+    assert!(source.contains("this.value"));
+    assert!(
+        modern["modules"]["index.ts"]
+            .as_str()
+            .expect("modern JS")
+            .contains("?.")
+    );
+    assert!(
+        !wasm["modules"]["index.ts"]
+            .as_str()
+            .expect("Wasm JS")
+            .contains("System.register(")
+    );
+    Ok(())
+}
+
+#[test]
 fn guests_share_no_globals_or_ambient_os_capabilities() {
     let mut runtime = EmbeddedRuntime::bundled().expect("runtime");
     runtime

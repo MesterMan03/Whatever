@@ -33,12 +33,24 @@ fn desired_latency(mode: wgpu::PresentMode) -> u32 {
     // VSync the tradeoff between latency and missed refreshes is sensitive
     // to the backend and desktop compositor, so allow a profiling override.
     static QUEUE: std::sync::LazyLock<u32> = std::sync::LazyLock::new(|| {
+        #[cfg(target_os = "android")]
+        if let Some(depth @ 1..=4) = whatever_platform::mobile::debug_value(c"debug.whatever.queue")
+        {
+            return u32::from(depth);
+        }
         match std::env::var("WHATEVER_VSYNC_QUEUE_FRAMES").as_deref() {
             Ok("1") => 1,
             Ok("2") => 2,
             Ok("3") => 3,
             Ok("4") => 4,
-            _ if cfg!(target_os = "windows") => 2,
+            _ if cfg!(any(
+                target_os = "windows",
+                target_os = "ios",
+                target_os = "android"
+            )) =>
+            {
+                2
+            }
             _ => 1,
         }
     });

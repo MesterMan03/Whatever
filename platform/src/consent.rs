@@ -58,7 +58,7 @@ pub fn microphone_consent(message: &str) -> Option<bool> {
     }
 }
 
-#[cfg(target_vendor = "uwp")]
+#[cfg(any(target_vendor = "uwp", target_os = "ios", target_os = "android"))]
 pub fn microphone_consent(_: &str) -> Option<bool> {
     None
 }

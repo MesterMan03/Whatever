@@ -50,6 +50,13 @@ impl SourceCacheKey {
         Self(digest.finalize().into())
     }
 
+    pub fn android_system_modules(&self) -> Self {
+        let mut digest = Sha256::new();
+        digest.update(b"Whatever/System.register/android-es2019/v1\0");
+        digest.update(self.0);
+        Self(digest.finalize().into())
+    }
+
     pub fn hex(&self) -> String {
         self.0.iter().map(|b| format!("{b:02x}")).collect()
     }
@@ -126,6 +133,7 @@ mod tests {
         assert_eq!(key.read(&path), Some(payload.clone()));
         for stale in [
             key.system_modules(),
+            key.android_system_modules(),
             SourceCacheKey::from_sources(&[6; 32], "demo", &files),
             SourceCacheKey::from_sources(&[7; 32], "other", &files),
             SourceCacheKey::from_sources(
@@ -151,6 +159,7 @@ mod tests {
             .write(&path, &serde_json::json!({"modules":{},"definitions":[]}))?;
         assert!(key.read(&path).is_none());
         assert!(key.system_modules().read(&path).is_some());
+        assert!(key.android_system_modules().read(&path).is_none());
         fs::remove_file(path)?;
         fs::remove_dir(dir)?;
         Ok(())

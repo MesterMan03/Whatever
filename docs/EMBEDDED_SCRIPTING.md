@@ -13,6 +13,14 @@ The embedded TypeScript transform tags each exported `Orchestra.compose` declara
 
 The Conductor dispatches ready nodes and routes dependencies without waiting for another simulation tick. Each Musician loads its own VM on first use, caches at most one module context and drops that VM after 20 idle seconds. A different package, entry or failed call requires a fresh context. QuickJS workers reuse the compiled Wasm module and have separate stores. The trusted backend uses independent JavaScriptCore contexts. The simulation VM polls completed batches during tick delivery. [Orchestra](SCRIPTING.md#orchestra) describes scheduling, limits and the browser fallback.
 
+## Trusted Android exports
+
+The Android exporter pins the requested runtime inside the signed APK. Trusted builds include JavaScriptCore with ES2019 System.register modules and a separate QuickJS cache for devices with non-4 KB pages. The two caches use distinct keys, including on a cache miss followed by local compilation. Use QuickJS for untrusted mods. See [Android runtime selection and profiling](EXPORTS.md#android).
+
+## Trusted iPhone exports
+
+The iOS exporter can bake System.register caches for trusted games and pin the VM in the signed app bundle. Apple’s public JavaScriptCore framework runs each mod in a separate context group. This path does not use private watchdog, rejection callback or heap statistics APIs. Long-running code cannot be forcibly interrupted by a VM budget. The engine can still log slow ticks. See [iPhone setup and profiling](EXPORTS.md#iphone).
+
 ## Trusted Windows development
 
 On Windows x64, open **Project & Build Settings → Script runtime** and choose

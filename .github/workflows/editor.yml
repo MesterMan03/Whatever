@@ -16,6 +16,52 @@ env:
   CARGO_BUILD_JOBS: 2
   WHATEVER_TEST_PROFILE: release
 jobs:
+  mobile:
+    name: Player (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            platform: android
+            arch: universal
+            targets: aarch64-linux-android,x86_64-linux-android
+          - os: xcode-27
+            platform: ios
+            arch: arm64
+            targets: aarch64-apple-ios
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.targets }}
+      - uses: Swatinem/rust-cache@v2
+      - uses: ./.github/actions/build-embedded-runtime
+      - name: Install Android NDK
+        if: matrix.platform == 'android'
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+      - name: Build native player and archive kit
+        run: |
+          bun run build:${{ matrix.platform }}
+          cd target/${{ matrix.platform }}-player
+          zip -qr "../../WhateverPlayer-${{ matrix.platform }}-${{ matrix.arch }}.zip" .
+      - name: Link an unsigned iPhone app with the exported project
+        if: matrix.platform == 'ios'
+        run: |
+          cargo build --locked --release -p wmod
+          target/release/wmod package games/coinwatch --target ios --runtime WhateverPlayer-ios-arm64.zip --output target/ios-smoke
+          xcodebuild -project target/ios-smoke/Game.xcodeproj -target Game -configuration Release -sdk iphoneos CODE_SIGNING_ALLOWED=NO build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WhateverPlayer-${{ matrix.platform }}-${{ matrix.arch }}
+          path: WhateverPlayer-${{ matrix.platform }}-${{ matrix.arch }}.zip
+          compression-level: 0
+          if-no-files-found: error
+
   editor:
     name: Editor (${{ matrix.platform }})
     strategy:
@@ -63,7 +109,7 @@ jobs:
           bun run test:web
       - name: Assemble, relocate, smoke-test and archive editor
         shell: bash
-        run: bun run package:editor
+        run: bun run package:editor -- --player-kit
       - name: Build the platform installer
         shell: bash
         run: bun run package:installers -- --source "dist/WhateverEditor-${{ matrix.platform }}-${{ matrix.architecture }}"
@@ -393,7 +439,7 @@ jobs:
           merge-multiple: true
           path: target/web-player
       - name: Assemble, relocate, smoke-test and archive editor
-        run: bun tools/package-editor.ts --prebuilt-xbox
+        run: bun tools/package-editor.ts --prebuilt-xbox --player-kit
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'

@@ -93,6 +93,7 @@ struct MaterialPipelines {
     glass: bool,
     color: wgpu::RenderPipeline,
     depth: Option<wgpu::RenderPipeline>,
+    early_color: bool,
     prewarm_msaa: bool,
 }
 
@@ -137,7 +138,11 @@ impl MaterialSource {
             read_only,
             prepass,
             prewarm_msaa: marked("// whatever:prewarm-msaa")
-                || (!cfg!(target_vendor = "uwp") && marked("// whatever:prewarm-msaa-desktop")),
+                || (!cfg!(any(
+                    target_vendor = "uwp",
+                    target_os = "ios",
+                    target_os = "android"
+                )) && marked("// whatever:prewarm-msaa-desktop")),
         }
     }
 }
@@ -316,7 +321,11 @@ impl MaterialCompiler {
             prewarm_msaa,
         } = MaterialSource::new(&original, instanced);
         let glass = kind == super::planar::Kind::Glass;
-        let prepass = prepass && !reflection;
+        // Avoid a second vertex pass on mobile tile renderers. Keep the
+        // tagged opaque draws ahead of transparency.
+        let opaque = prepass && !reflection;
+        let early_color = opaque && cfg!(any(target_os = "ios", target_os = "android"));
+        let prepass = opaque && !early_color;
         let fragment = if reflection && kind == super::planar::Kind::Custom {
             "fs_reflection"
         } else {
@@ -366,7 +375,7 @@ impl MaterialCompiler {
                         entry_point: Some(if depth { "weDepthOnly" } else { fragment }),
                         targets: &[Some(wgpu::ColorTargetState {
                             format: self.format,
-                            blend: (!prepass && !reflection)
+                            blend: (!opaque && !reflection)
                                 .then_some(wgpu::BlendState::ALPHA_BLENDING),
                             write_mask: if depth {
                                 wgpu::ColorWrites::empty()
@@ -409,6 +418,7 @@ impl MaterialCompiler {
             glass,
             color: create(false),
             depth: prepass.then(|| create(true)),
+            early_color,
             prewarm_msaa,
         })
     }
@@ -418,7 +428,7 @@ mod feeds;
 mod occlusion;
 mod reflections;
 mod view;
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", target_os = "android"))]
 mod web;
 
 // Meshes are already sorted by the selected material pipeline. The same
@@ -1105,6 +1115,7 @@ impl Renderer {
                 view::Output {
                     color: &target.color,
                     depth: &target.depth,
+                    store_depth: false,
                     msaa: None,
                     clear: clear_color,
                     rect: Some([0, 0, w, h]),
@@ -1132,6 +1143,7 @@ impl Renderer {
                 view::Output {
                     color: &target.colour,
                     depth: &target.depth,
+                    store_depth: false,
                     msaa: None,
                     clear: wgpu::Color::TRANSPARENT,
                     rect: Some([0, 0, w, h]),
@@ -1161,6 +1173,8 @@ impl Renderer {
             view::Output {
                 color: self.post.target(&view),
                 depth: &self.depth_view,
+                store_depth: !cfg!(any(target_os = "ios", target_os = "android"))
+                    || self.sampled_depth,
                 msaa: self.post.msaa.as_ref(),
                 clear: clear_color,
                 rect: clip.filter(|_| camera_vp.is_some()),

@@ -235,13 +235,14 @@ pub unsafe extern "C" fn compile_sources(pointer: *const u8, length: usize) -> i
                 guest.compiler_loaded.set(true);
             }
             let script = format!(
-                "JSON.stringify(__compileSources({},{},{},{},{},{}))",
+                "JSON.stringify(__compileSources({},{},{},{},{},{},{}))",
                 input["files"],
                 input["owner"],
                 input["system"] == true,
                 input["typesOnly"] == true,
                 input["inspectTargets"] == true,
-                input["progress"] == true
+                input["progress"] == true,
+                input["androidJsc"] == true
             );
             ctx.eval::<String, _>(script)
                 .map_err(|e| exception(&ctx, e))

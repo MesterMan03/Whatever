@@ -79,6 +79,10 @@ pub(super) fn brand(project: &Project, executable: &Path, output: &Path) -> anyh
     let image = image.resize_exact(256, 256, image::imageops::FilterType::Lanczos3);
     std::fs::create_dir_all(output.join("branding"))?;
     image.save_with_format(output.join("branding/icon.png"), ImageFormat::Png)?;
+    // The Windows resource editor only understands PE launchers.
+    if project.build.target.os() != "windows" {
+        return Ok(());
+    }
     whatever_platform::tooling::brand_executable(
         &whatever_platform::tooling::ExecutableBrand {
             name: &project.name,

@@ -98,10 +98,7 @@ impl WebSimulation {
 
     pub fn command(&mut self, action: ConsoleAction) {
         let command = match action {
-            ConsoleAction::SendIpc { mod_id, message } => RuntimeCommand::Ipc {
-                mod_id,
-                message: *message,
-            },
+            ConsoleAction::SendIpc { mod_id, message } => RuntimeCommand::Ipc { mod_id, message },
             ConsoleAction::LoadScene { path, request_id } => {
                 RuntimeCommand::LoadScene { path, request_id }
             }

@@ -1,5 +1,65 @@
 use super::*;
 
+fn android_metadata(ui: &mut egui::Ui, project: &mut engine::project::Project) -> bool {
+    use engine::project::AndroidSettings;
+    let game_id = project.game_id();
+    let android = &mut project.platform.android;
+    let mut changed = false;
+    ui.strong("Android app");
+    egui::Grid::new("android_metadata")
+        .min_col_width(144.)
+        .spacing([12., 12.])
+        .show(ui, |ui| {
+            for (name, value, default) in [
+                (
+                    "Package name",
+                    &mut android.package_name,
+                    AndroidSettings::default_package(&game_id),
+                ),
+                ("Launcher label", &mut android.label, project.name.clone()),
+            ] {
+                ui.label(name);
+                changed |= ui
+                    .add(
+                        egui::TextEdit::singleline(value)
+                            .hint_text(default)
+                            .desired_width(283.),
+                    )
+                    .changed();
+                ui.end_row();
+            }
+            ui.label("Version code");
+            ui.horizontal(|ui| {
+                let mut automatic = android.version_code.is_none();
+                let default = project
+                    .build
+                    .version
+                    .parse()
+                    .ok()
+                    .and_then(|v| AndroidSettings::default().code(&v).ok());
+                if ui.checkbox(&mut automatic, "Automatic").changed() {
+                    android.version_code = (!automatic).then_some(default.unwrap_or(1));
+                    changed = true;
+                }
+                if let Some(code) = &mut android.version_code {
+                    changed |= ui
+                        .add(egui::DragValue::new(code).range(1..=AndroidSettings::MAX_CODE))
+                        .changed();
+                } else if let Some(code) = default {
+                    ui.label(code.to_string());
+                } else {
+                    ui.colored_label(egui::Color32::LIGHT_RED, "Check project version");
+                }
+            });
+            ui.end_row();
+        });
+    if let Err(e) = android.package(&game_id) {
+        ui.colored_label(egui::Color32::LIGHT_RED, e.to_string());
+    }
+    ui.weak("Leave fields empty to use the project defaults. Changing the package name creates a separate app. Set the version name and icon in Project.");
+    changed
+}
+
 impl Editor {
     pub(super) fn theme(&self) {
         let mut style = (*self.ctx.style()).clone();
@@ -318,18 +378,45 @@ impl Editor {
                 ui.weak("PNG or ICO. Build embeds multiple icon sizes and game metadata into the launcher.");
                 }
                 if self.studio.settings==0{
-                let previous_target=project.build.target;
-                use engine::project::BuildTarget;
-                ui.horizontal(|ui|{ui.add_sized([144.,29.],egui::Label::new("Build target"));egui::ComboBox::from_id_salt("build_target").width(283.).selected_text(match previous_target {BuildTarget::Desktop=>"Desktop (host platform)",BuildTarget::Xbox=>"Xbox (UWP x64)",BuildTarget::Web=>"Web (WebGPU)"}).show_ui(ui,|ui|{
-                    ui.selectable_value(&mut project.build.target,BuildTarget::Desktop,"Desktop (host platform)");
-                    ui.selectable_value(&mut project.build.target,BuildTarget::Web,"Web (WebGPU)");
-                    ui.selectable_value(&mut project.build.target,BuildTarget::Xbox,"Xbox (UWP x64)");
+                let previous_target = self.build_target;
+                ui.horizontal(|ui| {
+                    ui.add_sized([144.,29.], egui::Label::new("Build target"))
+                        .on_hover_text("Remembered locally for this project.");
+                    egui::ComboBox::from_id_salt("build_target").width(283.)
+                        .selected_text(previous_target.label()).show_ui(ui, |ui| {
+                            for target in BuildTarget::ALL {
+                                ui.selectable_value(&mut self.build_target, target, target.label());
+                            }
+                        });
                 });
-                });if previous_target!=project.build.target {changed=true; self.build_destination=None;}
-                if project.build.target==BuildTarget::Web {ui.weak("Browser builds use QuickJS, WebGPU and public assets. Includes an upload ZIP for itch.io.");}
-                if project.build.target==BuildTarget::Xbox {ui.weak("Builds a Developer Mode MSIX and deployable layout. Requires Windows and the Windows SDK.");}
-                if project.build.target!=BuildTarget::Web {
-                let native_available = ScriptVm::JscTrusted.check_host().is_ok();
+                let target = self.build_target;
+                if previous_target != target {
+                    self.build_destination = None;
+                    self.build_kit = None;
+                    if let Err(error) = preferences::save_build_target(&project, target) {
+                        self.status = format!("Could not remember build target: {error:#}");
+                    }
+                }
+                if !matches!(target,BuildTarget::Xbox | BuildTarget::Web) {
+                    ui.horizontal(|ui|{
+                        ui.add_sized([144.,29.],egui::Label::new("Player kit"));
+                        if ui.selectable_label(self.build_kit.is_none(),"Automatic").clicked(){self.build_kit=None;}
+                        if ui.button("Import ZIP…").clicked() && let Some(file)=self.file_dialog("Choose player kit ZIP").add_filter("Player kit",&["zip"]).pick_file(){self.build_kit=Some(file);}
+                        if ui.button("Folder…").clicked() && let Some(dir)=self.file_dialog("Choose player kit folder").pick_folder(){self.build_kit=Some(dir);}
+                    });
+                    if let Some(kit)=&self.build_kit {ui.add(egui::Label::new(display_path(kit)).truncate()).on_hover_text(display_path(kit));}
+                    else if target.is_host() {ui.weak("Uses this editor’s desktop player.");}
+                    else {ui.weak(format!("Build downloads and caches the official v{} player from GitHub.",env!("CARGO_PKG_VERSION")));}
+                }
+                if target==BuildTarget::Android {
+                    ui.weak("Development APK for ARM64 phones and x64 emulators. Requires Android SDK Build Tools and a JDK.");
+                    changed |= android_metadata(ui, &mut project);
+                }
+                if target==BuildTarget::Ios {ui.weak("Creates an iPhone project. Open Game.xcodeproj on a Mac to sign and run.");}
+                if target==BuildTarget::Web {ui.weak("Browser builds use QuickJS, WebGPU and public assets. Includes an upload ZIP for itch.io.");}
+                if target==BuildTarget::Xbox {ui.weak("Builds a Developer Mode MSIX and deployable layout. Requires Windows and the Windows SDK.");}
+                if target.supports_jsc() {
+                let native_available = target!=BuildTarget::Xbox || cfg!(windows);
                 ui.horizontal(|ui|{ui.add_sized([144.,29.],egui::Label::new("Script runtime"));egui::ComboBox::from_id_salt("script_runtime").width(283.)
                     .selected_text(previous_vm.label())
                     .show_ui(ui, |ui| {
@@ -342,17 +429,22 @@ impl Editor {
                 if project.build.script_vm == ScriptVm::JscTrusted {
                     egui::Frame::new().fill(egui::Color32::from_rgb(65,49,31)).corner_radius(6).inner_margin(12.).show(ui,|ui|{ui.colored_label(egui::Color32::from_rgb(255,218,156),"Trusted mods only. Native scripts run without Wasm memory or instruction limits.");});
                     if !native_available {
-                        ui.colored_label(egui::Color32::LIGHT_RED, "Select QuickJS to play or build on this platform.");
+                        ui.colored_label(egui::Color32::LIGHT_RED, "Select QuickJS to build on this platform.");
+                    } else if previous_vm.check_host().is_err() {
+                        ui.weak("Play on this computer uses QuickJS. The exported game uses JavaScriptCore.");
                     }
                 } else {
                     ui.weak("Play and exported games use isolated Wasm instances with memory and instruction limits.");
                 }
                 }
-                if project.build.target != BuildTarget::Web || project.build.encrypt_packs {
+                if !target.supports_jsc() && target!=BuildTarget::Web {ui.weak("This build uses QuickJS (Wasm).");}
+                if target.supports_password() || project.build.encrypt_packs {
                 changed |= ui.checkbox(&mut project.build.encrypt_packs, "Password-protect game packs").changed();
                 if project.build.encrypt_packs { ui.weak("Build Game will ask for a password. All mod content is packed, including files marked loose. Bootstrap manifests and branding remain public."); }
                 }
                 }else if self.studio.settings==3 {
+                    changed |= android_metadata(ui, &mut project);
+                    ui.separator();
                     ui.strong("Discord Rich Presence");
                     ui.label("The core mod can set the playing activity in the Discord desktop app.");
                     let discord=&mut project.platform.discord;

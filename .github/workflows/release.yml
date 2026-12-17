@@ -75,6 +75,14 @@ jobs:
               if (matches.length !== 1) throw Error(`Missing or ambiguous CI artifact: ${name}`);
               ids.push(matches[0].id);
               files.push(`${name}.${archive}`, `${name}.${installer}`);
+              if (!windowsLinuxOnly) files.push(`WhateverPlayer-${platform}-${arch}.zip`);
+            }
+            for (const suffix of windowsLinuxOnly ? [] : ['android-universal', 'ios-arm64']) {
+              const name = 'WhateverPlayer-' + suffix;
+              const matches = artifacts.filter(a => a.name === name && !a.expired);
+              if (matches.length !== 1) throw Error('Missing or ambiguous CI artifact: ' + name);
+              ids.push(matches[0].id);
+              files.push(name + '.zip');
             }
             core.setOutput('artifact-ids', ids.join(','));
             core.setOutput('files', files.join('\n'));

@@ -61,6 +61,8 @@ pub struct Simulation {
     command_count: usize,
     #[cfg(test)]
     script_messages: Vec<(String, ScriptMessage)>,
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    mobile_stats: Option<super::performance::TickStats>,
     timings: super::TickTimings,
     profile: Track,
     samples: Vec<ScriptSample>,
@@ -239,6 +241,9 @@ impl Simulation {
             component_rows: Default::default(),
             #[cfg(test)]
             script_messages: Vec::new(),
+            #[cfg(any(target_os = "ios", target_os = "android"))]
+            mobile_stats: whatever_platform::mobile::stats_enabled()
+                .then(super::performance::TickStats::new),
             timings: Default::default(),
             profile: Track::default(),
             samples: Vec::new(),
@@ -616,6 +621,10 @@ impl Simulation {
         self.finish_tick(tick_delta);
         self.watchdog.phase("timings", "");
         self.timings.total_ms = super::performance::elapsed(start);
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        if let Some(stats) = &mut self.mobile_stats {
+            stats.record(&self.timings);
+        }
         self.timings.entities = self.world.allocator.alive_entity_ids().count();
         self.timings.frame = self
             .shared
@@ -1267,6 +1276,9 @@ impl Simulation {
         });
         // Account for the snapshot itself. On a large scene this can take
         // longer than either scripting or physics, even on a quiet tick.
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        let world = self.world.mobile_render_snapshot();
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         let world = self.world.clone();
         let render_cmds = self
             .render_cmds

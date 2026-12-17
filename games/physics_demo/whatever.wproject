@@ -4,7 +4,6 @@ id = "physics_demo"
 mods = ["mods/core"]
 
 [build]
-target = "xbox"
 exclude_mods = []
 company = ""
 version = "0.1.0"

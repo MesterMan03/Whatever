@@ -247,6 +247,48 @@ impl Walk {
 }
 
 #[test]
+fn build_target_stays_local_across_editor_sessions() -> Result<()> {
+    let root = std::env::temp_dir().join(format!(
+        "whatever-editor-target-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_nanos()
+    ));
+    let project = engine::project::create_project(
+        &root,
+        "target_qa",
+        "Target QA",
+        &engine::development_root().join("engine/resources/core"),
+    )?;
+    let file = project.path.clone();
+    let original = format!("# Keep this comment\n{}", fs::read_to_string(&file)?);
+    fs::write(&file, &original)?;
+    let mut walk = Walk::new(PathBuf::new());
+    walk.editor.set_project(project)?;
+    walk.editor.show_settings = true;
+    walk.editor.studio.settings = 0;
+    walk.editor.build_kit = Some(root.join("kit"));
+    walk.editor.build_destination = Some(root.join("out"));
+    walk.settle();
+    for target in [BuildTarget::Android, BuildTarget::Ios, BuildTarget::Desktop] {
+        walk.click(walk.editor.build_target.label())?;
+        walk.click(target.label())?;
+        assert_eq!(walk.editor.build_target, target);
+        assert!(walk.editor.build_kit.is_none());
+        assert!(walk.editor.build_destination.is_none());
+        assert_eq!(fs::read_to_string(&file)?, original);
+        assert_eq!(
+            preferences::load_build_target(&Project::open(&file)?),
+            target
+        );
+    }
+    drop(walk);
+    fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
 fn studio_first_time_modder() -> Result<()> {
     let Some(dir) = std::env::var_os("WHATEVER_STUDIO_EVIDENCE") else {
         let mut w = Walk::new(PathBuf::new());

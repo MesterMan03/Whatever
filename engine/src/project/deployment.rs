@@ -1,4 +1,4 @@
-use super::{Project, ScriptVm};
+use super::{BuildTarget, Project, ScriptVm};
 use anyhow::{Context, ensure};
 use std::path::{Path, PathBuf};
 
@@ -9,15 +9,32 @@ pub struct RuntimeFiles {
     pub license: PathBuf,
 }
 impl RuntimeFiles {
-    pub fn from_bundle(root: &Path) -> Self {
-        let suffix = std::env::consts::EXE_SUFFIX;
+    pub fn from_bundle(root: &Path, target: BuildTarget) -> anyhow::Result<Self> {
+        ensure!(
+            matches!(
+                target,
+                BuildTarget::Desktop
+                    | BuildTarget::Windows
+                    | BuildTarget::Macos
+                    | BuildTarget::Linux
+            ),
+            "expected a desktop player kit"
+        );
+        super::kit::check_kit(root, target)?;
+        let suffix = target.suffix();
         let binaries = super::installation::binary_directory(root);
-        Self {
+        ensure!(
+            binaries.join("native-libraries.json").is_file(),
+            "missing player library manifest"
+        );
+        let files = Self {
             player: binaries.join(format!("Whatever{suffix}")),
             launcher: binaries.join(format!("whatever-launcher{suffix}")),
             libraries: Some(binaries),
             license: root.join("LICENSE"),
-        }
+        };
+        files.validate()?;
+        Ok(files)
     }
     pub fn validate(&self) -> anyhow::Result<()> {
         for path in [&self.player, &self.launcher, &self.license] {
@@ -61,6 +78,10 @@ pub(crate) fn copy_tree(source: &Path, destination: &Path) -> anyhow::Result<()>
 }
 
 pub fn launcher_name(name: &str) -> anyhow::Result<String> {
+    launcher_for(name, BuildTarget::Desktop)
+}
+
+fn launcher_for(name: &str, target: BuildTarget) -> anyhow::Result<String> {
     let safe: String = name
         .trim()
         .chars()
@@ -82,13 +103,17 @@ pub fn launcher_name(name: &str) -> anyhow::Result<String> {
     Ok(format!(
         "{}{safe}{}",
         if reserved { "_" } else { "" },
-        std::env::consts::EXE_SUFFIX
+        target.suffix()
     ))
 }
 
 /// Advanced tooling entry point for an explicitly supplied engine distribution.
 pub fn export(project: &Project, runtime: &Path, destination: &Path) -> anyhow::Result<PathBuf> {
-    export_files(project, &RuntimeFiles::from_bundle(runtime), destination)
+    export_files(
+        project,
+        &RuntimeFiles::from_bundle(runtime, project.build.target)?,
+        destination,
+    )
 }
 
 pub fn export_files(
@@ -97,9 +122,13 @@ pub fn export_files(
     destination: &Path,
 ) -> anyhow::Result<PathBuf> {
     let project = project.for_build()?;
-    project.build.script_vm.check_host()?;
+    let target = project.build.target;
+    ensure!(
+        project.build.script_vm == ScriptVm::Wasm || target.supports_jsc(),
+        "JavaScriptCore requires a Windows x64 player"
+    );
     files.validate()?;
-    let game_executable = launcher_name(&project.name)?;
+    let game_executable = launcher_for(&project.name, target)?;
     let destination = std::path::absolute(destination)?;
     let parent = destination
         .parent()
@@ -153,7 +182,7 @@ pub fn export_files(
     }
     let _stage_guard = Stage(stage.clone());
     copy_tree(&files.launcher, &stage.join(&game_executable))?;
-    let suffix = std::env::consts::EXE_SUFFIX;
+    let suffix = target.suffix();
     copy_tree(
         &files.player,
         &stage.join("bin").join(format!("Whatever{suffix}")),
@@ -214,10 +243,25 @@ pub fn export_files(
         stage.join("build.json"),
         serde_json::to_vec_pretty(&serde_json::json!({
             "game": {"id":project.game_id(),"name":project.name}, "version": 1, "engine_version": env!("CARGO_PKG_VERSION"),
-            "os": std::env::consts::OS, "arch": std::env::consts::ARCH, "mods": versions,
+            "os": target.os(), "arch": target.arch(), "mods": versions,
             "script_vm": project.build.script_vm
         }))?,
     )?;
+    if target.suffix().is_empty() {
+        #[cfg(unix)]
+        for file in [stage.join(&game_executable), stage.join("bin/Whatever")] {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o755))?;
+        }
+        // NTFS has no Unix execute bit. Include a transfer archive with both modes set.
+        if cfg!(windows) {
+            super::kit::archive_game(
+                &stage,
+                &stage.join(format!("{game_executable}.zip")),
+                &[&game_executable, "bin/Whatever"],
+            )?;
+        }
+    }
     publish(&stage, &destination)?;
     Ok(destination)
 }

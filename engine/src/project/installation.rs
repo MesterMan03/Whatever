@@ -49,9 +49,27 @@ pub(super) fn stage_jsc(source: &Path, destination: &Path) -> anyhow::Result<()>
     Ok(())
 }
 
+#[cfg(target_os = "android")]
+static ANDROID_VM: std::sync::OnceLock<super::ScriptVm> = std::sync::OnceLock::new();
+
+/// Called by NativeActivity with the signed APK asset, before loading any project.
+#[cfg(target_os = "android")]
+pub fn set_android_script_vm(vm: super::ScriptVm) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        *ANDROID_VM.get_or_init(|| vm) == vm,
+        "Android script runtime changed"
+    );
+    Ok(())
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn installed_script_vm() -> anyhow::Result<Option<super::ScriptVm>> {
+    Ok(Some(ANDROID_VM.get().copied().unwrap_or_default()))
+}
+
 /// Only an exported player's own binary manifest can pin the desktop VM.
 /// Neither the working directory nor an opened project is trusted for this.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub(crate) fn installed_script_vm() -> anyhow::Result<Option<super::ScriptVm>> {
     if cfg!(target_vendor = "uwp") {
         return Ok(None); // The Xbox player pins its VM at compile time.

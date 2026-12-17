@@ -373,6 +373,7 @@ impl Editor {
             .collect();
         self.active_mod = usize::from(self.mod_roots.len() > 1);
         self.studio = Default::default();
+        self.build_target = preferences::load_build_target(&project);
         self.project = Some(project);
         self.jsc_play_trusted = false;
         self.vfs = vfs;
@@ -382,6 +383,7 @@ impl Editor {
         self.inspector_error = None;
         self.world = World::new();
         self.build_destination = None;
+        self.build_kit = None;
         self.preview_dirty = true;
         self.refresh_resources()?;
         self.status = "Project opened".into();
@@ -690,15 +692,15 @@ impl Editor {
         self.component_reload.ensure_ready()?;
         self.save_if_dirty()?;
         let mut project = self.project.clone().context("open a project")?;
-        project.save()?;
+        project.build.target = self.build_target;
         if self.build_destination.is_none() {
             self.build_destination = self.file_dialog("Choose game build folder").pick_folder();
         }
         let Some(destination) = self.build_destination.clone() else {
             return Ok(());
         };
-        if project.build.encrypt_packs && project.build.target != engine::project::BuildTarget::Web
-        {
+        let kit = self.build_kit.clone();
+        if project.build.encrypt_packs && project.build.target.supports_password() {
             project.build.password = Some(engine::packing::PackPassword::for_editor_build()?);
         }
         self.stop();
@@ -713,7 +715,7 @@ impl Editor {
                     "Validating project and component types…".into(),
                 ));
                 project.validate()?;
-                whatever_project_build::build_game(&project, None, &destination, |line| {
+                whatever_project_build::build_game(&project, kit.as_deref(), &destination, |line| {
                     let _ = sender.send(JobEvent::Line(line));
                 })
             })()
@@ -770,7 +772,7 @@ impl Editor {
             self.save_if_dirty()?;
             self.project.clone().context("open a project")?
         };
-        let vm = server_vm.unwrap_or(project.build.script_vm);
+        let vm = server_vm.unwrap_or_else(|| preview_vm(project.build.script_vm));
         vm.check_host()?;
         // A project received from someone else can request a native build.
         // Opening it must not implicitly authorize native execution in Play.
@@ -787,7 +789,7 @@ impl Editor {
             }
             self.jsc_play_trusted = true;
         }
-        if root.is_none() && !project.build.packed {
+        if root.is_none() && !project.build.packed && !project.path.try_exists()? {
             project.save()?;
         }
         let (sender, receiver) = mpsc::channel();
@@ -834,7 +836,8 @@ impl Editor {
             self.project.as_ref().context("open a project")?
         };
         ensure!(
-            project.build.script_vm == vm && (vm == ScriptVm::Wasm || self.jsc_play_trusted),
+            preview_vm(project.build.script_vm) == vm
+                && (vm == ScriptVm::Wasm || self.jsc_play_trusted),
             "The scripting settings changed while the player was being prepared. Start Play again."
         );
         let mut command = Command::new(path);
@@ -979,5 +982,14 @@ impl Editor {
         );
         self.refresh_resources()?;
         Ok(uri)
+    }
+}
+
+// Play runs on the editor host even when the selected kit targets Windows.
+fn preview_vm(preference: ScriptVm) -> ScriptVm {
+    if preference.check_host().is_ok() {
+        preference
+    } else {
+        ScriptVm::Wasm
     }
 }

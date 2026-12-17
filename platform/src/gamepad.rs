@@ -1,7 +1,17 @@
-#[cfg(not(any(target_vendor = "uwp", target_arch = "wasm32")))]
+#[cfg(not(any(
+    target_os = "android",
+    target_os = "ios",
+    target_vendor = "uwp",
+    target_arch = "wasm32"
+)))]
 #[path = "desktop_gamepads.rs"]
 mod desktop;
-#[cfg(not(any(target_vendor = "uwp", target_arch = "wasm32")))]
+#[cfg(not(any(
+    target_os = "android",
+    target_os = "ios",
+    target_vendor = "uwp",
+    target_arch = "wasm32"
+)))]
 pub use desktop::Gamepads;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};

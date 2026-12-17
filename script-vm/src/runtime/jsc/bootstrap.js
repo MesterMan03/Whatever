@@ -1,4 +1,10 @@
 // This body runs inside the private bootstrap function with native and sdk in scope.
+if (!Object.hasOwn) {
+  Object.defineProperty(Object, "hasOwn", {
+    configurable: true, writable: true,
+    value: (object, key) => Object.prototype.hasOwnProperty.call(object, key),
+  });
+}
 const decoder = new TextDecoder("utf-8", { fatal: true });
 function packet(bytes) {
   if (!bytes.length) return null;
@@ -11,14 +17,22 @@ function packet(bytes) {
     : new Float64Array(bytes.buffer, start);
   return { meta, values };
 }
+function instanceId(view) {
+  const low = view.getUint32(0, true);
+  const high = view.getUint32(4, true);
+  if (!high) return low ? String(low) : null;
+  if (view.getBigUint64) return String(view.getBigUint64(0, true));
+  // 2^32 = 4294 * 10^6 + 967296. Both intermediate integers fit in 53 bits.
+  const tail = high * 967296 + low;
+  return String(high * 4294 + Math.floor(tail / 1000000)) + String(tail % 1000000).padStart(6, "0");
+}
 function readPose(entity, world) {
   const bytes = native(1, entity, world ? 1 : 0);
   if (!bytes.length) return null;
   const view = new DataView(bytes.buffer);
-  const id = view.getBigUint64(0, true);
   const v = new Float32Array(bytes.buffer, 8, 10);
   const row = {
-    instance_id: id === 0n ? null : String(id),
+    instance_id: instanceId(view),
     data: {
       position: [v[0], v[1], v[2]],
       rotation: [v[3], v[4], v[5], v[6]],

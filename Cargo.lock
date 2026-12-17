@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "Whatever"
-version = "0.16.1"
+version = "0.16.2"
 dependencies = [
  "anyhow",
  "egui",
@@ -5449,7 +5449,7 @@ dependencies = [
 
 [[package]]
 name = "whatever-editor"
-version = "0.16.1"
+version = "0.16.2"
 dependencies = [
  "anyhow",
  "egui",
@@ -5473,7 +5473,7 @@ dependencies = [
 
 [[package]]
 name = "whatever-engine"
-version = "0.16.1"
+version = "0.16.2"
 dependencies = [
  "ab_glyph",
  "anyhow",
@@ -5526,15 +5526,31 @@ dependencies = [
 
 [[package]]
 name = "whatever-launcher"
-version = "0.16.1"
+version = "0.16.2"
+
+[[package]]
+name = "whatever-mobile"
+version = "0.16.2"
+dependencies = [
+ "anyhow",
+ "egui",
+ "egui-wgpu",
+ "glam 0.29.3",
+ "tokio",
+ "tracing",
+ "whatever-engine",
+ "whatever-platform",
+ "winit",
+ "zip",
+]
 
 [[package]]
 name = "whatever-orchestra"
-version = "0.16.1"
+version = "0.16.2"
 
 [[package]]
 name = "whatever-platform"
-version = "0.16.1"
+version = "0.16.2"
 dependencies = [
  "anyhow",
  "dirs",
@@ -5556,7 +5572,7 @@ dependencies = [
 
 [[package]]
 name = "whatever-project-build"
-version = "0.16.1"
+version = "0.16.2"
 dependencies = [
  "anyhow",
  "image",
@@ -5570,7 +5586,7 @@ dependencies = [
 
 [[package]]
 name = "whatever-render-deps"
-version = "0.16.1"
+version = "0.16.2"
 dependencies = [
  "cosmic-text",
  "egui",
@@ -5584,7 +5600,7 @@ dependencies = [
 
 [[package]]
 name = "whatever-script-vm"
-version = "0.16.1"
+version = "0.16.2"
 dependencies = [
  "anyhow",
  "js-sys",
@@ -5599,7 +5615,7 @@ dependencies = [
 
 [[package]]
 name = "whatever-web-player"
-version = "0.16.1"
+version = "0.16.2"
 dependencies = [
  "anyhow",
  "egui",
@@ -5617,7 +5633,7 @@ dependencies = [
 
 [[package]]
 name = "whatever-xbox-player"
-version = "0.16.1"
+version = "0.16.2"
 dependencies = [
  "anyhow",
  "egui",
@@ -6133,7 +6149,7 @@ checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 
 [[package]]
 name = "wmod"
-version = "0.16.1"
+version = "0.16.2"
 dependencies = [
  "anyhow",
  "inquire",

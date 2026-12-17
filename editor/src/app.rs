@@ -9,7 +9,7 @@ use std::{
 use whatever_engine::{
     self as engine,
     ecs::World,
-    project::{Project, ScriptVm, display_path},
+    project::{BuildTarget, Project, ScriptVm, display_path},
     renderer::{EguiOutput, Renderer, WgpuContext},
     scene::{SceneDocument, SceneEntity},
     vfs::{LayeredVfs, Vfs},
@@ -106,9 +106,21 @@ pub fn run() -> anyhow::Result<()> {
                 args.get(index + 1)
                     .context("--export needs an output directory")?,
             );
-            if project.build.encrypt_packs
-                && project.build.target != engine::project::BuildTarget::Web
-            {
+            let option = |key: &str| -> anyhow::Result<Option<&str>> {
+                args.iter()
+                    .position(|v| v == key)
+                    .map(|i| {
+                        args.get(i + 1)
+                            .map(String::as_str)
+                            .with_context(|| format!("{key} needs a value"))
+                    })
+                    .transpose()
+            };
+            if let Some(target) = option("--target")? {
+                project.build.target = target.parse()?;
+            }
+            let kit = option("--runtime")?.map(Path::new);
+            if project.build.encrypt_packs && project.build.target.supports_password() {
                 project.build.password =
                     Some(if args.iter().any(|arg| arg == "--password-stdin") {
                         engine::packing::PackPassword::from_stdin()?
@@ -116,7 +128,7 @@ pub fn run() -> anyhow::Result<()> {
                         engine::packing::PackPassword::for_editor_build()?
                     });
             }
-            whatever_project_build::build_game(&project, None, destination, |line| {
+            whatever_project_build::build_game(&project, kit, destination, |line| {
                 tracing::info!("{line}")
             })?;
         } else {
@@ -252,7 +264,9 @@ struct Editor {
     player_host: Option<player::EmbeddedWindow>,
     player_detached: bool,
     jsc_play_trusted: bool,
+    build_target: BuildTarget,
     build_destination: Option<PathBuf>,
+    build_kit: Option<PathBuf>,
     show_settings: bool,
     show_new_project: bool,
     show_new_mod: bool,
@@ -328,7 +342,9 @@ impl Editor {
             player_host: None,
             player_detached: false,
             jsc_play_trusted: false,
+            build_target: BuildTarget::default(),
             build_destination: None,
+            build_kit: None,
             show_settings: false,
             show_new_project: false,
             show_new_mod: false,

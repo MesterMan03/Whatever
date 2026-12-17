@@ -143,7 +143,7 @@ pub enum RuntimeCommand {
     Ready,
     Ipc {
         mod_id: String,
-        message: EngineMessage,
+        message: Box<EngineMessage>,
     },
 }
 pub struct Presentation {
@@ -240,7 +240,10 @@ impl SimulationHandle {
         let _ = self.commands.send(RuntimeCommand::Ready);
     }
     pub fn send(&self, mod_id: String, message: EngineMessage) {
-        let _ = self.commands.send(RuntimeCommand::Ipc { mod_id, message });
+        let _ = self.commands.send(RuntimeCommand::Ipc {
+            mod_id,
+            message: Box::new(message),
+        });
     }
     pub fn load_scene(&self, path: String, request_id: String) {
         let _ = self

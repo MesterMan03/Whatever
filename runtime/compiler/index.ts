@@ -157,7 +157,9 @@ export function compileSources(
   typesOnly = false,
   inspectTargets = false,
   progress = false,
+  androidJsc = false,
 ) {
+  const target = system && androidJsc ? ts.ScriptTarget.ES2019 : ts.ScriptTarget.ES2022;
   if (inspectTargets) {
     const inputs = Object.entries(files);
     if (inputs.length !== 1) throw Error("Choose one mixin target script");
@@ -226,7 +228,7 @@ export function compileSources(
       fileName: name,
       reportDiagnostics: true,
       compilerOptions: {
-        target: ts.ScriptTarget.ES2022,
+        target,
         module: direct ? ts.ModuleKind.System : ts.ModuleKind.ESNext,
         ...(direct ? { moduleDetection: ts.ModuleDetectionKind.Force } : {}),
         jsx: ts.JsxEmit.ReactJSX,
@@ -259,7 +261,7 @@ export function compileSources(
       modules[name] = ts.transpileModule(source, {
         fileName: "module.ts",
         compilerOptions: {
-          target: ts.ScriptTarget.ES2022,
+          target,
           module: ts.ModuleKind.System,
           moduleDetection: ts.ModuleDetectionKind.Force,
           verbatimModuleSyntax: true,

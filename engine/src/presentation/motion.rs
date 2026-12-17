@@ -14,11 +14,99 @@ impl Pose {
         self.id == other.id && self.parent == other.parent && self.active == other.active
     }
 }
+// Most scenes have a transform per live slot. Index those directly on the
+// worker, keeping a sparse fallback for worlds with a large allocator high-water mark.
+enum Poses {
+    Dense(Vec<Option<Pose>>),
+    Sparse(HashMap<u32, Pose>),
+}
+impl Poses {
+    fn new(world: &World) -> Self {
+        let slots = world.allocator.len();
+        let count = world.transforms.len();
+        if slots <= count.saturating_mul(2) {
+            Self::Dense(vec![None; slots])
+        } else {
+            Self::Sparse(HashMap::with_capacity(count))
+        }
+    }
+
+    fn insert(&mut self, index: u32, pose: Pose) {
+        match self {
+            Self::Dense(rows) => rows[index as usize] = Some(pose),
+            Self::Sparse(rows) => {
+                rows.insert(index, pose);
+            }
+        }
+    }
+
+    fn get(&self, index: &u32) -> Option<&Pose> {
+        match self {
+            Self::Dense(rows) => rows.get(*index as usize)?.as_ref(),
+            Self::Sparse(rows) => rows.get(index),
+        }
+    }
+}
+impl std::ops::Index<&u32> for Poses {
+    type Output = Pose;
+    fn index(&self, index: &u32) -> &Pose {
+        self.get(index).expect("moving row in adjacent samples")
+    }
+}
+
 struct Sample {
     at: Instant,
-    poses: HashMap<u32, Pose>,
+    poses: Poses,
     moving: Vec<u32>,
     camera: Option<EntityId>,
+}
+
+// A sample sees one immutable hierarchy. Resolve a shared ancestor once,
+// including parents without a Transform. Only live generations may hit the cache.
+struct Activity {
+    states: Vec<Option<bool>>,
+    path: Vec<usize>,
+}
+
+impl Activity {
+    fn new(world: &World) -> Self {
+        let slots = world.allocator.len();
+        // Avoid allocating by the high-water mark of a mostly empty scene.
+        let dense = slots <= world.transforms.len().saturating_mul(16);
+        Self {
+            states: if dense { vec![None; slots] } else { Vec::new() },
+            path: Vec::new(),
+        }
+    }
+
+    fn active(&mut self, world: &World, mut id: EntityId) -> bool {
+        if self.states.is_empty() {
+            return world.is_active(&id);
+        }
+        let active = loop {
+            if !world.is_alive(&id) {
+                break false;
+            }
+            let index = id.index as usize;
+            if let Some(value) = self.states[index] {
+                break value;
+            }
+            // A cycle closes on a provisional false entry.
+            self.states[index] = Some(false);
+            self.path.push(index);
+            if world.disabled.contains(&id.index) {
+                break false;
+            }
+            let Some(parent) = world.parents.get(&id.index) else {
+                break true;
+            };
+            id = *parent;
+        };
+        for index in self.path.drain(..) {
+            self.states[index] = Some(active);
+        }
+        active
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -111,15 +199,16 @@ impl MotionHistory {
         // Detect moving rows once on the worker, not once per display frame.
         // Changes to a parent need no duplicate work for stationary children.
         let mut moving = Vec::new();
-        let mut poses = HashMap::with_capacity(world.transforms.len());
+        let mut poses = Poses::new(world);
+        let mut activity = Activity::new(world);
         for (&idx, t) in &world.transforms {
             let Some(id) = world.allocator.live_id(idx) else {
                 continue;
             };
             let pose = Pose {
                 id,
-                parent: world.get_parent(&id),
-                active: world.is_active(&id),
+                parent: world.parents.get(&idx).copied(),
+                active: activity.active(world, id),
                 transform: t.clone(),
             };
             if let Some(from) = self.previous.as_ref().and_then(|s| s.poses.get(&idx))
@@ -154,16 +243,47 @@ impl MotionHistory {
 
     pub fn sample(&self, world: &World, now: Instant) -> HashMap<u32, Transform> {
         let mut result = world.transforms.clone();
+        self.interpolate(now, |index, transform| {
+            result.insert(index, transform);
+        });
+        result
+    }
+
+    /// Apply just the moving rows to a private presentation world. A fixed
+    /// clock can touch one row twice, so restore in reverse order.
+    pub fn with_sample<R>(
+        &self,
+        world: &mut World,
+        now: Instant,
+        undo: &mut Vec<(u32, Transform)>,
+        render: impl FnOnce(&World) -> R,
+    ) -> R {
+        undo.clear();
+        self.interpolate(now, |index, transform| {
+            if let Some(row) = world.transforms.get_mut(&index) {
+                undo.push((index, std::mem::replace(row, transform)));
+            }
+        });
+        let result = render(world);
+        for (index, transform) in undo.drain(..).rev() {
+            if let Some(row) = world.transforms.get_mut(&index) {
+                *row = transform;
+            }
+        }
+        result
+    }
+
+    fn interpolate(&self, now: Instant, mut set: impl FnMut(u32, Transform)) {
         let (Some(previous), Some(current)) = (&self.previous, &self.current) else {
-            return result;
+            return;
         };
         let fixed = self.schedule.is_some();
         let (start, end) = if fixed && now < previous.at {
             for i in &current.moving {
-                result.insert(*i, previous.poses[i].transform.clone());
+                set(*i, previous.poses[i].transform.clone());
             }
             let Some(older) = self.older.as_ref() else {
-                return result;
+                return;
             };
             (older, previous)
         } else {
@@ -171,12 +291,12 @@ impl MotionHistory {
         };
         let duration = end.at.saturating_duration_since(start.at).as_secs_f32();
         if duration <= 0. {
-            return result;
+            return;
         }
         let origin = if fixed { start.at } else { end.at };
         let alpha = (now.saturating_duration_since(origin).as_secs_f32() / duration).clamp(0., 1.);
         if alpha >= 1. {
-            return result;
+            return;
         }
         for &index in &end.moving {
             let from = &start.poses[&index];
@@ -194,7 +314,7 @@ impl MotionHistory {
                     glam::Quat::IDENTITY
                 }
             };
-            result.insert(
+            set(
                 index,
                 Transform {
                     position: glam::Vec3::from(from.transform.position)
@@ -209,7 +329,6 @@ impl MotionHistory {
                 },
             );
         }
-        result
     }
 }
 
@@ -217,6 +336,76 @@ impl MotionHistory {
 mod tests {
     use super::*;
     use std::time::Duration;
+    #[test]
+    fn sampling_in_place_matches_full_sample_and_restores_authoritative_poses() {
+        let mut world = World::new();
+        let id = world.create_entity();
+        let mut history = MotionHistory::default();
+        let at = Instant::now();
+        let step = Duration::from_millis(16);
+        let mut undo = Vec::new();
+        for tick in 0..6 {
+            if tick == 3 {
+                for _ in 0..42 {
+                    world.create_entity();
+                }
+            }
+            world.transforms.insert(
+                id.index,
+                Transform {
+                    position: [tick as f32, 0., 0.],
+                    ..Default::default()
+                },
+            );
+            let deadline = at + step * tick;
+            history.capture_fixed(&world, None, deadline, step, deadline + step / 4);
+            let before = world.transforms.clone();
+            for delay in [4, 8, 12, 24] {
+                let now = deadline + Duration::from_millis(delay);
+                let expected = history.sample(&world, now);
+                history.with_sample(&mut world, now, &mut undo, |frame| {
+                    assert_eq!(frame.transforms, expected);
+                });
+                assert!(undo.is_empty());
+                assert_eq!(world.transforms, before);
+            }
+        }
+    }
+
+    #[test]
+    fn pose_activity_handles_shared_parents_stale_ids_and_cycles() {
+        let mut world = World::new();
+        let root = world.create_entity();
+        let parent = world.create_entity();
+        let a = world.create_entity();
+        let b = world.create_entity();
+        world.transforms.insert(a.index, Transform::default());
+        world.transforms.insert(b.index, Transform::default());
+        assert!(world.set_parent(parent, Some(root)));
+        assert!(world.set_parent(a, Some(parent)));
+        assert!(world.set_parent(b, Some(parent)));
+        let verify = |world: &World| {
+            let mut activity = Activity::new(world);
+            for id in [a, b, parent, root, b, a] {
+                assert_eq!(activity.active(world, id), world.is_active(&id));
+            }
+        };
+        verify(&world);
+        world.set_enabled(&root, false);
+        verify(&world);
+        world.set_enabled(&root, true);
+        world.parents.insert(
+            b.index,
+            EntityId {
+                generation: 1,
+                ..parent
+            },
+        );
+        verify(&world);
+        world.parents.insert(root.index, parent);
+        verify(&world);
+    }
+
     #[test]
     fn frames_interpolate_local_hierarchies_and_stop_at_latest_pose() {
         let mut world = World::new();

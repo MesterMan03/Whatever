@@ -123,6 +123,7 @@ pub(crate) fn bake_sources(
     owner: &str,
     path: &Path,
     system: bool,
+    android: bool,
     registry: &crate::mods::ModRegistry,
 ) -> anyhow::Result<()> {
     let mut files = source_files(root)?;
@@ -131,8 +132,16 @@ pub(crate) fn bake_sources(
         !registry.link_sdks(owner, &mut files, true)?,
         "encrypted SDKs cannot be cached in exports"
     );
-    let package = super::EmbeddedRuntime::bundled()?.compile_modules(owner, &files, system)?;
     let key = whatever_script_vm::SourceCacheKey::new(owner, &files);
+    let mut compiler = super::EmbeddedRuntime::bundled()?;
+    if system && android {
+        // Larger Android pages require QuickJS. Cache both dialects from the same source.
+        let fallback = compiler.compile_modules(owner, &files, false)?;
+        key.write(&path.with_extension("wasm.wsc"), &fallback)?;
+        let package = compiler.compile_android_jsc(owner, &files)?;
+        return key.android_system_modules().write(path, &package);
+    }
+    let package = compiler.compile_modules(owner, &files, system)?;
     if system { key.system_modules() } else { key }.write(path, &package)
 }
 pub(crate) fn compile_with_packs(
@@ -277,7 +286,9 @@ fn compile_resolved(
         );
     }
     let identity = whatever_script_vm::SourceCacheKey::new(owner, &files);
-    let bundle_key = if system {
+    let bundle_key = if system && cfg!(target_os = "android") {
+        identity.android_system_modules()
+    } else if system {
         identity.system_modules()
     } else {
         identity
@@ -286,8 +297,19 @@ fn compile_resolved(
         && !protected
         && packed.is_some_and(|p| !p.encrypted())
         && let Some(base) = root.parent().and_then(Path::parent)
-        && let Some(value) =
-            bundle_key.read(&base.join("script-cache").join(format!("{owner}.wsc")))
+        && let Some(value) = {
+            let dir = base.join("script-cache");
+            let cached = bundle_key.read(&dir.join(format!("{owner}.wsc")));
+            #[cfg(target_os = "android")]
+            let cached = cached.or_else(|| {
+                if system {
+                    None
+                } else {
+                    bundle_key.read(&dir.join(format!("{owner}.wasm.wsc")))
+                }
+            });
+            cached
+        }
         && let Ok(package) = serde_json::from_value::<ScriptPackage>(value)
         && package
             .definitions
@@ -297,7 +319,9 @@ fn compile_resolved(
         tracing::info!(%owner, system, "using bundled script cache");
         return Ok(package);
     }
-    let key = if system {
+    let key = if system && cfg!(target_os = "android") {
+        format!("android-system-{}", identity.hex())
+    } else if system {
         format!("system-{}", identity.hex())
     } else {
         identity.hex()

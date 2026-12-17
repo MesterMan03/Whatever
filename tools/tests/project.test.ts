@@ -269,3 +269,57 @@ pack=false
     rmSync(directory, { recursive: true, force: true });
   }
 }, 60000);
+
+test("iPhone export requires an exact local kit and keeps resources separate from the app executable", async () => {
+  const temp = mkdtempSync(join(tmpdir(), "whatever-iphone-"));
+  try {
+    const project = join(temp, "project");
+    const kit = join(temp, "kit");
+    const output = join(temp, "export");
+    const args = ["package", project, "--target", "ios", "--runtime", kit, "--output", output];
+    await wmod(["project", "create", project, "--id", "ios_fixture", "--name", "A & B"]);
+    mkdirSync(kit);
+    const version = JSON.parse(readFileSync(join(repository, "package.json"), "utf8")).version;
+    const metadata = (v: string) => writeFileSync(join(kit, "distribution.json"),
+      JSON.stringify({ format: 2, version: v, platform: "ios", architecture: "arm64" }));
+    writeFileSync(join(kit, "libwhatever_mobile.a"), "fixture");
+    metadata("0.0.0");
+    const mismatch = await wmod(args, false);
+    expect(mismatch.code).not.toBe(0);
+    expect(mismatch.stderr + mismatch.stdout).toContain("player kit version mismatch");
+    expect(existsSync(output)).toBe(false);
+    metadata(version);
+    await wmod(args);
+    expect(readFileSync(join(output, "libwhatever_mobile.a"), "utf8")).toBe("fixture");
+    const plist = readFileSync(join(output, "Info.plist"), "utf8");
+    const xcode = readFileSync(join(output, "Game.xcodeproj/project.pbxproj"), "utf8");
+    const host = readFileSync(join(output, "Game.swift"), "utf8");
+    expect(plist).toContain("A &amp; B");
+    expect(plist).toContain("<key>UIApplicationSceneManifest</key>");
+    expect(plist).toContain("<key>UIApplicationSupportsMultipleScenes</key><false/>");
+    expect(plist).toContain("<key>UIWindowSceneSessionRoleApplication</key>");
+    expect(plist).toContain("<key>UISceneClassName</key><string>UIWindowScene</string>");
+    expect(plist).toContain("<key>UISceneDelegateClassName</key><string>GameSceneDelegate</string>");
+    expect(plist).not.toContain("UIRequiresFullScreen");
+    expect(xcode).toContain("path = GameData;");
+    expect(xcode.match(/IPHONEOS_DEPLOYMENT_TARGET = 27\.0;/g)).toHaveLength(2);
+    expect(host).toContain('"GameData"');
+    expect(host).toContain("@objc(GameSceneDelegate)");
+    expect(host).toContain("UIWindow(windowScene: scene)");
+    expect(host).toContain("whatever_ios_attach(");
+    expect(host).toContain("CADisplayLink");
+    expect(xcode).toContain("SWIFT_OBJC_BRIDGING_HEADER = GameBridge.h");
+    expect(plist).toContain("<key>LSSupportsGameMode</key><true/>");
+    expect(JSON.parse(readFileSync(join(output, "native-libraries.json"),"utf8")).script_vm).toBe("wasm");
+    expect(host).not.toContain("sharedApplication.keyWindow");
+    expect(existsSync(join(output, "GameData/packs/scripts.wpak"))).toBe(true);
+    expect(existsSync(join(output, "Game"))).toBe(false);
+    expect(existsSync(join(output, "build-player.sh"))).toBe(false);
+    await wmod([...args, "--script-vm", "jsc-trusted"]);
+    for (const file of ["build.json", "native-libraries.json"]) {
+      expect(JSON.parse(readFileSync(join(output, file),"utf8")).script_vm).toBe("jsc-trusted");
+    }
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+}, 120000);

@@ -36,7 +36,8 @@ pub(crate) fn invite(
 
 impl Discord {
     pub fn new(mode: RuntimeMode, settings: &DiscordSettings) -> Self {
-        if mode != RuntimeMode::Client
+        if cfg!(any(target_os = "android", target_os = "ios"))
+            || mode != RuntimeMode::Client
             || settings.application_id.is_empty()
             || settings.validate().is_err()
         {

@@ -105,6 +105,12 @@ collectNativeLibraries(
   packageBinaries,
   ["whatever-editor", "wmod", "Whatever", "whatever-launcher"].map((name) => name + extension),
 );
+// Reuse the relocated, signed player closure. runtime-kit ignores editor-only dependencies.
+if (process.argv.includes("--player-kit")) {
+  run([wmod, "runtime-kit", "--player", join(packageBinaries, "Whatever" + extension),
+    "--launcher", join(packageBinaries, "whatever-launcher" + extension), "--source", repository,
+    "--output", join(repository, "dist", `WhateverPlayer-${platform}-${architecture}.zip`)]);
+}
 const dependencies = JSON.parse(
   readFileSync(join(packageBinaries, "native-libraries.json"), "utf8"),
 );
@@ -202,7 +208,7 @@ try {
         !existsSync(join(exported, "script-cache/core.wsc")) ||
         !existsSync(join(xbox, "Dependencies/Microsoft.VCLibs.x64.14.00.appx")))
       throw Error("Xbox export lost its project metadata, script cache or framework.");
-    // Export back into the same owned folder via the editor's saved target.
+    // Older projects can still supply the target for a headless editor export.
     writeFileSync(projectFile, original.replace("[build]", '[build]\ntarget = "xbox"\nencrypt_packs = true'));
     const editorBuild = spawnSync(join(installed, "whatever-editor.exe"),
       [project, "--export", xbox, "--password-stdin"], {

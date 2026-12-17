@@ -12,10 +12,14 @@ use wasmtime::{
     Caller, Engine, Instance, Linker, Memory, Module, Store, StoreLimits, StoreLimitsBuilder,
 };
 
-#[cfg(all(
-    windows,
-    target_arch = "x86_64",
-    any(not(target_vendor = "uwp"), feature = "xbox-jsc-trusted")
+#[cfg(any(
+    target_os = "ios",
+    target_os = "android",
+    all(
+        windows,
+        target_arch = "x86_64",
+        any(not(target_vendor = "uwp"), feature = "xbox-jsc-trusted")
+    )
 ))]
 mod jsc;
 mod request;
@@ -36,6 +40,7 @@ pub struct MixinTarget {
 
 enum Transform {
     Modules,
+    AndroidModules,
     Loading,
     Declarations,
     MixinTargets,
@@ -99,10 +104,14 @@ struct Guest {
 pub struct SimulationRuntime(Backend);
 enum Backend {
     Wasm(EmbeddedRuntime),
-    #[cfg(all(
-        windows,
-        target_arch = "x86_64",
-        any(not(target_vendor = "uwp"), feature = "xbox-jsc-trusted")
+    #[cfg(any(
+        target_os = "ios",
+        target_os = "android",
+        all(
+            windows,
+            target_arch = "x86_64",
+            any(not(target_vendor = "uwp"), feature = "xbox-jsc-trusted")
+        )
     ))]
     Jsc(jsc::Runtime),
 }
@@ -114,10 +123,14 @@ impl SimulationRuntime {
     pub fn worker_factory(&self) -> impl Fn() -> anyhow::Result<Self> + Send + Sync + use<> {
         let compiled = match &self.0 {
             Backend::Wasm(vm) => Some((vm.engine.clone(), vm.module.clone())),
-            #[cfg(all(
-                windows,
-                target_arch = "x86_64",
-                any(not(target_vendor = "uwp"), feature = "xbox-jsc-trusted")
+            #[cfg(any(
+                target_os = "ios",
+                target_os = "android",
+                all(
+                    windows,
+                    target_arch = "x86_64",
+                    any(not(target_vendor = "uwp"), feature = "xbox-jsc-trusted")
+                )
             ))]
             Backend::Jsc(_) => None,
         };
@@ -147,17 +160,23 @@ impl SimulationRuntime {
         } else {
             Some("wasm")
         };
-        #[cfg(not(target_vendor = "uwp"))]
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        let selection = Some(_packaged.unwrap_or("wasm"));
+        #[cfg(not(any(target_vendor = "uwp", target_os = "ios", target_os = "android")))]
         let value = std::env::var_os("WHATEVER_SCRIPT_VM");
-        #[cfg(not(target_vendor = "uwp"))]
+        #[cfg(not(any(target_vendor = "uwp", target_os = "ios", target_os = "android")))]
         let selection = _packaged.or_else(|| value.as_ref().map_or(Some("wasm"), |s| s.to_str()));
 
         match selection {
             Some("wasm" | "") => Ok(Self(Backend::Wasm(EmbeddedRuntime::bundled()?))),
-            #[cfg(all(
-                windows,
-                target_arch = "x86_64",
-                any(not(target_vendor = "uwp"), feature = "xbox-jsc-trusted")
+            #[cfg(any(
+                target_os = "ios",
+                target_os = "android",
+                all(
+                    windows,
+                    target_arch = "x86_64",
+                    any(not(target_vendor = "uwp"), feature = "xbox-jsc-trusted")
+                )
             ))]
             Some("jsc-trusted") => Ok(Self(Backend::Jsc(jsc::Runtime::new()?))),
             _ => anyhow::bail!("unsupported WHATEVER_SCRIPT_VM selection on this platform"),
@@ -177,10 +196,14 @@ impl SimulationRuntime {
                 let memory = guest.instance.get_memory(&mut guest.store, "memory")?;
                 Some(json!({"backend":"wasm","linearMemoryBytes":memory.data_size(&guest.store)}))
             }
-            #[cfg(all(
-                windows,
-                target_arch = "x86_64",
-                any(not(target_vendor = "uwp"), feature = "xbox-jsc-trusted")
+            #[cfg(any(
+                target_os = "ios",
+                target_os = "android",
+                all(
+                    windows,
+                    target_arch = "x86_64",
+                    any(not(target_vendor = "uwp"), feature = "xbox-jsc-trusted")
+                )
             ))]
             Backend::Jsc(vm) => vm.profile_memory(id),
         }
@@ -212,10 +235,14 @@ impl SimulationRuntime {
                 handler,
             ),
             Backend::Wasm(vm) => vm.scoped_calls(mod_id, export, input, handler),
-            #[cfg(all(
-                windows,
-                target_arch = "x86_64",
-                any(not(target_vendor = "uwp"), feature = "xbox-jsc-trusted")
+            #[cfg(any(
+                target_os = "ios",
+                target_os = "android",
+                all(
+                    windows,
+                    target_arch = "x86_64",
+                    any(not(target_vendor = "uwp"), feature = "xbox-jsc-trusted")
+                )
             ))]
             Backend::Jsc(vm) => {
                 ensure!(valid_mod_id(mod_id), "invalid mod identity");
@@ -235,10 +262,14 @@ impl SimulationRuntime {
     pub fn reset(&mut self, mod_id: &str) {
         match &mut self.0 {
             Backend::Wasm(vm) => vm.reset(mod_id),
-            #[cfg(all(
-                windows,
-                target_arch = "x86_64",
-                any(not(target_vendor = "uwp"), feature = "xbox-jsc-trusted")
+            #[cfg(any(
+                target_os = "ios",
+                target_os = "android",
+                all(
+                    windows,
+                    target_arch = "x86_64",
+                    any(not(target_vendor = "uwp"), feature = "xbox-jsc-trusted")
+                )
             ))]
             Backend::Jsc(vm) => vm.reset(mod_id),
         }
@@ -344,6 +375,13 @@ impl EmbeddedRuntime {
     ) -> anyhow::Result<Value> {
         self.transform_sources(owner, files, system, Transform::Modules)
     }
+    pub fn compile_android_jsc(
+        &mut self,
+        owner: &str,
+        files: &std::collections::BTreeMap<String, String>,
+    ) -> anyhow::Result<Value> {
+        self.transform_sources(owner, files, true, Transform::AndroidModules)
+    }
     /// Compiler-only callbacks are scoped to this call. They cannot reach
     /// the mod host, evaluate source files or expose engine capabilities.
     pub fn compile_with_progress(
@@ -406,11 +444,12 @@ impl EmbeddedRuntime {
     ) -> anyhow::Result<Value> {
         let previous = self.limits.fuel_per_turn;
         let request = serde_json::to_string(&json!({"owner":owner,"files":files,"system":system,
+            "androidJsc":system && (cfg!(target_os = "android") || matches!(task,Transform::AndroidModules)),
             "progress":matches!(task,Transform::Loading),
             "typesOnly":matches!(task,Transform::Declarations),
             "inspectTargets":matches!(task,Transform::MixinTargets)}))?;
         let source_size = match task {
-            Transform::Loading | Transform::Modules => files
+            Transform::Loading | Transform::Modules | Transform::AndroidModules => files
                 .iter()
                 .filter(|(name, _)| !name.ends_with(".json"))
                 .map(|(_, source)| source.len())
@@ -446,8 +485,17 @@ impl EmbeddedRuntime {
         #[cfg(not(all(target_vendor = "uwp", feature = "xbox-player")))]
         let (engine, module) = {
             let mut config = Config::new();
-            #[cfg(all(target_vendor = "uwp", feature = "uwp-interpreter"))]
+            #[cfg(any(
+                target_os = "ios",
+                all(target_vendor = "uwp", feature = "uwp-interpreter")
+            ))]
             config.target("pulley64").map_err(anyhow::Error::from)?;
+            #[cfg(target_os = "ios")]
+            config
+                .signals_based_traps(false)
+                .memory_reservation(64 << 20)
+                .memory_guard_size(0)
+                .memory_init_cow(false);
             config.consume_fuel(true);
             config.max_wasm_stack(1024 * 1024);
             let engine = Engine::new(&config)?;

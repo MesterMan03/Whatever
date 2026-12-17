@@ -33,23 +33,84 @@ pub struct Project {
 pub enum BuildTarget {
     #[default]
     Desktop,
+    Windows,
+    Linux,
+    Macos,
+    Android,
+    Ios,
     Xbox,
     Web,
 }
 impl BuildTarget {
-    fn is_desktop(&self) -> bool {
-        *self == Self::Desktop
+    pub const ALL: [Self; 8] = [
+        Self::Desktop,
+        Self::Windows,
+        Self::Linux,
+        Self::Macos,
+        Self::Android,
+        Self::Ios,
+        Self::Web,
+        Self::Xbox,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Desktop => "Desktop (host platform)",
+            Self::Windows => "Windows (x64)",
+            Self::Linux => "Linux (x64)",
+            Self::Macos => "macOS (Apple silicon)",
+            Self::Android => "Android (APK)",
+            Self::Ios => "iOS (Xcode project)",
+            Self::Web => "Web (WebGPU)",
+            Self::Xbox => "Xbox (UWP x64)",
+        }
+    }
+
+    pub fn os(self) -> &'static str {
+        match self {
+            Self::Desktop => std::env::consts::OS,
+            Self::Windows => "windows",
+            Self::Linux => "linux",
+            Self::Macos => "macos",
+            Self::Android => "android",
+            Self::Ios => "ios",
+            Self::Web => "web",
+            Self::Xbox => "xbox",
+        }
+    }
+
+    pub fn arch(self) -> &'static str {
+        match self {
+            Self::Desktop => std::env::consts::ARCH,
+            Self::Macos | Self::Ios => "aarch64",
+            Self::Android => "universal",
+            Self::Web => "wasm32",
+            _ => "x86_64",
+        }
+    }
+
+    pub fn is_host(self) -> bool {
+        self.os() == std::env::consts::OS && self.arch() == std::env::consts::ARCH
+    }
+
+    pub fn suffix(self) -> &'static str {
+        if self.os() == "windows" { ".exe" } else { "" }
+    }
+
+    pub fn supports_jsc(self) -> bool {
+        (self.os() == "windows" && self.arch() == "x86_64")
+            || matches!(self, Self::Xbox | Self::Ios | Self::Android)
+    }
+
+    pub fn supports_password(self) -> bool {
+        !matches!(self, Self::Web | Self::Android | Self::Ios)
     }
 }
 impl std::str::FromStr for BuildTarget {
     type Err = anyhow::Error;
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            "desktop" => Ok(Self::Desktop),
-            "xbox" => Ok(Self::Xbox),
-            "web" => Ok(Self::Web),
-            _ => anyhow::bail!("unknown build target '{s}' (expected desktop, xbox or web)"),
-        }
+        Self::ALL.into_iter().find(|t| if *t == Self::Desktop {s == "desktop"} else {s == t.os()})
+            .with_context(|| format!("unknown build target '{s}' (expected desktop, windows, linux, macos, android, ios, xbox or web)"))
     }
 }
 
@@ -99,7 +160,8 @@ impl std::str::FromStr for ScriptVm {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct BuildSettings {
-    #[serde(skip_serializing_if = "BuildTarget::is_desktop")]
+    /// An export request. Accept the old manifest field but never write it back.
+    #[serde(skip_serializing)]
     pub target: BuildTarget,
     #[serde(skip_serializing_if = "ScriptVm::is_default")]
     pub script_vm: ScriptVm,

@@ -87,3 +87,56 @@ pub struct TickTimings {
 pub fn elapsed(start: web_time::Instant) -> f64 {
     start.elapsed().as_secs_f64() * 1000.0
 }
+#[cfg(any(target_os = "ios", target_os = "android"))]
+pub(super) struct TickStats {
+    start: Instant,
+    samples: Vec<f64>,
+    scripts: f64,
+    physics: f64,
+    publish: f64,
+}
+#[cfg(any(target_os = "ios", target_os = "android"))]
+use std::time::Instant;
+#[cfg(any(target_os = "ios", target_os = "android"))]
+impl TickStats {
+    pub fn new() -> Self {
+        Self {
+            start: Instant::now(),
+            samples: Vec::with_capacity(150),
+            scripts: 0.,
+            physics: 0.,
+            publish: 0.,
+        }
+    }
+    pub fn record(&mut self, t: &TickTimings) {
+        self.samples.push(t.total_ms);
+        self.scripts += t.scripts_ms;
+        self.physics += t.physics_ms;
+        self.publish += t.presentation_ms;
+        let secs = self.start.elapsed().as_secs_f64();
+        if secs < 2. {
+            return;
+        }
+        self.samples.sort_unstable_by(f64::total_cmp);
+        let n = self.samples.len() as f64;
+        let p95 = self.samples[(n * 0.95).ceil() as usize - 1];
+        tracing::info!(
+            "{} simulation tps={:.1} target={:.1} p95_ms={p95:.2} scripts_ms={:.2} physics_ms={:.2} publish_ms={:.2}",
+            if cfg!(target_os = "ios") {
+                "iOS"
+            } else {
+                "Android"
+            },
+            n / secs,
+            t.tick_rate,
+            self.scripts / n,
+            self.physics / n,
+            self.publish / n
+        );
+        self.samples.clear();
+        self.scripts = 0.;
+        self.physics = 0.;
+        self.publish = 0.;
+        self.start = Instant::now();
+    }
+}

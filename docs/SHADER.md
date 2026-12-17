@@ -132,6 +132,8 @@ If expensive opaque geometry frequently hides more geometry, try adding
 `instanced-opaque` shader. The renderer first draws just the depths, then
 runs the material on matching samples with blending disabled. Both draws
 use the same vertex entry point, transform, viewport and sample count.
+On iPhone and Android, the same tag schedules a single opaque draw ahead of transparency.
+The mobile renderer writes depth and color together so the GPU processes the vertices once.
 Only opt in for solid materials with deterministic positions, full coverage
 and no fragment depth changes. Keep foliage cutouts, contact shadows, alpha
 blending and other partial coverage on a separate material. Measure before

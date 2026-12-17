@@ -1,6 +1,6 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { build, type Plugin } from "esbuild";
+import { build, transform, type Plugin } from "esbuild";
 
 const root = resolve(import.meta.dirname, "..");
 const output = resolve(root, "runtime/guest/generated");
@@ -42,6 +42,18 @@ for (const [name, entry, compiler] of [
   });
   const source = result.outputFiles[0]?.text;
   if (!source) throw Error(`No generated source for ${name}`);
+  if (name === "api-jsc") {
+    const read = (file: string) => readFileSync(resolve(root, file), "utf8");
+    const boot = `(function(native){"use strict";
+      ${read("runtime/guest/polyfills.js")}
+      const sdk=()=>{const module={exports:{}};
+      ${source}
+      return module.exports;};
+      ${read("script-vm/src/runtime/jsc/bootstrap.js")}
+    })`;
+    const android = await transform(boot, { target: "es2019", minify: false });
+    writeFileSync(resolve(output, "bootstrap-android.js"), android.code);
+  }
   writeFileSync(
     resolve(output, `${name}.js`),
     compiler ? `(function(module,exports){${source}\n})(globalThis.__bundle={exports:{}},globalThis.__bundle.exports);\n` : source,

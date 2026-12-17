@@ -90,11 +90,11 @@ impl Node {
         self.commands
             .send(RuntimeCommand::Ipc {
                 mod_id: "network_example".into(),
-                message: EngineMessage::CommandInvoke {
+                message: Box::new(EngineMessage::CommandInvoke {
                     request_id: request_id.clone(),
                     command_path: vec!["netdemo".into(), name.into()],
                     args,
-                },
+                }),
             })
             .expect("invoke command");
         request_id

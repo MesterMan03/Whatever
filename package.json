@@ -20,6 +20,8 @@
     "build:runtime": "bun run --bun --cwd runtime build",
     "build:guest": "bun tools/build-script-guest.ts",
     "serve:web": "bun tools/serve-web.ts",
+    "build:android": "bun tools/build-mobile.ts android",
+    "build:ios": "bun tools/build-mobile.ts ios",
     "build:web": "bun tools/build-web.ts",
     "test:web": "bun test ./tools/tests/web-player.test.js",
     "build:native": "bun tools/build-native.ts",
@@ -56,6 +58,6 @@
     "smol-toml": "1.9.1",
     "@types/bun": "^1.3.14"
   },
-  "version": "0.16.1",
+  "version": "0.16.2",
   "packageManager": "bun@1.4.2"
 }

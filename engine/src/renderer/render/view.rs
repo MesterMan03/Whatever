@@ -35,7 +35,7 @@ pub(super) struct View {
     pub clusters: Clusters,
     instances: InstanceStream,
     sprites: crate::renderer::sprites::Stream,
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
     bundles: super::web::Bundles,
 }
 
@@ -56,6 +56,7 @@ pub(super) struct Content<'a> {
 pub(super) struct Output<'a> {
     pub color: &'a wgpu::TextureView,
     pub depth: &'a wgpu::TextureView,
+    pub store_depth: bool,
     pub msaa: Option<&'a wgpu::TextureView>,
     pub clear: wgpu::Color,
     pub rect: Option<[u32; 4]>,
@@ -138,7 +139,7 @@ impl View {
             clusters: Default::default(),
             instances: Default::default(),
             sprites: Default::default(),
-            #[cfg(target_arch = "wasm32")]
+            #[cfg(any(target_arch = "wasm32", target_os = "android"))]
             bundles: Default::default(),
         }
     }
@@ -273,10 +274,10 @@ impl View {
                     view: output.depth,
                     depth_ops: Some(wgpu::Operations {
                         load: wgpu::LoadOp::Clear(1.0),
-                        store: if secondary {
-                            wgpu::StoreOp::Discard
-                        } else {
+                        store: if output.store_depth {
                             wgpu::StoreOp::Store
+                        } else {
+                            wgpu::StoreOp::Discard
                         },
                     }),
                     stencil_ops: None,
@@ -347,10 +348,10 @@ impl View {
                 if let Some(buffer) = &self.instances.buffer {
                     rpass.set_vertex_buffer(1, buffer.slice(..));
                 }
-                #[cfg(target_arch = "wasm32")]
+                #[cfg(any(target_arch = "wasm32", target_os = "android"))]
                 self.bundles.begin();
-                for depth in [true, false] {
-                    if depth && planar {
+                for early in [true, false] {
+                    if early && planar {
                         continue;
                     }
                     for group in meshes.chunk_by(|a, b| a.pipeline() == b.pipeline()) {
@@ -362,6 +363,10 @@ impl View {
                         else {
                             continue;
                         };
+                        if !early && pipelines.early_color {
+                            continue;
+                        }
+                        let depth = early && !pipelines.early_color;
                         let Some(pipeline) = (if depth {
                             pipelines.depth.as_ref()
                         } else {
@@ -386,7 +391,7 @@ impl View {
                                 Work::group(group),
                             )
                         });
-                        #[cfg(target_arch = "wasm32")]
+                        #[cfg(any(target_arch = "wasm32", target_os = "android"))]
                         if !pipelines.glass
                             && let Some(bundle) = self.bundles.prepare(
                                 content.ctx,
@@ -445,7 +450,7 @@ impl View {
                         }
                     }
                 }
-                #[cfg(target_arch = "wasm32")]
+                #[cfg(any(target_arch = "wasm32", target_os = "android"))]
                 self.bundles.end();
                 if rebind {
                     rpass.set_bind_group(0, &self.camera_bind_group, &[]);

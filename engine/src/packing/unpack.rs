@@ -150,6 +150,7 @@ fn pack_content(project: &Project, out: &Path, script_cache: bool, brand: bool) 
                     &m.meta.id,
                     &out.join("script-cache").join(format!("{}.wsc", m.meta.id)),
                     selected.build.script_vm == crate::project::ScriptVm::JscTrusted,
+                    selected.build.target == crate::project::BuildTarget::Android,
                     &registries[&key],
                 )?;
             }

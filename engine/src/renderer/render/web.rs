@@ -1,4 +1,4 @@
-//! Crossing the Wasm/JS boundary for every buffer and draw is expensive.
+//! Reuse validated draw commands on Android and avoid per-draw Wasm/JS calls on web.
 //! Cache only consecutive, identical command streams, one per visible
 //! pipeline. Camera, light and instance *data* can still change every frame.
 use super::{DEPTH_FORMAT, WgpuContext, mesh_group};
@@ -57,6 +57,15 @@ impl Bundles {
         lighting: &wgpu::BindGroup,
         instances: Option<&wgpu::Buffer>,
     ) -> Option<&wgpu::RenderBundle> {
+        #[cfg(target_os = "android")]
+        {
+            static ENABLED: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+                whatever_platform::mobile::debug_value(c"debug.whatever.bundles") != Some(0)
+            });
+            if !*ENABLED {
+                return None;
+            }
+        }
         if group.len() < 16 {
             return None;
         }

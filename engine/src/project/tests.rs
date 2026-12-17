@@ -6,6 +6,22 @@ use crate::{
 
 struct Fixture(std::path::PathBuf);
 #[test]
+fn build_target_is_accepted_from_legacy_files_but_never_serialized() -> anyhow::Result<()> {
+    let mut settings: BuildSettings =
+        toml::from_str("target = 'android'\nscript_vm = 'jsc-trusted'")?;
+    assert_eq!(settings.target, BuildTarget::Android);
+    for target in BuildTarget::ALL {
+        settings.target = target;
+        let saved = toml::to_string(&settings)?;
+        assert!(!saved.contains("target"));
+        let loaded: BuildSettings = toml::from_str(&saved)?;
+        assert_eq!(loaded.target, BuildTarget::Desktop);
+        assert_eq!(loaded.script_vm, ScriptVm::JscTrusted);
+    }
+    Ok(())
+}
+
+#[test]
 fn script_vm_defaults_and_roundtrips_without_changing_old_projects() -> anyhow::Result<()> {
     let mut settings: BuildSettings = toml::from_str("")?;
     assert_eq!(settings.script_vm, ScriptVm::Wasm);

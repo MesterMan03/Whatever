@@ -40,7 +40,9 @@ fn run(
 }
 
 fn installed() -> anyhow::Result<Option<RuntimeFiles>> {
-    Ok(project::distribution_root()?.map(|root| RuntimeFiles::from_bundle(&root)))
+    project::distribution_root()?
+        .map(|root| RuntimeFiles::from_bundle(&root, BuildTarget::Desktop))
+        .transpose()
 }
 
 fn source_player_target(source: &Path, release: bool) -> anyhow::Result<PathBuf> {
@@ -172,8 +174,17 @@ pub fn build_game(
     if project.build.target == BuildTarget::Web {
         return crate::web::export(project, runtime_kit, destination, progress);
     }
+    let target = project.build.target;
+    let mut request = project.clone();
+    if !target.supports_jsc() && request.build.script_vm == ScriptVm::JscTrusted {
+        progress(format!(
+            "{} uses QuickJS. Keeping the project's desktop preference.",
+            target.label()
+        ));
+        request.build.script_vm = ScriptVm::Wasm;
+    }
+    let project = &request;
     let vm = project.build.script_vm;
-    vm.check_host()?;
     progress(format!("Script runtime: {}", vm.label()));
     if vm == ScriptVm::JscTrusted {
         progress(
@@ -184,8 +195,13 @@ pub fn build_game(
     if project.build.target == BuildTarget::Xbox {
         return crate::xbox::export_xbox(project, runtime_kit, destination, progress);
     }
-    if let Some(kit) = runtime_kit {
-        return project::export(project, kit, destination);
+    if matches!(target, BuildTarget::Android | BuildTarget::Ios) {
+        return crate::mobile::export(project, runtime_kit, destination, progress);
+    }
+    if runtime_kit.is_some() || !target.is_host() {
+        let kit = crate::kits::resolve(target, runtime_kit, &mut progress)?;
+        progress("Packaging game with the selected player…".into());
+        return project::export(project, &kit.root, destination);
     }
     progress("Validating project and scenes…".into());
     let project = project.for_build()?;

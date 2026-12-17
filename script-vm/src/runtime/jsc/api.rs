@@ -1,15 +1,18 @@
-//! Narrow JavaScriptCore C API for the pinned Windows build. The library stays
-//! loaded for process lifetime (JIT/GC worker threads may outlive their VM).
+//! Windows and Android load the packaged runtime once. iPhone links the system framework.
 use super::*;
+#[cfg(target_os = "android")]
+use libloading::Library;
+#[cfg(windows)]
 use libloading::os::windows::Library;
 use std::ffi::c_void;
 use std::sync::OnceLock;
 
 pub(super) type Ref = *mut c_void;
 type Callback = unsafe extern "C" fn(Ref, Ref, Ref, usize, *const Ref, *mut Ref) -> Ref;
+#[cfg(windows)]
 type Terminate = unsafe extern "C" fn(Ref, Ref) -> bool;
 
-#[cfg(not(target_vendor = "uwp"))]
+#[cfg(all(windows, not(target_vendor = "uwp")))]
 fn load_library() -> Result<Library> {
     use libloading::os::windows::{LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32};
     let exe = std::env::current_exe()?;
@@ -50,15 +53,16 @@ fn load_library() -> Result<Library> {
 }
 
 macro_rules! functions {
-    ($($name:ident($($arg:ty),*) $(-> $out:ty)?;)+) => {
+    ($( $(#[$attr:meta])* $name:ident($($arg:ty),*) $(-> $out:ty)?;)+) => {
         #[allow(non_snake_case)]
         pub(super) struct Api {
+            #[cfg(any(windows, target_os = "android"))]
             _library: Library,
             #[cfg(target_vendor = "uwp")]
             pub(super) installed_count: unsafe extern "C" fn(u32) -> u64,
             #[cfg(target_vendor = "uwp")]
             pub(super) peak_micros: unsafe extern "C" fn(u32) -> u64,
-            $(pub(super) $name: unsafe extern "C" fn($($arg),*) $(-> $out)?,)+
+            $( $(#[$attr])* pub(super) $name: unsafe extern "C" fn($($arg),*) $(-> $out)?,)+
         }
         impl Api {
             pub(super) fn load() -> Result<&'static Api> {
@@ -66,6 +70,15 @@ macro_rules! functions {
                 API.get_or_init(|| Self::open().map_err(|e|format!("{e:#}")))
                     .as_ref().map_err(|e|anyhow::anyhow!("{e}"))
             }
+            #[cfg(target_os = "ios")]
+            fn open() -> Result<Api> {
+                #[link(name = "JavaScriptCore", kind = "framework")]
+                unsafe extern "C" {
+                    $( $(#[$attr])* fn $name($(_: $arg),*) $(-> $out)?; )+
+                }
+                Ok(Api { $( $(#[$attr])* $name, )+ })
+            }
+            #[cfg(windows)]
             fn open() -> Result<Api> {
                 let library=load_library()?;
                 unsafe {
@@ -74,8 +87,20 @@ macro_rules! functions {
                         installed_count: *library.get(b"WhateverJSCInstalledTierCount\0").context("Xbox JSC build required")?,
                         #[cfg(target_vendor = "uwp")]
                         peak_micros: *library.get(b"WhateverJSCTierPeakMicros\0").context("Xbox JSC timings required")?,
-                        $($name: *library.get(concat!(stringify!($name),"\0").as_bytes()).context(stringify!($name))?,)+
+                        $( $(#[$attr])* $name: *library.get(concat!(stringify!($name),"\0").as_bytes()).context(stringify!($name))?, )+
                         _library:library,
+                    })
+                }
+            }
+            #[cfg(target_os = "android")]
+            fn open() -> Result<Api> {
+                // NativeActivity's linker namespace resolves this fixed soname in the APK.
+                // Keep the handle alive as long as any context can call into the library.
+                unsafe {
+                    let library = Library::new("libjsc.so").context("load packaged Android JavaScriptCore")?;
+                    Ok(Api {
+                        $( $(#[$attr])* $name: *library.get(concat!(stringify!($name),"\0").as_bytes()).context(stringify!($name))?, )+
+                        _library: library,
                     })
                 }
             }
@@ -86,9 +111,15 @@ macro_rules! functions {
 functions! {
     JSGlobalContextCreate(Ref) -> Ref;
     JSGlobalContextRelease(Ref);
+    #[cfg(target_os = "android")]
+    JSContextGetGlobalContext(Ref) -> Ref;
+    #[cfg(windows)]
     JSContextGetGroup(Ref) -> Ref;
+    #[cfg(windows)]
     JSContextGroupSetExecutionTimeLimit(Ref, f64, Option<Terminate>, Ref);
+    #[cfg(windows)]
     JSContextGroupClearExecutionTimeLimit(Ref);
+    #[cfg(windows)]
     JSGlobalContextSetUnhandledRejectionCallback(Ref,Ref,*mut Ref);
     JSStringCreateWithCharacters(*const u16,usize) -> Ref;
     JSStringGetLength(Ref) -> usize;
@@ -115,7 +146,9 @@ functions! {
     JSObjectIsFunction(Ref,Ref) -> bool;
     JSValueIsObject(Ref,Ref) -> bool;
     JSEvaluateScript(Ref,Ref,Ref,Ref,i32,*mut Ref) -> Ref;
+    #[cfg(windows)]
     JSGetMemoryUsageStatistics(Ref) -> Ref;
+    #[cfg(windows)]
     JSObjectGetProperty(Ref,Ref,Ref,*mut Ref) -> Ref;
 }
 
@@ -219,6 +252,14 @@ impl ContextRef {
             Ok(out)
         }
     }
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    pub fn memory(self) -> Result<Value> {
+        // Use the portable API without private heap counters.
+        Ok(
+            json!({"backend":"jsc","linearMemoryBytes":null,"heapUsedBytes":null,"heapCapacityBytes":null}),
+        )
+    }
+    #[cfg(windows)]
     pub fn memory(self) -> Result<Value> {
         unsafe {
             let data = (self.api.JSGetMemoryUsageStatistics)(self.raw);

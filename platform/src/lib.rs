@@ -35,6 +35,10 @@ pub use linux::Linux as NativePlatform;
 mod macos;
 #[cfg(target_os = "macos")]
 pub use macos::MacOs as NativePlatform;
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub mod mobile;
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub use mobile::Mobile as NativePlatform;
 #[cfg(unix)]
 mod unix;
 #[cfg(target_vendor = "uwp")]

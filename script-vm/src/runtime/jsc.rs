@@ -1,4 +1,4 @@
-//! Trusted Windows and Xbox backend. Each mod owns a separate JSC context
+//! Trusted Windows, Xbox, Android and iOS backend. Each mod owns a separate JSC context
 //! group. Only the simulation thread can enter a group or dispatch a host call.
 mod api;
 use super::{HOST, HostReply, HostRequest, HostResponse, MAX_BUFFER};
@@ -12,6 +12,10 @@ use std::{
     time::Instant,
 };
 
+#[cfg(target_os = "android")]
+const BOOTSTRAP: &str = include_str!("../../../runtime/guest/generated/bootstrap-android.js");
+
+#[cfg(not(target_os = "android"))]
 const BOOTSTRAP: &str = concat!(
     "(function(native){'use strict';\n",
     include_str!("../../../runtime/guest/polyfills.js"),
@@ -97,6 +101,7 @@ impl Guest {
             faulted: false,
         };
         unsafe {
+            #[cfg(windows)]
             (api.JSContextGroupSetExecutionTimeLimit)(
                 (api.JSContextGetGroup)(raw),
                 5.,
@@ -110,11 +115,14 @@ impl Guest {
             ctx.require_function(dispatch)?;
             (api.JSValueProtect)(raw, dispatch);
             guest.dispatch = dispatch;
-            let reject = ctx.call(dispatch, &[ctx.string("reject")])?;
-            ctx.require_function(reject)?;
-            let mut err = null_mut();
-            (api.JSGlobalContextSetUnhandledRejectionCallback)(raw, reject, &mut err);
-            ensure!(err.is_null(), "unable to set the rejection handler");
+            #[cfg(windows)]
+            {
+                let reject = ctx.call(dispatch, &[ctx.string("reject")])?;
+                ctx.require_function(reject)?;
+                let mut err = null_mut();
+                (api.JSGlobalContextSetUnhandledRejectionCallback)(raw, reject, &mut err);
+                ensure!(err.is_null(), "unable to set the rejection handler");
+            }
         }
         Ok(guest)
     }
@@ -122,14 +130,17 @@ impl Guest {
         let ctx = self.ctx;
         // JSC drains promise jobs at the outermost API return. Keep both
         // the capability scope and the watchdog active through that return.
-        let seconds = if export == "load_package" { 5.0 } else { 0.5 };
-        unsafe {
-            (ctx.api.JSContextGroupSetExecutionTimeLimit)(
-                (ctx.api.JSContextGetGroup)(ctx.raw),
-                seconds,
-                None,
-                null_mut(),
-            );
+        #[cfg(windows)]
+        {
+            let seconds = if export == "load_package" { 5.0 } else { 0.5 };
+            unsafe {
+                (ctx.api.JSContextGroupSetExecutionTimeLimit)(
+                    (ctx.api.JSContextGetGroup)(ctx.raw),
+                    seconds,
+                    None,
+                    null_mut(),
+                );
+            }
         }
         let value = ctx.call(self.dispatch, &[ctx.string(export), ctx.string(source)])?;
         if export == "evaluate" {
@@ -142,6 +153,7 @@ impl Drop for Guest {
     fn drop(&mut self) {
         let ContextRef { api, raw } = self.ctx;
         unsafe {
+            #[cfg(windows)]
             (api.JSContextGroupClearExecutionTimeLimit)((api.JSContextGetGroup)(raw));
             if !self.dispatch.is_null() {
                 (api.JSValueUnprotect)(raw, self.dispatch);
@@ -280,6 +292,10 @@ unsafe extern "C" fn bridge(
     let Ok(api) = Api::load() else {
         return null_mut();
     };
+    // Android JSC passes the execution frame as JSContextRef. Compare its
+    // owning global context with the one that entered this host turn.
+    #[cfg(target_os = "android")]
+    let ctx = unsafe { (api.JSContextGetGlobalContext)(ctx) };
     let c = ContextRef { api, raw: ctx };
     let result = std::panic::catch_unwind(|| -> Result<Ref> {
         ensure!(TURN.is_set(), "inactive JavaScriptCore host");

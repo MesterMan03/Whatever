@@ -13,7 +13,7 @@ mod library_tests;
 pub use library::{AssetLibrary, LibraryImport, LibraryManifest};
 mod manifest;
 mod platform;
-pub use platform::{DiscordSettings, PlatformSettings};
+pub use platform::{AndroidSettings, DiscordSettings, PlatformSettings};
 mod scaffold;
 mod sdk;
 mod starter;
@@ -28,8 +28,10 @@ pub use branding::{default_icon_rgba, game_icon};
 pub use deployment::{RuntimeFiles, export, export_files, launcher_name, publish};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use installation::installed_script_vm;
+#[cfg(target_os = "android")]
+pub use installation::set_android_script_vm;
 pub use installation::{JSC_LIBRARIES, development_resource, distribution_root};
-pub use kit::create_runtime_kit;
+pub use kit::{archive_game, check_kit, create_runtime_kit};
 pub use manifest::{BuildSettings, BuildTarget, Project, ScriptVm};
 pub use scaffold::{ModOptions, create_mod, create_project, default_core};
 pub use whatever_platform::paths::{display_path, portable_path};
