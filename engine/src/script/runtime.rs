@@ -132,7 +132,7 @@ pub(crate) fn bake_sources(
         !registry.link_sdks(owner, &mut files, true)?,
         "encrypted SDKs cannot be cached in exports"
     );
-    let key = whatever_script_vm::SourceCacheKey::new(owner, &files);
+    let key = whatever_script_vm::SourceCacheKey::bundled(owner, &files);
     let mut compiler = super::EmbeddedRuntime::bundled()?;
     if system && android {
         // Larger Android pages require QuickJS. Cache both dialects from the same source.
@@ -285,30 +285,32 @@ fn compile_resolved(
             None,
         );
     }
-    let identity = whatever_script_vm::SourceCacheKey::new(owner, &files);
-    let bundle_key = if system && cfg!(target_os = "android") {
-        identity.android_system_modules()
-    } else if system {
-        identity.system_modules()
-    } else {
-        identity
-    };
     if NativePlatform::USE_BUNDLED_SCRIPT_CACHE
         && !protected
         && packed.is_some_and(|p| !p.encrypted())
         && let Some(base) = root.parent().and_then(Path::parent)
         && let Some(value) = {
+            use whatever_script_vm::SourceCacheKey;
             let dir = base.join("script-cache");
-            let cached = bundle_key.read(&dir.join(format!("{owner}.wsc")));
-            #[cfg(target_os = "android")]
-            let cached = cached.or_else(|| {
-                if system {
-                    None
+            let read = |key: SourceCacheKey| {
+                let key = if system && cfg!(target_os = "android") {
+                    key.android_system_modules()
+                } else if system {
+                    key.system_modules()
                 } else {
-                    bundle_key.read(&dir.join(format!("{owner}.wasm.wsc")))
+                    key
+                };
+                let cached = key.read(&dir.join(format!("{owner}.wsc")));
+                if cfg!(target_os = "android") && !system && cached.is_none() {
+                    key.read(&dir.join(format!("{owner}.wasm.wsc")))
+                } else {
+                    cached
                 }
-            });
-            cached
+            };
+            // Older exporters used the exact Wasm image. Accept that format
+            // only when this player has the same guest and all sources match.
+            read(SourceCacheKey::bundled(owner, &files))
+                .or_else(|| read(SourceCacheKey::new(owner, &files)))
         }
         && let Ok(package) = serde_json::from_value::<ScriptPackage>(value)
         && package
@@ -319,6 +321,7 @@ fn compile_resolved(
         tracing::info!(%owner, system, "using bundled script cache");
         return Ok(package);
     }
+    let identity = whatever_script_vm::SourceCacheKey::new(owner, &files);
     let key = if system && cfg!(target_os = "android") {
         format!("android-system-{}", identity.hex())
     } else if system {

@@ -90,6 +90,34 @@ Engine.on("init", () => {
     expect(existsSync(join(output,"Branded Fixture"+extension))).toBe(true);
     expect(existsSync(join(output,"bin/Whatever"+extension))).toBe(true);
     expect(existsSync(join(output,"bin/native-libraries.json"))).toBe(true);
+    for (const name of ["whatever_steam.dll", "steam_api64.dll", "libwhatever_steam.so", "libsteam_api.so"]) {
+      expect(existsSync(join(output, "bin", name))).toBe(false);
+    }
+    if (process.arch === "x64" && ["win32", "linux"].includes(process.platform)) {
+      const windows = process.platform === "win32";
+      const plugin = windows ? "whatever_steam.dll" : "libwhatever_steam.so";
+      const library = windows ? "steam_api64.dll" : "libsteam_api.so";
+      const sdk = join(directory, "sdk");
+      const libs = join(sdk, "redistributable_bin", windows ? "win64" : "linux64");
+      mkdirSync(libs, { recursive: true });
+      writeFileSync(join(libs, library), "test redistributable");
+      writeFileSync(join(libs, "steam_appid.txt"), "480");
+      const steam = join(directory, "steam-game");
+      writeFileSync(join(project, "whatever.wproject"), before +
+        '\n[platform]\nsteam_app_id = 480\n[platform.achievements]\nwin = {steam="ACH_WIN"}\n');
+      const child = spawnCaptured([installedWmod, "package", project, "--output", steam], {
+        env: { ...process.env, STEAM_SDK_LOCATION: sdk, WHATEVER_STEAM_SDK_ZIP: undefined },
+      });
+      const [logs, errors, result] = await Promise.all([text(child.stdout), text(child.stderr), child.exited]);
+      if (result !== 0) throw Error(logs + errors);
+      const closure = JSON.parse(readFileSync(join(steam, "bin/native-libraries.json"), "utf8")).player;
+      expect(closure).toContain(plugin);
+      expect(closure).toContain(library);
+      expect(readFileSync(join(steam, "bin", library), "utf8")).toBe("test redistributable");
+      expect(existsSync(join(steam, "bin/steam_appid.txt"))).toBe(false);
+      expect(readFileSync(join(steam, "whatever.wproject"), "utf8")).toContain("ACH_WIN");
+      writeFileSync(join(project, "whatever.wproject"), before);
+    }
     expect(existsSync(join(output,"mods/packaged_fixture/node_modules"))).toBe(false);
     expect(existsSync(join(output, "packs/scripts.wpak"))).toBe(true);
     expect(existsSync(join(output, "packs/scenes.wpak"))).toBe(true);
@@ -308,6 +336,18 @@ test("iPhone export requires an exact local kit and keeps resources separate fro
     expect(host).toContain("UIWindow(windowScene: scene)");
     expect(host).toContain("whatever_ios_attach(");
     expect(host).toContain("CADisplayLink");
+    expect(plist).toContain("NSLocalNetworkUsageDescription");
+    expect(plist).not.toContain("ITSAppUsesNonExemptEncryption");
+    expect(plist).toContain("<key>CFBundleVersion</key><string>1</string>");
+    for (const framework of ["Network", "Security", "CryptoKit", "AVFAudio"]) {
+      expect(xcode).toContain("-framework " + framework);
+    }
+    for (const symbol of ["AVAudioSourceNode", "whatever_ios_mix", "GameAudio.shared.resume()",
+      "GameAudio.shared.pause()", "NWMultiplexGroup", "options.isDatagram = true",
+      "group.setReceiveHandler", "SecTrustEvaluateWithError",
+      "whatever_quic_verify", "whatever_sha_finish"]) {
+      expect(host).toContain(symbol);
+    }
     expect(xcode).toContain("SWIFT_OBJC_BRIDGING_HEADER = GameBridge.h");
     expect(plist).toContain("<key>LSSupportsGameMode</key><true/>");
     expect(JSON.parse(readFileSync(join(output, "native-libraries.json"),"utf8")).script_vm).toBe("wasm");
@@ -315,7 +355,37 @@ test("iPhone export requires an exact local kit and keeps resources separate fro
     expect(existsSync(join(output, "GameData/packs/scripts.wpak"))).toBe(true);
     expect(existsSync(join(output, "Game"))).toBe(false);
     expect(existsSync(join(output, "build-player.sh"))).toBe(false);
+    expect(xcode).not.toContain("-framework GameKit");
+    expect(host).not.toContain("GKLocalPlayer");
+    expect(existsSync(join(output, "Game.entitlements"))).toBe(false);
+    const manifest = join(project, "whatever.wproject");
+    writeFileSync(manifest, readFileSync(manifest, "utf8") + `
+[platform]
+game_center = true
+ios_bundle_id = "com.example.runner"
+ios_build_number = 2
+ios_uses_non_exempt_encryption = false
+[platform.achievements]
+win = { steam = "ACH_WIN", game_center = "runner.win" }
+[platform.leaderboards]
+lap = { game_center = "runner.lap" }
+`);
     await wmod([...args, "--script-vm", "jsc-trusted"]);
+    const enabled = readFileSync(join(output, "Game.xcodeproj/project.pbxproj"), "utf8");
+    expect(enabled).toContain("com.example.runner");
+    expect(readFileSync(join(output, "Info.plist"), "utf8"))
+      .toContain("<key>CFBundleVersion</key><string>2</string>");
+    expect(readFileSync(join(output, "Info.plist"), "utf8"))
+      .toContain("<key>ITSAppUsesNonExemptEncryption</key><false/>");
+    expect(enabled).toContain("-framework GameKit");
+    expect(enabled.match(/CODE_SIGN_ENTITLEMENTS = Game.entitlements;/g)).toHaveLength(2);
+    expect(readFileSync(join(output, "Game.entitlements"), "utf8")).toContain("com.apple.developer.game-center");
+    const swift = readFileSync(join(output, "Game.swift"), "utf8");
+    expect(swift).toContain("GameCenterHost.shared.frame");
+    expect(swift).toContain("GKLocalPlayer.local.authenticateHandler");
+    expect(swift).toContain("GKAchievement.report");
+    expect(swift).toContain("GKLeaderboard.submitScore");
+    expect(readFileSync(join(output, "GameData/whatever.wproject"), "utf8")).toContain("runner.lap");
     for (const file of ["build.json", "native-libraries.json"]) {
       expect(JSON.parse(readFileSync(join(output, file),"utf8")).script_vm).toBe("jsc-trusted");
     }

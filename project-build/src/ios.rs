@@ -11,11 +11,37 @@ pub(super) fn package(
 ) -> Result<String> {
     // The executable occupies Game.app/Game. Keep the resource directory distinct.
     fs::rename(root.join("Game"), root.join("GameData"))?;
-    let id = format!("engine.whatever.game.{}", p.game_id().replace('_', "-"));
+    p.platform.validate()?;
+    let id = if p.platform.ios_bundle_id.is_empty() {
+        format!("engine.whatever.game.{}", p.game_id().replace('_', "-"))
+    } else {
+        p.platform.ios_bundle_id.clone()
+    };
+    let mut swift = include_str!("../resources/ios/Game.swift").to_owned();
+    swift.push('\n');
+    swift.push_str(include_str!("../resources/ios/AppleServices.swift"));
+    swift.push('\n');
+    swift.push_str(include_str!("../resources/ios/Quic.swift"));
+    let (entitlements, framework, frame) = if p.platform.game_center {
+        fs::write(
+            root.join("Game.entitlements"),
+            include_bytes!("../resources/ios/Game.entitlements"),
+        )?;
+        swift.push('\n');
+        swift.push_str(include_str!("../resources/ios/GameCenter.swift"));
+        (
+            "CODE_SIGN_ENTITLEMENTS = Game.entitlements;",
+            " -framework GameKit",
+            "if attached, let window { GameCenterHost.shared.frame(in: window) }",
+        )
+    } else {
+        ("", "", "")
+    };
     let settings = format!(
         r#"
         ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
         CODE_SIGN_STYLE = Automatic;
+        {entitlements}
         INFOPLIST_FILE = Info.plist;
         PRODUCT_BUNDLE_IDENTIFIER = "{id}";
         PRODUCT_NAME = Game;
@@ -25,7 +51,7 @@ pub(super) fn package(
         SWIFT_OBJC_BRIDGING_HEADER = GameBridge.h;
         SWIFT_OPTIMIZATION_LEVEL = "-O";
         LIBRARY_SEARCH_PATHS = ("$(inherited)", "$(PROJECT_DIR)");
-        OTHER_LDFLAGS = "$(inherited) -lc++ -lz -liconv -lresolv -framework JavaScriptCore -framework UIKit -framework Foundation -framework QuartzCore -framework Metal -framework MetalKit -framework Security -framework CoreGraphics -framework CoreText -framework CoreFoundation -framework SystemConfiguration -framework AudioToolbox -framework AVFoundation -framework CoreAudio -framework CoreVideo -framework CoreMedia -framework GameController -framework CoreMotion";
+        OTHER_LDFLAGS = "$(inherited) -lc++ -lz -liconv -lresolv -framework JavaScriptCore -framework UIKit -framework Foundation -framework QuartzCore -framework Metal -framework MetalKit -framework Security -framework Network -framework CryptoKit -framework AVFAudio -framework CoreGraphics -framework CoreText -framework CoreFoundation -framework SystemConfiguration -framework AudioToolbox -framework AVFoundation -framework CoreAudio -framework CoreVideo -framework CoreMedia -framework GameController -framework CoreMotion{framework}";
     "#
     );
     let proj = root.join("Game.xcodeproj");
@@ -38,6 +64,18 @@ pub(super) fn package(
         root.join("Info.plist"),
         include_str!("../resources/ios/Info.plist")
             .replace(
+                "@BUILD_NUMBER@",
+                &p.platform.ios_build_number.unwrap_or(1).to_string(),
+            )
+            .replace(
+                "@ENCRYPTION_DECLARATION@",
+                match p.platform.ios_uses_non_exempt_encryption {
+                    None => "",
+                    Some(false) => "<key>ITSAppUsesNonExemptEncryption</key><false/>",
+                    Some(true) => "<key>ITSAppUsesNonExemptEncryption</key><true/>",
+                },
+            )
+            .replace(
                 "@VERSION@",
                 &format!("{}.{}.{}", version.major, version.minor, version.patch),
             )
@@ -45,7 +83,7 @@ pub(super) fn package(
     )?;
     fs::write(
         root.join("Game.swift"),
-        include_bytes!("../resources/ios/Game.swift"),
+        swift.replace("// @GAME_CENTER_FRAME@", frame),
     )?;
     fs::write(
         root.join("GameBridge.h"),

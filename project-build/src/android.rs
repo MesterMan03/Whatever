@@ -144,9 +144,10 @@ pub(super) fn package(
             r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{id}" android:versionCode="{code}" android:versionName="{version}">
   <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="36"/>
   <uses-feature android:name="android.hardware.vulkan.version" android:version="0x00401000" android:required="true"/>
+  <uses-feature android:name="android.hardware.gamepad" android:required="false"/>
   <uses-permission android:name="android.permission.INTERNET"/>
   <application android:hasCode="false" android:allowBackup="false" android:extractNativeLibs="false" android:label="{label}" android:icon="@drawable/icon" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
-    <activity android:name="android.app.NativeActivity" android:exported="true" android:screenOrientation="sensorLandscape" android:configChanges="orientation|screenSize|keyboardHidden|keyboard|density|uiMode|smallestScreenSize">
+    <activity android:name="android.app.NativeActivity" android:exported="true" android:screenOrientation="sensorLandscape" android:configChanges="orientation|screenSize|keyboardHidden|keyboard|navigation|density|uiMode|smallestScreenSize">
       <meta-data android:name="android.app.lib_name" android:value="whatever_mobile"/>
       <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
     </activity>

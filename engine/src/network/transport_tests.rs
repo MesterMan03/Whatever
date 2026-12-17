@@ -26,6 +26,41 @@ impl Drop for Directory {
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
+#[test]
+fn apple_server_identity_requires_trust_or_an_explicit_stable_pin() -> anyhow::Result<()> {
+    use super::security::{Trust, TrustStore, Verifier};
+    use std::sync::Arc;
+    let dir = Directory::new();
+    let settings = NetworkSettings::default();
+    let store = Arc::new(TrustStore::new(dir.0.clone()));
+    let check =
+        |host: &str, policy| Verifier::new(&settings, store.clone(), host.to_owned(), policy);
+
+    // Strict validation cannot fall back to a pin.
+    let strict = check("game.test:1000", Trust::Strict)?;
+    assert!(!strict.apple_verify(false, b"key-a"));
+    assert!(strict.apple_verify(true, b"key-a"));
+
+    let tofu = check("local:1000", Trust::Tofu)?;
+    assert!(tofu.commit().is_err());
+    assert!(tofu.apple_verify(false, b"key-a"));
+    assert!(!tofu.apple_verify(false, b"key-b"));
+    // No disk pin before the protocol handshake has completed.
+    assert_eq!(std::fs::read_dir(&dir.0)?.count(), 0);
+    tofu.commit()?;
+    let next = check("local:1000", Trust::Tofu)?;
+    assert!(!next.apple_verify(false, b"key-b"));
+    assert!(!next.apple_verify(true, b"key-b"));
+    assert!(next.apple_verify(false, b"key-a"));
+    let public = check("public:1000", Trust::Tofu)?;
+    assert!(public.apple_verify(true, b"key-a"));
+    public.commit()?;
+    let renewed = check("public:1000", Trust::Tofu)?;
+    assert!(!renewed.apple_verify(false, b"key-a"));
+    assert!(renewed.apple_verify(true, b"key-b"));
+    Ok(())
+}
+
 fn specification() -> super::schema::Specification {
     serde_json::from_value(json!({"id":"fixture:wire","states":[{"name":"chat", "serverbound":[{"name":"message","fields":[{"name":"body","schema":{"kind":"string","max_length":65536}}]}],"clientbound":[{"name":"message","fields":[{"name":"body","schema":{"kind":"string","max_length":65536}}]}]}]})).expect("specification")
 }

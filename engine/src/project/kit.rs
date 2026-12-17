@@ -1,8 +1,10 @@
+#[cfg(not(target_os = "ios"))]
 use super::deployment::copy_tree;
 use anyhow::{Context, ensure};
 use std::path::Path;
 
 /// Package the player with its embedded compiler and Wasm runtime. Games contain ordinary script sources.
+#[cfg(not(target_os = "ios"))]
 pub fn create_runtime_kit(
     player: &Path,
     launcher: &Path,
@@ -70,6 +72,11 @@ pub fn create_runtime_kit(
         )?;
     }
     let origin = player.parent().context("player directory")?;
+    if let Some((bridge, _, _)) = whatever_platform::gaming::steam_files(std::env::consts::OS)
+        && origin.join(bridge).is_file()
+    {
+        copy_tree(&origin.join(bridge), &binaries.join(bridge))?;
+    }
     if cfg!(all(windows, target_arch = "x86_64")) && origin.join("jsc/JavaScriptCore.dll").is_file()
     {
         super::installation::stage_jsc(origin, &binaries)?;
@@ -132,6 +139,7 @@ pub fn check_kit(root: &Path, target: super::BuildTarget) -> anyhow::Result<()> 
 }
 
 /// Write a staged game with portable paths and explicit Unix executable permissions.
+#[cfg(not(target_os = "ios"))]
 pub fn archive_game(root: &Path, output: &Path, executables: &[&str]) -> anyhow::Result<()> {
     use std::{
         fs,

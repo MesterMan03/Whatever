@@ -1,0 +1,13 @@
+[package]
+name = "whatever-steam"
+version.workspace = true
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+test = false
+doctest = false
+
+[target.'cfg(all(target_arch = "x86_64", not(target_vendor = "uwp"), any(windows, target_os = "linux")))'.dependencies]
+steamworks = "0.13.1"

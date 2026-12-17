@@ -700,6 +700,10 @@ impl Editor {
             return Ok(());
         };
         let kit = self.build_kit.clone();
+        project
+            .build
+            .steam_sdk
+            .clone_from(&self.preferences.steam_sdk);
         if project.build.encrypt_packs && project.build.target.supports_password() {
             project.build.password = Some(engine::packing::PackPassword::for_editor_build()?);
         }
@@ -842,6 +846,27 @@ impl Editor {
         );
         let mut command = Command::new(path);
         command.env("WHATEVER_SCRIPT_VM", vm.id());
+        if let Some(app) = project.platform.steam_app_id
+            && cfg!(all(
+                target_arch = "x86_64",
+                any(windows, target_os = "linux")
+            ))
+        {
+            command
+                .env("SteamAppId", app.to_string())
+                .env("SteamGameId", app.to_string());
+            if let Some(sdk) =
+                engine::project::steam_sdk::resolve(self.preferences.steam_sdk.as_deref())
+            {
+                let cache = NativePlatform::cache_dir()
+                    .context("Steam preview cache")?
+                    .join("Whatever/steamworks");
+                let root =
+                    engine::project::steam_sdk::prepare_play(&sdk, &cache, std::env::consts::OS)
+                        .context("Check Steamworks SDK in Project & build settings → Platforms")?;
+                command.env("STEAM_SDK_LOCATION", root);
+            }
+        }
         command.arg("--project").arg(&project.path);
         self.studio.show_scene();
         if let Some(root) = &self.studio.root {

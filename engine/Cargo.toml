@@ -18,7 +18,6 @@ shared-render-deps = ["dep:whatever-render-deps"]
 [dependencies]
 whatever-orchestra = { path = "../orchestra" }
 whatever-platform = { path = "../platform" }
-ring = "0.17.14"
 web-time = "1"
 zeroize = "1"
 glob = "0.3.3"
@@ -30,7 +29,6 @@ image          = { version = "0.25", default-features = false, features = ["png"
 serde          = { version = "1", features = ["derive", "rc"] }
 toml           = "0.8"
 serde_json     = "1"
-sha2           = "0.10"
 anyhow         = "1"
 whatever-script-vm = { path = "../script-vm" }
 tracing        = "0.1"
@@ -44,11 +42,16 @@ ab_glyph       = "0.2"
 egui-wgpu = { version = "0.32", default-features = false }
 chrono         = "0.4.44"
 flate2         = "1"
-# ZIP compatibility, CRC checks and archive metadata are handled by the archive library.
-zip            = { version = "6", default-features = false, features = ["deflate-flate2"] }
 cosmic-text = "0.12"
 tobj           = "4"
 gltf           = { version = "1", default-features = false, features = ["utils", "import", "names"] }
+
+# iOS delegates transport security and SHA-256 to system frameworks. Even
+# the desktop ZIP tooling includes a legacy cipher, so omit it on the phone.
+[target.'cfg(not(target_os = "ios"))'.dependencies]
+ring = "0.17.14"
+sha2 = "0.10"
+zip = { version = "6", default-features = false, features = ["deflate-flate2"] }
 
 # Use the same Windows SDK compiler and bindings as the pinned DX12 backend.
 [target.'cfg(all(windows, not(target_vendor = "uwp")))'.dependencies]
@@ -70,13 +73,15 @@ url = "2"
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rpassword = "7.5"
 tokio          = { version = "1", features = ["full"] }
+rodio          = { version = "0.20", default-features = false, features = ["wav", "vorbis", "mp3"] }
+whatever-render-deps = { path = "../render-deps", optional = true }
+
+[target.'cfg(not(any(target_arch = "wasm32", target_os = "ios")))'.dependencies]
 quinn          = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
 rustls         = { version = "0.23", default-features = false, features = ["std", "ring"] }
 rustls-native-certs = "0.8"
 rustls-pemfile = "2"
 rcgen          = { version = "0.14", default-features = false, features = ["crypto", "ring", "pem"] }
-rodio          = { version = "0.20", default-features = false, features = ["wav", "vorbis", "mp3"] }
-whatever-render-deps = { path = "../render-deps", optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wgpu = { version = "25", default-features = false, features = ["webgpu"] }

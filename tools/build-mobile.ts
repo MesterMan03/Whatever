@@ -84,21 +84,23 @@ function emulatorOverrides(triple: string) {
   return ["--config", "paths=" + JSON.stringify(paths)];
 }
 
-function build(triple: string, env: Record<string, string>, name: string, folder = "") {
+function buildAndroid(triple: string, env: Record<string, string>, name: string, folder: string) {
   const result = spawnSync("cargo", [
     "rustc", ...(triple === "x86_64-linux-android" ? emulatorOverrides(triple) : []), "--locked", "--release", "--lib", "--target", triple, "-p", "whatever-mobile",
-    "--crate-type", platform === "ios" ? "staticlib" : "cdylib",
+    "--crate-type", "cdylib",
     // Oboe is C++. Ship its C++ runtime inside the single NativeActivity library.
-    ...(platform === "android" ? ["--", "-C", "link-arg=-lc++_static", "-C", "link-arg=-lc++abi",
-      "-C", "link-arg=-Wl,--no-undefined", "-C", "strip=symbols"] : []),
+    "--", "-C", "link-arg=-lc++_static", "-C", "link-arg=-lc++abi",
+    "-C", "link-arg=-Wl,--no-undefined", "-C", "strip=symbols",
   ], { env: { ...process.env, ...env, CARGO_ENCODED_RUSTFLAGS: undefined }, stdio: "inherit", windowsHide: true });
   if (result.status !== 0) throw Error("Player build failed for " + triple, { cause: result.error });
   mkdirSync(join(output, folder), { recursive: true });
   copyFileSync(join(target, triple, "release", name), join(output, folder, name));
 }
 
-if (source) {
-  // For a Mac testing an unpublished checkout. Keep private user files and game data out.
+if (platform === "ios") {
+  // Both the release kit and development source archive build the same
+  // isolated workspace. Swift symbols resolve at the final Xcode link.
+  // Desktop dylibs would try to resolve them before the app exists.
   mkdirSync(output, { recursive: true });
   const dir = mkdtempSync(join(output, "src-"));
   try {
@@ -109,20 +111,43 @@ if (source) {
     ].join("\n"));
     for (const name of ["Cargo.lock", "LICENSE", "engine/build.rs", "engine/resources/JSC-LICENSES.txt",
       "engine/resources/RUNTIME-LICENSES.md", "runtime/dist/whatever-script-guest.wasm",
-      "runtime/guest/polyfills.js", "runtime/guest/generated/api-jsc.js",
-      "tools/xbox-player/compile-vm.rs", ...crates.flatMap(c => [c + "/Cargo.toml", c + "/src"])]) {
+      "runtime/dist/script-compiler.sha256", "runtime/guest/polyfills.js", "runtime/guest/generated/api-jsc.js",
+      "tools/xbox-player/compile-vm.rs", "tools/compile-ios-vm.rs",
+      ...crates.flatMap(c => [c + "/Cargo.toml", c + "/src"])]) {
       cpSync(name, join(dir, name), { recursive: true });
     }
-    const archive = join(dir, "..", "source.zip");
-    if (existsSync(archive)) rmSync(archive);
-    const zip = windows ? [join(process.env.SystemRoot ?? "C:/Windows", "System32/tar.exe"), "-acf", archive, "."]
-      : ["zip", "-qr", archive, "."];
-    const result = spawnSync(zip[0]!, zip.slice(1), { cwd: dir, windowsHide: true });
-    if (result.status !== 0) throw Error("Source archive failed: " + result.stderr);
+    for (const crate of ["script-vm", "engine"]) {
+      const file = join(dir, crate, "Cargo.toml");
+      const manifest = readFileSync(file, "utf8");
+      const staticOnly = manifest.replace('crate-type = ["dylib", "rlib"]', 'crate-type = ["rlib"]');
+      if (staticOnly === manifest) throw Error("Review iOS library types for " + crate);
+      writeFileSync(file, staticOnly);
+    }
+    if (source) {
+      const archive = join(output, "source.zip");
+      if (existsSync(archive)) rmSync(archive);
+      const zip = windows ? [join(process.env.SystemRoot ?? "C:/Windows", "System32/tar.exe"), "-acf", archive, "."]
+        : ["zip", "-qr", archive, "."];
+      const result = spawnSync(zip[0]!, zip.slice(1), { cwd: dir, windowsHide: true });
+      if (result.status !== 0) throw Error("Source archive failed: " + result.stderr);
+    } else {
+      const env = { ...process.env, CARGO_TARGET_DIR: target, IPHONEOS_DEPLOYMENT_TARGET: "27.0",
+        RUSTFLAGS: "-C prefer-dynamic=no", CARGO_ENCODED_RUSTFLAGS: undefined };
+      // The first invocation prunes desktop-only members from the copied lockfile.
+      for (const args of [
+        ["run", "--release", "-p", "whatever-script-vm", "--example", "compile-ios-vm", "--features", "ios-kit"],
+        ["rustc", "--release", "--locked", "-p", "whatever-mobile", "--target", "aarch64-apple-ios", "--lib", "--crate-type", "staticlib"],
+      ]) {
+        const result = spawnSync("cargo", args, { cwd: dir, env, stdio: "inherit", windowsHide: true });
+        if (result.status !== 0) throw Error("iOS build failed: cargo " + args[0], { cause: result.error });
+      }
+      const name = "libwhatever_mobile.a";
+      copyFileSync(join(target, "aarch64-apple-ios", "release", name), join(output, name));
+    }
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }
-} else if (platform === "android") {
+} else {
   const ndk = process.env.ANDROID_NDK_HOME ?? process.env.ANDROID_NDK_ROOT;
   if (!ndk) throw Error("Set ANDROID_NDK_HOME to an installed Android NDK (r28 or newer)");
   const host = windows ? "windows" : process.platform;
@@ -133,7 +158,7 @@ if (source) {
     const triple = cpu + "-linux-android";
     const key = triple.replaceAll("-", "_");
     const flags = "--target=" + triple + "28";
-    build(triple, {
+    buildAndroid(triple, {
       ["CC_" + key]: tool("clang"),
       ["CXX_" + key]: tool("clang++"),
       ["AR_" + key]: tool("llvm-ar"),
@@ -143,8 +168,6 @@ if (source) {
       RUSTFLAGS: "-C prefer-dynamic=no -C link-arg=" + flags + " -C link-arg=-Wl,-z,max-page-size=16384",
     }, "libwhatever_mobile.so", abi);
   }
-} else {
-  build("aarch64-apple-ios", { IPHONEOS_DEPLOYMENT_TARGET: "27.0", RUSTFLAGS: "-C prefer-dynamic=no" }, "libwhatever_mobile.a");
 }
 writeFileSync(join(output, "distribution.json"), JSON.stringify({
   format: 2, version, platform, architecture: platform === "ios" ? "arm64" : "universal",

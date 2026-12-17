@@ -4,9 +4,9 @@ use whatever_engine::{
     script::ipc::{InputMode, TouchInput, TouchPhase, Viewport},
 };
 #[cfg(target_os = "android")]
-use winit::{
-    event::{Touch, TouchPhase as Phase},
-    window::Window,
+use winit::platform::android::activity::{
+    AndroidApp,
+    input::{MotionAction, MotionEvent},
 };
 
 #[derive(Default)]
@@ -21,24 +21,20 @@ pub struct Contacts {
 
 impl Contacts {
     #[cfg(target_os = "android")]
-    pub fn resize(&mut self, sim: &SimulationHandle, window: &Window) {
+    pub fn resize(&mut self, sim: &SimulationHandle, app: &AndroidApp, width: u32, height: u32) {
         self.cancel(sim);
-        let size = window.inner_size();
-        let ratio = window.scale_factor() as f32;
-        self.scale = 720. / size.height.max(1) as f32;
-        let mut view = Viewport::native(size.width, size.height, ratio, None);
-        {
-            use winit::platform::android::WindowExtAndroid;
-            let rect = window.content_rect();
-            if rect.right > rect.left && rect.bottom > rect.top {
-                view.insets = [
-                    rect.top,
-                    size.width as i32 - rect.right,
-                    size.height as i32 - rect.bottom,
-                    rect.left,
-                ]
-                .map(|px| px.max(0) as f32 * self.scale);
-            }
+        let ratio = app.config().density().map_or(1., |dpi| dpi as f32 / 160.);
+        self.scale = 720. / height.max(1) as f32;
+        let mut view = Viewport::native(width, height, ratio, None);
+        let rect = app.content_rect();
+        if rect.right > rect.left && rect.bottom > rect.top {
+            view.insets = [
+                rect.top,
+                width as i32 - rect.right,
+                height as i32 - rect.bottom,
+                rect.left,
+            ]
+            .map(|px| px.max(0) as f32 * self.scale);
         }
         self.set_viewport(sim, view);
     }
@@ -47,7 +43,7 @@ impl Contacts {
         view.touch = true;
         view.mouse = false;
         view.keyboard = false;
-        view.gamepad = false;
+        view.gamepad = true;
         view.haptics = false;
         view.microphone = false;
         if let Ok(mut input) = sim.shared.input.lock() {
@@ -69,25 +65,25 @@ impl Contacts {
     }
 
     #[cfg(target_os = "android")]
-    pub fn touch(&mut self, sim: &SimulationHandle, touch: Touch) {
-        let id = touch.id;
-        let position = [
-            touch.location.x as f32 * self.scale,
-            touch.location.y as f32 * self.scale,
-        ];
-        let phase = match touch.phase {
-            Phase::Started => TouchPhase::Began,
-            Phase::Moved => TouchPhase::Moved,
-            Phase::Ended => TouchPhase::Ended,
-            Phase::Cancelled => TouchPhase::Cancelled,
+    pub fn touch(&mut self, sim: &SimulationHandle, event: &MotionEvent<'_>) {
+        let phase = match event.action() {
+            MotionAction::Down | MotionAction::PointerDown => TouchPhase::Began,
+            MotionAction::Up | MotionAction::PointerUp => TouchPhase::Ended,
+            MotionAction::Move => TouchPhase::Moved,
+            MotionAction::Cancel => return self.cancel(sim),
+            _ => return,
         };
-        self.contact(
-            sim,
-            id,
-            position,
-            phase,
-            touch.force.map_or(1., |f| f.normalized() as f32),
-        );
+        for p in event.pointers() {
+            if phase == TouchPhase::Moved || p.pointer_index() == event.pointer_index() {
+                self.contact(
+                    sim,
+                    p.pointer_id() as u64,
+                    [p.x() * self.scale, p.y() * self.scale],
+                    phase,
+                    p.pressure(),
+                );
+            }
+        }
     }
     pub fn contact(
         &mut self,

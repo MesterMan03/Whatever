@@ -172,6 +172,9 @@ pub struct BuildSettings {
     /// Set only on a transient build or validation request.
     #[serde(skip)]
     pub password: Option<crate::packing::PackPassword>,
+    /// Local build input. No project or mod may select executable SDK code.
+    #[serde(skip)]
+    pub steam_sdk: Option<PathBuf>,
     pub exclude_mods: Vec<String>,
     pub icon: Option<String>,
     pub company: String,
@@ -185,6 +188,7 @@ impl Default for BuildSettings {
             packed: false,
             encrypt_packs: false,
             password: None,
+            steam_sdk: None,
             exclude_mods: Vec::new(),
             icon: None,
             company: String::new(),
@@ -480,7 +484,7 @@ impl Project {
     }
 
     pub fn validate(&self) -> anyhow::Result<()> {
-        self.platform.discord.validate()?;
+        self.platform.validate()?;
         ensure!(
             crate::sandbox::valid_storage_id(&self.game_id()),
             "invalid game ID"
@@ -570,7 +574,7 @@ impl Project {
     }
 
     pub fn save(&self) -> anyhow::Result<()> {
-        self.platform.discord.validate()?;
+        self.platform.validate()?;
         self.roots()?;
         std::fs::write(&self.path, toml::to_string_pretty(self)?).context("save project")
     }

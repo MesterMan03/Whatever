@@ -4,6 +4,7 @@ pub(crate) use user::open_mod;
 pub use user::{ModProject, build_mod};
 mod archive;
 mod catalog;
+#[cfg_attr(target_os = "ios", path = "plain_only.rs")]
 mod crypto;
 mod password;
 pub use password::{PackPassword, PasswordCancelled, PasswordRequired, PromptWindow, UnlockFailed};

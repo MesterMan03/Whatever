@@ -37,7 +37,7 @@ const options = release ? ["--release"] : [];
 run("cargo", [
   "build",
   "--locked",
-  ...(runtimeOnly ? ["-p", "Whatever"] : ["--workspace", "--exclude", "whatever-launcher"]),
+  ...(runtimeOnly ? ["-p", "Whatever", "-p", "whatever-steam"] : ["--workspace", "--exclude", "whatever-launcher"]),
   ...options,
 ]);
 // Cargo's configured rustflags follow `cargo rustc -- ...` arguments. Override the

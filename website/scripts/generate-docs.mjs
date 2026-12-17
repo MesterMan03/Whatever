@@ -48,6 +48,7 @@ const groups = [
   ["physics", "Physics API", ["`Physics`"]],
   ["animation", "Animation and pose constraints", ["Animation and pose constraints"]],
   ["audio", "Audio and microphone", ["`Audio`", "`Microphone`"]],
+  ["game-services", "Steamworks and Game Center", ["Game services"]],
   ["discord", "Discord", ["`Discord`"]],
   ["files", "Persistent files", ["`File`"]],
   ["mods", "Mods and messaging", ["`Mods`", "`Message`"]],

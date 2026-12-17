@@ -10,6 +10,7 @@ pub mod console;
 pub mod debug;
 mod discord;
 pub mod ecs;
+mod game_services;
 pub use whatever_platform::gamepad;
 pub mod lighting;
 #[cfg_attr(target_arch = "wasm32", path = "logging_web.rs")]

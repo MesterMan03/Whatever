@@ -49,10 +49,19 @@ jobs:
           bun run build:${{ matrix.platform }}
           cd target/${{ matrix.platform }}-player
           zip -qr "../../WhateverPlayer-${{ matrix.platform }}-${{ matrix.arch }}.zip" .
+      - name: Check iPhone runtime dependencies
+        if: matrix.platform == 'ios'
+        run: |
+          cargo tree --locked -p whatever-mobile --target aarch64-apple-ios --edges normal --prefix none > target/iphone-dependencies.txt
+          if grep -E '^(ring|quinn|rustls|rcgen|sha2|zip|aws-lc-rs|chacha20poly1305|aes-gcm|cranelift-codegen) v' target/iphone-dependencies.txt; then
+            echo 'Unexpected cryptography or host compiler in the iPhone runtime'
+            exit 1
+          fi
       - name: Link an unsigned iPhone app with the exported project
         if: matrix.platform == 'ios'
         run: |
           cargo build --locked --release -p wmod
+          printf '\n[platform]\ngame_center = true\n' >> games/coinwatch/whatever.wproject
           target/release/wmod package games/coinwatch --target ios --runtime WhateverPlayer-ios-arm64.zip --output target/ios-smoke
           xcodebuild -project target/ios-smoke/Game.xcodeproj -target Game -configuration Release -sdk iphoneos CODE_SIGNING_ALLOWED=NO build
       - uses: actions/upload-artifact@v4

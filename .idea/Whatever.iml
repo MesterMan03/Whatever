@@ -17,6 +17,7 @@
       <sourceFolder url="file://$MODULE_DIR$/orchestra/src" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/player/mobile/src" isTestSource="false" />
       <sourceFolder url="file://$MODULE_DIR$/player/web/src" isTestSource="false" />
+      <sourceFolder url="file://$MODULE_DIR$/platform/steam/src" isTestSource="false" />
       <excludeFolder url="file://$MODULE_DIR$/target" />
     </content>
     <orderEntry type="inheritedJdk" />

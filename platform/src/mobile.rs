@@ -4,6 +4,23 @@ use std::{path::PathBuf, sync::OnceLock};
 pub struct Mobile;
 static DATA: OnceLock<PathBuf> = OnceLock::new();
 
+// Keep an acquired ANativeWindow alive inside wgpu's surface. Android has
+// no separate display object.
+#[cfg(target_os = "android")]
+struct AndroidWindow(winit::platform::android::activity::ndk::native_window::NativeWindow);
+#[cfg(target_os = "android")]
+impl wgpu::rwh::HasWindowHandle for AndroidWindow {
+    fn window_handle(&self) -> Result<wgpu::rwh::WindowHandle<'_>, wgpu::rwh::HandleError> {
+        self.0.window_handle()
+    }
+}
+#[cfg(target_os = "android")]
+impl wgpu::rwh::HasDisplayHandle for AndroidWindow {
+    fn display_handle(&self) -> Result<wgpu::rwh::DisplayHandle<'_>, wgpu::rwh::HandleError> {
+        Ok(wgpu::rwh::DisplayHandle::android())
+    }
+}
+
 pub fn set_data_directory(directory: PathBuf) {
     DATA.get_or_init(|| directory);
 }
@@ -29,7 +46,7 @@ pub fn stats_enabled() -> bool {
 
 impl Platform for Mobile {
     #[cfg(target_os = "android")]
-    type Window = std::sync::Arc<winit::window::Window>;
+    type Window = winit::platform::android::activity::ndk::native_window::NativeWindow;
     #[cfg(target_os = "ios")]
     type Window = MetalWindow;
     const USE_BUNDLED_SCRIPT_CACHE: bool = true;
@@ -61,7 +78,24 @@ impl Platform for Mobile {
     }
     #[cfg(target_os = "android")]
     fn create_surface(window: Self::Window) -> anyhow::Result<PresentationSurface> {
-        crate::surface::desktop(window, Self::GRAPHICS)
+        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
+            backends: Self::GRAPHICS,
+            // GFXStream on the x86 emulator may report Vulkan conformance 0.
+            #[cfg(target_arch = "x86_64")]
+            flags: wgpu::InstanceFlags::default()
+                | wgpu::InstanceFlags::ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER,
+            ..Default::default()
+        });
+        let width = window.width().max(1) as u32;
+        let height = window.height().max(1) as u32;
+        let surface = instance.create_surface(AndroidWindow(window))?;
+        Ok(PresentationSurface {
+            instance,
+            surface,
+            width,
+            height,
+            presenter: None,
+        })
     }
     fn local_data() -> Option<PathBuf> {
         DATA.get().cloned()

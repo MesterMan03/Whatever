@@ -1,13 +1,25 @@
+#[cfg(not(target_os = "ios"))]
+use super::security;
 use super::{
     codec, framing,
     schema::{CompiledSpecification, Direction, MAX_BYTES},
-    security::{self, Trust, TrustStore, Verifier},
+    security::{Trust, TrustStore, Verifier},
     settings::NetworkSettings,
 };
-use anyhow::{Context, Result, bail, ensure};
+#[cfg(not(target_os = "ios"))]
+use anyhow::bail;
+use anyhow::{Context, Result, ensure};
+#[cfg(not(target_os = "ios"))]
 use quinn::{Connection, Endpoint, RecvStream, SendStream};
+#[cfg(target_os = "ios")]
+#[path = "apple.rs"]
+pub(super) mod apple;
+#[cfg(target_os = "ios")]
+use apple::{Connection, RecvStream, SendStream, connect};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(not(target_os = "ios"))]
+use serde_json::json;
 use std::{
     collections::HashMap,
     net::SocketAddr,
@@ -109,6 +121,7 @@ pub enum Event {
     },
 }
 pub enum Command {
+    #[cfg_attr(target_os = "ios", allow(dead_code))] // iOS rejects listeners before binding.
     Listen {
         registration: String,
         token: String,
@@ -207,14 +220,31 @@ async fn supervise(
     let settings = Arc::new(settings);
     let store = Arc::new(TrustStore::new(settings.directory.join("trusted-servers")));
     let ids = Arc::new(AtomicU64::new(0));
+    #[cfg(not(target_os = "ios"))]
     let mut listeners: HashMap<String, tokio::task::JoinHandle<()>> = HashMap::new();
     while let Some((command, cancellation)) = commands.recv().await {
+        #[cfg(not(target_os = "ios"))]
         listeners.retain(|_, task| !task.is_finished());
         if *cancellation.borrow() {
             continue;
         }
         match command {
             Command::Stop(_) => {}
+            #[cfg(target_os = "ios")]
+            Command::Listen {
+                registration,
+                token,
+                ..
+            } => {
+                let _ = events
+                    .send(Event::Response {
+                        registration,
+                        token,
+                        result: Err("the iPhone player is client-only".into()),
+                    })
+                    .await;
+            }
+            #[cfg(not(target_os = "ios"))]
             Command::Listen {
                 registration,
                 token,
@@ -345,11 +375,15 @@ async fn supervise(
     }
 }
 fn handshake(specification: &CompiledSpecification) -> Vec<u8> {
+    #[cfg(not(target_os = "ios"))]
     use sha2::{Digest, Sha256};
+    #[cfg(target_os = "ios")]
+    use whatever_script_vm::apple_hash::Sha256;
     let mut bytes = b"WHATEVER/1\0".to_vec();
     bytes.extend_from_slice(&Sha256::digest(specification.canonical.as_bytes()));
     bytes
 }
+#[cfg(not(target_os = "ios"))]
 async fn negotiate(
     connection: &Connection,
     specification: &CompiledSpecification,
@@ -382,6 +416,7 @@ async fn negotiate(
         Ok((send, recv))
     }
 }
+#[cfg(not(target_os = "ios"))]
 async fn connect(
     settings: &NetworkSettings,
     store: Arc<TrustStore>,
@@ -443,11 +478,13 @@ async fn connect(
     };
     tokio::select! { result = tokio::time::timeout(Duration::from_secs(10), operation) => result.context("connection timed out")?, _ = wait_for_stop(&mut cancellation) => bail!("connection cancelled") }
 }
+#[cfg(not(target_os = "ios"))]
 struct BoundListener {
     endpoint: Endpoint,
     socket: Arc<dyn quinn::AsyncUdpSocket>,
 }
 
+#[cfg(not(target_os = "ios"))]
 fn bind_listener(config: quinn::ServerConfig, address: SocketAddr) -> Result<BoundListener> {
     let runtime = Arc::new(quinn::TokioRuntime);
     let socket =
@@ -461,6 +498,7 @@ fn bind_listener(config: quinn::ServerConfig, address: SocketAddr) -> Result<Bou
     Ok(BoundListener { endpoint, socket })
 }
 
+#[cfg(not(target_os = "ios"))]
 async fn listen(listener: BoundListener, max_clients: usize, mut state: Session) {
     let BoundListener { endpoint, socket } = listener;
     let capacity = Arc::new(Semaphore::new(max_clients));
@@ -577,7 +615,10 @@ async fn session_run(
             while let Some(packet) = outgoing.recv().await {
                 match packet.delivery {
                     Delivery::Stream => framing::write_frame(&mut send, &packet.bytes).await?,
+                    #[cfg(not(target_os = "ios"))]
                     Delivery::Datagram => connection.send_datagram(packet.bytes.to_vec().into())?,
+                    #[cfg(target_os = "ios")]
+                    Delivery::Datagram => send.send_datagram(&packet.bytes).await?,
                 }
             }
             Ok::<(), anyhow::Error>(())

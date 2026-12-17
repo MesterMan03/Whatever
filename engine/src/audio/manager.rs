@@ -2,8 +2,12 @@ use std::collections::HashMap;
 use std::io::Cursor;
 use std::time::Duration;
 
+#[cfg(target_os = "ios")]
+use super::iphone::Mixer as OutputStreamHandle;
 use anyhow::anyhow;
-use rodio::{Decoder, OutputStream, OutputStreamHandle, Sink, Source};
+use rodio::{Decoder, Sink, Source};
+#[cfg(not(target_os = "ios"))]
+use rodio::{OutputStream, OutputStreamHandle};
 
 pub use super::types::{AudioMetadata, AudioState, CloseStrategy, LoadOpts};
 
@@ -19,6 +23,7 @@ struct AudioHandle {
 }
 
 pub struct AudioManager {
+    #[cfg(not(target_os = "ios"))]
     _stream: Option<OutputStream>,
     stream_handle: Option<OutputStreamHandle>,
     handles: HashMap<String, AudioHandle>,
@@ -26,10 +31,14 @@ pub struct AudioManager {
 
 impl AudioManager {
     pub fn new() -> anyhow::Result<Self> {
+        #[cfg(target_os = "ios")]
+        let stream_handle = OutputStreamHandle::new()?;
+        #[cfg(not(target_os = "ios"))]
         let (_stream, stream_handle) =
             <whatever_platform::NativePlatform as whatever_platform::Platform>::open_audio_output()
                 .map_err(|e| anyhow!("audio output init failed: {e}"))?;
         Ok(AudioManager {
+            #[cfg(not(target_os = "ios"))]
             _stream: Some(_stream),
             stream_handle: Some(stream_handle),
             handles: HashMap::new(),
@@ -38,6 +47,7 @@ impl AudioManager {
 
     pub fn headless() -> Self {
         Self {
+            #[cfg(not(target_os = "ios"))]
             _stream: None,
             stream_handle: None,
             handles: HashMap::new(),
@@ -66,12 +76,14 @@ impl AudioManager {
             channels,
         };
 
-        let sink = Sink::try_new(
-            self.stream_handle
-                .as_ref()
-                .ok_or_else(|| anyhow!("Audio is unavailable in server mode"))?,
-        )
-        .map_err(|e| anyhow!("sink create failed: {e}"))?;
+        let output = self
+            .stream_handle
+            .as_ref()
+            .ok_or_else(|| anyhow!("Audio is unavailable in server mode"))?;
+        #[cfg(target_os = "ios")]
+        let sink = output.sink();
+        #[cfg(not(target_os = "ios"))]
+        let sink = Sink::try_new(output).map_err(|e| anyhow!("sink create failed: {e}"))?;
         sink.set_volume(opts.volume);
         sink.set_speed(opts.speed);
 
@@ -238,6 +250,10 @@ impl AudioManager {
 
     /// Returns `(mod_id, audio_id)` pairs for auto-close handles that have finished playing.
     pub fn poll_finished(&mut self) -> Vec<(String, String)> {
+        #[cfg(target_os = "ios")]
+        if super::iphone::take_signal() {
+            tracing::info!("iPhone audio: AVAudioSourceNode rendered non-silent stereo PCM");
+        }
         let finished: Vec<String> = self
             .handles
             .iter()

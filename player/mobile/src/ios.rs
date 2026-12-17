@@ -128,7 +128,70 @@ extern "C" fn whatever_ios_frame() -> bool {
         if !p.active {
             return Ok(());
         }
+        poll_controllers(&p.simulation);
         anyhow::ensure!(p.draw()?, "game stopped");
         Ok(())
     })
+}
+
+fn poll_controllers(sim: &SimulationHandle) {
+    use objc2_game_controller::GCController;
+    // SAFETY: UIKit calls this on its main thread. The array retains the
+    // controllers for this frame; no Objective-C object leaves this function.
+    let devices = unsafe { GCController::controllers() };
+    let mut readings = Vec::with_capacity(devices.count());
+    for i in 0..devices.count() {
+        let controller = devices.objectAtIndex(i);
+        let key = (&*controller as *const GCController) as usize;
+        // SAFETY: All reads are from the connected, retained extended profile.
+        // Older profiles may lack the options button or clickable sticks.
+        let (buttons, axes) = unsafe {
+            let Some(pad) = controller.extendedGamepad() else {
+                continue;
+            };
+            let dpad = pad.dpad();
+            let left = pad.leftThumbstick();
+            let right = pad.rightThumbstick();
+            let held = [
+                pad.buttonMenu().isPressed(),
+                pad.buttonOptions().is_some_and(|b| b.isPressed()),
+                pad.buttonA().isPressed(),
+                pad.buttonB().isPressed(),
+                pad.buttonX().isPressed(),
+                pad.buttonY().isPressed(),
+                dpad.up().isPressed(),
+                dpad.down().isPressed(),
+                dpad.left().isPressed(),
+                dpad.right().isPressed(),
+                pad.leftShoulder().isPressed(),
+                pad.rightShoulder().isPressed(),
+                pad.leftThumbstickButton().is_some_and(|b| b.isPressed()),
+                pad.rightThumbstickButton().is_some_and(|b| b.isPressed()),
+            ];
+            let buttons = held
+                .into_iter()
+                .enumerate()
+                .fold(0, |mask, (i, down)| mask | (u32::from(down) << i));
+            (
+                buttons,
+                [
+                    left.xAxis().value(),
+                    left.yAxis().value(),
+                    right.xAxis().value(),
+                    right.yAxis().value(),
+                    pad.leftTrigger().value(),
+                    pad.rightTrigger().value(),
+                ],
+            )
+        };
+        readings.push((key, buttons, axes));
+    }
+    if let Ok(mut input) = sim.shared.input.lock() {
+        input
+            .controllers
+            .retain_pads(|key| readings.iter().any(|r| r.0 == key));
+        for (key, buttons, axes) in readings {
+            input.controllers.update_pad(key, false, buttons, axes);
+        }
+    }
 }

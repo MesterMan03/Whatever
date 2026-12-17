@@ -670,6 +670,21 @@ const off = Engine.on("tick", event => {
   Engine.log("info","PORTABLE_OK");
 });`);
 });
+test("game services are inert on servers in the embedded SDK", async () => {
+  await run(`
+    import { Achievements, Leaderboards, GameServices, Steam, GameCenter, Engine } from "@whatever-engine/api";
+    Engine.on("init", () => {
+      if (GameServices.provider !== "none" || GameServices.status !== "unavailable" ||
+          GameServices.ready || Achievements.status("win") !== "unavailable" ||
+          Achievements.unlock("win") || Achievements.show() || Leaderboards.submit("race", 1) ||
+          Leaderboards.status("race") !== "unavailable" || Steam.isSteamDeck || Steam.overlayEnabled ||
+          Steam.openOverlay("friends") || GameCenter.showDashboard() || GameCenter.setAccessPointVisible(true)) {
+        throw Error("Unexpected active game service");
+      }
+      Engine.log("info", "SERVER_GAME_SERVICES_DISABLED");
+    });
+  `, {}, "SERVER_GAME_SERVICES_DISABLED");
+});
 test("Discord is inert in a server even when the game sets a public application ID", async () => {
   await run(`
     import { Discord, Engine } from "@whatever-engine/api";

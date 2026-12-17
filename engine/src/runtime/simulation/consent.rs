@@ -1,9 +1,12 @@
 //! Desktop permissions are held by the native host, outside all mod save roots.
 use crate::{mods::ModRegistry, sandbox};
 use anyhow::{Context, Result, ensure};
+#[cfg(not(target_os = "ios"))]
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, fs, path::Path};
 use whatever_platform::{NativePlatform, Platform};
+#[cfg(target_os = "ios")]
+use whatever_script_vm::apple_hash::Sha256;
 
 fn field(hash: &mut Sha256, bytes: &[u8]) {
     hash.update((bytes.len() as u64).to_le_bytes());

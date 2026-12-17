@@ -2,6 +2,7 @@ use super::{PackPassword, PasswordRequired, crypto::Cipher};
 use anyhow::{Context, Result, ensure};
 use flate2::{Compression, read::DeflateDecoder, write::DeflateEncoder};
 use serde::{Deserialize, Serialize};
+#[cfg(not(target_os = "ios"))]
 use sha2::{Digest, Sha256};
 use std::{
     fs::File,
@@ -9,6 +10,8 @@ use std::{
     path::{Path, PathBuf},
     sync::Mutex,
 };
+#[cfg(target_os = "ios")]
+use whatever_script_vm::apple_hash::Sha256;
 
 const HEADER: usize = 64;
 const CHUNK: usize = 256 * 1024;
@@ -135,6 +138,8 @@ impl Archive {
         let mut h = [0; HEADER];
         file.read_exact(&mut h)?;
         let protected = h[4..8] == [2, 0, 0, 0];
+        #[cfg(target_os = "ios")]
+        ensure!(!protected, "iPhone builds require plain WPAK files");
         ensure!(
             &h[..4] == b"WPAK"
                 && ((protected && h[40..] == [0; 24])

@@ -21,7 +21,7 @@ fn main() -> anyhow::Result<()> {
     // With an explicit pipe, consume the secret even for a plain game. It must
     // never fall through to the headless console as a command.
     let password = stdin.then(PackPassword::from_stdin).transpose()?;
-    let source = runtime::GameSource::open(&options, &cwd)?;
+    let mut source = runtime::GameSource::open(&options, &cwd)?;
     let mode = source.mode;
     let name = source.meta.game.name.clone();
     let load = move |progress: runtime::StartupProgress,

@@ -1,5 +1,8 @@
 use super::schema::MAX_BYTES;
+#[cfg(target_os = "ios")]
+use super::transport::apple::{RecvStream, SendStream};
 use anyhow::{Result, bail, ensure};
+#[cfg(not(target_os = "ios"))]
 use quinn::{RecvStream, SendStream};
 
 pub async fn read_frame(stream: &mut RecvStream) -> Result<Option<Vec<u8>>> {
@@ -37,7 +40,10 @@ pub async fn write_frame(stream: &mut SendStream, bytes: &[u8]) -> Result<()> {
             break;
         }
     }
+    #[cfg(target_os = "ios")]
+    prefix.extend_from_slice(bytes);
     stream.write_all(&prefix).await?;
+    #[cfg(not(target_os = "ios"))]
     stream.write_all(bytes).await?;
     Ok(())
 }

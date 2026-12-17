@@ -1,6 +1,9 @@
 use crate::EmbeddedRuntime;
+#[cfg(target_os = "ios")]
+use crate::apple_hash::Sha256;
 use anyhow::{Result, ensure};
 use serde_json::Value;
+#[cfg(not(target_os = "ios"))]
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
@@ -16,15 +19,23 @@ use std::{
 const MAX: u64 = 64 * 1024 * 1024;
 const MAGIC: &[u8; 4] = b"WSC1";
 
-/// Shared by the desktop mod compiler, the console and the PC that builds its package.
+/// A transform identity plus the exact mod, sources and linked SDKs.
 #[derive(Clone, Copy)]
 pub struct SourceCacheKey([u8; 32]);
 impl SourceCacheKey {
+    /// Local caches are private to the particular VM build running on this machine.
     pub fn new(owner: &str, files: &BTreeMap<String, String>) -> Self {
         static COMPILER: OnceLock<[u8; 32]> = OnceLock::new();
         let compiler =
             COMPILER.get_or_init(|| Sha256::digest(EmbeddedRuntime::bundled_bytes()).into());
         Self::from_sources(compiler, owner, files)
+    }
+
+    /// Exports cross build hosts. Both ends must use the script compiler inputs,
+    /// not the native toolchain's representation of the embedded Wasm module.
+    pub fn bundled(owner: &str, files: &BTreeMap<String, String>) -> Self {
+        const COMPILER: &[u8; 32] = include_bytes!("../../runtime/dist/script-compiler.sha256");
+        Self::from_sources(COMPILER, owner, files)
     }
 
     fn from_sources(compiler: &[u8; 32], owner: &str, files: &BTreeMap<String, String>) -> Self {
@@ -121,6 +132,33 @@ impl SourceCacheKey {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exported_keys_use_the_portable_compiler_and_all_linked_sources() {
+        let mut files = BTreeMap::from([
+            ("entry.ts".into(), "import '@mods/core'".into()),
+            (
+                "__whatever_sdks__/core.ts".into(),
+                "export const version = 1".into(),
+            ),
+        ]);
+        let key = SourceCacheKey::bundled("demo", &files);
+        let compiler = include_bytes!("../../runtime/dist/script-compiler.sha256");
+        assert_eq!(
+            key.0,
+            SourceCacheKey::from_sources(compiler, "demo", &files).0
+        );
+        assert_ne!(key.0, SourceCacheKey::new("demo", &files).0);
+        assert_ne!(key.0, SourceCacheKey::bundled("other", &files).0);
+        assert_ne!(key.0, key.system_modules().0);
+        assert_ne!(key.system_modules().0, key.android_system_modules().0);
+        files.insert(
+            "__whatever_sdks__/core.ts".into(),
+            "export const version = 2".into(),
+        );
+        assert_ne!(key.0, SourceCacheKey::bundled("demo", &files).0);
+    }
+
     #[test]
     fn validates_compiler_owner_sources_and_payload() -> Result<()> {
         let files = BTreeMap::from([("entry.ts".into(), "v1".into())]);

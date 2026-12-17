@@ -18,6 +18,13 @@ tracing = "0.1"
 tokio = { version = "1", features = ["rt"] }
 winit = "0.30"
 
+[target.'cfg(target_os = "ios")'.dependencies]
+objc2-game-controller = { version = "0.3.2", default-features = false, features = [
+    "std", "GCController", "GCControllerAxisInput", "GCControllerButtonInput",
+    "GCControllerDirectionPad", "GCControllerElement", "GCPhysicalInputProfile", "GCExtendedGamepad",
+] }
+
 [target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
 winit = { version = "0.30", features = ["android-native-activity"] }
 zip = { version = "6", default-features = false, features = ["deflate-flate2"] }

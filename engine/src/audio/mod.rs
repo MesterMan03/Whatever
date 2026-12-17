@@ -1,3 +1,5 @@
+#[cfg(any(target_os = "ios", all(test, not(target_arch = "wasm32"))))]
+mod iphone;
 #[cfg_attr(target_arch = "wasm32", path = "web.rs")]
 pub mod manager;
 mod types;

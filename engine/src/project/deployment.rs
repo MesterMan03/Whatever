@@ -199,6 +199,21 @@ pub fn export_files(
             )?;
         }
     }
+    #[cfg(not(target_os = "ios"))]
+    if project.platform.steam_app_id.is_some()
+        && target.arch() == "x86_64"
+        && let Some((bridge, _, sdk)) = whatever_platform::gaming::steam_files(target.os())
+    {
+        let source = files.player.with_file_name(bridge);
+        let bin = stage.join("bin");
+        copy_tree(&source, &bin.join(bridge))
+            .with_context(|| format!("missing {bridge} in the player kit"))?;
+        let path = super::steam_sdk::resolve(project.build.steam_sdk.as_deref())
+            .context("Choose the Steamworks SDK in Platforms, or set STEAM_SDK_LOCATION or WHATEVER_STEAM_SDK_ZIP")?;
+        let bytes = super::steam_sdk::read_api(&path, target.os())?;
+        std::fs::write(bin.join(sdk), bytes)?;
+        dependencies.extend([bin.join(bridge), bin.join(sdk)]);
+    }
     if project.build.script_vm == ScriptVm::JscTrusted {
         super::installation::stage_jsc(
             files.player.parent().context("missing player directory")?,
@@ -254,7 +269,8 @@ pub fn export_files(
             std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o755))?;
         }
         // NTFS has no Unix execute bit. Include a transfer archive with both modes set.
-        if cfg!(windows) {
+        #[cfg(windows)]
+        {
             super::kit::archive_game(
                 &stage,
                 &stage.join(format!("{game_executable}.zip")),

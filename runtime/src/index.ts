@@ -45,6 +45,19 @@ export type { WindowMode, InputMode, PresentationOptions, Upscaler } from "./com
 export { Window } from "./components/window.ts";
 export { File } from "./components/file.ts";
 export { Discord } from "./components/discord.ts";
+export {
+  Achievements,
+  GameCenter,
+  GameServices,
+  Leaderboards,
+  Steam,
+} from "./components/game-services.ts";
+export type {
+  AchievementStatus,
+  GameProvider,
+  GameServiceStatus,
+  SubmissionStatus,
+} from "./components/game-services.ts";
 export type { DiscordActivity, DiscordButton } from "./components/discord.ts";
 export { Microphone, type MicrophoneChunk } from "./components/microphone.ts";
 export {

@@ -25,11 +25,28 @@ struct Player {
     stats: Option<FrameStats>,
     mirror: logging::LogMirror,
 }
+
+// Android can launch a new NativeActivity in the same process after Quit.
+// The tracing subscriber and its output buffers live for the whole process.
+fn player_logs(local: &std::path::Path) -> Result<(logging::SharedLogWriter, logging::LogMirror)> {
+    type Logs = (logging::SharedLogWriter, logging::LogMirror);
+    static LOGS: std::sync::Mutex<Option<Logs>> = std::sync::Mutex::new(None);
+    let mut logs = LOGS
+        .lock()
+        .map_err(|_| anyhow::anyhow!("mobile logging lock poisoned"))?;
+    if let Some(pair) = &*logs {
+        return Ok(pair.clone());
+    }
+    let mirror = logging::LogMirror::default();
+    let writer = logging::init(local, mirror.clone())?;
+    *logs = Some((writer.clone(), mirror.clone()));
+    Ok((writer, mirror))
+}
+
 impl Player {
     fn load(root: PathBuf, local: PathBuf) -> Result<Self> {
         whatever_platform::mobile::set_data_directory(local.clone());
-        let mirror = logging::LogMirror::default();
-        let writer = logging::init(&local, mirror.clone())?;
+        let (writer, mirror) = player_logs(&local)?;
         let progress = StartupProgress::default();
         let opts = LaunchOptions {
             mode: Some(RuntimeMode::Client),
@@ -86,6 +103,9 @@ impl Player {
         }
         self.active = false;
         self.input.cancel(&self.simulation);
+        if let Ok(mut input) = self.simulation.shared.input.lock() {
+            input.controllers.retain_pads(|_| false);
+        }
         self.simulation.set_focused(false);
         self.simulation.set_suspended(true);
     }

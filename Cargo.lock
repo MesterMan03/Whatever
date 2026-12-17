@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "Whatever"
-version = "0.16.2"
+version = "0.16.3"
 dependencies = [
  "anyhow",
  "egui",
@@ -2842,6 +2842,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "objc2-game-controller"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1962c1882c5abcedb18e5f01acffeaad7b3cbd0a9d4cd8f5ca259ba8a64cb9a3"
+dependencies = [
+ "objc2 0.6.4",
+ "objc2-foundation 0.3.2",
+]
+
+[[package]]
 name = "objc2-io-kit"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4250,6 +4260,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
+name = "steamworks"
+version = "0.13.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5ff29921f6a7e8c85b0c971ec3c42002b9f535e3b8f4358cb22911d43709739a"
+dependencies = [
+ "bitflags 2.11.1",
+ "paste",
+ "steamworks-sys",
+ "thiserror 2.0.18",
+]
+
+[[package]]
+name = "steamworks-sys"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ae139f051204a4af015d4f0ed3a1f7a51020d03a44c7cf249168c543d88131e9"
+
+[[package]]
 name = "strict-num"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5449,7 +5477,7 @@ dependencies = [
 
 [[package]]
 name = "whatever-editor"
-version = "0.16.2"
+version = "0.16.3"
 dependencies = [
  "anyhow",
  "egui",
@@ -5473,7 +5501,7 @@ dependencies = [
 
 [[package]]
 name = "whatever-engine"
-version = "0.16.2"
+version = "0.16.3"
 dependencies = [
  "ab_glyph",
  "anyhow",
@@ -5526,16 +5554,18 @@ dependencies = [
 
 [[package]]
 name = "whatever-launcher"
-version = "0.16.2"
+version = "0.16.3"
 
 [[package]]
 name = "whatever-mobile"
-version = "0.16.2"
+version = "0.16.3"
 dependencies = [
  "anyhow",
  "egui",
  "egui-wgpu",
  "glam 0.29.3",
+ "jni 0.21.1",
+ "objc2-game-controller",
  "tokio",
  "tracing",
  "whatever-engine",
@@ -5546,16 +5576,17 @@ dependencies = [
 
 [[package]]
 name = "whatever-orchestra"
-version = "0.16.2"
+version = "0.16.3"
 
 [[package]]
 name = "whatever-platform"
-version = "0.16.2"
+version = "0.16.3"
 dependencies = [
  "anyhow",
  "dirs",
  "gilrs",
  "image",
+ "libloading",
  "rodio",
  "semver",
  "serde",
@@ -5572,7 +5603,7 @@ dependencies = [
 
 [[package]]
 name = "whatever-project-build"
-version = "0.16.2"
+version = "0.16.3"
 dependencies = [
  "anyhow",
  "image",
@@ -5586,7 +5617,7 @@ dependencies = [
 
 [[package]]
 name = "whatever-render-deps"
-version = "0.16.2"
+version = "0.16.3"
 dependencies = [
  "cosmic-text",
  "egui",
@@ -5600,7 +5631,7 @@ dependencies = [
 
 [[package]]
 name = "whatever-script-vm"
-version = "0.16.2"
+version = "0.16.3"
 dependencies = [
  "anyhow",
  "js-sys",
@@ -5614,8 +5645,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "whatever-steam"
+version = "0.16.3"
+dependencies = [
+ "steamworks",
+]
+
+[[package]]
 name = "whatever-web-player"
-version = "0.16.2"
+version = "0.16.3"
 dependencies = [
  "anyhow",
  "egui",
@@ -5633,7 +5671,7 @@ dependencies = [
 
 [[package]]
 name = "whatever-xbox-player"
-version = "0.16.2"
+version = "0.16.3"
 dependencies = [
  "anyhow",
  "egui",
@@ -6149,7 +6187,7 @@ checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 
 [[package]]
 name = "wmod"
-version = "0.16.2"
+version = "0.16.3"
 dependencies = [
  "anyhow",
  "inquire",

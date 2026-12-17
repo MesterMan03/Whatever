@@ -46,6 +46,7 @@ final class GameView: UIView {
 
     func resume() {
         guard link == nil else { return }
+        GameAudio.shared.resume()
         isMultipleTouchEnabled = true
         let display = CADisplayLink(target: self, selector: #selector(frameDue))
         display.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
@@ -59,6 +60,7 @@ final class GameView: UIView {
         link = nil
         contacts.removeAll()
         if attached { whatever_ios_active(false) }
+        GameAudio.shared.pause()
     }
 
     func detach() {
@@ -106,6 +108,7 @@ final class GameView: UIView {
         guard let scene = window?.windowScene, scene.activationState == .foregroundActive,
               bounds.width > 0, bounds.height > 0 else { return }
         if !configure(scene) || !whatever_ios_frame() { pause() }
+        // @GAME_CENTER_FRAME@
     }
 
     private func send(_ touches: Set<UITouch>, phase: UInt8) {

@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readdirSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -44,4 +45,17 @@ run(["build", ...(browser ? ["--features","browser"] : []), "--manifest-path", m
 const output = join(root, browser ? "target/web-guest/guest.wasm" : "runtime/dist/whatever-script-guest.wasm");
 mkdirSync(dirname(output), { recursive: true });
 cpSync(join(root, "target/script-guest/wasm32-unknown-unknown/release/whatever_script_guest.wasm"), output);
+if (!browser) {
+  // The host and the player kit build the guest independently. LLVM, Rust and
+  // paths in the Wasm image can differ even when the script transforms agree.
+  const fingerprint = createHash("sha256").update("Whatever/bundled-modules/v1\0");
+  for (const name of [
+    "Cargo.toml", "Cargo.lock", "src/lib.rs", "src/typed.rs", "polyfills.js",
+    "generated/compiler.js", "generated/api.js", "generated/api-jsc.js",
+  ]) {
+    const text = readFileSync(join(root, "runtime/guest", name), "utf8").replaceAll("\r\n", "\n");
+    fingerprint.update(name).update("\0").update(createHash("sha256").update(text).digest());
+  }
+  writeFileSync(join(root, "runtime/dist/script-compiler.sha256"), fingerprint.digest());
+}
 console.log(`Built ${output}`);

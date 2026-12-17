@@ -106,6 +106,7 @@ impl LaunchOptions {
     }
 }
 pub struct LoadedGame {
+    pub(crate) services: crate::game_services::GameServices,
     pub platform: crate::project::PlatformSettings,
     pub mode: RuntimeMode,
     pub network: crate::network::NetworkSettings,
@@ -136,6 +137,7 @@ impl LoadedGame {
 
 /// Loose bootstrap metadata determines whether this process needs a window before opening any archive.
 pub struct GameSource {
+    services: crate::game_services::GameServices,
     pub mode: RuntimeMode,
     pub meta: GameMeta,
     project: Option<crate::project::Project>,
@@ -195,7 +197,13 @@ impl GameSource {
         }
         let mode = options.mode.unwrap_or(meta.game.default_mode);
         super::scheduler::TickClock::new(meta.game.tick_rate)?;
+        // Steam's overlay needs initialization before the desktop creates the GPU device.
+        let services = match &project {
+            Some(p) => crate::game_services::GameServices::new(mode, &p.platform),
+            None => Default::default(),
+        };
         Ok(Self {
+            services,
             mode,
             meta,
             project,
@@ -204,7 +212,7 @@ impl GameSource {
         })
     }
     pub fn load(
-        &self,
+        &mut self,
         debug_config: &DebugConfig,
         writer: SharedLogWriter,
         password: Option<&crate::packing::PackPassword>,
@@ -249,6 +257,7 @@ impl GameSource {
             network.directory = crate::network::NetworkSettings::for_game(&meta.game.id)?.directory;
         }
         Ok(LoadedGame {
+            services: std::mem::take(&mut self.services),
             platform: project.map(|p| p.platform).unwrap_or_default(),
             mode,
             network,

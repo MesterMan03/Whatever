@@ -86,6 +86,7 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
     uwp.rs              Rust host boundary for Xbox rendering, input and simulation
     discord.rs          Project-scoped Rich Presence capability
     discord/            Activity validation, Discord IPC worker and mock transport tests
+    game_services.rs    Project key lookup and client access to store services
     logging_web.rs      Browser log writer for native debug interfaces
     runtime/            Simulation worker, tick clock, modes and headless runner
       component_rows.rs Active script membership, packed fields and revision deltas
@@ -107,6 +108,7 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
     packing/            WPAK routing, archives, build catalogs and VFS mounts
       user.rs           User mod workspaces, compatibility and WMOD packaging
     project/            Mod collections, scaffolding and managed game builds
+      steam_sdk.rs      Local Steamworks SDK selection, Play cache and target library extraction
       platform.rs       Optional platform configuration and public application IDs
       web.rs            Resolved client asset and script packaging
       web/browser.rs    In-memory game bundle and read-only browser VFS
@@ -180,6 +182,9 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
       motion.rs         Fixed tick presentation, pose history and camera cuts
     physics/            Native Rapier configuration, state and lifecycle
     network/            QUIC, schemas/codecs, TLS and per-client data
+      apple.rs          iPhone QUIC events and stream adapter
+      spki.rs           Certificate public key extraction for saved server pins
+    packing/plain_only.rs  iPhone rejection of protected packs
       web.rs            Native multiplayer fallback for web builds
     script/             Source compiler, native capabilities and synchronous dispatch
       storage.rs        Contained desktop file operations
@@ -194,6 +199,7 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
       types.rs          VFS trait, paths, errors and handle type
     console/            Developer console, parser, completion and command registry
     audio/              Audio playback and handle management
+      iphone.rs         Stereo mixer for AVAudioEngine
       types.rs          Shared audio state, metadata and options
       web.rs            Browser Web Audio bridge
     debug.rs            Debug switches and category logging
@@ -213,9 +219,14 @@ script-vm/              Shared script runtime and compiler with an embedded Quic
   src/runtime/jsc.rs    Trusted JavaScriptCore runtime for Windows x64, Xbox, Android and iOS
   src/runtime/jsc/      JavaScriptCore C bindings and in-memory module loader
   src/source_cache.rs   Compiler fingerprint and portable transpiled-source cache
+  src/apple_hash.rs     iPhone CryptoKit interface
+  src/ios_engine.rs     Pulley settings shared by iPhone and the kit builder
   src/xbox_config.rs    Wasmtime configuration shared by the Xbox player and PC VM baker
   src/tests.rs          JavaScript/Wasm isolation and live-call regression tests
 platform/               Native surfaces, storage paths, controllers, audio output and OS services
+  src/gaming.rs         Provider interface for game services
+  src/gaming/           Steam bridge loader, protocol and Game Center queue
+  steam/                Optional Steamworks Rust library for Windows and Linux x64
   src/consent.rs        Desktop microphone permission prompts
   src/services.rs       Platform interface implemented by windows.rs, linux.rs, macos.rs and xbox.rs
   src/discord.rs        Native named pipe and Unix socket discovery
@@ -227,6 +238,10 @@ project-build/          Game exporters used by the editor and wmod
   src/android.rs        NativeActivity APK assembly and development signing
   src/ios.rs            iPhone project export
   resources/ios/        Xcode project, Swift UIKit host, C bridge and Mac instructions
+    AppleServices.swift   AVAudioEngine playback and CryptoKit hashing
+    Quic.swift            Apple QUIC transport and system certificate validation
+    GameCenter.swift      Optional GameKit login, dashboards, achievements and scores
+    Game.entitlements     Game Center signing entitlement
   src/web.rs            Static website and itch.io ZIP export
   src/web/tests.rs      Site contents, protected destinations and rebuild checks
   src/build.rs          Runtime kit discovery and desktop export
@@ -326,6 +341,7 @@ runtime/                @whatever-engine/api TypeScript package
     gestures.ts         Optional tap, drag, swipe and two-finger gesture tracking
     actions.ts          Typed button, scalar and vector bindings
     controllers.ts      Immutable gamepad snapshots and device activity
+    game-services.ts    Shared achievements and scores, Steam and Game Center APIs
     time.ts             Read-only simulation tick number and interval
     orchestra.ts        Compositions, scores and structured task scopes
     orchestra-wire.ts   Data snapshots and typed array transport
@@ -352,6 +368,7 @@ tools/                  VM builds, generated assets and integration tests
   web-files.ts          Browser player file list used by tools
   build-mobile.ts       Android and iOS player kit builds
   build-native.ts       Shared native build, loader setup and standalone game launcher
+  compile-ios-vm.rs     Host compiler for the embedded iPhone guest
   xbox-player/          Xbox player kit, VM image and optional trusted JavaScriptCore builds
     standalone-jsc.ts   Prepare and verify the reusable Xbox JavaScriptCore DLL and licenses
     shaders.ts          Stage the matching DX12 renderer and UI shader sources
@@ -414,6 +431,8 @@ The docs workflow checks pull requests and deploys `main` after Pages is enabled
 with **GitHub Actions** as its source.
 
 ## Editor and game builds
+
+Open **Project & build settings → Platforms** for Steamworks and iPhone Game Center. Map one game key per achievement or leaderboard, then call `Achievements.unlock("first_win")` or `Leaderboards.submit("fastest", timeMs)` in the core client. See [API examples](docs/SCRIPTING.md#game-services) and [store setup](docs/EXPORTS.md#steamworks-and-game-center).
 
 Run `bun run build:native`, then `cargo run -p whatever-editor -- games/test` to open the current mod collection. A project is a `whatever.wproject` manifest selecting ordinary mod directories. Scenes are versioned JSON `.wscene` files in each mod's `scenes/` folder; scripts instantiate them with `Scene.loadScene("my_mod://main")`.
 

@@ -17,6 +17,10 @@ The Conductor dispatches ready nodes and routes dependencies without waiting for
 
 The Android exporter pins the requested runtime inside the signed APK. Trusted builds include JavaScriptCore with ES2019 System.register modules and a separate QuickJS cache for devices with non-4 KB pages. The two caches use distinct keys, including on a cache miss followed by local compilation. Use QuickJS for untrusted mods. See [Android runtime selection and profiling](EXPORTS.md#android).
 
+## iPhone interpreter
+
+The iPhone kit builder uses `compile-ios-vm` to precompile the engine-owned QuickJS guest to Pulley bytecode on the host. It checks the image against the same Wasmtime configuration the phone uses. The player embeds that image in its signed library and only deserializes those build-time bytes. Mods still provide ordinary script sources. Neither mod content nor the source cache can supply a compiled VM. Rebuild the kit after a guest, Wasmtime or interpreter configuration change.
+
 ## Trusted iPhone exports
 
 The iOS exporter can bake System.register caches for trusted games and pin the VM in the signed app bundle. Apple’s public JavaScriptCore framework runs each mod in a separate context group. This path does not use private watchdog, rejection callback or heap statistics APIs. Long-running code cannot be forcibly interrupted by a VM budget. The engine can still log slow ticks. See [iPhone setup and profiling](EXPORTS.md#iphone).
@@ -121,10 +125,14 @@ and the bundled VM/compiler/SDK bytes. Changed sources or engine builds invalida
 the cache. A missing or unwritable cache only requires recompilation. The engine
 never deserializes mod-supplied native Wasmtime code caches.
 
-Unencrypted Xbox exports include matching PC-compiled modules and metadata.
-The cache key distinguishes QuickJS modules from JSC System.register records.
-Changed sources fall back to the embedded compiler. Encrypted packs skip the
-plaintext source cache.
+Unencrypted iOS, Android and Xbox exports include transpiled JavaScript and
+component metadata in `script-cache/*.wsc`. The exporter and player use a shared
+fingerprint of the compiler, SDK and guest sources and locked dependencies.
+This keeps a Windows export usable with a player built on another OS even when
+their Wasm binaries differ. Each key also covers the mod ID, exact source paths
+and contents, linked SDKs and module format (QuickJS, JSC System.register or
+Android JSC ES2019). Changed inputs or a damaged cache fall back to compilation.
+Encrypted packs skip the plaintext source cache.
 
 The Xbox player precompiles the engine-owned QuickJS Wasm guest with the pinned
 Wasmtime on the build PC. The resulting baseline x64 image is linked into the
@@ -230,8 +238,8 @@ bun run test:embedded
 bun run test:guest
 ```
 
-Rebuild the guest after changes to the SDK/compiler or guest sources. The ignored
-`runtime/dist/whatever-script-guest.wasm` is an input to native engine compilation,
-not a per-mod deliverable. CI builds it before checking or linking Rust targets.
+Rebuild the guest after changes to the SDK/compiler or guest sources. CI generates
+`runtime/dist/whatever-script-guest.wasm` and the 32-byte `runtime/dist/script-compiler.sha256`
+before checking or linking Rust targets. These files are native build inputs.
 Portable editor/game packaging ships the runtime in a private native library
 beside its executables and includes its notices in `RUNTIME-LICENSES.md`.

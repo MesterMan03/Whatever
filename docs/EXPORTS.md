@@ -20,6 +20,35 @@ wmod package path/to/game --target windows --runtime path/to/kit --output dist/w
 
 The output parent directory must exist. Web and Xbox use their own [Web](WEB.md) and [Xbox](XBOX_UWP.md) exporters.
 
+## Steamworks and Game Center
+
+These are opt-in client services. In project settings, enter your Steam App ID or enable Game Center and set the iOS bundle ID. Give each achievement and leaderboard a stable game key and enter its published ID for each supported store. The [game services examples](SCRIPTING.md#game-services) show the equivalent `whatever.wproject` tables. A game can ship to both stores from one project. Leave the corresponding provider off for a standalone release.
+
+### Steam on Windows and Linux x64
+
+1. Define achievements and boards in Steamworks, publish the definitions and set the board sort order. Use the achievement **API name** and the leaderboard name. Enable client score writes for boards that accept client scores. Never put a publisher key in a project.
+2. In **Project & build settings → Platforms**, follow [Sign in to Steamworks](https://partner.steamgames.com/downloads/list) and download the SDK from Valve. Choose **Choose SDK ZIP…** for the original archive or **Choose sdk folder…** for the extracted folder containing `redistributable_bin`. The editor checks the Windows and Linux redistributables. It saves the path in your user preferences. The project records only the App ID and published mappings. **Clear path** restores environment-based discovery.
+
+For the CLI or a build agent, set `WHATEVER_STEAM_SDK_ZIP` to an absolute archive path or `STEAM_SDK_LOCATION` to the absolute extracted `sdk` directory. The editor's saved selection takes priority, followed by the ZIP variable and then the folder variable.
+
+```powershell
+$env:WHATEVER_STEAM_SDK_ZIP = (Resolve-Path "$HOME/Downloads/steamworks_sdk_165.zip").Path
+wmod package ./runner --target windows --output ./dist/runner
+```
+
+3. Check `bin/native-libraries.json`. A Steam build adds the engine's Steamworks Rust bridge and the target's `steam_api64.dll` or `libsteam_api.so`. The exporter leaves the rest of the SDK and `steam_appid.txt` out. Distribute Valve's library only under your SDK agreement.
+4. Launch through Steam with an account that owns the app. For editor Play, start Steam and choose either SDK source. Play caches the matching redistributable outside the project and provides the child process with `SteamAppId` and `SteamGameId`. For a manual development launch, set these to the same decimal ID. Initialization checks the active App ID. A missing SDK, inactive Steam client or mismatched ID leaves services unavailable and the game playable.
+
+For a read-only smoke test, choose **Use Spacewar (480)** and **Apply IDs** in a test project. In **Achievements**, add a key named `winner` with the Steam API name `ACH_WIN_ONE_GAME`. Use `Achievements.status("winner")` from the client core. Expect `"locked"` or `"unlocked"` once Steam is ready. Allow a few seconds for the overlay to attach. This is Valve's shared test app. Use your own App ID and published API names for release.
+
+On your own app, verify a fresh unlock, restart and check that the store still reports it. Try a slower time after a personal best and check the ranking in the store. A submitted score may leave the ranking unchanged. See [Steamworks stats and achievements](https://partner.steamgames.com/doc/api/ISteamUserStats).
+
+### Game Center on iPhone
+
+Set **iOS build number** in the Platforms panel or set `ios_build_number = 2` under `[platform]`. Exports use this positive integer for `CFBundleVersion` and default to 1. Increment it for each new upload of the same game version. The game version in `[build]` supplies `CFBundleShortVersionString`.
+
+Enable the capability for the matching App ID and configure your achievements and leaderboards in App Store Connect. Sign with a team and provisioning profile that allow Game Center. The iPhone exporter adds GameKit, the Game Center entitlement and the authentication UI only when enabled. The native host handles sign-in. Test with a signed-in sandbox account, cancelled login, a change of account and a launch without connectivity. See [GameKit authentication](https://developer.apple.com/documentation/gamekit/authenticating-a-player).
+
 ## Android
 
 In **Project & build settings → Build → Android (APK)** or **Platforms**, set the package name, launcher label and version code. These overrides also apply to CLI builds. The project version supplies the visible version name, and the project icon supplies the launcher icon. To keep existing installations updatable, keep the same package name and signing key. Changing the package name creates a separate app with separate saves.
@@ -67,13 +96,28 @@ wmod package path/to/game --target ios --output dist/iphone
 
 The Swift host uses one UIKit window scene, a Metal layer and a display link targeting 60 FPS. The drawable uses up to two pixels per point. Touch and UI coordinates use the full view and receive safe insets separately. On a device, check that the game appears in landscape, that touches line up near both screen edges, and that switching away and returning restores the same session. Xcode should log `Presented first mobile frame` once the first scene renders.
 
+On a fresh launch, look for `using bundled script cache` for each scripted mod.
+If you see `Binding types` or `Compiling scripts`, the device is processing sources.
+Check that `GameData/script-cache` reached the app bundle, and rebuild the export
+with matching editor and player compiler inputs after changing scripts or SDKs.
+
 See Apple's [device setup](https://developer.apple.com/documentation/xcode/running-your-app-on-simulated-or-physical-devices) and [Developer Mode instructions](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device).
 
-Both native mobile players launch the client in landscape, use game packs, private storage and the native graphics backend, and deliver touch and pointer events. Check `Platform.capabilities.touch` to enable controls. Mouse capture, gamepad support, vibration, microphone input, desktop presence and password-protected packs are unavailable on mobile. iOS runs the default QuickJS Wasm guest with Pulley.
+Both native mobile players launch the client in landscape, use game packs, private storage and the native graphics backend, and deliver touch, pointer and controller events. Check `Platform.capabilities.touch` to enable touch controls and `Input.gamepads` for current controller state. iOS reads extended gamepads exposed by Apple's Game Controller framework. Some Bluetooth devices have several pairing modes and only appear to games in a compatible mode. Android registers a controller on its first gamepad button or joystick event. Both players clear held inputs when suspended. Mouse capture, vibration, microphone input, desktop presence and password-protected packs are unavailable on mobile. iOS runs the default QuickJS Wasm guest with Pulley.
+
+On iOS, offer a return to the title screen and let the player leave via the system gesture. The player ignores `Window.close()` on iOS. On Android it finishes the activity.
 
 For a game where **all mods are trusted**, select **JavaScriptCore (trusted mods only)** or pass `--script-vm jsc-trusted`. The exporter packages matching module caches and records the selection in the signed app’s `native-libraries.json`. The iOS player calls the public system JavaScriptCore API without requesting JIT privileges. This backend has no hard memory, fuel or time limit for scripts. Use QuickJS for untrusted mods.
 
 To measure a device build, set `WHATEVER_MOBILE_STATS=1` in the Xcode scheme’s Run environment. The console and `Library/Application Support/logs/latest.log` report actual tick and frame rates, 95th percentile tick and frame durations and average stage times in milliseconds every two seconds. Frame counts measure submissions. Use Instruments’ Game Performance template to check display cadence and GPU execution. Compare the same scene and preset without GPU frame capture or Metal validation enabled.
+
+### iPhone audio and multiplayer
+
+The iPhone host activates a playback audio session, mixes with other apps and feeds stereo PCM to AVAudioEngine. Playback continues with the silent switch on. Set `WHATEVER_MOBILE_STATS=1` to log the first non-silent stereo buffer consumed by AVAudioSourceNode. Check the speaker and headphones, switch outputs while playing and resume after an interruption.
+
+The iPhone client uses Network.framework for QUIC and TLS 1.3, Security.framework for server validation and CryptoKit for SHA-256. It connects to the same Whatever servers using the same packet schema. Strict trust uses system roots. Explicit trust on first use remembers the authenticated server key for self-signed servers. An operator-supplied CA file and hosting a listener are unavailable on iPhone. Allow Local Network access when connecting to a LAN server. Test a reliable message, an unreliable datagram, reconnect and rejection of an unexpected key.
+
+The kit builder compiles the embedded QuickJS guest to Pulley bytecode on the build host. The iPhone runs the interpreter and accepts only plain WPAK files. The editor leaves the encryption declaration unset by default. After auditing the signed game's dependencies and any custom code, set **Platforms → iOS encryption declaration**. The project field `platform.ios_uses_non_exempt_encryption` maps directly to the Boolean `ITSAppUsesNonExemptEncryption` in the generated plist. Apple describes operating-system encryption as typically exempt from documentation uploads in its [export guidance](https://developer.apple.com/documentation/security/complying-with-encryption-export-regulations).
 
 ## Preparing local kits from this checkout
 

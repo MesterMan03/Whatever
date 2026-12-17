@@ -1,5 +1,6 @@
 use super::settings::NetworkSettings;
 use anyhow::{Context, Result, ensure};
+#[cfg(not(target_os = "ios"))]
 use rustls::{
     DigitallySignedStruct, RootCertStore, SignatureScheme,
     client::{
@@ -9,6 +10,7 @@ use rustls::{
     pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName, UnixTime},
 };
 use serde::{Deserialize, Serialize};
+#[cfg(not(target_os = "ios"))]
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
@@ -18,7 +20,10 @@ use std::{
     sync::{Arc, Mutex},
 };
 use whatever_platform::{NativePlatform, Platform};
+#[cfg(target_os = "ios")]
+use whatever_script_vm::apple_hash::Sha256;
 
+#[cfg(not(target_os = "ios"))]
 pub const ALPN: &[u8] = b"whatever/1";
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
@@ -47,11 +52,13 @@ fn private_write(path: &Path, bytes: &[u8]) -> Result<()> {
     result.map_err(Into::into)
 }
 
+#[cfg(not(target_os = "ios"))]
 #[derive(Serialize, Deserialize)]
 struct Identity {
     certificate: Vec<u8>,
     key: Vec<u8>,
 }
+#[cfg(not(target_os = "ios"))]
 pub fn server_config(settings: &NetworkSettings) -> Result<quinn::ServerConfig> {
     let (certs, key): (Vec<CertificateDer<'static>>, PrivateKeyDer<'static>) =
         match (&settings.certificate, &settings.private_key) {
@@ -102,6 +109,7 @@ pub fn server_config(settings: &NetworkSettings) -> Result<quinn::ServerConfig> 
     config.transport_config(transport_config());
     Ok(config)
 }
+#[cfg(not(target_os = "ios"))]
 pub fn transport_config() -> Arc<quinn::TransportConfig> {
     let mut config = quinn::TransportConfig::default();
     config.max_concurrent_bidi_streams(2u8.into());
@@ -186,6 +194,7 @@ pub fn digest(bytes: &[u8]) -> String {
 #[derive(Debug)]
 pub struct Verifier {
     policy: Trust,
+    #[cfg(not(target_os = "ios"))]
     web: Option<Arc<WebPkiServerVerifier>>,
     store: Arc<TrustStore>,
     address: String,
@@ -199,30 +208,39 @@ impl Verifier {
         address: String,
         policy: Trust,
     ) -> Result<Arc<Self>> {
-        let mut roots = RootCertStore::empty();
-        for cert in rustls_native_certs::load_native_certs().certs {
-            let _ = roots.add(cert);
-        }
-        if let Some(path) = &settings.authority {
-            for cert in rustls_pemfile::certs(&mut &fs::read(path)?[..]) {
-                roots.add(cert?)?;
-            }
-        }
-        let web = if roots.is_empty() {
-            None
-        } else {
-            Some(
-                WebPkiServerVerifier::builder_with_provider(
-                    Arc::new(roots),
-                    Arc::new(rustls::crypto::ring::default_provider()),
-                )
-                .build()?,
-            )
-        };
+        #[cfg(target_os = "ios")]
         ensure!(
-            policy != Trust::Strict || web.is_some(),
-            "no trusted certificate authorities available"
+            settings.authority.is_none(),
+            "iOS uses the system trust store"
         );
+        #[cfg(not(target_os = "ios"))]
+        let web = {
+            let mut roots = RootCertStore::empty();
+            for cert in rustls_native_certs::load_native_certs().certs {
+                let _ = roots.add(cert);
+            }
+            if let Some(path) = &settings.authority {
+                for cert in rustls_pemfile::certs(&mut &fs::read(path)?[..]) {
+                    roots.add(cert?)?;
+                }
+            }
+            let web = if roots.is_empty() {
+                None
+            } else {
+                Some(
+                    WebPkiServerVerifier::builder_with_provider(
+                        Arc::new(roots),
+                        Arc::new(rustls::crypto::ring::default_provider()),
+                    )
+                    .build()?,
+                )
+            };
+            ensure!(
+                policy != Trust::Strict || web.is_some(),
+                "no trusted certificate authorities available"
+            );
+            web
+        };
         let existing = if policy == Trust::Tofu {
             store.read(&address)?
         } else {
@@ -230,6 +248,7 @@ impl Verifier {
         };
         Ok(Arc::new(Self {
             policy,
+            #[cfg(not(target_os = "ios"))]
             web,
             store,
             address,
@@ -237,20 +256,51 @@ impl Verifier {
             observed: Mutex::new(None),
         }))
     }
+    // Security.framework verifies the name and chain. Network.framework
+    // verifies possession of the leaf's private key during TLS 1.3.
+    #[cfg(any(test, target_os = "ios"))]
+    pub fn apple_verify(&self, trusted: bool, spki: &[u8]) -> bool {
+        let pin = Record::Pinned { key: digest(spki) };
+        let record = match (&self.policy, &self.existing) {
+            (Trust::Strict, _) | (_, Some(Record::Pki)) if !trusted => return false,
+            (_, Some(existing @ Record::Pinned { .. })) if *existing != pin => return false,
+            (_, Some(Record::Pinned { .. })) => pin,
+            _ if trusted => Record::Pki,
+            (Trust::Tofu, None) => pin,
+            _ => return false,
+        };
+        let Ok(mut observed) = self.observed.lock() else {
+            return false;
+        };
+        if observed
+            .as_ref()
+            .is_some_and(|previous| *previous != record)
+        {
+            return false;
+        }
+        *observed = Some(record);
+        true
+    }
+
     /// Called after TLS proves possession of the private key AND the application handshake succeeds.
     pub fn commit(&self) -> Result<()> {
+        #[cfg(not(target_os = "ios"))]
+        if self.policy == Trust::Strict {
+            return Ok(());
+        }
+        let record = self
+            .observed
+            .lock()
+            .map_err(|_| anyhow::anyhow!("identity lock poisoned"))?
+            .clone()
+            .context("missing TLS identity")?;
         if self.policy == Trust::Tofu {
-            let record = self
-                .observed
-                .lock()
-                .map_err(|_| anyhow::anyhow!("identity lock poisoned"))?
-                .clone()
-                .context("missing TLS identity")?;
             self.store.save(&self.address, &record)?;
         }
         Ok(())
     }
 }
+#[cfg(not(target_os = "ios"))]
 impl ServerCertVerifier for Verifier {
     fn verify_server_cert(
         &self,
@@ -323,6 +373,7 @@ impl ServerCertVerifier for Verifier {
             .supported_schemes()
     }
 }
+#[cfg(not(target_os = "ios"))]
 pub fn client_config(verifier: Arc<Verifier>) -> Result<quinn::ClientConfig> {
     let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(
         rustls::crypto::ring::default_provider(),

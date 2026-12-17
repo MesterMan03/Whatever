@@ -3,8 +3,11 @@ use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+#[cfg(not(target_os = "ios"))]
 use sha2::{Digest, Sha256};
 use std::io::{Cursor, Write};
+#[cfg(target_os = "ios")]
+use whatever_script_vm::apple_hash::Sha256;
 pub(super) const LIMIT: usize = 64 * 1024 * 1024;
 
 #[derive(Serialize, Deserialize)]

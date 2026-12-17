@@ -35,6 +35,7 @@ pub(super) fn save_build_target(project: &Project, target: BuildTarget) -> anyho
 pub(super) struct Preferences {
     pub editor: String,
     pub custom: String,
+    pub steam_sdk: Option<PathBuf>,
     pub recent: Vec<String>,
 }
 impl Default for Preferences {
@@ -47,6 +48,7 @@ impl Default for Preferences {
             }
             .into(),
             custom: String::new(),
+            steam_sdk: None,
             recent: Vec::new(),
         }
     }
@@ -80,6 +82,10 @@ impl Preferences {
                 .unwrap_or(&Self::default().editor)
                 .into(),
             custom: v["custom_editor"].as_str().unwrap_or("").into(),
+            steam_sdk: v["steam_sdk"]
+                .as_str()
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute()),
             recent: v["recent_projects"]
                 .as_array()
                 .map(|a| {
@@ -99,7 +105,7 @@ impl Preferences {
         std::fs::write(
             path,
             serde_json::to_vec_pretty(
-                &json!({"script_editor":self.editor,"custom_editor":self.custom,"recent_projects":self.recent}),
+                &json!({"script_editor":self.editor,"custom_editor":self.custom,"recent_projects":self.recent,"steam_sdk":self.steam_sdk}),
             )?,
         )?;
         Ok(())
@@ -164,6 +170,74 @@ impl Preferences {
     }
 }
 impl Editor {
+    pub(super) fn steam_sdk_picker(&mut self, ui: &mut egui::Ui) {
+        use engine::project::steam_sdk;
+        ui.horizontal_wrapped(|ui| {
+            ui.strong("Steamworks SDK");
+            ui.weak("This computer only");
+            if ui.link("Sign in to Steamworks ↗").clicked()
+                && !NativePlatform::open_link("https://partner.steamgames.com/downloads/list")
+            {
+                self.status =
+                    "Open https://partner.steamgames.com/downloads/list in your browser".into();
+            }
+        });
+        ui.weak("Download the SDK from Valve. Choose the original ZIP or extracted sdk folder for Play and Build Game.");
+        let current = self.preferences.steam_sdk.as_deref();
+        if let Some(path) = steam_sdk::resolve(current) {
+            if current.is_none() {
+                ui.weak("Using the SDK from the environment");
+            }
+            ui.label(egui::RichText::new(display_path(&path)).monospace());
+            if !path.exists() {
+                ui.colored_label(
+                    egui::Color32::LIGHT_RED,
+                    "SDK moved or missing. Choose it again.",
+                );
+            }
+        } else {
+            ui.weak("No SDK selected");
+        }
+        let mut selection = None;
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("Choose SDK ZIP…").clicked() {
+                selection = self
+                    .file_dialog("Choose the Steamworks SDK ZIP")
+                    .add_filter("Steamworks SDK", &["zip"])
+                    .pick_file()
+                    .map(Some);
+            }
+            if ui.button("Choose sdk folder…").clicked() {
+                selection = self
+                    .file_dialog("Choose the extracted Steamworks sdk folder")
+                    .pick_folder()
+                    .map(Some);
+            }
+            if current.is_some() && ui.button("Clear path").clicked() {
+                selection = Some(None);
+            }
+        });
+        if let Some(next) = selection {
+            let result = (|| {
+                if let Some(path) = &next {
+                    // The authenticated Valve distribution contains both desktop APIs.
+                    for os in ["windows", "linux"] {
+                        steam_sdk::read_api(path, os)
+                            .context("Choose the full Steamworks SDK ZIP or sdk folder")?;
+                    }
+                }
+                let old = std::mem::replace(&mut self.preferences.steam_sdk, next);
+                if let Err(error) = self.preferences.save() {
+                    self.preferences.steam_sdk = old;
+                    return Err(error);
+                }
+                self.status = "Steamworks SDK preference saved on this computer".into();
+                Ok(())
+            })();
+            self.report(result);
+        }
+    }
+
     pub(super) fn open_script(&mut self, path: &Path) -> anyhow::Result<()> {
         ensure!(!cfg!(test), "Cannot launch an external editor during tests");
         let exe = self.preferences.executable()?;

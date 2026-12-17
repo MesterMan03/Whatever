@@ -53,6 +53,7 @@ pub struct Simulation {
     microphone: microphone::Microphone,
     network: crate::network::NetworkRegistry,
     discord: crate::discord::Discord,
+    services: crate::game_services::GameServices,
     link_gesture: bool,
     console: crate::console::DevConsole,
     fatal_error: Option<String>,
@@ -115,6 +116,7 @@ impl Simulation {
         audio: AudioManager,
     ) -> anyhow::Result<Self> {
         let LoadedGame {
+            services,
             platform,
             mode,
             network,
@@ -233,6 +235,7 @@ impl Simulation {
             microphone,
             network: crate::network::NetworkRegistry::new(network),
             discord: crate::discord::Discord::new(mode, &platform.discord),
+            services,
             link_gesture: false,
             console: crate::console::DevConsole::new(),
             fatal_error: None,
@@ -423,6 +426,7 @@ impl Simulation {
         }
         self.script_host.shutdown_all(0, &mut self.debug);
         self.discord.shutdown();
+        self.services = Default::default();
         tracing::info!(ticks = self.tick_number, "simulation stopped");
         if let Some(error) = self.fatal_error.take() {
             anyhow::bail!(error);
@@ -663,6 +667,7 @@ impl Simulation {
 
     /// Gather external state, then run each mod directly in dependency order.
     fn tick_commands(&mut self) -> f64 {
+        self.services.pump();
         self.initialize_scripts();
         self.tick_number += 1;
         #[cfg(target_vendor = "uwp")]
@@ -691,6 +696,7 @@ impl Simulation {
             self.orchestra.remove(&id);
             if id == "core" {
                 self.discord.shutdown();
+                self.services = Default::default();
             }
             self.microphone.remove(&id);
             self.network.remove_mod(&id);
@@ -867,6 +873,13 @@ impl Simulation {
                 return Ok(HostReply::Json(
                     serde_json::json!({"available": false, "musicians": 0}),
                 ));
+            }
+            if request["op"] == "game_services" {
+                return Ok(HostReply::Json(self.services.call(
+                    id,
+                    &request,
+                    &mut self.link_gesture,
+                )));
             }
             if request["op"] == "discord" {
                 if request["action"] == "invite" {

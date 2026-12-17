@@ -139,6 +139,7 @@ pub(crate) async fn load_web_bundle(
     }
     ensure!(registry.get("core").is_some(), "missing core mod");
     Ok(LoadedGame {
+        services: Default::default(),
         platform: Default::default(),
         mode: RuntimeMode::Client,
         network: Default::default(),

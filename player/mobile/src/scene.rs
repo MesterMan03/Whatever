@@ -126,6 +126,9 @@ impl Scene {
         {
             for cmd in update.client_commands {
                 match cmd {
+                    // iOS owns the app lifetime. Stopping the display link here
+                    // would leave an unresponsive last frame on the screen.
+                    #[cfg(target_os = "android")]
                     ScriptMessage::CloseWindow => return Ok(false),
                     ScriptMessage::SetInputMode { mode } if mode != input.mode => {
                         input.cancel(sim);

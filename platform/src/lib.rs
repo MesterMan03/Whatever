@@ -4,6 +4,7 @@ mod consent;
 #[cfg(all(not(target_vendor = "uwp"), any(windows, unix)))]
 pub mod discord;
 pub mod gamepad;
+pub mod gaming;
 #[cfg(not(target_arch = "wasm32"))]
 pub use consent::microphone_consent;
 #[cfg(not(target_arch = "wasm32"))]

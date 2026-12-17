@@ -1,5 +1,145 @@
 use super::*;
 
+// Keep partial input out of the auto-saved project. Both stores use the
+// same key, but a game can publish a feature on just one store.
+fn game_services(ui: &mut egui::Ui, project: &mut engine::project::Project) -> bool {
+    use engine::project::StoreIds;
+    let settings = &mut project.platform;
+    let mut changed = false;
+    ui.strong("Game accounts");
+    let id = ui.make_persistent_id(("store_settings", &project.path));
+    let (mut app, mut bundle) = ui
+        .data(|d| d.get_temp::<(String, String)>(id))
+        .unwrap_or_else(|| {
+            (
+                settings
+                    .steam_app_id
+                    .map(|n| n.to_string())
+                    .unwrap_or_default(),
+                settings.ios_bundle_id.clone(),
+            )
+        });
+    egui::Grid::new(id.with("apps")).show(ui, |ui| {
+        ui.label("Steam App ID");
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut app)
+                    .desired_width(155.)
+                    .hint_text("Empty disables Steam"),
+            );
+            if ui.small_button("Use Spacewar (480)").clicked() {
+                app = "480".into();
+            }
+        });
+        ui.end_row();
+        ui.label("iOS bundle ID");
+        ui.add(egui::TextEdit::singleline(&mut bundle).hint_text("Use automatic ID"));
+        ui.end_row();
+        ui.label("iOS build number");
+        let mut build = settings.ios_build_number.unwrap_or(1);
+        if ui
+            .add(egui::DragValue::new(&mut build).range(1..=u32::MAX))
+            .changed()
+        {
+            settings.ios_build_number = Some(build);
+            changed = true;
+        }
+        ui.end_row();
+    });
+    changed |= ui
+        .checkbox(&mut settings.game_center, "Enable Game Center on iPhone")
+        .changed();
+    ui.collapsing("iOS encryption declaration", |ui| {
+        ui.weak("Does the complete app, including third-party libraries, use non-exempt encryption? Review this before submission.");
+        for (value, label) in [
+            (None, "Leave for App Store Connect"),
+            (Some(false), "No, only exempt encryption or none"),
+            (Some(true), "Yes, uses non-exempt encryption"),
+        ] {
+            changed |= ui.radio_value(&mut settings.ios_uses_non_exempt_encryption, value, label).changed();
+        }
+    });
+    let mut next = settings.clone();
+    next.ios_bundle_id.clone_from(&bundle);
+    next.steam_app_id = (!app.is_empty()).then(|| app.parse().unwrap_or_default());
+    if let Err(error) = next.validate() {
+        ui.colored_label(egui::Color32::LIGHT_RED, error.to_string());
+    } else if (next.steam_app_id != settings.steam_app_id || bundle != settings.ios_bundle_id)
+        && ui.button("Apply IDs").clicked()
+    {
+        *settings = next;
+        changed = true;
+    }
+    ui.data_mut(|d| d.insert_temp(id, (app, bundle)));
+    if settings.steam_app_id == Some(480) {
+        ui.colored_label(
+            egui::Color32::YELLOW,
+            "Spacewar is for testing. Use your own App ID and API names before release.",
+        );
+    }
+    if settings.steam_app_id.is_some() {
+        ui.weak("Play uses the active Steam account. Achievements and scores can persist.");
+    }
+    for (title, boards) in [("Achievements", false), ("Leaderboards", true)] {
+        ui.collapsing(title, |ui| {
+            let draft = id.with(title);
+            let (mut key, mut ids) = ui
+                .data(|d| d.get_temp::<(String, StoreIds)>(draft))
+                .unwrap_or_default();
+            let table = if boards {
+                &mut settings.leaderboards
+            } else {
+                &mut settings.achievements
+            };
+            let mut remove = None;
+            for (name, entry) in table.iter() {
+                ui.horizontal(|ui| {
+                    if ui.small_button("Edit").clicked() {
+                        key.clone_from(name);
+                        ids.clone_from(entry);
+                    }
+                    if ui.small_button("Remove").clicked() {
+                        remove = Some(name.clone());
+                    }
+                    ui.label(name);
+                    ui.weak(format!("{}  {}", entry.steam, entry.game_center));
+                });
+            }
+            if let Some(name) = remove {
+                table.remove(&name);
+                changed = true;
+            }
+            ui.horizontal_wrapped(|ui| {
+                for (field, hint) in [
+                    (&mut key, "Game key"),
+                    (&mut ids.steam, "Steam API name"),
+                    (&mut ids.game_center, "Game Center ID"),
+                ] {
+                    ui.add(
+                        egui::TextEdit::singleline(field)
+                            .hint_text(hint)
+                            .desired_width(128.),
+                    );
+                }
+                let label = if table.contains_key(&key) {
+                    "Update"
+                } else {
+                    "Add"
+                };
+                if ui.button(label).clicked() {
+                    table.insert(key.clone(), ids.clone());
+                    changed = true;
+                }
+            });
+            if let Err(error) = settings.validate() {
+                ui.colored_label(egui::Color32::LIGHT_RED, error.to_string());
+            }
+            ui.data_mut(|d| d.insert_temp(draft, (key, ids)));
+        });
+    }
+    changed
+}
+
 fn android_metadata(ui: &mut egui::Ui, project: &mut engine::project::Project) -> bool {
     use engine::project::AndroidSettings;
     let game_id = project.game_id();
@@ -443,6 +583,10 @@ impl Editor {
                 if project.build.encrypt_packs { ui.weak("Build Game will ask for a password. All mod content is packed, including files marked loose. Bootstrap manifests and branding remain public."); }
                 }
                 }else if self.studio.settings==3 {
+                    self.steam_sdk_picker(ui);
+                    ui.separator();
+                    changed |= game_services(ui, &mut project);
+                    ui.separator();
                     changed |= android_metadata(ui, &mut project);
                     ui.separator();
                     ui.strong("Discord Rich Presence");

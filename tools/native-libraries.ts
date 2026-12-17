@@ -242,6 +242,15 @@ export function collectNativeLibraries(
     closures[program] = [...libraries].sort();
   }
   const files = [...programs, ...[...staged.values()].map((file) => file.name)];
+  // The optional bridge has a separate lifetime. Only Steam exports supply
+  // Valve's binary, so don't walk its imports or add it to the base closure.
+  const bridge = process.platform === "win32" ? "whatever_steam.dll" : "libwhatever_steam.so";
+  if (process.arch === "x64" && ["win32", "linux"].includes(process.platform) &&
+      existsSync(join(sourceDirectory, bridge))) {
+    if (resolve(sourceDirectory) !== resolve(output))
+      copyFileSync(join(sourceDirectory, bridge), join(output, bridge));
+    files.push(bridge);
+  }
   if (process.platform === "linux") {
     for (const file of files) run("patchelf", ["--set-rpath", "$ORIGIN", join(output, file)]);
   } else if (process.platform === "darwin") {

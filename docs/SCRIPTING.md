@@ -348,6 +348,8 @@ Snapshots can be retained across awaits. Keyboard `wasKeyPressed/wasKeyReleased`
 `wasPressed/wasReleased` report edges once per tick, including a press followed by a release.
 Readers do not consume them. `Input.isKeyDown(key)` and `pad.isDown(button)` query held state.
 Mouse capture does not gate controllers. A headless server has no local controllers.
+On iOS the player samples connected extended gamepads. On Android the first joystick or
+gamepad input registers the device. Both mobile players clear controller state on suspension.
 
 ```ts
 const controls = Input.defineActions({
@@ -450,7 +452,7 @@ A `GestureTracker` is optional. Feed each tracker one complete input tick at a t
 
 `Display.width` and `Display.height` are logical dimensions with a fixed height of 720. `Display.safeArea` is a read-only `SafeArea` containing top, right, bottom and left **insets** in that same space. For example, anchor the right edge at `Display.width - Display.safeArea.right`. `Display.orientation` is `portrait` or `landscape`. `Display.pixelRatio` describes device scaling independently of render resolution. `Display.refreshRate` is in Hz or null when unavailable, including in browsers.
 
-Read `Platform.runtime` (`web` or `native`), `Platform.os` (`PlatformOS`) and `Platform.capabilities` (`PlatformCapabilities`) from init or tick. The OS is one of android, ios, windows, macos, linux, xbox or unknown. Browser OS detection is best effort. Use the boolean touch, mouse, keyboard, gamepad, haptics and microphone flags for UI decisions. They describe likely host support. Actual device connections, permission and output availability can differ. The browser uses advertised touch points and fine pointers plus observed input. Native mobile exports are outside this version. Without a display the defaults are 1280 × 720, scale 1, no insets, unknown OS and no capabilities.
+Read `Platform.runtime` (`web` or `native`), `Platform.os` (`PlatformOS`) and `Platform.capabilities` (`PlatformCapabilities`) from init or tick. The OS is one of android, ios, windows, macos, linux, xbox or unknown. Browser OS detection is best effort. Use the boolean touch, mouse, keyboard, gamepad, haptics and microphone flags for UI decisions. They describe likely host support. Actual device connections, permission and output availability can differ. The browser uses advertised touch points and fine pointers plus observed input. Native Android and iOS advertise touch and gamepad support together. Without a display the defaults are 1280 × 720, scale 1, no insets, unknown OS and no capabilities.
 
 ## `Orchestra`
 
@@ -628,6 +630,80 @@ Window.setMode("fullscreen");  // exclusive fullscreen; falls back to borderless
 | `"fullscreen"` | Exclusive fullscreen using the monitor's preferred video mode |
 
 ---
+
+## Game services
+
+Put store identifiers in `whatever.wproject` once. The client entry for `core` can then award an achievement or post a score with the same code on Steam and Game Center. This example uses a lower-is-better board measured in milliseconds. Configure both stores with that scoring rule.
+
+```toml
+[platform]
+steam_app_id = 123456
+game_center = true
+ios_bundle_id = "com.example.runner"
+
+[platform.achievements]
+first_win = { steam = "ACH_WIN", game_center = "runner.firstWin" }
+
+[platform.leaderboards]
+fastest = { steam = "FAST", game_center = "runner.fastest" }
+```
+
+```ts
+import { Achievements, GameServices, Leaderboards } from "@whatever-engine/api";
+
+// Call once after saving a completed run locally.
+export function wonRace(elapsedMs: number) {
+  if (!GameServices.ready) return;
+  Achievements.unlock("first_win");
+  Leaderboards.submit("fastest", Math.round(elapsedMs));
+}
+
+// A results screen can read these again on a later tick.
+export function results() {
+  return {
+    medal: Achievements.status("first_win"),
+    upload: Leaderboards.status("fastest"),
+  };
+}
+```
+
+Only a client’s `core` can use the native `game_services` operation. The engine resolves keys against the active store and pumps callbacks. Scripts never handle login credentials, raw account identifiers or SDK handles. A key can be exclusive to one store. Missing mappings, other mods, servers, unsupported targets and clients without a provider get `"unavailable"` for state and `false` for actions. Gameplay and local saves can continue offline. There is no disk queue or automatic replay after sign-in. Keep retries tied to the same player.
+
+| API | Meaning |
+|---|---|
+| `GameServices.provider` | `GameProvider` is `"steam"`, `"gameCenter"` or `"none"`. |
+| `GameServices.status`, `GameServices.ready` | `GameServiceStatus` is `"unavailable"`, `"loading"`, `"signedOut"` or `"ready"`. The boolean checks for `"ready"`. Reread it when opening a menu or returning from the background. |
+| `Achievements.status(key)` | `AchievementStatus` is `"unavailable"`, `"loading"`, `"locked"`, `"pending"`, `"unlocked"` or `"failed"`. Game Center may still be loading achievements after login. |
+| `Achievements.unlock(key)` | Returns true for an accepted, pending or already earned unlock. Wait for `"unlocked"` before showing a confirmed store reward. |
+| `Achievements.show()` | Requests the current store’s achievements panel. |
+| `Leaderboards.submit(key, score)` | Accepts a signed 32-bit integer and returns true if queued. Only one upload can be in flight across all boards. Steam uses KeepBest and allows ten uploads per ten minutes. Submit on results, never each tick. |
+| `Leaderboards.status(key)` | `SubmissionStatus` is `"unavailable"`, `"idle"`, `"pending"`, `"submitted"` or `"failed"` for this session. A successful upload can leave the personal best unchanged. |
+
+Use the shared panel for the achievements button. Use a provider-specific call for features that belong to one store. Calls for an inactive provider return false. Opening a panel needs a fresh, focused player press. One press can request only one panel or external link.
+
+```ts
+import { Achievements, GameCenter, GameServices, Steam } from "@whatever-engine/api";
+
+export function onMedalsPressed() {
+  return Achievements.show();
+}
+
+export function onSocialPressed() {
+  if (GameServices.provider === "steam") {
+    return Steam.overlayEnabled && Steam.openOverlay("friends");
+  }
+  return GameCenter.showDashboard();
+}
+
+export function menuChanged(visible: boolean) {
+  if (GameServices.ready) GameCenter.setAccessPointVisible(visible);
+  return Steam.isSteamDeck;
+}
+```
+
+`Steam.openOverlay` accepts `"friends"` or `"community"`. `Steam.overlayEnabled` and `Steam.isSteamDeck` are live booleans. `GameCenter.setAccessPointVisible` controls the system shortcut independently of the dashboard. For example, show it while paused and hide it during a race. Game Center clears pending requests and cached results on account change.
+
+Use 1–96 ASCII letters, digits, dots, underscores or hyphens per key. Quote TOML keys containing dots. Store IDs must fit 127 UTF-8 bytes and be unique within a store and category. See [setting up the stores](EXPORTS.md#steamworks-and-game-center).
 
 ## `Discord`
 
@@ -2552,7 +2628,8 @@ samples mod-supplied tracks. Embedded glTF animation clips are not imported.
 `SetInputMode { mode }` to the desktop player. Pointer and text release
 capture and keep clicks out of captured mouse input. Game requests capture
 when focused. Default restores click-to-capture. Escape and focus loss
-release capture. `Window.close()` sends `CloseWindow` for normal desktop exit.
+release capture. `Window.close()` requests normal desktop exit or finishes the Android
+activity. iOS ignores the request and lets the system manage app lifetime.
 Window commands are client-only.
 
 Tick fields `focused` and `console_open` provide `Input.focused` and

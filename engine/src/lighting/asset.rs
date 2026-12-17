@@ -4,7 +4,10 @@
 use crate::ecs::LightVolume;
 use anyhow::{Result, ensure};
 use glam::Vec3;
+#[cfg(not(target_os = "ios"))]
 use sha2::{Digest, Sha256};
+#[cfg(target_os = "ios")]
+use whatever_script_vm::apple_hash::Sha256;
 
 pub const MAX_PROBES: usize = 1_048_576;
 const MAGIC: &[u8; 8] = b"WLIGHT\0\x01";

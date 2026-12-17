@@ -167,6 +167,21 @@ provides autocomplete for supported key names. Existing `.includes()` checks wor
 - `Window.setSize(width, height)` — request a new inner size in physical pixels (no-op in fullscreen modes)
 - `Window.setMode(mode)` — set display mode: `"windowed"`, `"borderless"`, or `"fullscreen"`
 
+### Game services
+
+- `GameServices.provider` → `GameProvider`
+- `GameServices.status` → `GameServiceStatus`
+- `GameServices.ready` → `boolean`
+- `Achievements.status(key: string)` → `AchievementStatus`
+- `Achievements.unlock(key: string)` → `boolean`
+- `Achievements.show()` → `boolean`
+- `Leaderboards.submit(key: string, score: number)` → `boolean`
+- `Leaderboards.status(key: string)` → `SubmissionStatus`
+- `Steam.overlayEnabled`, `Steam.isSteamDeck` → `boolean`
+- `Steam.openOverlay(panel: "friends" | "community")` → `boolean`
+- `GameCenter.showDashboard()` → `boolean`
+- `GameCenter.setAccessPointVisible(visible: boolean)` → `boolean`
+
 ### `Discord`
 
 Community invites and desktop Rich Presence for the core mod. [Configure a public application ID](../docs/SCRIPTING.md#discord) for Rich Presence.

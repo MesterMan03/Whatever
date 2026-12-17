@@ -4,7 +4,7 @@ use anyhow::Context;
 use anyhow::ensure;
 use serde_json::{Value, json};
 use std::collections::HashMap;
-#[cfg(not(all(target_vendor = "uwp", feature = "xbox-player")))]
+#[cfg(not(any(target_os = "ios", all(target_vendor = "uwp", feature = "xbox-player"))))]
 #[cfg(not(target_arch = "wasm32"))]
 use wasmtime::Config;
 #[cfg(not(target_arch = "wasm32"))]
@@ -482,20 +482,24 @@ impl EmbeddedRuntime {
             );
             crate::linked_guest::load()?
         };
-        #[cfg(not(all(target_vendor = "uwp", feature = "xbox-player")))]
+        #[cfg(target_os = "ios")]
+        let (engine, module) = {
+            ensure!(
+                guest == Self::bundled_bytes(),
+                "iOS supports only the built-in script VM"
+            );
+            let engine = crate::ios_engine::engine()?;
+            // SAFETY: only the version-matched, precompiled Pulley guest from
+            // our build host is embedded. Never deserialize bytes from a mod.
+            let image = include_bytes!("../../runtime/dist/ios-guest.cwasm");
+            let module = unsafe { Module::deserialize(&engine, image.as_slice()) }?;
+            (engine, module)
+        };
+        #[cfg(not(any(target_os = "ios", all(target_vendor = "uwp", feature = "xbox-player"))))]
         let (engine, module) = {
             let mut config = Config::new();
-            #[cfg(any(
-                target_os = "ios",
-                all(target_vendor = "uwp", feature = "uwp-interpreter")
-            ))]
+            #[cfg(all(target_vendor = "uwp", feature = "uwp-interpreter"))]
             config.target("pulley64").map_err(anyhow::Error::from)?;
-            #[cfg(target_os = "ios")]
-            config
-                .signals_based_traps(false)
-                .memory_reservation(64 << 20)
-                .memory_guard_size(0)
-                .memory_init_cow(false);
             config.consume_fuel(true);
             config.max_wasm_stack(1024 * 1024);
             let engine = Engine::new(&config)?;

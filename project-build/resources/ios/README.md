@@ -7,4 +7,6 @@
 5. Connect and unlock your iPhone, trust the Mac and select it as the run destination. Enable Developer Mode under Settings → Privacy & Security when requested. Restart and confirm.
 6. Press ⌘R. This ARM64 build targets physical iPhones running iOS 27 or newer.
 
+If the export includes `Game.entitlements`, enable Game Center for the same bundle ID in your developer account and configure the IDs in App Store Connect. Test authentication, switching accounts, achievements and scores on the device.
+
 Re-export to a new folder to keep changes made in Xcode.

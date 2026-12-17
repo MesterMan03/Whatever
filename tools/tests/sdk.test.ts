@@ -127,6 +127,39 @@ test("the public source, declarations and executable SDK agree on value and type
   expect(Object.keys(api).sort()).toEqual(expected.filter((s) => s.value).map((s) => s.name).sort());
 });
 
+test("store-neutral calls pass keys unchanged and reject invalid scores before IPC", async () => {
+  const host = globalThis as typeof globalThis & { __engineCall?: (payload: string) => string };
+  const old = host.__engineCall;
+  const messages: unknown[] = [];
+  host.__engineCall = (payload) => {
+    const message = JSON.parse(payload);
+    messages.push(message);
+    return JSON.stringify({ value: message.action === "status" ? "ready" : true });
+  };
+  try {
+    const path = "../../runtime/dist/index.js?game-services";
+    const { Achievements, GameServices, Leaderboards, Steam, GameCenter } =
+      await import(path) as typeof import("../../runtime/dist/index.js");
+    expect(GameServices.ready).toBe(true);
+    expect(Achievements.unlock("first_win")).toBe(true);
+    for (const invalid of [-2147483649, 2147483648, Infinity, NaN, 0.1])
+      expect(Leaderboards.submit("time", invalid)).toBe(false);
+    expect(Leaderboards.submit("time", -2147483648)).toBe(true);
+    expect(Steam.openOverlay("community")).toBe(true);
+    expect(GameCenter.setAccessPointVisible(false)).toBe(true);
+    expect(messages).toEqual([
+      { op: "game_services", action: "status" },
+      { op: "game_services", action: "unlock", key: "first_win" },
+      { op: "game_services", action: "submit", key: "time", score: -2147483648 },
+      { op: "game_services", action: "overlay", panel: "community" },
+      { op: "game_services", action: "accessPoint", visible: false },
+    ]);
+  } finally {
+    if (old) host.__engineCall = old;
+    else delete host.__engineCall;
+  }
+});
+
 test("presentation reports the requested method and validates options before IPC", async () => {
   const host = globalThis as typeof globalThis & { __engineCall?: (payload: string) => string };
   const old = host.__engineCall;
