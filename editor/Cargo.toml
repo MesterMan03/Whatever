@@ -4,6 +4,10 @@ version.workspace = true
 edition = "2024"
 publish = false
 
+[features]
+# Requires an interactive Windows desktop and a disposable game project.
+native-play-probe = []
+
 [dependencies]
 whatever-project-build = { path = "../project-build" }
 whatever-platform = { path = "../platform" }
