@@ -136,8 +136,9 @@ Mod JavaScript/TypeScript/JSON sources use the root Biome configuration: 2 space
 ## Documentation
 
 **When modifying any file under `runtime/src/`** (the `@whatever-engine/api` scripting API), always update
-`docs/SCRIPTING.md` and `runtime/README.md` to reflect the changes (`docs/SCRIPTING.md` may contain detailed
-type descriptions, while `runtime/README.md` should only have basic function headers).
+the corresponding page in `docs/scripting/` and `runtime/README.md` to reflect the changes.
+Link each subsystem once in `docs/SCRIPTING.md`. Keep detailed type descriptions in the subsystem
+pages and only basic function headers in `runtime/README.md`.
 The doc must stay in sync with the actual exported namespaces, types, and IPC messages.
 After editing, run `bun run build:runtime` to rebuild `runtime/dist/`.
 

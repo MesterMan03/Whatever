@@ -1,5 +1,21 @@
 # @whatever-engine/api
 
+## Graphics
+
+- `Graphics.available()`
+- `Graphics.createBuffer({ size, data? })` → `write(data, byteOffset?)`, `loadAsset(path)`
+- `Graphics.createTexture({ width, height, format?, data? })` → `write(data)`, `writeRegion(region, data)`
+- `Graphics.createSampler({ filter?, address? }?)`
+- `Graphics.createRenderTarget({ width, height, format? })`
+- `Graphics.createSurface({ name, texture, sampler })`
+- `Graphics.createPipeline({ shader, vertex?, fragment?, buffers?, bindings?, topology?, cull?, blend?, depthWrite?, depthCompare? })`
+- `Graphics.createRenderPass({ draws, color?, depth?, clearColor?, clearDepth?, enabled?, update? })` → `setDraws(draws)`
+- `Graphics.createComputePipeline({ shader, entry?, bindings })`
+- `Graphics.createComputePass({ pipeline, bindings, groups, enabled?, update? })`
+- `pass.setEnabled(enabled)`, `pass.invalidate()`, `resource.destroy()`
+
+See [Graphics and WGSL examples](../docs/scripting/graphics.md).
+
 ## Script mixins
 
 - `@Mixin(className)`
@@ -7,7 +23,7 @@
 - `@Wrap(method)`
 - `@Redirect(method, { invoke, ordinal? })`
 
-See [hook contexts and examples](../docs/SCRIPTING.md#script-mixins).
+See [hook contexts and examples](../docs/scripting/mixins.md).
 
 ## Runtime
 
@@ -53,7 +69,7 @@ Mods may import local JS/TS/JSON source inside their own directory. Use the engi
 - `Component.orchestra`, `Ensemble.active`, `Ensemble.cancel()`, `Ensemble.join()`
 - `Performance.status`, `Performance.completed`, `Performance.result`, `Performance.stats`, `Performance.cancel()`, `Performance.join()`
 
-See [workers, scopes, data and profiling](../docs/SCRIPTING.md#orchestra).
+See [workers, scopes, data and profiling](../docs/scripting/orchestra.md).
 
 ### Component reference fields
 
@@ -97,7 +113,7 @@ Pending mouse motion is discarded on release, including for busy async handlers.
 - `const gestures = new GestureTracker()`
 - `gestures.update(samples, deltaSeconds): readonly Gesture[]`
 - `gestures.reset()`
-- [Touch and display conventions](../docs/SCRIPTING.md#touch-input-display-and-platform)
+- [Touch and display conventions](../docs/scripting/input.md#touch-input-display-and-platform)
 
 Read-only input for the current tick, available in component hooks and any other
 function without a tick listener.
@@ -162,7 +178,7 @@ provides autocomplete for supported key names. Existing `.includes()` checks wor
 - `Window.editText(text: string, maxLength?: number): Promise<string | null>` (Xbox)
 
 - `Window.setTitle(title)` — change the window title
-- [`Window.setPresentation(options?: PresentationOptions)`](../docs/SCRIPTING.md#windowsetpresentationoptions-presentationoptions) selects the render scale, sharpening, frame generation and `upscaler` (`"auto"`, `"nis"`, `"fsr1"`, `"fsr3"` or `"catmullRom"`). On Windows x64 DX12, use `"fsr3"` at scale 1 for Native AA. AMD frame generation works with every upscaler. Read `Profiler.latest()?.frame?.upscaler` and `frameGenerator` for the effective methods.
+- [`Window.setPresentation(options?: PresentationOptions)`](../docs/scripting/window.md#windowsetpresentationoptions-presentationoptions) selects the render scale, sharpening, frame generation and `upscaler` (`"auto"`, `"nis"`, `"fsr1"`, `"fsr3"` or `"catmullRom"`). On Windows x64 DX12, use `"fsr3"` at scale 1 for Native AA. AMD frame generation works with every upscaler. Read `Profiler.latest()?.frame?.upscaler` and `frameGenerator` for the effective methods.
 - `Window.resetPresentation()`
 - `Window.setSize(width, height)` — request a new inner size in physical pixels (no-op in fullscreen modes)
 - `Window.setMode(mode)` — set display mode: `"windowed"`, `"borderless"`, or `"fullscreen"`
@@ -184,7 +200,7 @@ provides autocomplete for supported key names. Existing `.includes()` checks wor
 
 ### `Discord`
 
-Community invites and desktop Rich Presence for the core mod. [Configure a public application ID](../docs/SCRIPTING.md#discord) for Rich Presence.
+Community invites and desktop Rich Presence for the core mod. [Configure a public application ID](../docs/scripting/discord.md) for Rich Presence.
 
 - `Discord.openInvite(code: string)` → `boolean` · desktop and web, on player input
 - `Discord.available` → `boolean`
@@ -195,7 +211,7 @@ Community invites and desktop Rich Presence for the core mod. [Configure a publi
 
 ### `Microphone`
 
-Declare `microphone = true` under `[permissions]` in the mod manifest. See the [scripting guide](../docs/SCRIPTING.md#microphone) for consent and sample handling.
+Declare `microphone = true` under `[permissions]` in the mod manifest. See the [scripting guide](../docs/scripting/microphone.md) for consent and sample handling.
 
 - `Microphone.granted` → `boolean`
 - `Microphone.devices()` → `string[]`
@@ -215,7 +231,7 @@ Sandboxed per-mod file I/O. Paths must not contain `..`.
 
 ### Synchronous access
 
-Use the `Entity` returned by creation or cloning directly. Call `entity.getComponent(type)` for live access, `entity.copyComponent(type)` for detached data, `Scene.query(selectors)` for matching entities and `Physics.defaultWorld.resolve()` for the default world. The pending API was removed in 0.12.0. SDK fields and event names now use camelCase. See [tick timing](../docs/SCRIPTING.md#tick-order-and-direct-calls).
+Use the `Entity` returned by creation or cloning directly. Call `entity.getComponent(type)` for live access, `entity.copyComponent(type)` for detached data, `Scene.query(selectors)` for matching entities and `Physics.defaultWorld.resolve()` for the default world. The pending API was removed in 0.12.0. SDK fields and event names now use camelCase. See [tick timing](../docs/scripting/timing.md#tick-order-and-direct-calls).
 
 ### `Component`
 
@@ -352,7 +368,7 @@ Prefer direct field access on built-in components. Individual scalar, text and a
 ### `BuiltInComponents.Camera`
 
 - `new BuiltInComponents.Camera({ fovyDegrees?, znear?, zfar?, msaa?, postShader?, postParams?, target?, reflections?, volumetrics?, mist? })`
-- `volumetrics` selects `"off"` (default), `"low"`, `"balanced"` or `"high"`. Set `scattering` on a point or spot light to illuminate the air. Assign `mist` an array of world-space boxes with `min`, `max`, `color` and `density`. See [camera settings](../docs/SCRIPTING.md#volumetric-lighting).
+- `volumetrics` selects `"off"` (default), `"low"`, `"balanced"` or `"high"`. Set `scattering` on a point or spot light to illuminate the air. Assign `mist` an array of world-space boxes with `min`, `max`, `color` and `density`. See [camera settings](../docs/scripting/lighting.md#volumetric-lighting).
 - `reflections: BuiltInComponents.ReflectionSettings | null` — shared planar glass quality and frame limits
 - `target: { name: string, size: [number, number], mirror?: [number, number] } | null`
 
@@ -504,7 +520,11 @@ Unique commands use plain names. Collisions qualify all participants as `mod_id:
 bun run build:types
 ```
 
-Full API documentation is in [`docs/SCRIPTING.md`](../docs/SCRIPTING.md) at the repo root.
+Browse the [full scripting API by subsystem](../docs/SCRIPTING.md).
+
+For cached 4× MSAA use `Graphics.createRenderPass({ color, samples: 4, draws })`.
+Desktop `Input.pointer` exposes `secondary`, `middle` and `pixelHeight`.
+Use `Graphics.exportPng(target, path)` and `Graphics.pngStatus()` for native RGBA8 exports.
 
 The private Wasm boundary exposes checked engine operations. Mods receive no OS handles or process objects.
 
@@ -539,4 +559,4 @@ Tick failures and budget traps stop the affected VM. Healthy mods and engine shu
 - `Window.setInputMode(mode)`, `Input.pointer`, `Input.focused`, `Input.consoleOpen`, `Window.close()`
 - `Scene.addScreenPanel({ font, letterSpacing, backgroundEnd })`
 
-See [animation, pointer input and fonts](../docs/SCRIPTING.md#animation-and-pose-constraints).
+See [animation](../docs/scripting/animation.md), [pointer input](../docs/scripting/window.md#window-pointer-and-text) and [panel fonts](../docs/scripting/panels.md#fonts-and-gradients).

@@ -1,6 +1,6 @@
 # Whatever scripting SDK audit
 
-> **Historical review of 3921c87.** The findings and source line numbers below describe the SDK before the 0.12.0 overhaul. For current code, see the [migration guide](SCRIPTING.md#upgrading-to-0120) and [release notes](releases/v0.12.0.md).
+> **Historical review of 3921c87.** The findings and source line numbers below describe the SDK before the 0.12.0 overhaul. For current code, see the [migration guide](scripting/upgrades.md#upgrading-to-0120) and [release notes](releases/v0.12.0.md).
 
 **Recommendation** — Make the ordinary path synchronous, typed and short. Start with the live array bug, reply cleanup and incorrect type declarations. Move compatibility examples out of the main tutorials before removing any public names.
 
@@ -23,7 +23,7 @@ This is a review of `@whatever-engine/api` at `3921c87`. The repository already 
 
 ## A shorter path already works
 
-The [text example](SCRIPTING.md#L1221-L1231) omits the required font and shader. It also requests a copy every tick, calls a setter and replaces the component. With the starter library imported into `core`, the current SDK supports this simpler version.
+The [text example](https://github.com/MesterMan03/Whatever/blob/3921c873df34bf824149874b597b8c56b28635ab/docs/SCRIPTING.md#L1221-L1231) omits the required font and shader. It also requests a copy every tick, calls a setter and replaces the component. With the starter library imported into `core`, the current SDK supports this simpler version.
 
 ```ts
 import { Engine, Scene } from "@whatever-engine/api"
@@ -178,12 +178,12 @@ The TypeScript checker found **75 named exports** in the [source entry point](..
 
 - **Mixins.** [WrapContext and RedirectContext](../runtime/src/mixins.ts#L13-L32) advertise `cancel()`. Executing both [generated hook forms](../runtime/compiler/mixins.ts#L177-L241) produced contexts with `next` and `original` but no `cancel`. Separate shared arguments from cancellable hooks. Preserve wrapper chaining and redirect semantics. Give redirects their own generic parameters. Make `returnValue` reflect the hook phase. It starts as `undefined` at HEAD.
 - **Selector errors.** Require `invoke`, `field` or `constant` according to the point. `Inject("run", At.BEFORE_INVOKE)` passed TypeScript and failed in the weaver. Reject invalid cancellation and ordinal combinations earlier. Have Studio generate typed argument and result shapes when the target signature is known.
-- **Published SDKs.** Keep [direct dependency imports](MODDING.md#publish-a-mod-sdk) and their source types. A helper executes in its importing VM. Use messages to obtain live state owned by the provider. Keep a working request/reply example alongside a pure function. Update the [manifest example](SCRIPTING.md#L1552-L1565) from the [actual type](../runtime/src/types.ts#L18-L36). It omits sides, side-specific entries and the SDK path, and assumes a non-null entry.
+- **Published SDKs.** Keep [direct dependency imports](MODDING.md#publish-a-mod-sdk) and their source types. A helper executes in its importing VM. Use messages to obtain live state owned by the provider. Keep a working request/reply example alongside a pure function. Update the [manifest example](https://github.com/MesterMan03/Whatever/blob/3921c873df34bf824149874b597b8c56b28635ab/docs/SCRIPTING.md#L1552-L1565) from the [actual type](../runtime/src/types.ts#L18-L36). It omits sides, side-specific entries and the SDK path, and assumes a non-null entry.
 
 ## How to migrate and verify
 
 1. **Fix incorrect behavior and types.** Add regression cases beside the [embedded tests](../tools/tests/embedded-runtime.test.ts), [type fixtures](../tools/tests/runtime-types.ts) and [mixin tests](../tools/tests/mixins.test.ts). Assert that unsupported code fails at the earliest useful point.
-2. **Update the paths authors copy first.** The [camera](SCRIPTING.md#L240-L259), [transform](SCRIPTING.md#L1140-L1150), [text](SCRIPTING.md#L1221-L1231) and [website scene guide](../website/src/content/docs/guides/scenes-and-assets.md#L26-L67) still use old patterns. The [camera movement example](SCRIPTING.md#L1257-L1273) also declares `cam` inside `init` and references it from a different callback. Type-check complete snippets against the distributed SDK. Migrate the games and debug examples and keep focused compatibility tests.
+2. **Update the paths authors copy first.** The [camera](https://github.com/MesterMan03/Whatever/blob/3921c873df34bf824149874b597b8c56b28635ab/docs/SCRIPTING.md#L240-L259), [transform](https://github.com/MesterMan03/Whatever/blob/3921c873df34bf824149874b597b8c56b28635ab/docs/SCRIPTING.md#L1140-L1150), [text](https://github.com/MesterMan03/Whatever/blob/3921c873df34bf824149874b597b8c56b28635ab/docs/SCRIPTING.md#L1221-L1231) and [website scene guide](../website/src/content/docs/guides/scenes-and-assets.md#L26-L67) still use old patterns. The [camera movement example](https://github.com/MesterMan03/Whatever/blob/3921c873df34bf824149874b597b8c56b28635ab/docs/SCRIPTING.md#L1257-L1273) also declares `cam` inside `init` and references it from a different callback. Type-check complete snippets against the distributed SDK. Migrate the games and debug examples and keep focused compatibility tests.
 3. **Review every removed await for ordering.** Even awaiting an immediate value yields to the microtask queue. In [EnemyNavigation](../games/coinwatch/mods/core/scripts/EnemyNavigation.ts#L40-L50), `checkSight` clears visibility and [awaits a synchronous raycast](../games/coinwatch/mods/core/scripts/EnemyNavigation.ts#L81-L105). The caller advances its state machine before visibility is restored. Decide and test whether the current tick should see the result. Review error handling when converting promise chains to direct calls.
 4. **Deprecate with a concrete replacement in editor hover text.** Keep the old spellings through a migration window. Remove them in a deliberately breaking release after game, prefab, mod and packed SDK fixtures pass. Do not silently change save formats, component IDs or data ownership.
 

@@ -43,7 +43,7 @@ fn pages() -> &'static [Page] {
         let mut pages = vec![];
         for doc in [
             include_str!("../../docs/MODDING.md"),
-            include_str!("../../docs/SCRIPTING.md"),
+            include_str!(concat!(env!("OUT_DIR"), "/scripting.md")),
         ] {
             let mut section_start = 0;
             let mut title = String::new();
@@ -87,6 +87,29 @@ fn pages() -> &'static [Page] {
         pages
     })
 }
+
+#[test]
+fn scripting_guide_includes_subsystem_pages_and_shortcut_targets() {
+    for title in [
+        "Script mixins",
+        "Message",
+        "Input",
+        "Controllers and actions",
+        "Graphics",
+        "BuiltInComponents.ScreenPanel",
+    ] {
+        assert!(
+            pages().iter().any(|page| page.title == title),
+            "missing guide page {title}"
+        );
+    }
+    assert!(
+        pages()
+            .iter()
+            .any(|page| page.searchable.contains("graphics.createcomputepass"))
+    );
+}
+
 fn code(ui: &mut Ui, text: &str, ext: &str) {
     let lines = text.lines().count();
     let label = match ext {
@@ -466,7 +489,6 @@ export class InventoryHooks {
                     .map(|(i, _)| i)
                     .collect::<Vec<_>>();
                 let other = match page.title.as_str() {
-                    "Input" => Some("Controllers and actions"),
                     "Controllers and actions" => Some("Input"),
                     "Script mixins" => Some("Working on an asset"),
                     "Working on an asset" => Some("Script mixins"),
