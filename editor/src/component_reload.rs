@@ -161,14 +161,17 @@ fn load_types(
             .any(|root| root.join("changes").is_dir())
     {
         let mut world = World::new();
-        let (registry, _) = project.registry(engine::runtime::RuntimeMode::Client)?;
+        let (registry, _) = project.editing_registry()?;
         engine::script::load_component_types(&mut world, &registry)?;
         return Ok(world.component_types);
     }
+    let modes = project.modes()?;
     let scripted: Vec<_> = project
         .manifests()?
         .into_iter()
-        .filter(|(_, manifest)| manifest.script.is_some())
+        .filter(|(_, manifest)| {
+            manifest.script.is_some() && manifest.meta.sides.iter().any(|mode| modes.contains(mode))
+        })
         .collect();
     let mut world = World::new();
     if !scripted.is_empty() {

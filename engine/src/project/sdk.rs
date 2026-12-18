@@ -1,4 +1,4 @@
-use crate::{mods::ModRegistry, runtime::RuntimeMode};
+use crate::mods::ModRegistry;
 use anyhow::{Context, ensure};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -170,7 +170,7 @@ impl super::Project {
             .iter()
             .any(|(_, m)| m.script.as_ref().is_some_and(|s| s.sdk.is_some()))
         {
-            for mode in [RuntimeMode::Client, RuntimeMode::Server] {
+            for mode in self.modes()? {
                 collect(&mut modules, &self.registry(mode)?.0)?;
             }
         }
@@ -189,7 +189,11 @@ impl super::Project {
         let manifest: crate::mods::ModManifest =
             toml::from_str(&std::fs::read_to_string(root.join("mod.toml"))?)?;
         let mut modules = BTreeMap::new();
-        for mode in manifest.meta.sides {
+        for mode in self
+            .modes()?
+            .into_iter()
+            .filter(|mode| manifest.meta.sides.contains(mode))
+        {
             collect(&mut modules, &self.registry_with_mod(mode, Some(root))?.0)?;
         }
         bind(root, &manifest.dependencies.into_keys().collect(), &modules)

@@ -610,8 +610,10 @@ impl Editor {
     pub(super) fn viewport_overlay(&self, ui: &mut egui::Ui) {
         let rect = self.viewport;
         let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-        engine::presentation::ScreenPanels::prepare(ui.ctx(), &self.world, &self.vfs)
-            .draw(&painter, rect);
+        if !self.hide_game_ui {
+            engine::presentation::ScreenPanels::prepare(ui.ctx(), &self.world, &self.vfs)
+                .draw(&painter, rect);
+        }
         let project = |point: Vec3| self.screen_point(point);
         self.draw_cameras(ui);
         self.draw_light_volume(ui);

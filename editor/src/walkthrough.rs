@@ -681,7 +681,7 @@ fn author(w: &mut Walk) -> Result<()> {
     w.click("Tabs")?;
     w.click("Script mixin  ·  ProjectileWeapon.ts")?;
     w.click("Check changes")?;
-    w.wait_for("Client and server checks passed")?;
+    w.wait_for("Checks passed for all supported modes")?;
     w.capture("32-checked")?;
     w.click("Build mod")?;
     w.capture("33-review")?;
@@ -777,7 +777,7 @@ fn consume_sdk(w: &mut Walk, game: &Path) -> Result<()> {
     w.click("Changes")?;
     w.find("Universal mod")?;
     w.click("Check changes")?;
-    w.wait_for("Client and server checks passed")?;
+    w.wait_for("Checks passed for all supported modes")?;
     w.click("Build mod")?;
     w.click("Build package")?;
     w.wait_for("Mod built")?;

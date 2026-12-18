@@ -112,7 +112,7 @@ impl Editor {
         let (tx, rx) = mpsc::channel();
         self.studio.review.validation = None;
         self.job = Some(rx);
-        self.job_label = "Checking changes on client and server…".into();
+        self.job_label = "Checking changes for supported modes…".into();
         std::thread::spawn(move || {
             let result = studio::inspect(&game, workspace.as_deref()).map_err(|e| format!("{e:#}"));
             let _ = tx.send(JobEvent::Checked(result));
@@ -304,7 +304,7 @@ fn validation_status(ui: &mut Ui, result: &Result<Vec<String>, String>) {
         Ok(report) => {
             ui.colored_label(
                 Color32::from_rgb(122, 221, 172),
-                "Client and server checks passed",
+                "Checks passed for all supported modes",
             );
             for warning in report.iter().filter(|s| s.starts_with("Warning")) {
                 ui.colored_label(Color32::LIGHT_YELLOW, warning);

@@ -134,6 +134,13 @@ pub fn run() -> anyhow::Result<()> {
             whatever_project_build::build_game(&project, kit, destination, |line| {
                 tracing::info!("{line}")
             })?;
+        } else if let Some(index) = args.iter().position(|arg| arg == "--mode") {
+            let mode = args
+                .get(index + 1)
+                .context("--mode needs client or server")?
+                .parse()?;
+            project.validate_mode(mode)?;
+            tracing::info!(%mode, "project and scenes are valid");
         } else {
             project.validate()?;
             tracing::info!("project and scenes are valid");
@@ -223,6 +230,7 @@ struct Editor {
     component_reload: component_reload::ComponentReload,
     snap: viewport::Snap,
     flight: freecam::Flight,
+    hide_game_ui: bool,
     show_origins: Option<bool>,
     disk: disk::Changes,
     project: Option<Project>,
@@ -300,6 +308,7 @@ impl Editor {
             component_reload: component_reload::ComponentReload::default(),
             snap: viewport::Snap::default(),
             flight: Default::default(),
+            hide_game_ui: false,
             show_origins: None,
             disk: Default::default(),
             project: None,
@@ -415,7 +424,7 @@ impl Editor {
                 JobEvent::Checked(result) => {
                     self.job = None;
                     self.status = match &result {
-                        Ok(_) => "Changes checked on client and server".into(),
+                        Ok(_) => "Changes checked for all supported modes".into(),
                         Err(error) => format!("Check failed · {error}"),
                     };
                     self.logs.push(self.status.clone());

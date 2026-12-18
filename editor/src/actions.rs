@@ -383,13 +383,18 @@ impl Editor {
                 .iter()
                 .any(|root| root.join("tsconfig.json").exists()))
         {
-            project.bind_sdks()?;
+            // SDK aliases may reference a side still under construction.
+            // Keep the diagnostic visible without blocking the other preview.
+            if let Err(error) = project.bind_sdks() {
+                self.logs
+                    .push(format!("SDK bindings could not be refreshed: {error:#}"));
+            }
         }
         self.preferences.remember(&project.path);
         self.component_handle = None;
         self.mesh_cache.clear();
         self.browser_path.clear();
-        let (registry, vfs) = project.registry(engine::runtime::RuntimeMode::Client)?;
+        let (registry, vfs) = project.editing_registry()?;
         let initial_scene = registry
             .get("core")
             .and_then(|manifest| manifest.initial_scene.as_deref())
@@ -468,7 +473,7 @@ impl Editor {
                 .iter()
                 .any(|(_, root)| root.join("changes").is_dir())
         {
-            self.vfs = project.registry(engine::runtime::RuntimeMode::Client)?.1;
+            self.vfs = project.editing_registry()?.1;
             self.mesh_cache.clear();
             self.preview_dirty = true;
         }
@@ -846,7 +851,7 @@ impl Editor {
     pub(super) fn play(&mut self) -> anyhow::Result<()> {
         self.begin_preview(None)
     }
-    /// Both previews save and validate the same inputs and run the same installed player.
+    /// Each preview validates only the selected mode and starts the same installed player.
     /// The console lets a modder explicitly use Wasm even on a native game.
     pub(super) fn begin_preview(&mut self, server_vm: Option<ScriptVm>) -> anyhow::Result<()> {
         ensure!(
@@ -866,7 +871,6 @@ impl Editor {
             }
             self.compatible_game()?.clone()
         } else {
-            self.component_reload.ensure_ready()?;
             self.save_if_dirty()?;
             self.project.clone().context("open a project")?
         };
@@ -892,19 +896,20 @@ impl Editor {
         }
         let (sender, receiver) = mpsc::channel();
         self.job = Some(receiver);
-        let label = if server_vm.is_some() {
-            "Test server"
+        use engine::runtime::RuntimeMode;
+        let (mode, label) = if server_vm.is_some() {
+            (RuntimeMode::Server, "Test server")
         } else {
-            "Play"
+            (RuntimeMode::Client, "Play client")
         };
         self.job_label = format!("{label} · Checking game and mods…");
         self.logs.push(self.job_label.clone());
         std::thread::spawn(move || {
             let result = (|| {
                 if let Some(root) = root {
-                    studio::inspect(&project, Some(&root))?;
+                    studio::inspect_mode(&project, Some(&root), mode)?;
                 } else {
-                    project.validate()?;
+                    project.validate_mode(mode)?;
                 }
                 let progress = |line| {
                     let _ = sender.send(JobEvent::Line(line));
@@ -963,7 +968,9 @@ impl Editor {
                 command.env("STEAM_SDK_LOCATION", root);
             }
         }
-        command.arg("--project").arg(&project.path);
+        command
+            .args(["--mode", "client", "--project"])
+            .arg(&project.path);
         self.studio.show_scene();
         if let Some(root) = &self.studio.root {
             command.arg("--user-mod").arg(root);

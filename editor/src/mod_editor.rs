@@ -521,10 +521,7 @@ impl Editor {
         let text = std::fs::read_to_string(&path)?;
         let mut providers = BTreeMap::new();
         if let Some(game) = self.project.as_ref().or(self.studio.target.as_ref()) {
-            for mode in [
-                engine::runtime::RuntimeMode::Client,
-                engine::runtime::RuntimeMode::Server,
-            ] {
+            for mode in game.modes().unwrap_or_default() {
                 if let Ok((registry, _)) = game.registry_with_mod(mode, self.studio.root.as_deref())
                 {
                     for item in registry.iter() {
@@ -762,7 +759,7 @@ impl Editor {
             self.studio.tabs.invalidate_path(&root, "mod.toml");
             if let Some(project) = &self.project {
                 project.bind_sdks()?;
-                self.vfs = project.registry(engine::runtime::RuntimeMode::Client)?.1;
+                self.vfs = project.editing_registry()?.1;
                 self.refresh_resources()?;
                 self.preview_dirty = true;
             } else {

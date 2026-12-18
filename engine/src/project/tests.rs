@@ -5,6 +5,39 @@ use crate::{
 };
 
 struct Fixture(std::path::PathBuf);
+
+#[test]
+fn selected_mode_validates_only_its_own_mods_and_entry() -> anyhow::Result<()> {
+    let fixture = Fixture::new();
+    let project = create_project(
+        &fixture.0.join("game"),
+        "sample_game",
+        "Mode selection",
+        &crate::development_root().join("engine/resources/core"),
+    )?;
+    let path = fixture.0.join("game/mods/core/mod.toml");
+    for (enabled, disabled) in [
+        (RuntimeMode::Client, RuntimeMode::Server),
+        (RuntimeMode::Server, RuntimeMode::Client),
+    ] {
+        let manifest = format!(
+            "[mod]\nid='core'\nname='Core'\nversion='0.1.0'\nsides=['{enabled}']\n[assets]\nroot='assets'\n[script]\n{disabled}='scripts/missing.ts'\n"
+        );
+        std::fs::write(&path, &manifest)?;
+        assert_eq!(project.modes()?, [enabled]);
+        project.editing_registry()?;
+        project.validate_mode(enabled)?;
+        project.validate()?;
+        project.for_build()?;
+        assert!(project.validate_mode(disabled).is_err());
+        std::fs::write(&path, manifest.replace(&format!("sides=['{enabled}']"), ""))?;
+        project.validate_mode(enabled)?;
+        assert!(project.validate_mode(disabled).is_err());
+        assert!(project.validate().is_err());
+    }
+    Ok(())
+}
+
 #[test]
 fn build_target_is_accepted_from_legacy_files_but_never_serialized() -> anyhow::Result<()> {
     let mut settings: BuildSettings =

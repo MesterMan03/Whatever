@@ -220,7 +220,7 @@ impl Editor {
                     "Project file unavailable. Keeping current workspace."
                 );
                 let next = Project::open(&current.path)?;
-                let vfs = next.registry(engine::runtime::RuntimeMode::Client)?.1;
+                let vfs = next.editing_registry()?.1;
                 let roots: Vec<_> = next
                     .manifests()?
                     .into_iter()
@@ -239,7 +239,7 @@ impl Editor {
                 .iter()
                 .any(|(_, r)| r.join("changes").is_dir())
             {
-                self.vfs = current.registry(engine::runtime::RuntimeMode::Client)?.1;
+                self.vfs = current.editing_registry()?.1;
             }
             if types || manifest {
                 self.refresh_component_types()?;

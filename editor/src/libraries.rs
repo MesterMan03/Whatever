@@ -115,10 +115,7 @@ impl Editor {
         );
         let prefab = engine::scene::PrefabDocument::parse(&self.vfs.read(&target)?)?;
         if let Some(game) = self.project.as_ref().or(self.studio.target.as_ref()) {
-            let (registry, _) = game.registry_with_mod(
-                engine::runtime::RuntimeMode::Client,
-                self.studio.root.as_deref(),
-            )?;
+            let (registry, _) = game.editing_registry_with_mod(self.studio.root.as_deref())?;
             let owner = registry.get(&target.mod_id).context("prefab owner")?;
             engine::scene::validate_references(
                 &prefab.scene(),
@@ -298,7 +295,7 @@ impl Editor {
             .project
             .as_ref()
             .context("project")?
-            .registry(engine::runtime::RuntimeMode::Client)?
+            .editing_registry()?
             .1;
         self.refresh_resources()?;
         self.status = format!(
@@ -375,10 +372,7 @@ mod tests {
         std::fs::create_dir(root.join("prefabs")).expect("prefabs");
         std::fs::write(root.join("prefabs/world.wprefab"),serde_json::to_vec(&serde_json::json!({"version":1,"name":"Catalog Label","entity":{"name":"Authored root","script_id":"world","components":{"core:physics_world":{}},"children":[{"script_id":"body","components":{"core:rigid_body":{"world":{"$entity":"world"}}}}]}})).expect("json")).expect("prefab");
         let mut editor = Editor::new(None, None);
-        editor.vfs = project
-            .registry(engine::runtime::RuntimeMode::Client)
-            .expect("VFS")
-            .1;
+        editor.vfs = project.editing_registry().expect("VFS").1;
         editor.document = Some(Document::open(&root.join("scenes/main.wscene")).expect("scene"));
         editor.mod_roots = vec![("core".into(), root)];
         editor.project = Some(project);

@@ -764,6 +764,8 @@ impl Editor {
                     self.show_origins=Some(visible);
                 }
             }
+            ui.toggle_value(&mut self.hide_game_ui, "Hide UI")
+                .on_hover_text("Hide game screen panels in this viewport only");
             self.lighting_menu(ui);
             if let Some(renderer)=self.renderer.as_mut() {
                 let stats=renderer.timings.lighting;

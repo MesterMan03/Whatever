@@ -542,6 +542,42 @@ impl Project {
             Ok(Default::default())
         }
     }
+    /// A project supports the sides declared by its core mod. An omitted
+    /// sides list still means both. Prefer the graphical side for authoring.
+    pub fn modes(&self) -> anyhow::Result<Vec<RuntimeMode>> {
+        let (_, core) = self
+            .manifests()?
+            .into_iter()
+            .find(|(_, m)| m.meta.id == "core")
+            .context("project needs a core mod to define the game")?;
+        let modes: Vec<_> = [RuntimeMode::Client, RuntimeMode::Server]
+            .into_iter()
+            .filter(|m| core.meta.sides.contains(m))
+            .collect();
+        ensure!(!modes.is_empty(), "core must support client or server");
+        Ok(modes)
+    }
+
+    /// The authoring viewport only needs one usable mount. A broken or
+    /// unsupported side must not prevent editing the other side.
+    pub fn editing_registry(&self) -> anyhow::Result<(ModRegistry, LayeredVfs)> {
+        self.editing_registry_with_mod(None)
+    }
+
+    pub fn editing_registry_with_mod(
+        &self,
+        user: Option<&Path>,
+    ) -> anyhow::Result<(ModRegistry, LayeredVfs)> {
+        let mut errors = Vec::new();
+        for mode in self.modes()? {
+            match self.registry_with_mod(mode, user) {
+                Ok(pair) => return Ok(pair),
+                Err(e) => errors.push(format!("{mode}: {e:#}")),
+            }
+        }
+        anyhow::bail!("{}", errors.join("\n"))
+    }
+
     pub fn registry(&self, mode: RuntimeMode) -> anyhow::Result<(ModRegistry, LayeredVfs)> {
         self.registry_with_mod(mode, None)
     }
@@ -602,7 +638,7 @@ impl Project {
         key: &str,
     ) -> anyhow::Result<Vec<u8>> {
         let mut failure = None;
-        for mode in [RuntimeMode::Client, RuntimeMode::Server] {
+        for mode in self.modes()? {
             match self.load_registry(
                 mode,
                 workspace,
@@ -658,95 +694,103 @@ impl Project {
         )?;
         ensure!(
             registry.get("core").is_some(),
-            "project needs a core mod to define the game"
+            "cannot start {mode}: core is missing or disabled for this mode (check [mod].sides in core/mod.toml)"
         );
         Ok((registry, vfs))
     }
 
+    /// Full project checks and exports validate every mode advertised by core.
     pub fn validate(&self) -> anyhow::Result<()> {
+        for mode in self.modes()? {
+            self.validate_mode(mode)
+                .with_context(|| format!("checking {mode}"))?;
+        }
+        Ok(())
+    }
+
+    /// Preview validates only what the selected player will actually load.
+    pub fn validate_mode(&self, mode: RuntimeMode) -> anyhow::Result<()> {
         self.platform.validate()?;
         ensure!(
             crate::sandbox::valid_storage_id(&self.game_id()),
             "invalid game ID"
         );
         use crate::vfs::Vfs;
-        for mode in [RuntimeMode::Client, RuntimeMode::Server] {
-            let (registry, vfs) = self.registry(mode)?;
-            let mut schemas = crate::ecs::World::new();
-            crate::script::load_component_types(&mut schemas, &registry)?;
-            if let Some(path) = registry.startup_scene()? {
+        let (registry, vfs) = self.registry(mode)?;
+        let mut schemas = crate::ecs::World::new();
+        crate::script::load_component_types(&mut schemas, &registry)?;
+        if let Some(path) = registry.startup_scene()? {
+            let target = crate::scene::scene_path(path)?;
+            let core = registry.get("core").context("core mod")?;
+            ensure!(
+                crate::scene::allows_namespace(core, &target.mod_id),
+                "core must declare a dependency on '{}' for its initial scene",
+                target.mod_id
+            );
+        }
+        for item in registry.iter() {
+            if let Some(path) = &item.manifest.initial_scene {
                 let target = crate::scene::scene_path(path)?;
-                let core = registry.get("core").context("core mod")?;
                 ensure!(
-                    crate::scene::allows_namespace(core, &target.mod_id),
-                    "core must declare a dependency on '{}' for its initial scene",
+                    crate::scene::allows_namespace(&item.manifest, &target.mod_id),
+                    "mod '{}' must depend on '{}' for its initial scene",
+                    item.manifest.meta.id,
                     target.mod_id
                 );
+                ensure!(vfs.exists(&target), "missing initial scene '{path}'");
             }
-            for item in registry.iter() {
-                if let Some(path) = &item.manifest.initial_scene {
-                    let target = crate::scene::scene_path(path)?;
-                    ensure!(
-                        crate::scene::allows_namespace(&item.manifest, &target.mod_id),
-                        "mod '{}' must depend on '{}' for its initial scene",
-                        item.manifest.meta.id,
-                        target.mod_id
-                    );
-                    ensure!(vfs.exists(&target), "missing initial scene '{path}'");
+            if let Some(entry) = item
+                .manifest
+                .script
+                .as_ref()
+                .and_then(|script| script.entry_for(mode))
+            {
+                ensure!(
+                    crate::sandbox::resolve_contained(&item.root, entry)?.is_file()
+                        || registry
+                            .packs
+                            .owners
+                            .get(&item.manifest.meta.id)
+                            .is_some_and(|f| f.size(entry).is_some()),
+                    "missing {mode} script '{entry}'"
+                );
+            }
+            for path in vfs.list(&item.manifest.meta.id, "scenes")? {
+                if path.ends_with(".wscene") {
+                    let path = crate::vfs::VfsPath {
+                        mod_id: item.manifest.meta.id.clone(),
+                        path,
+                    };
+                    let scene = crate::scene::SceneDocument::parse(&vfs.read(&path)?)?;
+                    crate::scene::validate_references(
+                        &scene,
+                        &item.manifest,
+                        &vfs,
+                        &schemas.component_types,
+                    )
+                    .with_context(|| format!("scene {}", path.as_string()))?;
+                    scene.instantiate(&mut schemas.clone())?;
                 }
-                if let Some(entry) = item
-                    .manifest
-                    .script
-                    .as_ref()
-                    .and_then(|script| script.entry_for(mode))
+            }
+            for path in vfs.list(&item.manifest.meta.id, "")? {
+                if path.ends_with(".wprefab")
+                    && !path
+                        .split('/')
+                        .any(|part| [".git", ".whatever", "node_modules"].contains(&part))
                 {
-                    ensure!(
-                        crate::sandbox::resolve_contained(&item.root, entry)?.is_file()
-                            || registry
-                                .packs
-                                .owners
-                                .get(&item.manifest.meta.id)
-                                .is_some_and(|f| f.size(entry).is_some()),
-                        "missing {mode} script '{entry}'"
-                    );
-                }
-                for path in vfs.list(&item.manifest.meta.id, "scenes")? {
-                    if path.ends_with(".wscene") {
-                        let path = crate::vfs::VfsPath {
-                            mod_id: item.manifest.meta.id.clone(),
-                            path,
-                        };
-                        let scene = crate::scene::SceneDocument::parse(&vfs.read(&path)?)?;
-                        crate::scene::validate_references(
-                            &scene,
-                            &item.manifest,
-                            &vfs,
-                            &schemas.component_types,
-                        )
-                        .with_context(|| format!("scene {}", path.as_string()))?;
-                        scene.instantiate(&mut schemas.clone())?;
-                    }
-                }
-                for path in vfs.list(&item.manifest.meta.id, "")? {
-                    if path.ends_with(".wprefab")
-                        && !path
-                            .split('/')
-                            .any(|part| [".git", ".whatever", "node_modules"].contains(&part))
-                    {
-                        let path = crate::vfs::VfsPath {
-                            mod_id: item.manifest.meta.id.clone(),
-                            path,
-                        };
-                        let prefab = crate::scene::PrefabDocument::parse(&vfs.read(&path)?)?;
-                        crate::scene::validate_references(
-                            &prefab.scene(),
-                            &item.manifest,
-                            &vfs,
-                            &schemas.component_types,
-                        )
-                        .with_context(|| format!("prefab {}", path.as_string()))?;
-                        prefab.scene().instantiate(&mut schemas.clone())?;
-                    }
+                    let path = crate::vfs::VfsPath {
+                        mod_id: item.manifest.meta.id.clone(),
+                        path,
+                    };
+                    let prefab = crate::scene::PrefabDocument::parse(&vfs.read(&path)?)?;
+                    crate::scene::validate_references(
+                        &prefab.scene(),
+                        &item.manifest,
+                        &vfs,
+                        &schemas.component_types,
+                    )
+                    .with_context(|| format!("prefab {}", path.as_string()))?;
+                    prefab.scene().instantiate(&mut schemas.clone())?;
                 }
             }
         }

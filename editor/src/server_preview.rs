@@ -177,25 +177,32 @@ impl Editor {
             }
             let ready = self.job.is_none() && self.player.is_none();
             ui.add_enabled_ui(ready, |ui| {
-                ui.menu_button("Test server", |ui| {
-                    ui.set_width(245.);
-                    ui.strong("Test server scripts");
-                    ui.label("Save changes and run a game console here, without a window or sound. Restart to pick up edits.");
-                    ui.add_space(6.);
-                    if ui.button("Start in Wasm").clicked() {
-                        ui.close_kind(egui::UiKind::Menu);
-                        let result = self.begin_preview(Some(ScriptVm::Wasm));
-                        self.report(result);
-                    }
-                    if self.studio.target.as_ref().or(self.project.as_ref())
-                        .is_some_and(|g| g.build.script_vm == ScriptVm::JscTrusted)
-                        && ui.button("Start in JavaScriptCore…").on_hover_text("Only for trusted games and mods").clicked() {
-                        ui.close_kind(egui::UiKind::Menu);
-                        let result = self.begin_preview(Some(ScriptVm::JscTrusted));
-                        self.report(result);
-                    }
-                });
+                self.server_menu(ui, "Test server");
             });
+        });
+    }
+
+    pub(super) fn server_menu(&mut self, ui: &mut egui::Ui, label: &str) {
+        ui.menu_button(label, |ui| {
+            ui.set_width(245.);
+            ui.strong("Test server scripts");
+            ui.label("Check the server and run it in the console without a window or sound. Restart to pick up edits.");
+            ui.add_space(6.);
+            let native = self.studio.target.as_ref().or(self.project.as_ref())
+                .is_some_and(|g| g.build.script_vm == ScriptVm::JscTrusted);
+            let choice = if ui.button("Start in Wasm").clicked() {
+                Some(ScriptVm::Wasm)
+            } else if native && ui.button("Start in JavaScriptCore…")
+                .on_hover_text("Only for trusted games and mods").clicked() {
+                Some(ScriptVm::JscTrusted)
+            } else {
+                None
+            };
+            if let Some(vm) = choice {
+                ui.close_kind(egui::UiKind::Menu);
+                let result = self.begin_preview(Some(vm));
+                self.report(result);
+            }
         });
     }
 

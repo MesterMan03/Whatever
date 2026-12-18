@@ -174,7 +174,7 @@ impl Editor {
                 .project
                 .as_ref()
                 .context("project")?
-                .registry(engine::runtime::RuntimeMode::Client)?
+                .editing_registry()?
                 .1;
             self.refresh_resources()?;
             self.preview_dirty = true;

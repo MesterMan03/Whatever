@@ -3,7 +3,7 @@
 use super::*;
 use anyhow::Result;
 use egui::{Color32, RichText, Ui, vec2};
-use engine::{runtime::RuntimeMode, vfs::VfsPath};
+use engine::vfs::VfsPath;
 use studio::{BLUE, DIM};
 
 pub(super) struct Selection {
@@ -38,7 +38,7 @@ impl Picker {
     pub fn new(game: &Project, extension: &str) -> Result<Self> {
         let mut assets = std::collections::BTreeSet::new();
         let mut mounts = Vec::new();
-        for mode in [RuntimeMode::Client, RuntimeMode::Server] {
+        for mode in game.modes()? {
             let (registry, vfs) = game.registry(mode)?;
             for item in registry.iter() {
                 for name in registry.content(&item.manifest.meta.id)?.paths(false)? {

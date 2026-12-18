@@ -105,7 +105,7 @@ mod tests {
         );
         let package = dir.join("add_on.wmod");
         engine::packing::build_mod(&root, &package)?;
-        let (_, vfs) = game.registry_with_mod(RuntimeMode::Client, Some(&package))?;
+        let (_, vfs) = game.editing_registry_with_mod(Some(&package))?;
         let data = vfs.read(&engine::scene::scene_path("core://main")?)?;
         assert_eq!(SceneDocument::parse(&data)?.entities[0].name, "New camera");
         drop(vfs);
@@ -169,7 +169,7 @@ mod tests {
         assert_eq!(editor.studio.tabs.text(), Some("welcome\nearth\n"));
         let (_, merged) = editor
             .compatible_game()?
-            .registry_with_mod(RuntimeMode::Client, Some(&root))?;
+            .editing_registry_with_mod(Some(&root))?;
         assert_eq!(
             merged.read(&engine::vfs::VfsPath::parse(key).context("key")?)?,
             b"welcome\nearth\n"
@@ -553,16 +553,24 @@ pub(super) fn target(path: &Path) -> Result<Project> {
 }
 pub(super) fn inspect(game: &Project, workspace: Option<&Path>) -> Result<Vec<String>> {
     let mut report = Vec::new();
-    for mode in [RuntimeMode::Client, RuntimeMode::Server] {
-        let (registry, _) = game.registry_with_mod(mode, workspace)?;
-        engine::script::load_component_types(&mut World::new(), &registry)?;
-        for line in registry.modifications {
+    for mode in game.modes()? {
+        for line in inspect_mode(game, workspace, mode)? {
             if !report.contains(&line) {
                 report.push(line)
             }
         }
     }
     Ok(report)
+}
+
+pub(super) fn inspect_mode(
+    game: &Project,
+    workspace: Option<&Path>,
+    mode: RuntimeMode,
+) -> Result<Vec<String>> {
+    let (registry, _) = game.registry_with_mod(mode, workspace)?;
+    engine::script::load_component_types(&mut World::new(), &registry)?;
+    Ok(registry.modifications)
 }
 impl Editor {
     pub(super) fn open_workspace(&mut self, path: &Path) -> Result<()> {
@@ -673,7 +681,7 @@ impl Editor {
             .iter()
             .filter_map(|s| s.strip_prefix("changes/mixin/")?.split('/').next())
             .collect();
-        for mode in [RuntimeMode::Client, RuntimeMode::Server] {
+        for mode in game.modes()? {
             if ids.is_empty() {
                 break;
             }
@@ -808,7 +816,7 @@ impl Editor {
             .or(self.studio.target.as_ref())
             .context("Choose a target game")?;
         let mut tree = Tree::default();
-        for mode in [RuntimeMode::Client, RuntimeMode::Server] {
+        for mode in game.modes()? {
             let (registry, _) = game.registry(mode)?;
             for item in registry.iter() {
                 let id = &item.manifest.meta.id;
@@ -850,10 +858,15 @@ impl Editor {
             return self.preview_asset(&file.name.clone(), &uri, &[], Some(file), None);
         }
         let game_path = game.path.clone();
-        let mut pair = game.registry(RuntimeMode::Client)?;
-        if pair.0.get(&file.owner).is_none() {
-            pair = game.registry(RuntimeMode::Server)?
-        }
+        let pair = game
+            .modes()?
+            .into_iter()
+            .find_map(|mode| {
+                game.registry(mode)
+                    .ok()
+                    .filter(|(registry, _)| registry.get(&file.owner).is_some())
+            })
+            .context("asset owner is not loaded on a supported side")?;
         let bytes = if let Some(uri) = file
             .target
             .as_deref()
@@ -1250,7 +1263,7 @@ impl Editor {
             && ui.add(primary("Patch scene")).clicked()
         {
             let result = (|| -> Result<()> {
-                let (reg, _) = game.registry(RuntimeMode::Client)?;
+                let (reg, _) = game.editing_registry()?;
                 let uri = reg.startup_scene()?.context("No startup scene")?;
                 let path = engine::scene::scene_path(uri)?;
                 self.select_asset(
@@ -1340,8 +1353,7 @@ impl Editor {
             }
             return Ok(());
         };
-        let (reg, vfs) =
-            game.registry_with_mod(RuntimeMode::Client, self.studio.root.as_deref())?;
+        let (reg, vfs) = game.editing_registry_with_mod(self.studio.root.as_deref())?;
         let mut world = World::new();
         engine::script::load_component_types(&mut world, &reg)?;
         self.world.component_types = world.component_types;
@@ -1730,7 +1742,7 @@ impl Editor {
             "select the same game ID"
         );
         let mut report = vec![];
-        for mode in [RuntimeMode::Client, RuntimeMode::Server] {
+        for mode in game.modes()? {
             let (registry, _) = game.review_mod(mode, root)?;
             engine::script::load_component_types(&mut World::new(), &registry)?;
             for line in registry.modifications {
@@ -1997,7 +2009,7 @@ impl Editor {
                 let c = outer.center();
                 let bounds = egui::Rect::from_center_size(
                     c,
-                    egui::vec2((outer.width() - 625.).clamp(100., 540.), 40.),
+                    egui::vec2((outer.width() - 760.).clamp(100., 540.), 40.),
                 );
                 let trail = format!("{}    ›    {}", title, sub);
                 let f = egui::FontId::proportional(14.);
@@ -2014,7 +2026,7 @@ impl Editor {
                 ui.scope_builder(
                     egui::UiBuilder::new()
                         .max_rect(egui::Rect::from_min_max(
-                            egui::pos2(outer.right() - 286., outer.top()),
+                            egui::pos2(outer.right() - 375., outer.top()),
                             outer.right_bottom(),
                         ))
                         .layout(egui::Layout::right_to_left(egui::Align::Center)),
@@ -2066,13 +2078,17 @@ impl Editor {
                                 self.stop()
                             }
                         } else {
+                            let ready = self.job.is_none();
+                            ui.add_enabled_ui(ready, |ui| self.server_menu(ui, "Server"));
                             let play = ui
                                 .add_enabled(
                                     ready,
-                                    egui::Button::new("       Play  ")
-                                        .min_size(egui::vec2(65., 32.)),
+                                    egui::Button::new("       Play client  ")
+                                        .min_size(egui::vec2(96., 32.)),
                                 )
-                                .on_hover_text("Play in a separate window (F5)");
+                                .on_hover_text(
+                                    "Check and run the client in a separate window (F5)",
+                                );
                             let origin = play.rect.left_center() + egui::vec2(7., 0.);
                             let start = origin - egui::vec2(0., 6.);
                             ui.painter().add(egui::Shape::line(
