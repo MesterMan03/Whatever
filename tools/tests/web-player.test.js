@@ -22,6 +22,32 @@ test("web mods have separate globals and no ambient browser or server APIs", () 
   expect(() => first("compile", "", 10)).toThrow("Unknown VM command");
 });
 
+test("graphics sends only the selected bytes through the browser guest", () => {
+  const calls = [];
+  const guest = guestFactory(guestModule, {
+    webHostJson(bytes) {
+      calls.push(JSON.parse(new TextDecoder().decode(bytes)));
+      return new TextEncoder().encode('{"value":7}');
+    },
+    webHostData(kind, meta, bytes) {
+      calls.push([kind, JSON.parse(new TextDecoder().decode(meta)), [...bytes]]);
+      return new Uint8Array();
+    },
+  })();
+  const entry = "scripts/index.js";
+  const source = `
+    import { Graphics } from "@whatever-engine/api";
+    const data = new Uint8Array([99, 10, 11, 12, 13, 99]);
+    Graphics.createBuffer({size: 8}).write(data.subarray(1, 5), 4);`;
+  guest("load_package", JSON.stringify({
+    mode: "client", entry, modules: { [entry]: source }, definitions: [],
+  }), 8);
+  expect(calls).toEqual([
+    { op: "graphics", action: "create", descriptor: { kind: "buffer", size: 8 } },
+    [4, { id: 7, offset: 4 }, [10, 11, 12, 13]],
+  ]);
+});
+
 test("the browser SDK can choose a local fallback without submitting worker jobs", () => {
   const requests = [];
   const guest = guestFactory(guestModule, {

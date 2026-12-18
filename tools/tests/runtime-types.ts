@@ -2,6 +2,35 @@ import { Component, Type, field, BuiltInComponents, Engine, Entity, EntityRef, P
 import { Input, Time, PressedKeys, type KeyCode } from "@whatever-engine/api";
 import { Orchestra, type Performance, type OrchestraStats } from "@whatever-engine/api";
 
+import { Graphics } from "@whatever-engine/api";
+
+function graphicsTypes() {
+  const values = new Float32Array(20);
+  const buffer = Graphics.createBuffer({size: values.byteLength, data: values});
+  const texture = Graphics.createTexture({width: 4, height: 4});
+  texture.writeRegion({x: 0, y: 1, width: 1, height: 1}, new Uint8Array(4));
+  const surface = Graphics.createSurface({name:"core:tile", texture, sampler:Graphics.createSampler()});
+  const feed: string = surface.name;
+  const depth = Graphics.createRenderTarget({width: 4, height: 4, format: "depth32float"});
+  const pipeline = Graphics.createPipeline({
+    shader: "core://shaders/strip.wgsl", topology: "triangle-strip", bindings: ["texture"],
+    buffers: [{stride: 80, stepMode: "instance", attributes: [{location: 0, format: "float32x4", offset: 0}]}],
+  });
+  const pass = Graphics.createRenderPass({depth, update: "manual", draws: [
+    {pipeline, buffers: [buffer], bindings: [texture], vertexCount: 6, instanceCount: 1},
+  ]});
+  pass.setDraws([{pipeline, buffers: [buffer], bindings: [texture], indices: {buffer, count: 4}}]);
+  pass.invalidate();
+  // @ts-expect-error Choose one draw range.
+  pass.setDraws([{pipeline, vertexCount: 3, indices: {buffer, count: 4}}]);
+  // @ts-expect-error A sampled texture is not a render attachment.
+  Graphics.createRenderPass({color: texture, draws: []});
+  const compute = Graphics.createComputePipeline({shader: "core://shaders/update.wgsl", bindings: ["writeStorage"]});
+  Graphics.createComputePass({pipeline: compute, bindings: [buffer], groups: [1,1,1]});
+  // @ts-expect-error Compute kernels cannot be used as raster pipelines.
+  pass.setDraws([{pipeline: compute, vertexCount: 3}]);
+}
+
 export const square = Orchestra.compose((a: number) => a * a);
 export const add = Orchestra.compose((a: number, b: number) => a + b);
 export const combine = Orchestra.compose(({ a, b }: { a: number; b: number }) => a + b);

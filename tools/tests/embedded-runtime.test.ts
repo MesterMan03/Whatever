@@ -671,6 +671,22 @@ const off = Engine.on("tick", event => {
   Engine.log("info","PORTABLE_OK");
 });`);
 });
+test("headless servers reject graphics resources in the embedded SDK", async () => {
+  await run(`
+    import { Engine, Graphics } from "@whatever-engine/api";
+    Engine.on("init", () => {
+      if (Graphics.available()) throw Error("Unexpected graphics device");
+      try {
+        Graphics.createBuffer({ size: 16 });
+      } catch (error) {
+        if (!String(error).includes("graphics requires a client")) throw error;
+        Engine.log("info", "SERVER_GRAPHICS_DISABLED");
+        return;
+      }
+      throw Error("Graphics allocation on a server");
+    });
+  `, {}, "SERVER_GRAPHICS_DISABLED");
+});
 test("game services are inert on servers in the embedded SDK", async () => {
   await run(`
     import { Achievements, Leaderboards, GameServices, Steam, GameCenter, Engine } from "@whatever-engine/api";
