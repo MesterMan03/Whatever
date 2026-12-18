@@ -684,7 +684,7 @@ mod tests {
         )?;
         Ok(())
     }
-    #[cfg(windows)]
+    #[cfg(all(windows, feature = "native-play-probe"))]
     #[test]
     #[ignore = "requires a disposable game, a desktop player and a graphics device"]
     fn native_play_frame_times() -> anyhow::Result<()> {

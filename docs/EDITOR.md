@@ -449,6 +449,15 @@ hosts. Snapshots use a bounded latest-state mailbox; socket reads/writes run on
 background threads. Normal games without editor connection variables open no
 editor listener or control endpoint.
 
+### Measuring Play frame times on Windows
+
+The automated CPU test exercises Studio with 2,000 sprites. To measure a running player
+and confirm a live inspector edit, use a Windows desktop with a graphics device. Set
+`WHATEVER_FRAME_PROJECT` to a disposable project with an entity in its initial scene,
+`WHATEVER_TEST_PLAYER` to the matching player executable and `WHATEVER_BACKGROUND_TEST=1`.
+Run `cargo test --workspace --release --locked --features whatever-editor/native-play-probe native_play_frame_times -- --ignored --nocapture`.
+The probe opens Studio and the player, discards warm-up frames and reports 300 frame intervals.
+
 ## Editor distributions and installers
 
 `.github/workflows/editor.yml` builds, tests and packages native editor
