@@ -1,7 +1,39 @@
 use std::collections::HashSet;
-use whatever_engine::script::ipc::{InputMode, PointerInput};
+use whatever_engine::script::ipc::{InputMode, PointerInput, TouchInput, TouchPhase};
 use winit::event::MouseButton;
 use winit::keyboard::KeyCode;
+
+pub fn contact(touch: winit::event::Touch, height: u32, contacts: &[TouchInput]) -> TouchInput {
+    use winit::event::TouchPhase as Phase;
+    let id = touch.id as i32;
+    let phase = match touch.phase {
+        Phase::Started => TouchPhase::Began,
+        Phase::Moved => TouchPhase::Moved,
+        Phase::Ended => TouchPhase::Ended,
+        Phase::Cancelled => TouchPhase::Cancelled,
+    };
+    let scale = 720. / height.max(1) as f32;
+    let position = [
+        touch.location.x as f32 * scale,
+        touch.location.y as f32 * scale,
+    ];
+    let previous = contacts
+        .iter()
+        .rev()
+        .find(|c| c.id == id && phase != TouchPhase::Began)
+        .map_or(position, |c| c.position);
+    TouchInput {
+        id,
+        phase,
+        position,
+        delta: [position[0] - previous[0], position[1] - previous[1]],
+        pressure: touch
+            .force
+            .map_or(1., |force| force.normalized().clamp(0., 1.) as f32),
+        // winit does not distinguish a stylus from a finger here.
+        pen: false,
+    }
+}
 
 pub struct InputState {
     pub keys_pressed: HashSet<KeyCode>,
@@ -43,12 +75,17 @@ impl InputState {
         if !enabled || height == 0 || !matches!(self.mode, InputMode::Pointer | InputMode::Text) {
             *sink = None;
             s.down = false;
+            s.secondary = false;
+            s.middle = false;
         } else {
             let p = sink.get_or_insert_with(Default::default);
             let scale = 720. / height as f32;
             p.x = s.x * scale;
             p.y = s.y * scale;
             p.width = width as f32 * scale;
+            p.pixel_height = height;
+            p.secondary = s.secondary;
+            p.middle = s.middle;
             p.inside = s.inside;
             p.down = s.down;
             p.pressed |= s.pressed;
@@ -73,6 +110,13 @@ impl InputState {
     }
 
     pub fn mouse_button(&mut self, button: MouseButton, pressed: bool) {
+        if self.pointing() {
+            match button {
+                MouseButton::Right => self.pointer.secondary = pressed,
+                MouseButton::Middle => self.pointer.middle = pressed,
+                _ => {}
+            }
+        }
         if self.pointing() && button == MouseButton::Left {
             self.pointer.pressed |= pressed && !self.pointer.down;
             self.pointer.released |= !pressed && self.pointer.down;
@@ -129,6 +173,39 @@ impl Default for InputState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn touch_motion_uses_pointer_space_and_keeps_pressure() {
+        let mut touch = winit::event::Touch {
+            device_id: winit::event::DeviceId::dummy(),
+            phase: winit::event::TouchPhase::Started,
+            location: winit::dpi::PhysicalPosition::new(200., 120.),
+            force: Some(winit::event::Force::Normalized(0.35)),
+            id: 8,
+        };
+        let first = contact(touch, 1440, &[]);
+        assert_eq!(first.position, [100., 60.]);
+        assert_eq!(first.pressure, 0.35);
+        touch.location.x += 8.;
+        touch.phase = winit::event::TouchPhase::Moved;
+        assert_eq!(contact(touch, 1440, &[first]).delta, [4., 0.]);
+    }
+    #[test]
+    fn pointer_mode_reports_secondary_buttons_and_physical_height() {
+        let mut input = InputState::new();
+        input.mode = InputMode::Pointer;
+        input.mouse_button(MouseButton::Right, true);
+        input.mouse_button(MouseButton::Middle, true);
+        let mut p = None;
+        input.sync_pointer(&mut p, 1920, 1080, true);
+        assert!(
+            p.as_ref()
+                .is_some_and(|p| p.secondary && p.middle && p.pixel_height == 1080 && !p.down)
+        );
+        input.sync_pointer(&mut p, 1920, 1080, false);
+        input.sync_pointer(&mut p, 1920, 1080, true);
+        assert!(p.is_some_and(|p| !p.secondary && !p.middle));
+    }
+
     #[test]
     fn quick_click_survives_release_but_capture_loss_discards_it() {
         let mut input = InputState::new();

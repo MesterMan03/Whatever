@@ -1,4 +1,5 @@
 use whatever_engine::script::ipc::InputMode;
+mod batch;
 mod bootstrap;
 mod frame_acquirer;
 mod input;
@@ -335,7 +336,8 @@ impl Engine {
                 }
             }
 
-            let paint_jobs = egui_ctx.tessellate(full_output.shapes, full_output.pixels_per_point);
+            let mut paint_jobs = egui_ctx.tessellate(full_output.shapes, full_output.pixels_per_point);
+            batch::batch(&mut paint_jobs, full_output.pixels_per_point);
 
             Some((
                 paint_jobs,
@@ -699,6 +701,8 @@ impl Engine {
                     self.input.mode = mode;
                     self.input.mouse_delta = (0., 0.);
                     self.input.pointer.down = false;
+                    self.input.pointer.secondary = false;
+                    self.input.pointer.middle = false;
                     self.input.pointer.text.clear();
                     self.set_cursor_captured(
                         mode == InputMode::Game
@@ -774,6 +778,8 @@ impl Engine {
         self.input.keys_pressed.clear();
         self.input.clear_mouse_buttons();
         self.input.pointer.down = false;
+        self.input.pointer.secondary = false;
+        self.input.pointer.middle = false;
         self.input.pointer.text.clear();
         self.input.mouse_delta = (0., 0.);
         self.set_cursor_captured(
@@ -819,6 +825,9 @@ impl Engine {
             };
             input.unfocused = !self.focused || self.suspended;
             input.console_open = captured_by_ui;
+            if captured_by_ui || input.unfocused {
+                input.touches.clear();
+            }
             input.update_keys(keys);
             if let Some(window) = &self.window {
                 let size = window.inner_size();
@@ -1144,6 +1153,19 @@ impl ApplicationHandler for Engine {
                     event_loop.exit();
                     self.sync_input();
                     return;
+                }
+            }
+            WindowEvent::Touch(touch)
+                if self.focused
+                    && !self.suspended
+                    && !self.console.is_open
+                    && !self.profiler.interactive() =>
+            {
+                if let Some(window) = &self.window
+                    && let Ok(mut input) = self.simulation.shared.input.lock()
+                {
+                    let event = input::contact(touch, window.inner_size().height, &input.touches);
+                    input.push_touch(event);
                 }
             }
             WindowEvent::CursorMoved { position, .. } => {

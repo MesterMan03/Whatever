@@ -292,6 +292,9 @@ export interface PointerInput {
   readonly x: number;
   readonly y: number;
   readonly width: number;
+  readonly pixelHeight?: number;
+  readonly secondary?: boolean;
+  readonly middle?: boolean;
   readonly inside: boolean;
   readonly down: boolean;
   readonly pressed: boolean;
