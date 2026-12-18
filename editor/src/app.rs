@@ -119,6 +119,9 @@ pub fn run() -> anyhow::Result<()> {
             if let Some(target) = option("--target")? {
                 project.build.target = target.parse()?;
             }
+            if let Some(value) = option("--sub-platform")? {
+                project.select_distribution(value)?;
+            }
             let kit = option("--runtime")?.map(Path::new);
             if project.build.encrypt_packs && project.build.target.supports_password() {
                 project.build.password =
@@ -139,22 +142,6 @@ pub fn run() -> anyhow::Result<()> {
     }
     let menus = Menus::new()?;
     let mut builder = EventLoop::builder();
-    #[cfg(windows)]
-    {
-        use winit::platform::windows::EventLoopBuilderExtWindows;
-        let bar = menus.bar.clone();
-        let shortcuts = Arc::clone(&menus.shortcuts);
-        builder.with_msg_hook(move |message| {
-            use windows::Win32::UI::WindowsAndMessaging::{HACCEL, MSG, TranslateAcceleratorW};
-            // Muda's native accelerator table must participate in winit's Win32 message loop.
-            unsafe {
-                let message = message as *const MSG;
-                shortcuts.load(std::sync::atomic::Ordering::Relaxed)
-                    && TranslateAcceleratorW((*message).hwnd, HACCEL(bar.haccel() as _), message)
-                        != 0
-            }
-        });
-    }
     #[cfg(target_os = "macos")]
     {
         use winit::platform::macos::EventLoopBuilderExtMacOS;
@@ -249,6 +236,7 @@ struct Editor {
     inspector_entity: Option<SceneEntity>,
     inspector_error: Option<String>,
     inspector_dirty: bool,
+    inspector_drag_start: Option<f64>,
     renderer: Option<Renderer>,
     window: Option<Arc<Window>>,
     ctx: egui::Context,
@@ -261,11 +249,9 @@ struct Editor {
     job_label: String,
     player: Option<Child>,
     player_messages: Option<mpsc::Receiver<String>>,
-    player_host: Option<player::EmbeddedWindow>,
-    player_detached: bool,
     jsc_play_trusted: bool,
+    distribution: ui::Distribution,
     build_target: BuildTarget,
-    build_destination: Option<PathBuf>,
     build_kit: Option<PathBuf>,
     show_settings: bool,
     show_new_project: bool,
@@ -327,6 +313,7 @@ impl Editor {
             inspector_entity: None,
             inspector_error: None,
             inspector_dirty: false,
+            inspector_drag_start: None,
             renderer: None,
             window: None,
             ctx: egui::Context::default(),
@@ -339,11 +326,9 @@ impl Editor {
             job_label: String::new(),
             player: None,
             player_messages: None,
-            player_host: None,
-            player_detached: false,
             jsc_play_trusted: false,
-            build_target: BuildTarget::default(),
-            build_destination: None,
+            distribution: Default::default(),
+            build_target: BuildTarget::default().concrete(),
             build_kit: None,
             show_settings: false,
             show_new_project: false,
@@ -440,6 +425,11 @@ impl Editor {
                     self.job = None;
                     match result {
                         Ok(path) => {
+                            if let Some(p) = &mut self.project
+                                && let Ok(saved) = Project::open(&p.path)
+                            {
+                                p.build.numbers = saved.build.numbers;
+                            }
                             self.status = format!("Build complete — {}", display_path(&path));
                             if let Some(dialog) = self.studio.export.as_mut() {
                                 dialog.finished(&path);
@@ -520,13 +510,6 @@ impl Editor {
                 self.browser_tab = browser::BrowserTab::Log;
             }
         }
-        #[cfg(any(windows, target_os = "macos"))]
-        if let Some(menus) = &self.menus {
-            menus.shortcuts.store(
-                !self.flight.active() && !self.input_blocked() && !self.ctx.wants_keyboard_input(),
-                std::sync::atomic::Ordering::Relaxed,
-            );
-        }
         self.poll_live();
         let actions = self
             .menus
@@ -538,17 +521,6 @@ impl Editor {
             .as_mut()
             .context("input state")?
             .take_egui_input(self.window.as_ref().context("window")?);
-        let editing = !actions.is_empty()
-            || !input.events.is_empty()
-            || self.gizmo_drag.is_some()
-            || self.inspector_dirty;
-        let live_before = editing
-            .then(|| {
-                self.live
-                    .as_ref()
-                    .and_then(|_| self.document.as_ref().map(|d| d.scene.clone()))
-            })
-            .flatten();
         for action in actions {
             if self.has_dialog() {
                 continue;
@@ -558,10 +530,8 @@ impl Editor {
         }
         let ctx = self.ctx.clone();
         let output = ctx.run(input, |ctx| self.ui(ctx));
-        if let Some(before) = live_before
-            && (self.preview_dirty || self.document.as_ref().is_some_and(|d| d.dirty))
-        {
-            let result = self.live_changes(&before);
+        if self.live.is_some() {
+            let result = self.live_changes();
             self.report(result);
         }
 
@@ -597,64 +567,33 @@ impl Editor {
                 }
             }
             self.world = world;
+            if let Some(preview) = &mut self.studio.preview
+                && std::mem::take(&mut preview.fit)
+            {
+                if let Some(doc) = &mut self.document
+                    && !doc.scene.entities.is_empty()
+                {
+                    doc.selected = vec![0];
+                }
+                self.frame_group();
+                self.sync_selection();
+            }
             self.preview_dirty = false;
         }
-        if let (Some(child), Some(window)) = (&self.player, &self.window) {
-            if !self.player_detached && self.player_host.is_none() {
-                match player::EmbeddedWindow::attach(child.id(), window) {
-                    Ok(host) => {
-                        if host.is_some() {
-                            self.status = "Playing in editor viewport".into();
-                        }
-                        self.player_host = host;
-                    }
-                    Err(error) => {
-                        self.status = format!(
-                            "Embedded Play unavailable: {error}. Player remains in its own window."
-                        );
-                        self.player_detached = true;
-                    }
-                }
-            }
-            let host_visible = self.view == live::View::Play
-                && !self.has_dialog()
-                && !egui::Popup::is_any_open(&self.ctx);
-            if let Some(host) = &mut self.player_host {
-                host.layout(self.viewport, output.pixels_per_point);
-                host.visible(host_visible);
-            }
-        }
-        let covered = self.player_host.is_some()
-            && self.view == live::View::Play
-            && !self.player_detached
-            && !self.has_dialog()
-            && !egui::Popup::is_any_open(&self.ctx);
-        if !covered {
+        let rendering_scene = self.view == live::View::Scene;
+        if rendering_scene {
             self.sync_live_renderer();
         }
-        let game_camera = if self.view == live::View::Play {
-            self.live.as_ref().and_then(|s| s.camera).and_then(|id| {
-                if !self.world.is_active(&id) {
-                    return None;
-                }
-                Some((
-                    self.world.world_transform(&id)?,
-                    self.world.camera_components.get(&id.index)?.clone(),
-                ))
-            })
-        } else {
-            self.scene_camera()
-        };
+        let game_camera = self.scene_camera();
         let position = game_camera
             .as_ref()
             .map(|(pose, _)| Vec3::from(pose.position))
             .unwrap_or_else(|| self.camera_position());
         let renderer = self.renderer.as_mut().context("renderer")?;
         renderer.configure_camera(game_camera.as_ref().map(|(_, cam)| cam));
-        // Avoid two synchronized swapchains blocking the parent and child input queues.
-        renderer.ctx.set_vsync(self.player_host.is_none());
-        if !covered {
+        if rendering_scene {
             renderer.update_lighting(engine::renderer::collect_lights(&self.world));
+            renderer.sync_panels(&self.world, &self.vfs);
         }
         let ppp = output.pixels_per_point;
         let viewport = viewport::physical_viewport(
@@ -663,28 +602,15 @@ impl Editor {
             [renderer.ctx.config.width, renderer.ctx.config.height],
         );
         let vp = viewport
-            .filter(|_| !covered)
-            .and_then(|[_, _, width, height]| {
+            .filter(|_| rendering_scene)
+            .map(|[_, _, width, height]| {
+                let aspect = width as f32 / height as f32;
                 if let Some((pose, camera)) = &game_camera {
-                    return Some({
-                        engine::renderer::view_proj_from_entity(
-                            pose,
-                            camera,
-                            width as f32 / height as f32,
-                        )
-                    });
+                    engine::renderer::view_proj_from_entity(pose, camera, aspect)
+                } else {
+                    Mat4::perspective_rh(45_f32.to_radians(), aspect, 0.01, 100000.0)
+                        * Mat4::look_at_rh(position, self.target, Vec3::Y)
                 }
-                if self.view == live::View::Play {
-                    return None;
-                }
-                Some(
-                    Mat4::perspective_rh(
-                        45_f32.to_radians(),
-                        width as f32 / height as f32,
-                        0.01,
-                        100000.0,
-                    ) * Mat4::look_at_rh(position, self.target, Vec3::Y),
-                )
             });
         let egui = EguiOutput {
             paint_jobs: ctx.tessellate(output.shapes, ppp),
@@ -694,7 +620,6 @@ impl Editor {
                 pixels_per_point: ppp,
             },
         };
-        renderer.sync_panels(&self.world, &self.vfs);
         renderer.render_viewport(vp, vp.map(|_| position), Some(&egui), &self.vfs, viewport)
     }
     fn camera_position(&self) -> Vec3 {
@@ -718,16 +643,22 @@ impl ApplicationHandler for Editor {
         let result = (|| -> anyhow::Result<()> {
             let icon =
                 winit::window::Icon::from_rgba(engine::project::default_icon_rgba(64), 64, 64)?;
-            let window = Arc::new(
-                event_loop.create_window(
-                    Window::default_attributes()
-                        .with_title("Whatever Editor")
-                        .with_maximized(true)
-                        .with_window_icon(Some(icon))
-                        .with_inner_size(winit::dpi::LogicalSize::new(1440.0, 850.0))
-                        .with_min_inner_size(winit::dpi::LogicalSize::new(1080.0, 700.0)),
-                )?,
-            );
+            let attrs = Window::default_attributes()
+                .with_title("Whatever Editor")
+                .with_maximized(true)
+                .with_window_icon(Some(icon))
+                .with_inner_size(winit::dpi::LogicalSize::new(1440.0, 850.0))
+                .with_min_inner_size(winit::dpi::LogicalSize::new(1080.0, 700.0));
+            #[cfg(all(windows, test))]
+            let attrs = {
+                use winit::platform::windows::WindowAttributesExtWindows;
+                attrs
+                    .with_maximized(false)
+                    .with_active(false)
+                    .with_skip_taskbar(true)
+                    .with_position(winit::dpi::PhysicalPosition::new(-20000, -20000))
+            };
+            let window = Arc::new(event_loop.create_window(attrs)?);
             if let Some(menus) = &self.menus {
                 menus.attach(&window)?;
             }
@@ -791,7 +722,7 @@ impl ApplicationHandler for Editor {
             }
         ) && let Some(window) = &self.window
         {
-            player::EmbeddedWindow::focus_editor(window);
+            player::focus_editor(window);
         }
         if let (Some(state), Some(window)) = (&mut self.state, &self.window) {
             let _ = state.on_window_event(window, &event);
@@ -807,8 +738,14 @@ impl ApplicationHandler for Editor {
                 }
             }
             WindowEvent::RedrawRequested => {
-                self.next_redraw =
-                    std::time::Instant::now() + std::time::Duration::from_secs_f64(1.0 / 60.0);
+                let frame = std::time::Duration::from_secs_f64(1.0 / 60.0);
+                let now = std::time::Instant::now();
+                // Anchor successive deadlines so OS wake-up jitter doesn't accumulate.
+                self.next_redraw = if now >= self.next_redraw + frame || now < self.next_redraw {
+                    now + frame
+                } else {
+                    self.next_redraw + frame
+                };
                 if let Err(error) = self.redraw() {
                     self.status = format!("{error:#}");
                 }

@@ -18,6 +18,15 @@ pub fn installation_root() -> anyhow::Result<PathBuf> {
     }
     let executable = std::env::current_exe()?;
     let parent = executable.parent().context("executable has no parent")?;
+    #[cfg(target_os = "macos")]
+    if parent.ends_with("Contents/MacOS")
+        && let Some(contents) = parent.parent()
+    {
+        let resources = contents.join("Resources");
+        if resources.join("whatever.wproject").is_file() {
+            return Ok(resources);
+        }
+    }
     for directory in [Some(parent), parent.parent()].into_iter().flatten() {
         if directory.join("whatever.wproject").is_file()
             || directory.join("mods/core/mod.toml").is_file()
@@ -245,6 +254,7 @@ impl GameSource {
         let mut registry = ModRegistry::new();
         let mut directories = self.directories.clone();
         if let Some(p) = &project {
+            registry.build_number = Some(p.build_number());
             registry.game = Some((p.game_id(), p.build.version.clone()));
             p.add_installed_mods(&mut directories, &mut registry)?;
         }

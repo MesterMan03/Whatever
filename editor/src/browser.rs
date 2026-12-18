@@ -1,5 +1,25 @@
 use super::*;
 
+pub(super) fn file_order(name: &str, directory: bool) -> (bool, String, String, String) {
+    let file = Path::new(name);
+    (
+        !directory,
+        if directory {
+            String::new()
+        } else {
+            file.extension()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_lowercase()
+        },
+        file.file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_lowercase(),
+        name.to_lowercase(),
+    )
+}
+
 // Keep full timestamps in Copy log, but leave room for the message on screen.
 fn console_text(line: &str) -> egui::RichText {
     let text = if let Some((stamp, message)) = line.split_once(' ')
@@ -127,17 +147,27 @@ pub(super) fn icon(ui: &egui::Ui, c: egui::Pos2, r: f32, name: &str) {
             ));
         }
         "MOD" => {
-            for x in [-0.96, -0.12] {
-                p.add(egui::Shape::line(
-                    vec![
-                        at(x + 0.12, -0.7),
-                        at(x, 0.67),
-                        at(x + 0.2, 0.67),
-                        at(x + 0.94, -0.7),
-                    ],
-                    Stroke::new(r * 0.35, studio::BLUE),
-                ));
-            }
+            // Share one Studio texture per egui context across the toolbar,
+            // welcome screen and project files.
+            let key = egui::Id::new("studio_icon");
+            let texture = ui
+                .ctx()
+                .data(|d| d.get_temp::<egui::TextureHandle>(key))
+                .unwrap_or_else(|| {
+                    let rgba = engine::project::default_icon_rgba(64);
+                    let image = egui::ColorImage::from_rgba_unmultiplied([64, 64], &rgba);
+                    let texture =
+                        ui.ctx()
+                            .load_texture("Studio icon", image, egui::TextureOptions::LINEAR);
+                    ui.ctx().data_mut(|d| d.insert_temp(key, texture.clone()));
+                    texture
+                });
+            p.image(
+                texture.id(),
+                rect,
+                Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
+                Color32::WHITE,
+            );
         }
         "SHADER" => {
             for (x, y) in [(0., -1.), (1., 0.), (0., 1.), (-1., 0.)] {
@@ -493,13 +523,16 @@ impl Editor {
                                     let result = if !relative.starts_with("changes/")
                                         && path.extension().is_some_and(|e| e == "wprefab")
                                     {
+                                        self.restore_preview();
                                         self.place_prefab(&uri)
                                     } else if path.extension().is_some_and(|e| e == "wasset") {
                                         self.start_library_import(path.clone(), None, false)
                                     } else if scene {
                                         self.request_scene(&path)
                                     } else {
-                                        if matches!(
+                                        if relative.starts_with("changes/patch/") {
+                                            Ok(())
+                                        } else if matches!(
                                             path.extension().and_then(|v| v.to_str()),
                                             Some(
                                                 "ts" | "js"

@@ -1,9 +1,11 @@
 use anyhow::{Context, ensure};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use whatever_engine::project::{self, BuildTarget, Project, RuntimeFiles, ScriptVm, export_files};
+use whatever_engine::project::{
+    self, BuildTarget, Distribution, Project, RuntimeFiles, ScriptVm, export_files_with,
+};
 
-fn run(
+pub(super) fn run(
     command: &mut Command,
     description: &str,
     progress: &mut impl FnMut(String),
@@ -171,11 +173,53 @@ pub fn build_game(
     destination: &Path,
     mut progress: impl FnMut(String),
 ) -> anyhow::Result<PathBuf> {
-    if project.build.target == BuildTarget::Web {
-        return crate::web::export(project, runtime_kit, destination, progress);
+    // Serialize builds of one project, including builds from a second Studio or wmod.
+    let directory = project.path.parent().context("missing project directory")?;
+    let lock = whatever_engine::sandbox::resolve_contained(directory, ".whatever/build.lock")?;
+    std::fs::create_dir_all(lock.parent().context("missing local settings directory")?)?;
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(lock)?;
+    lock.try_lock()
+        .context("This project is already building")?;
+    let target = project.build.target;
+    let mut source = Project::open(&project.path)?;
+    let number = source.next_number(target)?;
+    progress(format!("{} · build {number}", target.concrete().label()));
+    let mut request = project.clone();
+    request.build.numbers.clear();
+    request.build.number = Some(number);
+    if target == BuildTarget::Android {
+        request.platform.android.version_code = Some(number);
     }
+    let output = export_request(&request, runtime_kit, destination, progress)?;
+    // Re-read to preserve changes to project settings made while exporting.
+    source
+        .record_build(target, number)
+        .context("Export finished but the project counter could not be saved")?;
+    Ok(output)
+}
+
+fn export_request(
+    project: &Project,
+    runtime_kit: Option<&Path>,
+    destination: &Path,
+    mut progress: impl FnMut(String),
+) -> anyhow::Result<PathBuf> {
+    let store = if project.distribution() == Distribution::MicrosoftStore {
+        Some(crate::microsoft_store::Package::prepare(project)?)
+    } else {
+        None
+    };
     let target = project.build.target;
     let mut request = project.clone();
+    // Keep platform credentials and mappings out of unrelated builds.
+    request.platform = project.platform.for_export(target, project.distribution());
+    if target == BuildTarget::Web {
+        return crate::web::export(&request, runtime_kit, destination, progress);
+    }
     if !target.supports_jsc() && request.build.script_vm == ScriptVm::JscTrusted {
         progress(format!(
             "{} uses QuickJS. Keeping the project's desktop preference.",
@@ -198,16 +242,24 @@ pub fn build_game(
     if matches!(target, BuildTarget::Android | BuildTarget::Ios) {
         return crate::mobile::export(project, runtime_kit, destination, progress);
     }
-    if runtime_kit.is_some() || !target.is_host() {
-        let kit = crate::kits::resolve(target, runtime_kit, &mut progress)?;
+    // Keep an imported kit alive until its binaries have been staged.
+    let kit;
+    let files = if runtime_kit.is_some() || !target.is_host() {
+        kit = crate::kits::resolve(target, runtime_kit, &mut progress)?;
         progress("Packaging game with the selected player…".into());
-        return project::export(project, &kit.root, destination);
-    }
-    progress("Validating project and scenes…".into());
-    let project = project.for_build()?;
-    let files = prepare(true, vm, &mut progress)?;
+        RuntimeFiles::from_bundle(&kit.root, target)?
+    } else {
+        progress("Validating project and scenes…".into());
+        project.for_build()?;
+        prepare(true, vm, &mut progress)?
+    };
     progress("Packaging mods and branding the launcher…".into());
-    let output = export_files(&project, &files, destination)?;
+    let output = export_files_with(project, &files, destination, |layout, launcher| {
+        if let Some(store) = store {
+            store.pack(layout, launcher, &mut progress)?;
+        }
+        Ok(())
+    })?;
     progress(format!(
         "Build complete: {}",
         project::display_path(&output)

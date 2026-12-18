@@ -1,4 +1,4 @@
-use super::{BuildTarget, Project, ScriptVm};
+use super::{BuildTarget, Distribution, Project, ScriptVm};
 use anyhow::{Context, ensure};
 use std::path::{Path, PathBuf};
 
@@ -121,6 +121,21 @@ pub fn export_files(
     files: &RuntimeFiles,
     destination: &Path,
 ) -> anyhow::Result<PathBuf> {
+    ensure!(
+        project.distribution() != Distribution::MicrosoftStore,
+        "Microsoft Store packages require the project build service"
+    );
+    export_files_with(project, files, destination, |_, _| Ok(()))
+}
+
+/// Run the platform packager on the complete desktop layout before replacing a
+/// previous build. Failed packaging leaves the destination and counter intact.
+pub fn export_files_with(
+    project: &Project,
+    files: &RuntimeFiles,
+    destination: &Path,
+    finish: impl FnOnce(&Path, &str) -> anyhow::Result<()>,
+) -> anyhow::Result<PathBuf> {
     let project = project.for_build()?;
     let target = project.build.target;
     ensure!(
@@ -200,8 +215,7 @@ pub fn export_files(
         }
     }
     #[cfg(not(target_os = "ios"))]
-    if project.platform.steam_app_id.is_some()
-        && target.arch() == "x86_64"
+    if let Some(app) = project.platform.steam.app_id
         && let Some((bridge, _, sdk)) = whatever_platform::gaming::steam_files(target.os())
     {
         let source = files.player.with_file_name(bridge);
@@ -209,9 +223,10 @@ pub fn export_files(
         copy_tree(&source, &bin.join(bridge))
             .with_context(|| format!("missing {bridge} in the player kit"))?;
         let path = super::steam_sdk::resolve(project.build.steam_sdk.as_deref())
-            .context("Choose the Steamworks SDK in Platforms, or set STEAM_SDK_LOCATION or WHATEVER_STEAM_SDK_ZIP")?;
+            .context("Choose the Steamworks SDK in Build, or set STEAM_SDK_LOCATION or WHATEVER_STEAM_SDK_ZIP")?;
         let bytes = super::steam_sdk::read_api(&path, target.os())?;
         std::fs::write(bin.join(sdk), bytes)?;
+        std::fs::write(stage.join("steam_appid.txt"), format!("{app}\n"))?;
         dependencies.extend([bin.join(bridge), bin.join(sdk)]);
     }
     if project.build.script_vm == ScriptVm::JscTrusted {
@@ -237,7 +252,7 @@ pub fn export_files(
         name: project.name.clone(),
         mods: Vec::new(),
         build: project.build.clone(),
-        platform: project.platform.clone(),
+        platform: project.platform.for_export(target, project.distribution()),
         path: stage.join("whatever.wproject"),
     };
     deployed.build.icon = Some("branding/icon.png".into());
@@ -258,10 +273,19 @@ pub fn export_files(
         stage.join("build.json"),
         serde_json::to_vec_pretty(&serde_json::json!({
             "game": {"id":project.game_id(),"name":project.name}, "version": 1, "engine_version": env!("CARGO_PKG_VERSION"),
-            "os": target.os(), "arch": target.arch(), "mods": versions,
+            "sub_platform": project.distribution().id(), "build_number": project.build_number(), "os": target.os(), "arch": target.arch(), "mods": versions,
             "script_vm": project.build.script_vm
         }))?,
     )?;
+    if project.distribution() == Distribution::Xcode {
+        ensure!(
+            target.os() == "macos"
+                && !project.build.encrypt_packs
+                && project.platform.steam.app_id.is_none(),
+            "Xcode requires an unencrypted macOS export without Steam"
+        );
+        super::macos::write_project(&project, &stage)?;
+    }
     if target.suffix().is_empty() {
         #[cfg(unix)]
         for file in [stage.join(&game_executable), stage.join("bin/Whatever")] {
@@ -278,6 +302,7 @@ pub fn export_files(
             )?;
         }
     }
+    finish(&stage, &game_executable)?;
     publish(&stage, &destination)?;
     Ok(destination)
 }

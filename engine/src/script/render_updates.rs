@@ -32,6 +32,55 @@ impl RenderCommand {
         commands
     }
 
+    /// Compare only renderable rows. World poses include inherited motion, so each
+    /// descendant needs one comparison even if many ancestors moved together.
+    pub fn between(before: &World, after: &World) -> Vec<Self> {
+        fn visible(world: &World, id: &EntityId) -> bool {
+            let i = &id.index;
+            (world.mesh_renderers.contains_key(i)
+                || world.sprite_renderers.contains_key(i)
+                || world.text_renderers.contains_key(i))
+                && world.transforms.contains_key(i)
+                && world.is_active(id)
+        }
+        let mut commands = Vec::new();
+        for id in before.allocator.alive_entity_ids() {
+            if !visible(before, &id) {
+                continue;
+            }
+            let i = &id.index;
+            if !after.is_alive(&id) || !visible(after, &id) {
+                Self::entity(before, id, true, &mut commands);
+                continue;
+            }
+            if before.sprite_renderers.contains_key(i) && !after.sprite_renderers.contains_key(i) {
+                commands.push(Self::RemoveSprite { entity_idx: *i });
+            }
+            if before.mesh_renderers.contains_key(i) && !after.mesh_renderers.contains_key(i) {
+                commands.push(Self::RemoveMesh { entity_idx: *i });
+            }
+            if before.text_renderers.contains_key(i) && !after.text_renderers.contains_key(i) {
+                commands.push(Self::RemoveText { entity_idx: *i });
+            }
+        }
+        for id in after.allocator.alive_entity_ids() {
+            if !visible(after, &id) {
+                continue;
+            }
+            let i = &id.index;
+            if !before.is_alive(&id)
+                || !visible(before, &id)
+                || before.sprite_renderers.get(i) != after.sprite_renderers.get(i)
+                || before.mesh_renderers.get(i) != after.mesh_renderers.get(i)
+                || before.text_renderers.get(i) != after.text_renderers.get(i)
+                || before.world_transform(&id) != after.world_transform(&id)
+            {
+                Self::entity(after, id, false, &mut commands);
+            }
+        }
+        commands
+    }
+
     /// Capture before deleting ECS entities, while their renderer components still exist.
     pub fn remove_hierarchy(world: &World, roots: impl IntoIterator<Item = EntityId>) -> Vec<Self> {
         let mut commands = Vec::new();

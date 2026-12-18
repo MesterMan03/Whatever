@@ -115,7 +115,24 @@ fn rows(
     dragging: &mut Option<Vec<usize>>,
     hits: &mut Vec<(egui::Rect, Vec<usize>)>,
 ) {
+    // Skip contiguous runs of leaf rows above and below the viewport. Keep
+    // branches in the traversal so expansion, scrolling and selection stay stable.
+    let stride = 26.0 + ui.spacing().item_spacing.y;
+    let mut skipped = 0;
     for (index, entity) in items.iter().enumerate() {
+        let y = ui.cursor().top() + skipped as f32 * stride;
+        if entity.children.is_empty()
+            && (y + stride < ui.clip_rect().top() || y > ui.clip_rect().bottom())
+            && !(selected.strip_prefix(prefix) == Some(&[index][..]))
+        {
+            skipped += 1;
+            continue;
+        }
+        if skipped > 0 {
+            ui.add_space(skipped as f32 * stride);
+            ui.skip_ahead_auto_ids(skipped);
+            skipped = 0;
+        }
         let mut path = prefix.to_vec();
         path.push(index);
         let state = ui.make_persistent_id("scene_tree");
@@ -331,6 +348,10 @@ fn rows(
             );
         }
     }
+    if skipped > 0 {
+        ui.add_space(skipped as f32 * stride);
+        ui.skip_ahead_auto_ids(skipped);
+    }
 }
 
 impl Editor {
@@ -339,12 +360,8 @@ impl Editor {
             ui.disable();
         }
         ui.spacing_mut().item_spacing.y = 2.;
-        ui.ctx().data_mut(|d| {
-            d.insert_temp(
-                egui::Id::new("studio_read_only"),
-                self.studio.root.is_some(),
-            )
-        });
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(egui::Id::new("studio_read_only"), self.scene_readonly()));
         let mut events = Vec::new();
         let mut hits = Vec::new();
         if let Some(doc) = &self.document {
@@ -401,7 +418,7 @@ impl Editor {
                     doc.scene.entities.len(),
                 ));
             }
-            if self.studio.root.is_none()
+            if !self.scene_readonly()
                 && !self.input_blocked()
                 && let Some((start, end)) = pointer_gesture(ui.ctx(), &mut self.hierarchy_press)
                 && ui.ctx().layer_id_at(start) == Some(ui.layer_id())
@@ -576,7 +593,11 @@ impl Editor {
                 .pointer_hover_pos()
                 .is_some_and(|p| p.x < self.viewport.left());
         }
-        if !self.hierarchy_focused {
+        if !self.hierarchy_focused
+            && !ctx
+                .pointer_hover_pos()
+                .is_some_and(|p| self.viewport.contains(p))
+        {
             return;
         }
         for event in ctx.input(|i| i.events.clone()) {

@@ -245,8 +245,8 @@ export function collectNativeLibraries(
   const extensions: string[] = [];
   // The optional bridge has a separate lifetime. Only Steam exports supply
   // Valve's binary, so don't walk its imports or add it to the base closure.
-  const bridge = process.platform === "win32" ? "whatever_steam.dll" : "libwhatever_steam.so";
-  if (process.arch === "x64" && ["win32", "linux"].includes(process.platform) &&
+  const bridge = process.platform === "win32" ? "whatever_steam.dll" : process.platform === "darwin" ? "libwhatever_steam.dylib" : "libwhatever_steam.so";
+  if ((process.platform === "darwin" || (process.arch === "x64" && ["win32", "linux"].includes(process.platform))) &&
       existsSync(join(sourceDirectory, bridge))) {
     if (resolve(sourceDirectory) !== resolve(output))
       copyFileSync(join(sourceDirectory, bridge), join(output, bridge));

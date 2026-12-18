@@ -26,7 +26,9 @@ Add optional `icon = "branding/icon.png"` only after adding that file. Build set
 
 ## Build in the editor
 
-Set the name, company, version, and optional icon in **Project & Build Settings**. Choose **Desktop** for the host platform. On Windows, you can also choose **Xbox (UWP x64)** to create a Developer Mode MSIX and a loose layout.
+Set the name, company, version, and optional icon in **Project & Build Settings**. Choose the OS and architecture under **Build → Platform**. For desktop builds select **Standalone** or **Steam**. Windows x64 also offers **Microsoft Store**. Install the October 2026 GDK or newer to generate a PC package in the output's `Store` folder. Leave identity fields empty for local tests or copy the listing's identity from Partner Center. macOS ARM64 also offers **Xcode**. On Windows, **Xbox x64** creates a Developer Mode MSIX and a loose layout.
+
+A successful export increments the platform's counter in `[build.numbers]`. Sub-platforms share a counter. The iOS and Android counters supply the bundle version and version code. Use **Home screen name** on iOS to give the icon a shorter caption. Check the game, build and engine versions in the player with the `version` command.
 
 Under **Script runtime**, keep **QuickJS (Wasm)** for untrusted mods. On Windows x64, **JavaScriptCore (trusted mods only)** enables native scripting for Play and exports. All loaded mods lose the Wasm memory and instruction limits. Review the [sandbox policy](/reference/sandbox/) before switching.
 

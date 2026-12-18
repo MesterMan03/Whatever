@@ -73,7 +73,7 @@ Prefab JSON and library imports: [`docs/ASSETS.md`](../docs/ASSETS.md).
 
 - `Engine.mode` — read-only `"client" | "server"`, available before top-level evaluation
 - `Engine.on(event, handler)` → `() => void` — subscribe to an engine event (`init`, `exit`, `suspending`, `resumed`, `tick`, `modMessage`, `physics`)
-- `Engine.on("init", ({ modId, mode, engineVersion, gameVersion }) => { ... })` — `gameVersion` is optional for loose mods
+- `Engine.on("init", ({ modId, mode, engineVersion, gameVersion, buildNumber }) => { ... })` — `gameVersion` and `buildNumber` are optional for loose mods
 - `Engine.log(level, message)` — log through the engine logger (`"info"`, `"warn"`, `"error"`)
 - `Engine.setTickRate(ticksPerSecond)` — override the game tick rate at runtime
 - `Engine.setFpsCap(fps | null)` — set FPS cap; `null` = uncapped

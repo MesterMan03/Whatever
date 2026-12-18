@@ -262,3 +262,48 @@ fn project_identity_mod_sides_and_startup_dependencies_are_explicit() {
         "a shared mod cannot require a client-only dependency on servers"
     );
 }
+
+#[test]
+fn macos_xcode_uses_the_macos_build_counter_and_shared_player() -> anyhow::Result<()> {
+    let dir = Fixture::new();
+    let mut game = create_project(
+        &dir.0.join("game"),
+        "mac_fixture",
+        "Test & Go",
+        &crate::development_root().join("engine/resources/core"),
+    )?;
+    game.build.target = BuildTarget::Macos;
+    game.build
+        .numbers
+        .insert(BuildTarget::Macos.counter_key(), 8);
+    game.platform.macos.bundle_id = "org.example.macgame".into();
+    assert_eq!(game.next_number(BuildTarget::Macos)?, 9);
+    assert_eq!(game.next_number(BuildTarget::Ios)?, 1);
+    let output = dir.0.join("export");
+    std::fs::create_dir(&output)?;
+    super::macos::write_project(&game, &output)?;
+    let plist = std::fs::read_to_string(output.join("Info.plist"))?;
+    assert!(plist.contains("Test &amp; Go"));
+    assert!(plist.contains("<key>CFBundleVersion</key><string>8</string>"));
+    let project = std::fs::read_to_string(output.join("Game.xcodeproj/project.pbxproj"))?;
+    assert!(project.contains("org.example.macgame"));
+    assert!(project.contains("bin/Whatever"));
+    assert!(project.contains("ARCHS = arm64"));
+    assert!(!project.contains("@SCRIPT@"));
+    assert!(output.join("Game.iconset/icon_512x512@2x.png").is_file());
+    Ok(())
+}
+
+#[test]
+fn studio_and_default_game_icons_match_the_editor_executable() -> anyhow::Result<()> {
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../editor/windows/editor.ico");
+    let icon = image::open(path)?.into_rgba8();
+    let expected = default_icon_rgba(256);
+    assert_eq!(icon.dimensions(), (256, 256));
+    assert!(
+        icon.as_raw() == &expected,
+        "The default game icon differs from Studio's executable icon"
+    );
+    Ok(())
+}

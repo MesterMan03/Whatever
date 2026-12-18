@@ -95,13 +95,13 @@ impl Editor {
             .painter()
             .with_clip_rect(self.viewport.intersect(ui.clip_rect()));
         let selected = self.selected_id();
-        for id in self.world.allocator.alive_entity_ids() {
+        for (&index, camera) in &self.world.camera_components {
+            let Some(id) = self.world.allocator.live_id(index) else {
+                continue;
+            };
             if self.preview_camera == Some(id) || !self.world.is_active(&id) {
                 continue;
             }
-            let Some(camera) = self.world.camera_components.get(&id.index) else {
-                continue;
-            };
             let Some(transform) = self.world.world_transform(&id) else {
                 continue;
             };

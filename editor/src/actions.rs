@@ -42,7 +42,8 @@ impl Editor {
         }
         self.confirm_scene()
     }
-    fn confirm_scene(&mut self) -> anyhow::Result<bool> {
+    pub(super) fn confirm_scene(&mut self) -> anyhow::Result<bool> {
+        self.restore_preview();
         if !self.unsaved() {
             return Ok(true);
         }
@@ -105,7 +106,26 @@ impl Editor {
             return self.save_files(false);
         }
         if action == Action::Build {
-            self.save_files(true)?;
+            self.restore_preview();
+            self.save_if_dirty()?;
+        }
+        if self.studio.preview.is_some()
+            && !matches!(
+                action,
+                Action::Frame
+                    | Action::Home
+                    | Action::OpenProject
+                    | Action::NewProject
+                    | Action::CreateMod
+                    | Action::Preferences
+                    | Action::Quit
+                    | Action::Settings
+                    | Action::ModSettings
+                    | Action::OpenScene
+                    | Action::NewScene
+            )
+        {
+            anyhow::bail!("Return to the scene to edit it")
         }
         if self.studio.root.is_some() {
             match action {
@@ -121,7 +141,16 @@ impl Editor {
                 | Action::NewProject
                 | Action::Preferences
                 | Action::Quit => (),
-                _ => anyhow::bail!("Open a game project to use scene tools"),
+                Action::NewScene | Action::OpenScene => (),
+                _ if !self.scene_readonly()
+                    && !matches!(
+                        action,
+                        Action::AddMod
+                            | Action::NewMod
+                            | Action::ExportLibrary
+                            | Action::ImportLibrary
+                    ) => {}
+                _ => anyhow::bail!("Open a mod scene or choose Patch scene to edit"),
             }
         }
         match action {
@@ -373,7 +402,8 @@ impl Editor {
             .collect();
         self.active_mod = usize::from(self.mod_roots.len() > 1);
         self.studio = Default::default();
-        self.build_target = preferences::load_build_target(&project);
+        self.build_target = preferences::load_build_target(&project).concrete();
+        self.distribution = preferences::load_distribution(&project, self.build_target);
         self.project = Some(project);
         self.jsc_play_trusted = false;
         self.vfs = vfs;
@@ -382,7 +412,6 @@ impl Editor {
         self.inspector_entity = None;
         self.inspector_error = None;
         self.world = World::new();
-        self.build_destination = None;
         self.build_kit = None;
         self.preview_dirty = true;
         self.refresh_resources()?;
@@ -428,6 +457,10 @@ impl Editor {
         Ok(())
     }
     pub(super) fn refresh_resources(&mut self) -> anyhow::Result<()> {
+        if self.studio.root.is_some() {
+            self.refresh_workspace()?;
+            return self.reload_mod_scene();
+        }
         self.studio.invalidate_assets();
         if let Some(project) = &self.project
             && self
@@ -458,7 +491,8 @@ impl Editor {
             );
             self.collect_mod_files(&root, &manifest)?;
         }
-        self.resources.sort_by(|a, b| a.relative.cmp(&b.relative));
+        self.resources
+            .sort_by_cached_key(|a| browser::file_order(&a.relative, a.directory));
         self.refresh_prefabs()?;
         Ok(())
     }
@@ -503,7 +537,11 @@ impl Editor {
             } else {
                 scenes
             };
-            if path.starts_with(scenes) {
+            if path.starts_with(scenes)
+                || ["patch", "json", "replace"]
+                    .iter()
+                    .any(|mode| path.starts_with(root.join("changes").join(mode)))
+            {
                 return Ok(index);
             }
         }
@@ -525,6 +563,7 @@ impl Editor {
         self.preview_camera = None;
         let owner = self.scene_owner(path)?;
         let doc = Document::open(path)?;
+        self.restore_preview();
         self.studio.show_scene();
         self.document = Some(doc);
         self.active_mod = owner;
@@ -539,11 +578,11 @@ impl Editor {
         Ok(())
     }
     pub(super) fn sync_selection(&mut self) {
-        self.inspector_entity = self
-            .document
-            .as_ref()
-            .and_then(|doc| entity_at(&doc.scene.entities, &doc.selected))
-            .cloned();
+        self.inspector_drag_start = None;
+        self.inspector_entity = self.document.as_ref().and_then(|doc| {
+            let row = entity_at(&doc.scene.entities, &doc.selected)?;
+            Some(crate::document::inspector_row(row))
+        });
         self.inspector_dirty = false;
         self.inspector_error = None;
     }
@@ -560,14 +599,55 @@ impl Editor {
         if !self.inspector_dirty {
             return Ok(());
         }
-        let entity = self.inspector_entity.clone().context("select an entity")?;
-        let component_types = self.world.component_types.clone();
+        let entity = self.inspector_entity.as_ref().context("select an entity")?;
+        if let Some(doc) = self.document.as_mut().filter(|d| d.transient) {
+            let mut entity = entity.clone();
+            doc.checkpoint_row();
+            let current =
+                entity_mut(&mut doc.scene.entities, &doc.selected).context("selected entity")?;
+            entity.script_id = current.script_id.clone();
+            entity.children = std::mem::take(&mut current.children);
+            *current = entity;
+            self.inspector_dirty = false;
+            self.inspector_error = None;
+            self.preview_dirty = true;
+            return Ok(());
+        }
         let doc = self.document.as_mut().context("open a scene")?;
+        let row = entity_at(&doc.scene.entities, &doc.selected).context("selected entity")?;
+        // Numeric scrubbing can commit on every frame. A pose-only edit has
+        // no asset or entity references to revalidate.
+        if let Some(data) = entity.components.get("core:transform")
+            && row
+                .components
+                .get("core:transform")
+                .is_some_and(|old| old != data)
+            && row.name == entity.name
+            && row.script_id == entity.script_id
+            && row.tags == entity.tags
+            && row.enabled == entity.enabled
+            && row.components.len() == entity.components.len()
+            && row.components.iter().all(|(key, value)| {
+                key == "core:transform" || entity.components.get(key) == Some(value)
+            })
+            && data.as_object().is_some_and(|fields| fields.len() == 3)
+            && let Ok(pose) = serde_json::from_value::<engine::ecs::Transform>(data.clone())
+        {
+            let press = self.ctx.input(|i| i.pointer.press_start_time());
+            let checkpoint = press.is_none() || press != self.inspector_drag_start;
+            self.inspector_drag_start = press;
+            return self.write_transform(pose, data.clone(), checkpoint);
+        }
+        self.inspector_drag_start = None;
+        let mut entity = entity.clone();
+        let component_types = self.world.component_types.clone();
         let mut candidate = doc.scene.clone();
-        let old_id =
-            entity_at(&candidate.entities, &doc.selected).and_then(|item| item.script_id.clone());
+        let current =
+            entity_mut(&mut candidate.entities, &doc.selected).context("selected entity")?;
+        let old_id = current.script_id.clone();
         let new_id = entity.script_id.clone();
-        *entity_mut(&mut candidate.entities, &doc.selected).context("selected entity")? = entity;
+        entity.children = std::mem::take(&mut current.children);
+        *current = entity;
         if let (Some(old), Some(new)) = (old_id, new_id)
             && old != new
         {
@@ -602,7 +682,8 @@ impl Editor {
                 }
             }
             walk(&mut candidate.entities, &old, &new);
-            self.inspector_entity = entity_at(&candidate.entities, &doc.selected).cloned();
+            self.inspector_entity =
+                entity_at(&candidate.entities, &doc.selected).map(crate::document::inspector_row);
         }
         if !doc.transient
             && let Err(error) = (|| -> anyhow::Result<()> {
@@ -644,7 +725,12 @@ impl Editor {
             .scene
             .instantiate(&mut world)?;
         self.document.as_mut().context("open a scene")?.save()?;
-        self.status = "Scene saved".into();
+        if self.document.as_ref().is_some_and(|d| d.patch.is_some()) {
+            self.refresh_resources()?;
+            self.status = "Scene patch saved".into();
+        } else {
+            self.status = "Scene saved".into();
+        }
         Ok(())
     }
     pub(super) fn save_if_dirty(&mut self) -> anyhow::Result<()> {
@@ -688,15 +774,44 @@ impl Editor {
             }
         }
     }
+    pub(super) fn build_destination(&self, project: &Project) -> Option<&Path> {
+        self.preferences
+            .build_output(project, self.build_target, self.distribution)
+    }
+
+    pub(super) fn choose_build_destination(&mut self, project: &Project) -> Option<PathBuf> {
+        let mut dialog = self.file_dialog("Choose game build folder");
+        if let Some(path) = self.build_destination(project).filter(|p| p.is_dir()) {
+            dialog = dialog.set_directory(path);
+        }
+        let path = dialog.pick_folder()?;
+        if let Err(error) = self.preferences.remember_output(
+            project,
+            self.build_target,
+            self.distribution,
+            path.clone(),
+        ) {
+            self.status = format!("Could not remember build folder: {error:#}");
+        }
+        Some(path)
+    }
+
     pub(super) fn start_build(&mut self) -> anyhow::Result<()> {
         self.component_reload.ensure_ready()?;
         self.save_if_dirty()?;
         let mut project = self.project.clone().context("open a project")?;
         project.build.target = self.build_target;
-        if self.build_destination.is_none() {
-            self.build_destination = self.file_dialog("Choose game build folder").pick_folder();
+        if self.build_target.desktop() {
+            project.select_distribution(self.distribution.id())?;
         }
-        let Some(destination) = self.build_destination.clone() else {
+        if !self.build_target.supports_password() || self.distribution == ui::Distribution::Xcode {
+            project.build.encrypt_packs = false;
+        }
+        let Some(destination) = self
+            .build_destination(&project)
+            .map(Path::to_owned)
+            .or_else(|| self.choose_build_destination(&project))
+        else {
             return Ok(());
         };
         let kit = self.build_kit.clone();
@@ -729,28 +844,6 @@ impl Editor {
         Ok(())
     }
     pub(super) fn play(&mut self) -> anyhow::Result<()> {
-        self.player_detached = self.ctx.input(|input| {
-            input
-                .events
-                .iter()
-                .rev()
-                .find_map(|event| match event {
-                    egui::Event::PointerButton {
-                        button: egui::PointerButton::Primary,
-                        pressed: false,
-                        modifiers,
-                        ..
-                    } => Some(modifiers.shift),
-                    egui::Event::Key {
-                        key: egui::Key::Space | egui::Key::Enter,
-                        pressed: true,
-                        modifiers,
-                        ..
-                    } => Some(modifiers.shift),
-                    _ => None,
-                })
-                .unwrap_or(input.modifiers.shift)
-        }) || !cfg!(windows);
         self.begin_preview(None)
     }
     /// Both previews save and validate the same inputs and run the same installed player.
@@ -760,9 +853,10 @@ impl Editor {
             self.job.is_none() && self.player.is_none() && self.studio.server.is_none(),
             "Stop the current preview or wait for the background job first."
         );
+        self.restore_preview();
         let root = self.studio.root.clone();
         let project = if root.is_some() {
-            self.save_files(true)?;
+            self.save_if_dirty()?;
             self.refresh_workspace()?;
             if self.studio.target.is_none() {
                 self.choose_test_game()?;
@@ -846,10 +940,10 @@ impl Editor {
         );
         let mut command = Command::new(path);
         command.env("WHATEVER_SCRIPT_VM", vm.id());
-        if let Some(app) = project.platform.steam_app_id
-            && cfg!(all(
-                target_arch = "x86_64",
-                any(windows, target_os = "linux")
+        if let Some(app) = project.platform.steam.app_id
+            && cfg!(any(
+                target_os = "macos",
+                all(target_arch = "x86_64", any(windows, target_os = "linux"))
             ))
         {
             command
@@ -863,7 +957,9 @@ impl Editor {
                     .join("Whatever/steamworks");
                 let root =
                     engine::project::steam_sdk::prepare_play(&sdk, &cache, std::env::consts::OS)
-                        .context("Check Steamworks SDK in Project & build settings → Platforms")?;
+                        .context(
+                            "Check Steamworks SDK in Project & build settings → Build → Steam",
+                        )?;
                 command.env("STEAM_SDK_LOCATION", root);
             }
         }
@@ -871,16 +967,6 @@ impl Editor {
         self.studio.show_scene();
         if let Some(root) = &self.studio.root {
             command.arg("--user-mod").arg(root);
-        }
-        if !self.player_detached {
-            command.env("WHATEVER_EDITOR_EMBEDDED", "1");
-            #[cfg(windows)]
-            player::EmbeddedWindow::configure(
-                &mut command,
-                self.window.as_ref().context("editor window")?,
-                self.viewport,
-                self.ctx.pixels_per_point(),
-            )?;
         }
         #[cfg(windows)]
         {
@@ -902,7 +988,7 @@ impl Editor {
         let saved = self.document.take();
         self.live = Some(live::LiveSession::new(link, saved));
         self.document = Some(Document::live(SceneDocument::default()));
-        self.view = live::View::Play;
+        self.view = live::View::Scene;
         self.sync_selection();
         self.status = "Playing — close the game window or press Stop".into();
         self.logs.push(self.status.clone());
@@ -938,7 +1024,6 @@ impl Editor {
     }
     pub(super) fn stop(&mut self) {
         self.studio.server = None;
-        self.player_host = None;
         if let Some(session) = self.live.take() {
             self.document = session.saved;
             self.view = live::View::Scene;
@@ -953,7 +1038,7 @@ impl Editor {
             self.status = "Play stopped".into();
             #[cfg(windows)]
             if let Some(window) = &self.window {
-                player::EmbeddedWindow::focus_editor(window);
+                player::focus_editor(window);
             }
         }
     }

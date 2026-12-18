@@ -9,6 +9,112 @@ mod tests {
     use engine::project::{ModOptions, create_mod, create_project, default_core};
 
     #[test]
+    fn visual_patches_survive_reopening_and_packaging_without_copying_the_base() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!(
+            "studio-visual-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_nanos()
+        ));
+        fs::create_dir(&dir)?;
+        let game = create_project(
+            &dir.join("source"),
+            "visual_game",
+            "Visual",
+            &default_core()?,
+        )?;
+        let source = dir.join("source/mods/core/scenes/main.wscene");
+        let original = fs::read(&source)?;
+        let root = dir.join("add_on");
+        ModProject::create(&root, "add_on", "Add-on", Some(&game))?;
+        fs::create_dir(root.join("scenes"))?;
+        fs::write(root.join("scenes/own.wscene"), &original)?;
+        fs::create_dir_all(root.join("assets"))?;
+        fs::copy(
+            engine::project::starter_library()?.join("meshes/cube.obj"),
+            root.join("assets/sample.obj"),
+        )?;
+        fs::create_dir_all(root.join("prefabs"))?;
+        let prefab = serde_json::json!({"version":1,"name":"Display","entity":{"name":"Display","children":[{"name":"Part"}]}});
+        fs::write(
+            root.join("prefabs/sample.wprefab"),
+            serde_json::to_vec(&prefab)?,
+        )?;
+        let mut editor = Editor::new(None, None);
+        editor.studio.root = Some(root.canonicalize()?);
+        editor.studio.target = Some(game.clone());
+        editor.refresh_workspace()?;
+        editor.reload_mod_scene()?;
+        assert!(editor.scene_readonly());
+        editor.open_local(&root, "scenes/own.wscene")?;
+        assert!(!editor.scene_readonly());
+        editor.action(Action::AddEntity)?;
+        let original_camera = (editor.target, editor.distance);
+        editor.open_local(&root, "assets/sample.obj")?;
+        assert!(editor.scene_readonly());
+        let doc = editor.document.as_ref().context("preview")?;
+        assert!(
+            doc.scene.entities[0]
+                .components
+                .contains_key("core:mesh_renderer")
+        );
+        let mut world = World::new();
+        doc.scene.instantiate(&mut world)?;
+        editor.world = world;
+        editor.viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640., 480.));
+        editor.document.as_mut().context("model")?.selected = vec![0];
+        assert!(editor.frame_group());
+        editor.open_local(&root, "prefabs/sample.wprefab")?;
+        assert_eq!(
+            editor.document.as_ref().context("prefab")?.scene.entities[0].children[0].name,
+            "Part"
+        );
+        editor.restore_preview();
+        assert_eq!((editor.target, editor.distance), original_camera);
+        assert!(editor.unsaved());
+        editor.save_scene()?;
+        assert_eq!(
+            Document::open(&root.join("scenes/own.wscene"))?
+                .scene
+                .entities
+                .len(),
+            3
+        );
+        let asset = Asset {
+            owner: "core".into(),
+            name: "scenes/main.wscene".into(),
+            target: Some("core://scenes/main.wscene".into()),
+        };
+        editor.select_asset(asset.clone(), "preview")?;
+        assert!(editor.scene_readonly());
+        editor.select_asset(asset, "json")?;
+        assert!(!editor.scene_readonly());
+        editor.select(vec![0])?;
+        editor.inspector_entity.as_mut().context("camera")?.name = "New camera".into();
+        editor.inspector_dirty = true;
+        editor.save_scene()?;
+        let name = "changes/patch/core/scenes/main.wscene";
+        assert!(fs::metadata(root.join(name))?.len() < original.len() as u64);
+        assert!(!root.join("changes/original").exists());
+        assert_eq!(fs::read(&source)?, original);
+        editor.open_local(&root, name)?;
+        assert_eq!(
+            editor.document.as_ref().context("scene")?.scene.entities[0].name,
+            "New camera"
+        );
+        let package = dir.join("add_on.wmod");
+        engine::packing::build_mod(&root, &package)?;
+        let (_, vfs) = game.registry_with_mod(RuntimeMode::Client, Some(&package))?;
+        let data = vfs.read(&engine::scene::scene_path("core://main")?)?;
+        assert_eq!(SceneDocument::parse(&data)?.entities[0].name, "New camera");
+        drop(vfs);
+        drop(editor);
+        fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
     fn studio_edits_a_packed_base_mod_without_touching_the_game() -> Result<()> {
         let dir = std::env::temp_dir().join(format!(
             "studio-{}-{}",
@@ -167,9 +273,17 @@ pub(super) fn primary(label: &str) -> egui::Button<'_> {
     .fill(egui::Color32::from_rgb(129, 174, 248))
 }
 
+pub(super) struct Preview {
+    previous: Option<Document>,
+    camera: ([f32; 2], Vec3, f32),
+    asset: Option<Asset>,
+    local: Option<(PathBuf, String)>,
+    pub fit: bool,
+}
 #[derive(Default)]
 pub(super) struct Studio {
     pub root: Option<PathBuf>,
+    pub preview: Option<Preview>,
     pub target: Option<Project>,
     pub creating: Option<workspace::NewWorkspace>,
     pub mixin: Option<mixin_editor::Wizard>,
@@ -201,6 +315,7 @@ impl<'a> Change<'a> {
     pub(super) fn parse(file: &'a str) -> Option<Self> {
         let (kind, target) = file.strip_prefix("changes/")?.split_once('/')?;
         let method = match kind {
+            "patch" => "Patch",
             "replace" => "Replacement",
             "binary" => "Binary patch",
             "text" => "Text patch",
@@ -245,6 +360,13 @@ impl Tree {
             node = node.folders.entry(dir.to_owned()).or_default()
         }
         node.files.push(asset)
+    }
+    fn sort(&mut self) {
+        self.files
+            .sort_by_cached_key(|a| browser::file_order(&a.name, false));
+        for folder in self.folders.values_mut() {
+            folder.sort();
+        }
     }
     fn matches(&self, q: &str) -> bool {
         q.is_empty()
@@ -409,11 +531,7 @@ pub(super) fn methods(ui: &mut egui::Ui, file: &Asset) -> Option<&'static str> {
     {
         return Some("text");
     }
-    if choice(
-        ui,
-        "Binary patch",
-        "Compare bytes or pixels when you build.",
-    ) {
+    if choice(ui, "Binary patch", "Save only changed bytes or pixels.") {
         return Some("binary");
     }
     if choice(
@@ -505,7 +623,9 @@ impl Editor {
         self.project = None;
         self.document = None;
         self.resources.clear();
-        self.mod_roots.clear();
+        self.mod_roots = vec![(manifest.meta.id.clone(), root.clone())];
+        self.active_mod = 0;
+        self.mod_dependencies.clear();
         self.preview_dirty = true;
         self.vfs = LayeredVfs::new();
         self.studio = Studio {
@@ -568,14 +688,28 @@ impl Editor {
         Ok(())
     }
     pub(super) fn refresh_workspace(&mut self) -> Result<()> {
-        let root = self.studio.root.as_deref().context("open a mod")?;
+        let root = self.studio.root.clone().context("open a mod")?;
+        let root = root.as_path();
         if let Ok(manifest) =
             toml::from_str::<engine::mods::ModManifest>(&fs::read_to_string(root.join("mod.toml"))?)
         {
+            self.resources.clear();
+            self.mod_dependencies.clear();
+            self.mod_dependencies.insert(
+                manifest.meta.id.clone(),
+                manifest.dependencies.keys().cloned().collect(),
+            );
+            self.collect_mod_files(root, &manifest)?;
+            self.resources
+                .sort_by_cached_key(|a| browser::file_order(&a.relative, a.directory));
+            self.refresh_prefabs()?;
             self.studio.name = manifest.meta.name;
         }
         self.studio.thumbs.clear();
         self.studio.files = engine::mods::workspace_files(root)?;
+        self.studio
+            .files
+            .sort_by_cached_key(|name| browser::file_order(name, false));
         self.studio.review.validation = None;
         self.studio.info = Some(ModProject::parse(&fs::read(root.join("mod.wproject"))?)?);
         self.studio.info_universal = self.studio.info.as_ref().is_some_and(|p| p.universal);
@@ -700,6 +834,7 @@ impl Editor {
                 }
             }
         }
+        tree.sort();
         Ok(tree)
     }
     pub(super) fn select_asset(&mut self, file: Asset, mode: &str) -> Result<()> {
@@ -708,6 +843,12 @@ impl Editor {
             .as_ref()
             .or(self.studio.target.as_ref())
             .context("choose game")?;
+        if mode == "preview"
+            && let Some(uri) = file.target.clone()
+            && matches!(file.name.rsplit('.').next(), Some("glb" | "gltf" | "obj"))
+        {
+            return self.preview_asset(&file.name.clone(), &uri, &[], Some(file), None);
+        }
         let game_path = game.path.clone();
         let mut pair = game.registry(RuntimeMode::Client)?;
         if pair.0.get(&file.owner).is_none() {
@@ -724,6 +865,11 @@ impl Editor {
             pair.0.content(&file.owner)?.read(&file.name)?
         };
         if mode == "preview" {
+            if let Some(uri) = file.target.clone()
+                && matches!(file.name.rsplit('.').next(), Some("wscene" | "wprefab"))
+            {
+                return self.preview_asset(&file.name.clone(), &uri, &bytes, Some(file), None);
+            }
             self.studio.tabs.open_game(&self.ctx, file, bytes);
             return Ok(());
         }
@@ -776,7 +922,11 @@ impl Editor {
         target: &str,
         bytes: &[u8],
     ) -> Result<()> {
-        let path = engine::mods::begin_change(root, mode, target, bytes)?;
+        let path = if matches!(mode, "json" | "text" | "binary") {
+            engine::mods::begin_patch(root, mode, target, bytes)?
+        } else {
+            engine::mods::begin_change(root, mode, target, bytes)?
+        };
         if mode == "mixin" {
             let game = self
                 .project
@@ -981,15 +1131,227 @@ impl Editor {
 
         self.sync_selection();
     }
+    pub(super) fn scene_readonly(&self) -> bool {
+        self.studio.preview.is_some()
+            || (self.live.is_none()
+                && self.studio.root.is_some()
+                && self.document.as_ref().is_none_or(|d| d.transient))
+    }
+    pub(super) fn restore_preview(&mut self) {
+        if let Some(preview) = self.studio.preview.take() {
+            self.document = preview.previous;
+            (self.orbit, self.target, self.distance) = preview.camera;
+            self.preview_camera = None;
+            self.inspector_dirty = false;
+            self.sync_selection();
+            self.preview_dirty = true;
+        }
+    }
+
+    pub(super) fn preview_asset(
+        &mut self,
+        name: &str,
+        uri: &str,
+        data: &[u8],
+        asset: Option<Asset>,
+        local: Option<PathBuf>,
+    ) -> Result<()> {
+        ensure!(
+            self.live.is_none() && self.player.is_none(),
+            "Stop Play before previewing assets"
+        );
+        let model = matches!(name.rsplit('.').next(), Some("glb" | "gltf" | "obj"));
+        let scene = if model {
+            let mesh = engine::renderer::load_mesh_scene(&self.vfs, uri, None)?;
+            self.mesh_cache.insert((uri.to_owned(), None), mesh);
+            let shader = engine::vfs::VfsPath::parse("studio_preview://shaders/mesh_unlit.wgsl")
+                .context("preview shader")?;
+            if !self.vfs.exists(&shader) {
+                self.vfs.push_layer(Box::new(engine::vfs::DiskLayer::new(
+                    "studio_preview",
+                    engine::project::starter_library()?,
+                )));
+            }
+            let mut entity = SceneEntity {
+                name: name.rsplit('/').next().unwrap_or(name).into(),
+                ..Default::default()
+            };
+            entity.components.insert(
+                "core:transform".into(),
+                inspector::default_component("core:transform"),
+            );
+            entity.components.insert(
+                "core:mesh_renderer".into(),
+                serde_json::json!({"mesh":uri,"shader":"studio_preview://shaders/mesh_unlit.wgsl"}),
+            );
+            SceneDocument {
+                version: 1,
+                entities: vec![entity],
+            }
+        } else if name.ends_with(".wprefab") {
+            engine::scene::PrefabDocument::parse(data)?.scene()
+        } else {
+            SceneDocument::parse(data)?
+        };
+        self.commit_inspector()?;
+        self.restore_preview();
+        self.studio.preview = Some(Preview {
+            previous: self.document.take(),
+            camera: (self.orbit, self.target, self.distance),
+            asset,
+            local: local.map(|root| (root, name.to_owned())),
+            fit: !name.ends_with(".wscene"),
+        });
+        let mut doc = Document::live(scene);
+        doc.path = name.into();
+        self.document = Some(doc);
+        self.studio.show_scene();
+        self.preview_camera = None;
+        self.component_handle = None;
+        self.gizmo_drag = None;
+        self.preview_dirty = true;
+        self.initial_view();
+        Ok(())
+    }
+
+    pub(super) fn preview_buttons(&mut self, ui: &mut egui::Ui) {
+        if self.studio.preview.is_some() && ui.button("Back to scene").clicked() {
+            self.restore_preview();
+            return;
+        }
+        let asset = self.studio.preview.as_ref().and_then(|p| p.asset.clone());
+        if let Some(file) = asset {
+            let mut method = None;
+            if file.name.ends_with(".wscene") && ui.add(primary("Patch scene")).clicked() {
+                method = Some("json");
+            }
+            ui.menu_button("Modify", |ui| {
+                if let Some(mode) = methods(ui, &file) {
+                    method = Some(mode);
+                    ui.close()
+                }
+            });
+            if let Some(mode) = method {
+                let r = self.select_asset(file, mode);
+                self.report(r);
+            }
+        } else if let Some((root, name)) =
+            self.studio.preview.as_ref().and_then(|p| p.local.clone())
+            && name.ends_with(".wprefab")
+            && ui.button("Edit JSON").clicked()
+        {
+            self.restore_preview();
+            let result = self.open_source_tab(&root, &name);
+            self.report(result);
+        } else if self.studio.preview.is_none()
+            && let Some(game) = self.studio.target.clone()
+            && let Some(doc) = &self.document
+            && doc.transient
+            && ui.add(primary("Patch scene")).clicked()
+        {
+            let result = (|| -> Result<()> {
+                let (reg, _) = game.registry(RuntimeMode::Client)?;
+                let uri = reg.startup_scene()?.context("No startup scene")?;
+                let path = engine::scene::scene_path(uri)?;
+                self.select_asset(
+                    Asset {
+                        owner: path.mod_id.clone(),
+                        name: path.path.clone(),
+                        target: Some(path.as_string()),
+                    },
+                    "json",
+                )
+            })();
+            self.report(result);
+        }
+    }
+
+    pub(super) fn open_visual_scene(&mut self, root: &Path, name: &str) -> Result<()> {
+        ensure!(
+            self.live.is_none() && self.player.is_none() && self.job.is_none(),
+            "Finish Play or the background operation first"
+        );
+        self.restore_preview();
+        let path = engine::sandbox::resolve_contained(root, name)?;
+        if !self.confirm_scene()? {
+            return Ok(());
+        }
+        let doc = if let Some(key) = name.strip_prefix("changes/patch/") {
+            let game = self
+                .project
+                .as_ref()
+                .or(self.studio.target.as_ref())
+                .context("Choose game")?;
+            Document::open_patch(
+                &path,
+                game.patch_base(self.studio.root.as_deref(), root, key)?,
+            )?
+        } else {
+            Document::open(&path)?
+        };
+        self.document = Some(doc);
+        self.studio.show_scene();
+        self.studio.tab = 0;
+        self.preview_camera = None;
+        self.component_handle = None;
+        self.inspector_dirty = false;
+        self.inspector_error = None;
+        self.preview_dirty = true;
+        self.initial_view();
+        self.status = format!("Editing {name}");
+        Ok(())
+    }
+
     pub(super) fn reload_mod_scene(&mut self) -> Result<()> {
         if self.live.is_some() {
             return Ok(());
         }
+        if self.studio.preview.is_some() {
+            self.restore_preview();
+        }
         let Some(game) = &self.studio.target else {
+            if let Some(root) = &self.studio.root {
+                let m: engine::mods::ModManifest =
+                    toml::from_str(&fs::read_to_string(root.join("mod.toml"))?)?;
+                self.vfs = LayeredVfs::new();
+                self.vfs.push_layer(Box::new(engine::vfs::DiskLayer::new(
+                    &m.meta.id,
+                    engine::sandbox::resolve_contained(root, &m.assets.root)?,
+                )));
+                let mut mounts = m.mounts;
+                for name in ["scenes", "prefabs", "libraries"] {
+                    mounts.entry(name.into()).or_insert_with(|| name.into());
+                }
+                for (prefix, dir) in mounts {
+                    self.vfs
+                        .push_layer(Box::new(engine::vfs::DiskLayer::mounted(
+                            &m.meta.id,
+                            engine::sandbox::resolve_contained(root, &dir)?,
+                            &prefix,
+                        )));
+                }
+                if m.script.is_some() {
+                    let mut world = World::new();
+                    for definition in engine::script::inspect_components(root, &m.meta.id)? {
+                        world.register_component(&m.meta.id, definition)?;
+                    }
+                    self.world.component_types = world.component_types;
+                }
+            }
             return Ok(());
         };
         let (reg, vfs) =
             game.registry_with_mod(RuntimeMode::Client, self.studio.root.as_deref())?;
+        let mut world = World::new();
+        engine::script::load_component_types(&mut world, &reg)?;
+        self.world.component_types = world.component_types;
+        if self.document.as_ref().is_some_and(|doc| !doc.transient) {
+            self.vfs = vfs;
+            self.studio.report = reg.modifications;
+            self.mesh_cache.clear();
+            self.preview_dirty = true;
+            return Ok(());
+        }
         let initial = reg.get("core").and_then(|m| m.initial_scene.as_deref());
         let doc = initial
             .map(|uri| -> Result<Document> {
@@ -1174,11 +1536,12 @@ impl Editor {
             });
         self.studio.files = files;
         if let Some((name, edit)) = open {
-            let result = if edit {
-                self.edit_working_file(&root.join(name))
-            } else {
-                self.open_local(&root, &name)
-            };
+            let result =
+                if edit && !name.starts_with("changes/patch/") && !name.ends_with(".wscene") {
+                    self.edit_working_file(&root.join(name))
+                } else {
+                    self.open_local(&root, &name)
+                };
             self.report(result)
         }
     }
@@ -1536,24 +1899,7 @@ impl Editor {
                     ui.add_space(6.);
                     let (r, resp) =
                         ui.allocate_exact_size(egui::vec2(31., 31.), egui::Sense::click());
-                    let p = |x: f32, y: f32| r.min + egui::vec2(x, y);
-                    for i in [0., 11.] {
-                        for points in [
-                            vec![p(2. + i, 7.), p(7. + i, 7.), p(6. + i, 25.), p(1. + i, 25.)],
-                            vec![
-                                p(12. + i, 7.),
-                                p(18. + i, 7.),
-                                p(7. + i, 25.),
-                                p(1. + i, 25.),
-                            ],
-                        ] {
-                            ui.painter().add(egui::Shape::convex_polygon(
-                                points,
-                                BLUE,
-                                egui::Stroke::NONE,
-                            ));
-                        }
-                    }
+                    browser::icon(ui, r.center(), 15.5, "whatever.wproject");
                     if resp.on_hover_text("Welcome").clicked() {
                         let r = self.action(Action::Home);
                         self.report(r);
@@ -1563,7 +1909,10 @@ impl Editor {
                     egui::MenuBar::new().ui(ui, |ui| {
                         ui.spacing_mut().item_spacing.x = 18.;
                         for (group, items) in menus::GROUPS {
-                            if is_mod && !matches!(*group, "File" | "Project") {
+                            if is_mod
+                                && self.scene_readonly()
+                                && !matches!(*group, "File" | "Project")
+                            {
                                 continue;
                             }
                             if *group == "Build" {
@@ -1572,6 +1921,10 @@ impl Editor {
                             ui.menu_button(egui::RichText::new(*group).strong(), |ui| {
                                 for (_, label, a) in *items {
                                     if is_mod
+                                        && !matches!(a, Action::NewScene | Action::OpenScene)
+                                        && (self.scene_readonly()
+                                            || !(matches!(*group, "Edit" | "Scene")
+                                                || matches!(a, Action::Save | Action::SaveAs)))
                                         && !(*a == Action::Save && self.studio.tabs.active())
                                         && !matches!(
                                             a,
@@ -1585,18 +1938,19 @@ impl Editor {
                                     {
                                         continue;
                                     }
-                                    if ui
-                                        .button(
-                                            if *a == Action::Save && self.studio.tabs.active() {
-                                                "Save file"
-                                            } else if is_mod && *a == Action::ModSettings {
-                                                "Mod settings"
-                                            } else {
-                                                *label
-                                            },
-                                        )
-                                        .clicked()
-                                    {
+                                    let label = if *a == Action::Save && self.studio.tabs.active() {
+                                        "Save file"
+                                    } else if is_mod && *a == Action::ModSettings {
+                                        "Mod settings"
+                                    } else {
+                                        *label
+                                    };
+                                    let mut button = egui::Button::new(label);
+                                    if let Some(binding) = a.shortcut() {
+                                        button = button
+                                            .shortcut_text(ui.ctx().format_shortcut(&binding));
+                                    }
+                                    if ui.add(button).clicked() {
                                         let r = self.action(*a);
                                         self.report(r);
                                         ui.close_kind(egui::UiKind::Menu);
@@ -1685,6 +2039,9 @@ impl Editor {
                             egui::Color32::from_rgb(17, 34, 52),
                         );
                         if build.clicked() {
+                            if !is_mod {
+                                self.studio.settings = 0;
+                            }
                             let result = self.action(if is_mod {
                                 Action::Build
                             } else {
@@ -1701,7 +2058,11 @@ impl Editor {
                                 self.request_server_stop();
                             }
                         } else if self.player.is_some() {
-                            if ui.button("■  Stop").clicked() {
+                            if ui
+                                .button("■  Stop")
+                                .on_hover_text("Stop Play (Shift+F5)")
+                                .clicked()
+                            {
                                 self.stop()
                             }
                         } else {
@@ -1709,10 +2070,9 @@ impl Editor {
                                 .add_enabled(
                                     ready,
                                     egui::Button::new("       Play  ")
-                                        .frame(false)
                                         .min_size(egui::vec2(65., 32.)),
                                 )
-                                .on_hover_text("Play in viewport · Shift for separate window");
+                                .on_hover_text("Play in a separate window (F5)");
                             let origin = play.rect.left_center() + egui::vec2(7., 0.);
                             let start = origin - egui::vec2(0., 6.);
                             ui.painter().add(egui::Shape::line(

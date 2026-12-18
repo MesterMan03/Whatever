@@ -369,7 +369,7 @@ impl ModDraft {
             }
             changed = true;
         }
-        ui.weak("The core mod starts the game. Other mods may set a scene for tooling.");
+        ui.weak(if owner=="core" {"This scene loads automatically before the game scripts initialize."}else{"Only Core starts a scene when the game launches. This setting records a scene for tools. Load it explicitly from your script to use it in the game."});
         ui.separator();
         egui::Grid::new("advanced")
             .min_col_width(98.)
@@ -400,6 +400,14 @@ impl ModDraft {
 
     fn ui(&mut self, editor: &Editor, ui: &mut egui::Ui) {
         let valid = toml::from_str::<Value>(&self.text);
+        let core = valid
+            .as_ref()
+            .ok()
+            .and_then(|v| v.get("mod")?.get("id")?.as_str())
+            == Some("core");
+        if core && self.tab == 1 {
+            self.tab = 0;
+        }
         if valid.is_err() {
             self.tab = 4;
         }
@@ -414,6 +422,9 @@ impl ModDraft {
             .into_iter()
             .enumerate()
             {
+                if core && i == 1 {
+                    continue;
+                }
                 if studio::tab(ui, label, i == self.tab) && valid.is_ok() {
                     self.tab = i;
                 }

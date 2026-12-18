@@ -1,1 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><rect width="40" height="40" rx="11" fill="#c0f677"/><path d="m8 12 5 17h5l2-9 2 9h5l5-17h-5l-3 11-2-11h-4l-2 11-3-11Z" fill="#172015"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000">
+  <defs>
+    <linearGradient id="studio-bg" x2="0" y2="100%">
+      <stop stop-color="#15212f"/><stop offset="1" stop-color="#262151"/>
+    </linearGradient>
+    <linearGradient id="studio-w" gradientUnits="userSpaceOnUse" x2="0" y2="1000">
+      <stop stop-color="#5dd9ff"/><stop offset="1" stop-color="#a389ff"/>
+    </linearGradient>
+  </defs>
+  <rect x="20" y="20" width="960" height="960" rx="180" fill="url(#studio-bg)"/>
+  <path d="M210 280L320 720 500 440 680 720 790 280" stroke="url(#studio-w)" stroke-width="74" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+</svg>

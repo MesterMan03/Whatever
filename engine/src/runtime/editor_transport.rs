@@ -93,9 +93,19 @@ pub struct EditorSnapshot {
     pub camera: Option<crate::ecs::EntityId>,
     pub sequence: u64,
 }
+/// Prepared on the socket reader so Studio never serializes a world on its UI thread.
+pub struct EditorFrame {
+    pub world: World,
+    /// Relative to the last frame Studio consumed. None after a dropped update.
+    pub render_changes: Option<Vec<crate::script::RenderCommand>>,
+    pub scene: crate::scene::SceneDocument,
+    pub camera: Option<crate::ecs::EntityId>,
+    pub sequence: u64,
+}
 #[derive(Default)]
 struct Inbox {
-    snapshot: Option<EditorSnapshot>,
+    snapshot: Option<EditorFrame>,
+    retired: Option<(World, crate::scene::SceneDocument)>,
     replies: VecDeque<EditorReply>,
     error: Option<String>,
 }
@@ -205,12 +215,31 @@ impl EditorServer {
                         }
                         let _ = writer.shutdown(Shutdown::Both);
                     });
+                    let mut previous = None;
                     while !worker_life.stop.load(Ordering::Relaxed) {
                         match read_frame::<Update>(&mut socket, Some(&worker_life.stop))? {
                             Update::Snapshot(world) => {
-                                if let Ok(mut inbox) = input.lock() {
-                                    inbox.snapshot = Some(*world);
-                                }
+                                let scene = super::editor::editor_scene(&world.world);
+                                let render_changes = previous.as_ref().map(|old| {
+                                    crate::script::RenderCommand::between(old, &world.world)
+                                });
+                                previous = Some(world.world.render_snapshot());
+                                let mut frame = EditorFrame {
+                                    render_changes,
+                                    world: world.world,
+                                    camera: world.camera,
+                                    sequence: world.sequence,
+                                    scene,
+                                };
+                                // Never destroy a large tree while holding the UI mailbox lock.
+                                let retired = input.lock().ok().map(|mut inbox| {
+                                    if inbox.snapshot.is_some() {
+                                        // The relative diff no longer starts at Studio's current world.
+                                        frame.render_changes = None;
+                                    }
+                                    (inbox.snapshot.replace(frame), inbox.retired.take())
+                                });
+                                drop(retired);
                             }
                             Update::Reply(reply) => {
                                 if let Ok(mut inbox) = input.lock() {
@@ -261,7 +290,15 @@ impl EditorServer {
             .context("player edit queue is full or disconnected")?;
         Ok(self.sequence)
     }
-    pub fn take(&self) -> (Option<EditorSnapshot>, Vec<EditorReply>, Option<String>) {
+    pub fn retire(&self, world: World, scene: crate::scene::SceneDocument) {
+        let retired = self
+            .inbox
+            .lock()
+            .ok()
+            .and_then(|mut inbox| inbox.retired.replace((world, scene)));
+        drop(retired);
+    }
+    pub fn take(&self) -> (Option<EditorFrame>, Vec<EditorReply>, Option<String>) {
         match self.inbox.lock() {
             Ok(mut inbox) => (
                 inbox.snapshot.take(),
@@ -499,6 +536,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         };
         assert!(snapshot.world.is_alive(&id));
+        assert!(!snapshot.scene.entities.is_empty());
         assert_eq!(snapshot.camera, Some(id));
         assert_eq!(
             snapshot.world.rigid_body_states[&id.index].world,

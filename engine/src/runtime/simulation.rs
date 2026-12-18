@@ -826,6 +826,7 @@ impl Simulation {
                     initial_scene: self.initial_scene.clone(),
                     mod_id: id.clone(),
                     engine_version: env!("CARGO_PKG_VERSION").into(),
+                    build_number: self.registry.build_number,
                     game_version: self.registry.game.as_ref().map(|(_, v)| v.clone()),
                     mode: self.mode,
                 },
@@ -1290,7 +1291,7 @@ impl Simulation {
         // Account for the snapshot itself. On a large scene this can take
         // longer than either scripting or physics, even on a quiet tick.
         #[cfg(any(target_os = "android", target_os = "ios"))]
-        let world = self.world.mobile_render_snapshot();
+        let world = self.world.render_snapshot();
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         let world = self.world.clone();
         let render_cmds = self

@@ -108,6 +108,7 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
     packing/            WPAK routing, archives, build catalogs and VFS mounts
       user.rs           User mod workspaces, compatibility and WMOD packaging
     project/            Mod collections, scaffolding and managed game builds
+      macos.rs          macOS Xcode app project and signing resources
       steam_sdk.rs      Local Steamworks SDK selection, Play cache and target library extraction
       platform.rs       Optional platform configuration and public application IDs
       web.rs            Resolved client asset and script packaging
@@ -234,6 +235,7 @@ platform/               Native surfaces, storage paths, controllers, audio outpu
   src/web.rs            WebGPU canvas and browser services
 project-build/          Game exporters used by the editor and wmod
   src/kits.rs           Versioned release downloads and local ZIP imports
+  src/microsoft_store.rs  Windows PC Store manifest, shell art and GDK packaging
   src/mobile.rs         Shared mobile packs and staging
   src/android.rs        NativeActivity APK assembly and development signing
   src/ios.rs            iPhone project export
@@ -251,6 +253,7 @@ render-deps/            Shared graphics dependencies; keeps Windows DLL exports 
 player/                 Whatever executable; depends on shared engine crate
   src/main.rs           CLI, game loading, client/server entry point
   src/desktop.rs        Desktop client event loop and presentation
+  build.rs              Shared Studio icon for the Windows player
   src/desktop/          Window bootstrap, frame acquisition, keyboard/mouse input and cursor
     profiler.rs         F3 profiler controls, recording and background export
     profiler/           Inspector window, live graphs, HUD and detail views
@@ -296,7 +299,7 @@ editor/                 Separate native editor application (own Cargo.toml)
   src/freecam.rs        Captured mouse flight in the scene viewport
   src/disk.rs           Background project change detection and safe refresh
   src/viewport_geometry.rs Clipped overlays, rotated rings and camera frustums
-  src/player.rs         Embedded player window hosting
+  src/player.rs         Windows editor keyboard focus
   src/live.rs           Runtime hierarchy, live edits and temporary undo history
   src/hierarchy.rs      Tree, drag reordering and reparenting
   src/document.rs       Scene editing, undo/redo and safe saves

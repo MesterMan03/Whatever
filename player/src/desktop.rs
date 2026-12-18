@@ -1,7 +1,5 @@
 use whatever_engine::script::ipc::InputMode;
 mod bootstrap;
-#[cfg(windows)]
-mod cursor;
 mod frame_acquirer;
 mod input;
 mod profiler;
@@ -61,8 +59,6 @@ pub struct Engine {
     gamepads: whatever_platform::gamepad::Gamepads,
     suspended: bool,
     focused: bool,
-    #[cfg(windows)]
-    embedded_cursor: Arc<cursor::EmbeddedCursor>,
     last_frame: Instant,
     fps_meter: whatever_engine::presentation::RateMeter,
     frame_clock: whatever_engine::presentation::FrameClock,
@@ -121,8 +117,6 @@ impl Engine {
             gamepads: whatever_platform::gamepad::Gamepads::default(),
             suspended: false,
             focused: true,
-            #[cfg(windows)]
-            embedded_cursor: Arc::default(),
             last_frame: Instant::now(),
             fps_meter: Default::default(),
             frame_clock: Default::default(),
@@ -207,17 +201,6 @@ impl Engine {
         }
         self.last_frame = frame_start;
         let frame_vsync = self.vsync;
-        #[cfg(windows)]
-        if self.input.mouse_captured
-            && std::env::var_os("WHATEVER_EDITOR_EMBEDDED").is_some()
-            && self
-                .window
-                .as_ref()
-                .is_some_and(|w| !cursor::EmbeddedCursor::focused(w))
-        {
-            self.set_cursor_captured(false);
-        }
-
         if self
             .editor_link
             .as_ref()
@@ -239,14 +222,6 @@ impl Engine {
             }
         }
 
-        #[cfg(windows)]
-        if self.input.mouse_captured
-            && std::env::var_os("WHATEVER_EDITOR_EMBEDDED").is_some()
-            && let Err(error) = self.embedded_cursor.confine()
-        {
-            tracing::warn!("play viewport confinement: {error:#}");
-            self.set_cursor_captured(false);
-        }
         self.console.fps_cap = self.fps_cap;
         self.console.vsync = self.vsync;
 
@@ -655,22 +630,6 @@ impl Engine {
         if !captured {
             self.input.clear_mouse_buttons();
         }
-        #[cfg(windows)]
-        if std::env::var_os("WHATEVER_EDITOR_EMBEDDED").is_some()
-            && let Some(window) = &self.window
-        {
-            let captured = captured && cursor::EmbeddedCursor::focused(window);
-            match self.embedded_cursor.capture(window, captured) {
-                Ok(()) => self.input.mouse_captured = captured,
-                Err(error) => {
-                    self.input.mouse_captured = false;
-                    window.set_cursor_visible(true);
-                    tracing::warn!("cursor capture: {error:#}");
-                }
-            }
-            self.sync_input();
-            return;
-        }
 
         self.input.mouse_captured = false;
         if let Some(window) = self.window.as_ref() {
@@ -719,14 +678,6 @@ impl Engine {
             }
         }
         for command in update.client_commands {
-            if std::env::var_os("WHATEVER_EDITOR_EMBEDDED").is_some()
-                && matches!(
-                    command,
-                    ScriptMessage::SetWindowSize { .. } | ScriptMessage::SetWindowMode { .. }
-                )
-            {
-                continue;
-            }
             match command {
                 ScriptMessage::Rumble {
                     id,
@@ -957,44 +908,6 @@ fn render_no_camera_warning(ctx: &egui::Context) {
         });
 }
 
-#[cfg(windows)]
-fn embedded_window_attributes(
-    attributes: winit::window::WindowAttributes,
-) -> anyhow::Result<winit::window::WindowAttributes> {
-    use anyhow::Context;
-    use std::num::NonZeroIsize;
-    use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::IsWindow};
-    use winit::raw_window_handle::{RawWindowHandle, Win32WindowHandle};
-    let Ok(parent) = std::env::var("WHATEVER_EDITOR_PARENT") else {
-        return Ok(attributes);
-    };
-    let handle = NonZeroIsize::new(parent.parse()?).context("invalid editor window handle")?;
-    anyhow::ensure!(
-        unsafe { IsWindow(HWND(handle.get() as _)).as_bool() },
-        "editor window closed"
-    );
-    let bounds = std::env::var("WHATEVER_EDITOR_RECT")?
-        .split(',')
-        .map(str::parse::<i32>)
-        .collect::<Result<Vec<_>, _>>()?;
-    anyhow::ensure!(
-        bounds.len() == 4 && bounds[2] > 0 && bounds[3] > 0,
-        "invalid editor viewport bounds"
-    );
-    // The editor owns this live parent for the entire Play session and kills its child on exit.
-    let attributes = unsafe {
-        attributes.with_parent_window(Some(RawWindowHandle::Win32(Win32WindowHandle::new(handle))))
-    };
-    Ok(attributes
-        .with_decorations(false)
-        .with_resizable(false)
-        .with_position(winit::dpi::PhysicalPosition::new(bounds[0], bounds[1]))
-        .with_inner_size(winit::dpi::PhysicalSize::new(
-            bounds[2] as u32,
-            bounds[3] as u32,
-        )))
-}
-
 impl ApplicationHandler for Engine {
     fn suspended(&mut self, _: &ActiveEventLoop) {
         if self.suspended {
@@ -1025,9 +938,6 @@ impl ApplicationHandler for Engine {
                 window.request_redraw();
             }
         }
-        if std::env::var_os("WHATEVER_EDITOR_EMBEDDED").is_some() {
-            event_loop.listen_device_events(winit::event_loop::DeviceEvents::Always);
-        }
         if self.window.is_some() {
             return;
         }
@@ -1055,28 +965,6 @@ impl ApplicationHandler for Engine {
                 self.console_capture_changed();
             }
             return;
-        }
-        #[cfg(windows)]
-        if matches!(
-            event,
-            WindowEvent::MouseInput {
-                state: ElementState::Pressed,
-                ..
-            }
-        ) && std::env::var_os("WHATEVER_EDITOR_EMBEDDED").is_some()
-            && let Some(window) = &self.window
-        {
-            use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-            if let Ok(handle) = window.window_handle()
-                && let RawWindowHandle::Win32(handle) = handle.as_raw()
-            {
-                // Child windows do not receive keyboard focus automatically on a mouse click.
-                unsafe {
-                    let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(
-                        windows::Win32::Foundation::HWND(handle.hwnd.get() as _),
-                    );
-                }
-            }
         }
         if self.suspended && !matches!(event, WindowEvent::CloseRequested) {
             return;
@@ -1160,15 +1048,6 @@ impl ApplicationHandler for Engine {
 
         match event {
             WindowEvent::Focused(false) => {
-                #[cfg(windows)]
-                if std::env::var_os("WHATEVER_EDITOR_EMBEDDED").is_some()
-                    && self
-                        .window
-                        .as_ref()
-                        .is_some_and(|w| cursor::EmbeddedCursor::focused(w))
-                {
-                    return;
-                }
                 self.focused = false;
                 self.profiler.modifiers = Default::default();
                 self.simulation.set_focused(false);

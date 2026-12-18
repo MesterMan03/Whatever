@@ -134,7 +134,7 @@ host built-ins and external URLs are denied. See [runtime policy](SANDBOX.md).
 
 ### `Engine.mode`
 
-Read-only `"client" | "server"`, available during top-level mod evaluation as well as event handlers. The VM bootstrap sets it before importing the mod. `init` includes the same `mode` alongside `modId` and `engineVersion`. When a project is loaded, `gameVersion` gives the project’s `[build].version` on desktop, server and Xbox. Loose `--mods` runs leave it undefined.
+Read-only `"client" | "server"`, available during top-level mod evaluation as well as event handlers. The VM bootstrap sets it before importing the mod. `init` includes the same `mode` alongside `modId` and `engineVersion`. When a project is loaded, `gameVersion` gives the project’s `[build].version` on desktop, server and Xbox. The numeric `buildNumber` (wire field `build_number`) is fixed in an export. Studio and source runs report the latest successful host build, or 0 before the first build. Loose `--mods` runs omit both fields. The console command `version` reports these values alongside the engine version.
 
 Simulation ticks run on a separate engine worker. Mods execute directly in dependency order; native calls take effect before returning. The server runs this worker without a window, GPU or audio output device. FPS and vsync affect presentation only. Invalid tick rates (nonpositive, nonfinite or unrepresentable) are logged and ignored.
 
@@ -174,7 +174,7 @@ initialization must complete; use `init` for work waiting on later events/timers
 
 | Event | Payload | Description |
 |---|---|---|
-| `init` | `{ modId, engineVersion, mode }` | Fired once after engine initialization; server has no window |
+| `init` | `{ modId, engineVersion, gameVersion?, buildNumber?, mode }` | Fired once after engine initialization; server has no window |
 | `exit` | `{ exitCode }` | Fired on shutdown; VM is released after exit delivery |
 | `suspending` / `resumed` | `{}` | Host lifecycle notifications before suspension and after resuming |
 | `tick` | `{ tickNumber, deltaSeconds, keysPressed, mouseDelta, mouseCaptured, mouseButtons, mouseButtonsPressed, mouseButtonsReleased }` | Runs on ticks when this handler is free; no overlapping invocations |
@@ -636,16 +636,24 @@ Window.setMode("fullscreen");  // exclusive fullscreen; falls back to borderless
 Put store identifiers in `whatever.wproject` once. The client entry for `core` can then award an achievement or post a score with the same code on Steam and Game Center. This example uses a lower-is-better board measured in milliseconds. Configure both stores with that scoring rule.
 
 ```toml
-[platform]
-steam_app_id = 123456
+[platform.steam]
+app_id = 123456
+
+[platform.steam.achievements]
+first_win = "ACH_WIN"
+
+[platform.steam.leaderboards]
+fastest = "FAST"
+
+[platform.ios]
+bundle_id = "com.example.runner"
 game_center = true
-ios_bundle_id = "com.example.runner"
 
-[platform.achievements]
-first_win = { steam = "ACH_WIN", game_center = "runner.firstWin" }
+[platform.ios.achievements]
+first_win = "runner.firstWin"
 
-[platform.leaderboards]
-fastest = { steam = "FAST", game_center = "runner.fastest" }
+[platform.ios.leaderboards]
+fastest = "runner.fastest"
 ```
 
 ```ts
@@ -717,7 +725,7 @@ This works independently of Rich Presence on desktop and web. Only the core mod 
 
 ### Rich Presence
 
-In **Project & build settings → Platforms**, enter the application's public ID. To edit `whatever.wproject` directly, add this optional table with your own quoted decimal ID.
+In **Project & build settings → Build → Discord**, enter the application's public ID. To edit `whatever.wproject` directly, add this optional table with your own quoted decimal ID.
 
 ```toml
 [platform.discord]

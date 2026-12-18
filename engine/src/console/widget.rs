@@ -84,6 +84,7 @@ impl DevConsole {
         ));
         registry.register_engine(debug_cmd::node());
         registry.register_engine(engine_cmd::node());
+        registry.register_engine(engine_cmd::version());
         registry.register_engine(mods_cmd::node());
         registry.register_engine(scene_cmd::node());
         registry.register_engine(vfs_cmd::node());

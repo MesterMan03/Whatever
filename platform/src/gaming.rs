@@ -7,16 +7,22 @@ mod game_center;
 #[cfg(target_os = "ios")]
 pub use game_center::GameCenter;
 
-#[cfg(all(
-    target_arch = "x86_64",
-    not(target_vendor = "uwp"),
-    any(windows, target_os = "linux")
+#[cfg(any(
+    target_os = "macos",
+    all(
+        target_arch = "x86_64",
+        not(target_vendor = "uwp"),
+        any(windows, target_os = "linux")
+    )
 ))]
 mod steam;
-#[cfg(all(
-    target_arch = "x86_64",
-    not(target_vendor = "uwp"),
-    any(windows, target_os = "linux")
+#[cfg(any(
+    target_os = "macos",
+    all(
+        target_arch = "x86_64",
+        not(target_vendor = "uwp"),
+        any(windows, target_os = "linux")
+    )
 ))]
 pub use steam::Steam;
 
@@ -27,6 +33,7 @@ pub trait Provider: Send {
 pub fn steam_files(os: &str) -> Option<(&'static str, &'static str, &'static str)> {
     match os {
         "windows" => Some(("whatever_steam.dll", "win64", "steam_api64.dll")),
+        "macos" => Some(("libwhatever_steam.dylib", "osx", "libsteam_api.dylib")),
         "linux" => Some(("libwhatever_steam.so", "linux64", "libsteam_api.so")),
         _ => None,
     }

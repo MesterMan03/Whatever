@@ -20,7 +20,7 @@ pub use editor::{
     EditorBatch, EditorReply, EntityEdit, ParentEdit, SiblingOrder, ValueEdit, editor_scene,
     read_only,
 };
-pub use editor_transport::{EditorClient, EditorServer};
+pub use editor_transport::{EditorClient, EditorFrame, EditorServer};
 
 mod performance;
 pub use performance::{FrameTimings, ReflectionStats, TickTimings};

@@ -52,6 +52,38 @@ pub(super) const PRESETS: &[(&str, Action)] = &[
     ("Screen Panel", Action::ScreenPanel),
 ];
 
+impl Action {
+    pub fn shortcut(self) -> Option<egui::KeyboardShortcut> {
+        use egui::{Key, Modifiers as M};
+        let cmd = M::COMMAND;
+        let shift = cmd | M::SHIFT;
+        let (mods, key) = match self {
+            Self::NewProject => (cmd, Key::N),
+            Self::NewScene => (shift, Key::N),
+            Self::OpenProject => (cmd, Key::O),
+            Self::OpenScene => (shift, Key::O),
+            Self::Save => (cmd, Key::S),
+            Self::SaveAs => (shift, Key::S),
+            Self::Undo => (cmd, Key::Z),
+            Self::Redo => (shift, Key::Z),
+            Self::Copy => (cmd, Key::C),
+            Self::Cut => (cmd, Key::X),
+            Self::Paste => (cmd, Key::V),
+            Self::Duplicate => (cmd, Key::D),
+            Self::Delete => (M::NONE, Key::Delete),
+            Self::Rename => (M::NONE, Key::F2),
+            Self::Preferences => (cmd, Key::Comma),
+            Self::Build => (cmd, Key::B),
+            Self::Settings => (shift, Key::B),
+            Self::Frame => (M::NONE, Key::F),
+            Self::AddEntity => (shift, Key::E),
+            Self::NewScript => (cmd | M::ALT, Key::N),
+            Self::Quit => (cmd, Key::Q),
+            _ => return None,
+        };
+        Some(egui::KeyboardShortcut::new(mods, key))
+    }
+}
 type MenuEntry = (&'static str, &'static str, Action);
 pub(super) const GROUPS: &[(&str, &[MenuEntry])] = &[
     (
@@ -127,41 +159,22 @@ pub(super) const GROUPS: &[(&str, &[MenuEntry])] = &[
 #[cfg(any(windows, target_os = "macos"))]
 pub(super) struct Menus {
     pub bar: muda::Menu,
-    pub shortcuts: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 #[cfg(any(windows, target_os = "macos"))]
 impl Menus {
     pub fn new() -> anyhow::Result<Self> {
-        use muda::accelerator::{Accelerator, Code, Modifiers};
         use muda::{Menu, MenuItem, Submenu};
         let bar = Menu::new();
         for (name, items) in GROUPS {
             let submenu = Submenu::new(name, true);
             for (id, label, _) in *items {
-                let code = match *id {
-                    "new_project" => Some(Code::KeyN),
-                    "open_project" => Some(Code::KeyO),
-                    "save" => Some(Code::KeyS),
-                    "undo" => Some(Code::KeyZ),
-                    "redo" => Some(Code::KeyY),
-                    "build" => Some(Code::KeyB),
-                    _ => None,
-                };
-                let item = MenuItem::with_id(
-                    *id,
-                    *label,
-                    true,
-                    code.map(|code| Accelerator::new(Modifiers::CONTROL, code)),
-                );
+                let item = MenuItem::with_id(*id, *label, true, None);
                 submenu.append(&item)?;
             }
             bar.append(&submenu)?;
         }
-        Ok(Self {
-            bar,
-            shortcuts: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
-        })
+        Ok(Self { bar })
     }
     pub fn attach(&self, window: &winit::window::Window) -> anyhow::Result<()> {
         #[cfg(windows)]

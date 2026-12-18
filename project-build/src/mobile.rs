@@ -89,7 +89,7 @@ pub(super) fn export(
         include_bytes!("../../engine/resources/RUNTIME-LICENSES.md"),
     )?;
     let mut info = serde_json::json!({
-        "target":target.os(), "id":id, "name":project.name, "version":project.build.version,
+        "target":target.os(), "id":id, "name":project.name, "build_number":project.build_number(),"version":project.build.version,
         "entry":entry, "engine_version":kits::VERSION,"script_vm":project.build.script_vm.id()
     });
     let identifier = if let Some(metadata) = android {

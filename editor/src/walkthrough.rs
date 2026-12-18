@@ -247,6 +247,25 @@ impl Walk {
 }
 
 #[test]
+fn welcome_shows_multiple_recent_projects() -> Result<()> {
+    let mut walk = Walk::new(PathBuf::new());
+    walk.screen = [1080, 620];
+    walk.editor.preferences.recent = (1..=7)
+        .map(|i| format!("projects/Example{i}/whatever.wproject"))
+        .collect();
+    walk.settle();
+    let first = walk.find("Example1")?;
+    let third = walk.find("Example3")?;
+    assert!(third.top() > first.bottom() + 64. && third.bottom() < walk.screen[1] as f32);
+    if let Some(dir) = std::env::var_os("WHATEVER_LAYOUT_EVIDENCE") {
+        walk.out = dir.into();
+        fs::create_dir_all(&walk.out)?;
+        walk.capture("welcome")?;
+    }
+    Ok(())
+}
+
+#[test]
 fn build_target_stays_local_across_editor_sessions() -> Result<()> {
     let root = std::env::temp_dir().join(format!(
         "whatever-editor-target-{}-{}",
@@ -269,21 +288,142 @@ fn build_target_stays_local_across_editor_sessions() -> Result<()> {
     walk.editor.show_settings = true;
     walk.editor.studio.settings = 0;
     walk.editor.build_kit = Some(root.join("kit"));
-    walk.editor.build_destination = Some(root.join("out"));
+    let host = BuildTarget::Desktop.concrete();
+    let project = Project::open(&file)?;
+    let standalone = root.join("Standalone output");
+    let steam = root.join("Steam output");
+    let web = root.join("Web output");
+    walk.editor.preferences.remember_output(
+        &project,
+        host,
+        ui::Distribution::Standalone,
+        standalone.clone(),
+    )?;
+    assert_eq!(
+        walk.editor.build_destination(&project),
+        Some(standalone.as_path())
+    );
     walk.settle();
-    for target in [BuildTarget::Android, BuildTarget::Ios, BuildTarget::Desktop] {
+    walk.find("Platform")?;
+    walk.find("Sub-platform")?;
+    walk.click("Steam")?;
+    assert!(walk.editor.build_destination(&project).is_none());
+    walk.editor.preferences.remember_output(
+        &project,
+        host,
+        ui::Distribution::Steam,
+        steam.clone(),
+    )?;
+    walk.find("Steam App ID")?;
+    assert!(walk.find("Home screen name").is_err());
+    walk.click("Standalone")?;
+    assert_eq!(
+        walk.editor.build_destination(&project),
+        Some(standalone.as_path())
+    );
+    assert!(walk.find("Steam App ID").is_err());
+    let button = walk.find("Build game")?;
+    assert!(button.bottom() < walk.screen[1] as f32 && button.height() < 50.);
+    if let Some(dir) = std::env::var_os("WHATEVER_LAYOUT_EVIDENCE") {
+        walk.out = dir.into();
+        fs::create_dir_all(&walk.out)?;
+        walk.capture("build")?;
+    }
+    if walk.editor.build_target != BuildTarget::Windows {
+        walk.click(walk.editor.build_target.label())?;
+        walk.click(BuildTarget::Windows.label())?;
+    }
+    walk.click("Automatic")?;
+    walk.click("Microsoft Store")?;
+    assert!(walk.editor.build_destination(&project).is_none());
+    walk.find("Partner Center identity")?;
+    assert!(walk.find("Steam App ID").is_err());
+    assert!(walk.find("Home screen name").is_err());
+    assert_eq!(
+        preferences::load_distribution(&Project::open(&file)?, BuildTarget::Windows),
+        ui::Distribution::MicrosoftStore
+    );
+    if !walk.out.as_os_str().is_empty() {
+        walk.capture("store")?;
+    }
+    walk.scroll(658., 480., -600.);
+    walk.click("Additional identifiers")?;
+    walk.scroll(658., 480., -400.);
+    walk.find("Content ID")?;
+    walk.find("Store ID")?;
+    if !walk.out.as_os_str().is_empty() {
+        walk.capture("store-settings")?;
+    }
+    walk.scroll(658., 480., 1000.);
+    for target in [
+        BuildTarget::Linux,
+        BuildTarget::Android,
+        BuildTarget::Ios,
+        BuildTarget::Desktop.concrete(),
+    ] {
         walk.click(walk.editor.build_target.label())?;
         walk.click(target.label())?;
         assert_eq!(walk.editor.build_target, target);
+        if !target.desktop() {
+            assert!(walk.find("Sub-platform").is_err());
+        }
+        if target != BuildTarget::Windows {
+            assert!(walk.find("Microsoft Store").is_err());
+            assert!(walk.find("Partner Center identity").is_err());
+        } else {
+            walk.find("Partner Center identity")?;
+        }
+        if target == BuildTarget::Ios {
+            walk.find("Home screen name")?;
+            assert!(walk.find("Steam App ID").is_err());
+            if !walk.out.as_os_str().is_empty() {
+                walk.capture("ios")?;
+            }
+        }
         assert!(walk.editor.build_kit.is_none());
-        assert!(walk.editor.build_destination.is_none());
+        let expected = (target == host && walk.editor.distribution == ui::Distribution::Standalone)
+            .then_some(standalone.as_path());
+        assert_eq!(walk.editor.build_destination(&project), expected);
         assert_eq!(fs::read_to_string(&file)?, original);
         assert_eq!(
             preferences::load_build_target(&Project::open(&file)?),
             target
         );
     }
+    walk.click(walk.editor.build_target.label())?;
+    walk.click(BuildTarget::Web.label())?;
+    assert!(walk.editor.build_destination(&project).is_none());
+    walk.editor.preferences.remember_output(
+        &project,
+        BuildTarget::Web,
+        walk.editor.distribution,
+        web.clone(),
+    )?;
+    let settings = root.join("editor.json");
+    walk.editor.preferences.save_to(&settings)?;
     drop(walk);
+    let mut reopened = Walk::new(PathBuf::new());
+    reopened.editor.preferences = preferences::Preferences::load_from(&settings);
+    reopened.editor.set_project(Project::open(&file)?)?;
+    assert_eq!(reopened.editor.build_target, BuildTarget::Web);
+    assert_eq!(
+        reopened.editor.build_destination(&project),
+        Some(web.as_path())
+    );
+    let prefs = &reopened.editor.preferences;
+    assert_eq!(
+        prefs.build_output(&project, host, ui::Distribution::Steam),
+        Some(steam.as_path())
+    );
+    assert_eq!(
+        prefs.build_output(&project, host, ui::Distribution::Standalone),
+        Some(standalone.as_path())
+    );
+    let mut other = project.clone();
+    other.path = root.join("another.wproject");
+    assert!(reopened.editor.build_destination(&other).is_none());
+    assert_eq!(fs::read_to_string(&file)?, original);
+    drop(reopened);
     fs::remove_dir_all(root)?;
     Ok(())
 }

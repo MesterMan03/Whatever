@@ -69,7 +69,6 @@ impl Editor {
             .env("NO_COLOR", "1")
             .env_remove("WHATEVER_EDITOR_ENDPOINT")
             .env_remove("WHATEVER_EDITOR_TOKEN")
-            .env_remove("WHATEVER_EDITOR_EMBEDDED")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());

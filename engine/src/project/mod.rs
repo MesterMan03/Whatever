@@ -14,9 +14,13 @@ mod library_archive;
 mod library_tests;
 #[cfg(not(target_os = "ios"))]
 pub use library::{AssetLibrary, LibraryImport, LibraryManifest};
+mod macos;
 mod manifest;
 mod platform;
-pub use platform::{AndroidSettings, DiscordSettings, PlatformSettings, StoreIds};
+pub use platform::{
+    AndroidSettings, DiscordSettings, IosSettings, MacosSettings, MicrosoftStoreSettings,
+    PlatformSettings, SteamSettings,
+};
 mod scaffold;
 mod sdk;
 #[cfg(not(target_os = "ios"))]
@@ -32,7 +36,9 @@ mod tests;
 mod workflow_tests;
 
 pub use branding::{default_icon_rgba, game_icon};
-pub use deployment::{RuntimeFiles, export, export_files, launcher_name, publish};
+pub use deployment::{
+    RuntimeFiles, export, export_files, export_files_with, launcher_name, publish,
+};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use installation::installed_script_vm;
 #[cfg(target_os = "android")]
@@ -41,7 +47,7 @@ pub use installation::{JSC_LIBRARIES, development_resource, distribution_root};
 pub use kit::check_kit;
 #[cfg(not(target_os = "ios"))]
 pub use kit::{archive_game, create_runtime_kit};
-pub use manifest::{BuildSettings, BuildTarget, Project, ScriptVm};
+pub use manifest::{BuildSettings, BuildTarget, Distribution, Project, ScriptVm};
 pub use scaffold::{ModOptions, create_mod, create_project, default_core};
 pub use whatever_platform::paths::{display_path, portable_path};
 

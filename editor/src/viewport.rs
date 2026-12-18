@@ -97,7 +97,7 @@ fn line_distance(point: egui::Pos2, a: egui::Pos2, b: egui::Pos2) -> f32 {
 }
 impl Editor {
     pub(super) fn origins_visible(&self) -> bool {
-        self.studio.root.is_none()
+        !self.scene_readonly()
             && self
                 .show_origins
                 .unwrap_or(self.world.allocator.len() <= 96)
@@ -111,8 +111,8 @@ impl Editor {
         let Some(group) = entity_at(&doc.scene.entities, &doc.selected) else {
             return false;
         };
-        if group.children.is_empty()
-            || group.components.contains_key("core:mesh_renderer")
+        if (self.studio.preview.is_none()
+            && (group.children.is_empty() || group.components.contains_key("core:mesh_renderer")))
             || self.live.is_some()
         {
             return false;
@@ -122,7 +122,9 @@ impl Editor {
         let mut lo = Vec3::splat(f32::INFINITY);
         let mut hi = -lo;
         for (path, id) in paths.iter().zip(self.world.allocator.alive_entity_ids()) {
-            if !path.starts_with(&doc.selected) || !self.world.is_active(&id) {
+            if (self.studio.preview.is_none() && !path.starts_with(&doc.selected))
+                || !self.world.is_active(&id)
+            {
                 continue;
             }
             let Some(mesh) = self.world.mesh_renderers.get(&id.index) else {
@@ -192,13 +194,66 @@ impl Editor {
                 .and_then(EntityId::parse)
                 .filter(|id| self.world.is_alive(id));
         }
-        let mut paths = Vec::new();
-        hierarchy::entity_paths(&doc.scene.entities, &mut Vec::new(), &mut paths);
-        self.world
-            .allocator
-            .alive_entity_ids()
-            .nth(paths.iter().position(|path| *path == doc.selected)?)
+        // Instantiation preserves authored sibling order. Follow just the selected
+        // branch instead of flattening the scene for each overlay and handle.
+        let (&root, children) = doc.selected.split_first()?;
+        let mut id = *self.world.root_order.get(root)?;
+        for &child in children {
+            let index = *self.world.children.get(&id.index)?.get(child)?;
+            id = self.world.allocator.live_id(index)?;
+        }
+        Some(id)
     }
+
+    /// Only the transform value in the document and inspector changes during
+    /// a drag. Play sends its own edits to the simulation in live_changes.
+    pub(super) fn write_transform(
+        &mut self,
+        pose: Transform,
+        data: serde_json::Value,
+        checkpoint: bool,
+    ) -> anyhow::Result<()> {
+        let doc = self.document.as_mut().context("open a scene")?;
+        if checkpoint || doc.transient {
+            doc.checkpoint_row();
+        }
+        doc.dirty = true;
+        entity_mut(&mut doc.scene.entities, &doc.selected)
+            .context("selected entity")?
+            .components
+            .insert("core:transform".into(), data.clone());
+        if let Some(draft) = &mut self.inspector_entity {
+            draft
+                .components
+                .insert("core:transform".into(), data.clone());
+            self.inspector_dirty = false;
+            self.inspector_error = None;
+        } else {
+            self.sync_selection();
+        }
+        if self.preview_dirty || self.live.is_some() {
+            return Ok(());
+        }
+        let Some(id) = self.selected_id() else {
+            self.preview_dirty = true;
+            return Ok(());
+        };
+        // Preserve the preview world and all mesh, text and texture caches.
+        if let Some(current) = self.world.transforms.get_mut(&id.index) {
+            *current = pose;
+        } else if !self.world.set_component(&id, "core:transform", data) {
+            // Moving a group with no local pose adds its first transform.
+            self.preview_dirty = true;
+            return Ok(());
+        }
+        if let Some(renderer) = &mut self.renderer {
+            for command in engine::script::RenderCommand::upsert_hierarchy(&self.world, [id]) {
+                engine::renderer::apply_render_command(&command, renderer, &self.world, &self.vfs);
+            }
+        }
+        Ok(())
+    }
+
     fn axes(&self) -> Option<(egui::Pos2, [(egui::Pos2, Vec3); 3])> {
         let transform = self.edit_pose()?;
         let origin = Vec3::from(transform.position);
@@ -489,24 +544,25 @@ impl Editor {
             }
             return Ok(());
         }
-        let doc = self.document.as_mut().context("open a scene")?;
-        if checkpoint {
-            doc.checkpoint();
+        if self.live.is_none()
+            && !self.preview_dirty
+            && self
+                .selected_id()
+                .and_then(|id| self.world.transforms.get(&id.index))
+                == Some(&value)
+        {
+            return Ok(());
         }
-        entity_mut(&mut doc.scene.entities, &doc.selected)
-            .context("selected entity")?
-            .components
-            .insert("core:transform".into(), serde_json::to_value(value)?);
+        let data = serde_json::to_value(&value)?;
+        self.write_transform(value, data, checkpoint)?;
         if let Some(drag) = self.gizmo_drag.as_mut() {
             drag.checkpointed = true;
         }
-        self.sync_selection();
-        self.preview_dirty = true;
         Ok(())
     }
     fn viewport_tools(&mut self, ui: &mut egui::Ui) {
         let rect = self.viewport;
-        let readonly = self.studio.root.is_some();
+        let readonly = self.scene_readonly();
         let panel = egui::Frame::new()
             .fill(egui::Color32::from_rgba_unmultiplied(25, 33, 45, 248))
             .corner_radius(8)
@@ -702,7 +758,7 @@ impl Editor {
             if self.view==live::View::Scene {
                 start_flight=ui.selectable_label(self.flight.active(),"Fly (F6)").on_hover_text("Capture mouse and fly with WASD. Q/E down/up, wheel speed, Shift fast, Ctrl slow, Esc exit.").clicked();
             }
-            if self.view==live::View::Scene && self.studio.root.is_none(){
+            if self.view==live::View::Scene && !self.scene_readonly(){
                 let mut visible=self.origins_visible();
                 if ui.toggle_value(&mut visible,"Origins").on_hover_text("Show entity pivots and pick empty objects. Hidden by default in large scenes.").changed(){
                     self.show_origins=Some(visible);
@@ -730,18 +786,17 @@ impl Editor {
             {
                 self.preview_camera = Some(id);
             }
-            if self.player.is_some()
-                && ui
-                    .add_enabled(
-                        self.player.is_some(),
-                        egui::Button::new("Play").selected(self.view == live::View::Play),
-                    )
-                    .clicked()
-            {
-                self.view = live::View::Play;
+            if self.player.is_some() {
+                let mut paused = self.view == live::View::Paused;
+                if ui.toggle_value(&mut paused, "Pause viewport")
+                    .on_hover_text("Free GPU time for the game while keeping the live inspector available.")
+                    .clicked() {
+                    self.view = if paused {live::View::Paused}else{live::View::Scene};
+                }
             }
-            if self.studio.root.is_some() && self.live.is_none() {
-                ui.weak("Read only");
+            if self.scene_readonly() && self.live.is_none() {
+                self.preview_buttons(ui); ui.weak("Read only");
+            }else if self.document.as_ref().is_some_and(|d|d.patch.is_some()){ui.strong("Scene patch");if ui.button("Save patch").clicked(){let r=self.action(Action::Save);self.report(r);}
             }
             if self.live.is_some() {
                 ui.colored_label(
@@ -750,14 +805,19 @@ impl Editor {
                 );
             }
         });
-        if self.view == live::View::Play && self.player.is_some() {
-            ui.horizontal(|ui|{ui.weak(if self.player_detached{"Player input is in the separate game window"}else{"Click Play view to capture the mouse · Escape releases it · F2 opens the console"});});
+        if self.view == live::View::Paused && self.player.is_some() {
+            ui.horizontal(|ui| {
+                ui.weak("Viewport paused. Live edits still apply to the game.");
+                if ui.button("Resume viewport").clicked() {
+                    self.view = live::View::Scene;
+                }
+            });
             ui.separator();
             self.viewport = ui.available_rect_before_wrap();
             ui.allocate_rect(self.viewport, egui::Sense::hover());
             return;
         }
-        let read_only = self.studio.root.is_some();
+        let read_only = self.scene_readonly();
         if let Some(handle) = self.component_handle {
             ui.horizontal(|ui| {
                 ui.colored_label(
@@ -819,7 +879,8 @@ impl Editor {
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.component_handle = None;
         }
-        if response.hovered() && !ctx.wants_keyboard_input() {
+        if response.hovered() && !ctx.wants_keyboard_input() && ctx.input(|i| i.modifiers.is_none())
+        {
             for (key, tool) in [
                 (egui::Key::Q, Tool::Select),
                 (egui::Key::W, Tool::Move),
@@ -1043,6 +1104,96 @@ fn triangle(origin: Vec3, direction: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Option<
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn patched_drag_updates_only_the_moved_branch_and_saves_once() -> anyhow::Result<()> {
+        use std::fs;
+        let root = std::env::temp_dir().join(format!(
+            "whatever-drag-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_nanos()
+        ));
+        fs::create_dir(&root)?;
+        let base = serde_json::to_vec(&serde_json::json!({"version":1,"entities":[
+            {"name":"Outside","components":{"core:transform":Transform::default()}},
+            {"children":[{"name":"Sibling"},{"script_id":"group","children":[
+                {"name":"Child","components":{"core:transform":Transform{
+                    position:[1.,0.,0.],..Default::default()
+                }}}
+            ]}]}
+        ]}))?;
+        let path = engine::mods::begin_patch(&root, "json", "core://scenes/test.wscene", &base)?;
+        let disk = fs::read(&path)?;
+        let mut editor = Editor::new(None, None);
+        let doc = Document::open_patch(&path, base.clone())?;
+        doc.scene.instantiate(&mut editor.world)?;
+        editor.document = Some(doc);
+        editor.preview_dirty = false;
+        editor.select(vec![1, 1])?;
+        let id = editor.selected_id().context("group")?;
+        let child = editor.world.get_children(&id)[0];
+        let outside = editor.world.root_order[0];
+        editor.viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000., 700.));
+        editor.tool = Tool::Move;
+        let start = editor.axes().context("axes")?.0;
+        editor.begin_drag(start)?;
+        for step in 1..=12 {
+            editor.update_drag(start + egui::vec2(5. * step as f32, 0.))?;
+            assert!(!editor.preview_dirty);
+            let scene = &editor.document.as_ref().context("doc")?.scene;
+            let position = crate::document::world_transform(scene, &[1, 1, 0])?;
+            assert_eq!(editor.world.world_transform(&child), Some(position));
+            assert_eq!(
+                editor.world.world_transform(&outside),
+                Some(Transform::default())
+            );
+        }
+        editor.gizmo_drag = None;
+        assert_eq!(fs::read(&path)?, disk);
+        let doc = editor.document.as_mut().context("doc")?;
+        assert!(doc.dirty && doc.live_before.is_none());
+        let moved = crate::document::world_transform(&doc.scene, &[1, 1])?;
+        assert_ne!(moved, Transform::default());
+        doc.undo();
+        assert!(
+            !doc.scene.entities[1].children[1]
+                .components
+                .contains_key("core:transform")
+        );
+        doc.redo();
+        assert_eq!(
+            crate::document::world_transform(&doc.scene, &[1, 1])?,
+            moved
+        );
+        editor
+            .inspector_entity
+            .as_mut()
+            .context("draft")?
+            .components
+            .get_mut("core:transform")
+            .context("transform")?["position"][1] = serde_json::json!(4.);
+        editor.inspector_dirty = true;
+        editor.commit_inspector()?;
+        assert!(!editor.preview_dirty);
+        assert_eq!(
+            editor
+                .world
+                .world_transform(&child)
+                .context("child")?
+                .position[1],
+            4.
+        );
+        editor.document.as_mut().context("doc")?.save()?;
+        let saved = Document::open_patch(&path, base)?;
+        assert_eq!(
+            crate::document::world_transform(&saved.scene, &[1, 1, 0])?.position[1],
+            4.
+        );
+        fs::remove_dir_all(&root)?;
+        Ok(())
+    }
+
     fn rotated_editor() -> Editor {
         let mut editor = Editor::new(None, None);
         let parent = Transform {

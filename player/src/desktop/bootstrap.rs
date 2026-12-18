@@ -19,16 +19,19 @@ impl ClientSurface {
                 let image = image.to_rgba8();
                 let (width, height) = image.dimensions();
                 winit::window::Icon::from_rgba(image.into_raw(), width, height).ok()
+            })
+            .or_else(|| {
+                winit::window::Icon::from_rgba(
+                    whatever_engine::project::default_icon_rgba(64),
+                    64,
+                    64,
+                )
+                .ok()
             });
         let attrs = Window::default_attributes()
             .with_title(name)
             .with_window_icon(icon)
             .with_visible(false);
-        #[cfg(windows)]
-        let attrs = embedded_window_attributes(attrs)?;
-        if std::env::var_os("WHATEVER_EDITOR_EMBEDDED").is_some() {
-            event_loop.listen_device_events(winit::event_loop::DeviceEvents::Always);
-        }
         let background = std::env::var_os("WHATEVER_BACKGROUND_TEST").is_some();
         #[cfg(windows)]
         let attrs = if background {
@@ -64,7 +67,7 @@ impl ClientSurface {
         if !background || cfg!(windows) {
             window.set_visible(true);
         }
-        if !background && std::env::var_os("WHATEVER_EDITOR_EMBEDDED").is_none() {
+        if !background {
             window.focus_window();
         }
         Ok(Self {

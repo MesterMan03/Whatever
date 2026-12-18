@@ -22,21 +22,51 @@ const PLAYER: &[&str] = &[
 ];
 const GAME: &str = "game.bundle";
 
-fn runtime(kit: Option<&Path>) -> Result<PathBuf> {
-    let root = if let Some(path) = kit {
-        if path.join("web/version.txt").is_file() {
-            path.join("web")
+fn runtime(kit: Option<&Path>, progress: &mut impl FnMut(String)) -> Result<PathBuf> {
+    if let Some(path) = kit {
+        return if path.join("web/version.txt").is_file() {
+            check_player(&path.join("web"))
         } else {
-            path.to_owned()
-        }
-    } else if let Some(distribution) = project::distribution_root()? {
-        distribution.join("web")
-    } else {
-        let target = std::env::var_os("CARGO_TARGET_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| whatever_engine::development_root().join("target"));
-        target.join("web-player")
-    };
+            check_player(path)
+        };
+    }
+    if let Some(distribution) = project::distribution_root()? {
+        return check_player(&distribution.join("web"))
+            .context("Reinstall the matching Web player from this editor distribution");
+    }
+    let source = whatever_engine::development_root();
+    let target = std::env::var_os("CARGO_TARGET_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| source.join("target"));
+    let target = std::path::absolute(target)?;
+    let root = target.join("web-player");
+    source_player(&root, || {
+        ensure!(
+            source.join("tools/build-web.ts").is_file(),
+            "Missing Web player build tools. Supply a matching kit with --runtime."
+        );
+        crate::build::run(
+            std::process::Command::new("bun")
+                .current_dir(&source)
+                .env("CARGO_TARGET_DIR", &target)
+                .args(["run", "build:web"]),
+            &format!("Building Web player {}…", env!("CARGO_PKG_VERSION")),
+            progress,
+        )
+    })
+}
+
+// Only the checkout's automatic kit may be rebuilt. Validate the output again
+// in case this executable and the checked-out sources are different versions.
+fn source_player(root: &Path, rebuild: impl FnOnce() -> Result<()>) -> Result<PathBuf> {
+    if let Ok(ready) = check_player(root) {
+        return Ok(ready);
+    }
+    rebuild()?;
+    check_player(root)
+}
+
+fn check_player(root: &Path) -> Result<PathBuf> {
     let version = fs::read_to_string(root.join("version.txt")).with_context(|| {
         format!(
             "Missing web player at {}. Run bun run build:web or specify --runtime <web-player>.",
@@ -45,7 +75,9 @@ fn runtime(kit: Option<&Path>) -> Result<PathBuf> {
     })?;
     ensure!(
         version.trim() == env!("CARGO_PKG_VERSION"),
-        "Web player version mismatch. Rebuild the web player for {}",
+        "Web player version mismatch at {}. Found {}, expected {}.",
+        root.display(),
+        version.trim(),
         env!("CARGO_PKG_VERSION")
     );
     for file in PLAYER {
@@ -113,7 +145,7 @@ pub(super) fn export(
         !project.build.encrypt_packs,
         "disable password protection before exporting to the web"
     );
-    let runtime = runtime(kit)?;
+    let runtime = runtime(kit, &mut progress)?;
     let destination = destination(project, &runtime, output)?;
     let id = project.game_id();
     ensure!(
@@ -136,11 +168,18 @@ pub(super) fn export(
     for name in PLAYER {
         fs::copy(runtime.join(name), site.join(name))?;
     }
+    project::game_icon(project)?.save(site.join("icon.png"))?;
+    let entry = site.join("index.html");
+    let html = fs::read_to_string(&entry)?;
+    fs::write(
+        entry,
+        html.replacen("</head>", r#"<link rel="icon" href="icon.png"></head>"#, 1),
+    )?;
     progress("Creating the itch.io upload ZIP…".into());
     let upload = format!("{id}-web.zip");
     let mut zip = ZipWriter::new(BufWriter::new(fs::File::create_new(stage.0.join(&upload))?));
     let mut size = 0;
-    for name in PLAYER.iter().copied().chain([GAME]) {
+    for name in PLAYER.iter().copied().chain([GAME, "icon.png"]) {
         let mut file = fs::File::open(site.join(name))?;
         let length = file.metadata()?.len();
         size += length;
@@ -167,7 +206,7 @@ pub(super) fn export(
     fs::write(
         stage.0.join("build.json"),
         serde_json::to_vec_pretty(&serde_json::json!({
-            "target":"web","id":id,"version":project.build.version,"name":project.name,
+            "target":"web","id":id,"build_number":project.build_number(),"version":project.build.version,"name":project.name,
             "engine":env!("CARGO_PKG_VERSION"),"script_vm":"wasm","entry":"site/index.html","upload":upload
         }))?,
     )?;

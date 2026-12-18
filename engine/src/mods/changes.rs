@@ -69,7 +69,7 @@ impl<'a> Content<'a> {
     }
     fn patch(&self, mode: &str, key: &str) -> Result<Delta> {
         let bytes = self.read(&format!("changes/{mode}/{key}"))?;
-        if mode == "built" {
+        if matches!(mode, "built" | "patch") {
             return Ok(serde_json::from_slice(&bytes)?);
         }
         let old = if mode == "replace" {
@@ -120,6 +120,83 @@ pub(crate) fn compile_stage(root: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Studio keeps the base in memory only. The project stores just the portable delta.
+pub struct Patch {
+    base: Vec<u8>,
+    mode: &'static str,
+}
+impl Patch {
+    pub fn open(base: Vec<u8>, bytes: &[u8]) -> Result<(Self, Vec<u8>)> {
+        let delta: Delta = serde_json::from_slice(bytes)?;
+        let mode = match &delta {
+            Delta::Text(_) => "text",
+            Delta::Json(_) => "json",
+            Delta::Scene(_) => "scene",
+            Delta::Replace(_) => anyhow::bail!("unexpected replacement in patch"),
+            _ => "binary",
+        };
+        // Compare structural edits in the same JSON representation as their result.
+        let base = if mode == "json" {
+            serde_json::to_vec_pretty(&serde_json::from_slice::<serde_json::Value>(&base)?)?
+        } else {
+            base
+        };
+        let data = delta.apply(&base)?;
+        Ok((Self { base, mode }, data))
+    }
+    pub fn label(&self) -> &'static str {
+        match self.mode {
+            "text" => "Text patch",
+            "json" => "Structural patch",
+            "scene" => "Scene patch",
+            _ => "Binary patch",
+        }
+    }
+    pub fn original(&self) -> &[u8] {
+        &self.base
+    }
+    pub fn encode(&self, bytes: &[u8]) -> Result<Vec<u8>> {
+        let delta = Delta::create(self.mode, &self.base, bytes)?;
+        let encoded = serde_json::to_vec(&delta)?;
+        ensure!(encoded.len() <= LIMIT, "compiled patch exceeds limit");
+        Ok(encoded)
+    }
+}
+
+pub fn begin_patch(root: &Path, mode: &str, target: &str, bytes: &[u8]) -> Result<PathBuf> {
+    let key = target.replacen("://", "/", 1);
+    crate::packing::portable(&key)?;
+    let path = crate::sandbox::resolve_contained(root, &format!("changes/patch/{key}"))?;
+    if path.exists() {
+        return Ok(path);
+    }
+    if root.join(format!("changes/{mode}/{key}")).is_file() {
+        return begin_change(root, mode, target, bytes);
+    }
+    for other in ["text", "json", "binary", "replace", "built"] {
+        ensure!(
+            !root.join(format!("changes/{other}/{key}")).exists(),
+            "another edit already targets {target}"
+        );
+    }
+    let mode = match mode {
+        "text" => "text",
+        "binary" => "binary",
+        "json" if key.ends_with(".wscene") => "scene",
+        "json" => "json",
+        _ => anyhow::bail!("invalid patch mode"),
+    };
+    let encoded = Patch {
+        base: bytes.to_vec(),
+        mode,
+    }
+    .encode(bytes)?;
+    fs::create_dir_all(path.parent().context("missing parent")?)?;
+    use std::io::Write;
+    fs::File::create_new(&path)?.write_all(&encoded)?;
+    Ok(path)
+}
+
 pub fn workspace_files(root: &Path) -> Result<Vec<String>> {
     Content::new(root, None).paths(false)
 }
@@ -143,7 +220,7 @@ pub fn begin_change(root: &Path, mode: &str, target: &str, bytes: &[u8]) -> Resu
         Ok(())
     };
     if mode != "mixin" {
-        for other in ["text", "json", "binary", "replace"] {
+        for other in ["text", "json", "binary", "replace", "patch", "built"] {
             ensure!(
                 !root.join(format!("changes/{other}/{key}")).exists(),
                 "another edit already targets {target}"
@@ -175,6 +252,7 @@ impl ModRegistry {
         ))
     }
     pub(crate) fn resolve_changes(&mut self, vfs: &mut LayeredVfs) -> Result<()> {
+        let mut captured = None;
         let mut scripts = BTreeMap::<String, ScriptEdits>::new();
         let mut replaced = BTreeSet::new();
         let mut report = Vec::new();
@@ -232,11 +310,26 @@ impl ModRegistry {
                         return Ok(());
                     }
                     ensure!(seen.insert(key.to_owned()), "duplicate modification");
+                    if self
+                        .capture_patch
+                        .as_ref()
+                        .is_some_and(|(root, wanted)| root == &m.root && wanted == key)
+                    {
+                        captured = Some(if script {
+                            match scripts.get(owner).and_then(|e| e.sources.get(name)) {
+                                Some(t) => t.as_bytes().to_vec(),
+                                None => self.content(owner)?.read(name)?,
+                            }
+                        } else {
+                            vfs.read(&VfsPath::parse(&target).context("invalid target")?)?
+                        });
+                    }
                     let patch = content.patch(mode, key)?;
                     let action = match patch {
                         Delta::Replace(_) => "replace",
                         Delta::Text(_) => "text",
                         Delta::Json(_) => "JSON",
+                        Delta::Scene(_) => "scene",
                         Delta::Pixels { .. } => "pixels",
                         Delta::Binary { .. } => "binary",
                         Delta::Exact { .. } => "binary (full payload)",
@@ -266,6 +359,7 @@ impl ModRegistry {
                 result.with_context(|| format!("{id} modifying {target}"))?;
             }
         }
+        self.patch_base = captured;
         self.script_edits = scripts;
         self.modifications = report;
         Ok(())

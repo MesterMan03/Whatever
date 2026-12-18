@@ -53,16 +53,36 @@ impl BuildTarget {
         Self::Xbox,
     ];
 
+    pub fn concrete(self) -> Self {
+        if self == Self::Desktop {
+            Self::ALL
+                .into_iter()
+                .skip(1)
+                .find(|t| t.is_host())
+                .unwrap_or(self)
+        } else {
+            self
+        }
+    }
+    pub fn counter_key(self) -> String {
+        format!("{}-{}", self.os(), self.arch())
+    }
+    pub fn desktop(self) -> bool {
+        matches!(
+            self,
+            Self::Desktop | Self::Windows | Self::Linux | Self::Macos
+        )
+    }
     pub fn label(self) -> &'static str {
         match self {
             Self::Desktop => "Desktop (host platform)",
-            Self::Windows => "Windows (x64)",
-            Self::Linux => "Linux (x64)",
-            Self::Macos => "macOS (Apple silicon)",
-            Self::Android => "Android (APK)",
-            Self::Ios => "iOS (Xcode project)",
-            Self::Web => "Web (WebGPU)",
-            Self::Xbox => "Xbox (UWP x64)",
+            Self::Windows => "Windows x64",
+            Self::Linux => "Linux x64",
+            Self::Macos => "macOS ARM64",
+            Self::Android => "Android Universal",
+            Self::Ios => "iOS ARM64",
+            Self::Web => "Web WebAssembly",
+            Self::Xbox => "Xbox x64",
         }
     }
 
@@ -111,6 +131,42 @@ impl std::str::FromStr for BuildTarget {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         Self::ALL.into_iter().find(|t| if *t == Self::Desktop {s == "desktop"} else {s == t.os()})
             .with_context(|| format!("unknown build target '{s}' (expected desktop, windows, linux, macos, android, ios, xbox or web)"))
+    }
+}
+
+/// Local desktop export choice shared by Studio and the CLI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Distribution {
+    #[default]
+    Standalone,
+    Steam,
+    MicrosoftStore,
+    Xcode,
+}
+impl Distribution {
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Standalone => "standalone",
+            Self::Steam => "steam",
+            Self::MicrosoftStore => "microsoft-store",
+            Self::Xcode => "xcode",
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Standalone => "Standalone",
+            Self::Steam => "Steam",
+            Self::MicrosoftStore => "Microsoft Store",
+            Self::Xcode => "Xcode",
+        }
+    }
+    pub fn options(target: BuildTarget) -> &'static [Self] {
+        match target.concrete() {
+            BuildTarget::Windows => &[Self::Standalone, Self::Steam, Self::MicrosoftStore],
+            BuildTarget::Macos => &[Self::Standalone, Self::Steam, Self::Xcode],
+            BuildTarget::Linux | BuildTarget::Desktop => &[Self::Standalone, Self::Steam],
+            _ => &[],
+        }
     }
 }
 
@@ -175,6 +231,13 @@ pub struct BuildSettings {
     /// Local build input. No project or mod may select executable SDK code.
     #[serde(skip)]
     pub steam_sdk: Option<PathBuf>,
+    #[serde(skip)]
+    pub distribution: Option<Distribution>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub numbers: std::collections::BTreeMap<String, u32>,
+    /// Fixed in published projects, independent of the platform reading the file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub number: Option<u32>,
     pub exclude_mods: Vec<String>,
     pub icon: Option<String>,
     pub company: String,
@@ -189,6 +252,9 @@ impl Default for BuildSettings {
             encrypt_packs: false,
             password: None,
             steam_sdk: None,
+            distribution: None,
+            numbers: Default::default(),
+            number: None,
             exclude_mods: Vec::new(),
             icon: None,
             company: String::new(),
@@ -198,6 +264,19 @@ impl Default for BuildSettings {
 }
 
 impl Project {
+    fn migrate_ios_counter(&mut self) -> bool {
+        let Some(old) = self.platform.ios.legacy_build_number.take() else {
+            return false;
+        };
+        let counter = self
+            .build
+            .numbers
+            .entry(BuildTarget::Ios.counter_key())
+            .or_default();
+        *counter = (*counter).max(old);
+        true
+    }
+
     pub fn open(path: &Path) -> anyhow::Result<Self> {
         let path = crate::sandbox::resolved_path(path)
             .with_context(|| format!("open {}", path.display()))?;
@@ -209,6 +288,7 @@ impl Project {
         if path.is_file() {
             let mut project: Self =
                 toml::from_str(&std::fs::read_to_string(&path)?).context("parse .wproject")?;
+            project.migrate_ios_counter();
             project.path = path;
             if project.id.is_empty() {
                 project.id = project.game_id();
@@ -276,6 +356,74 @@ impl Project {
                 Ok(root)
             })
             .collect()
+    }
+
+    pub fn distribution(&self) -> Distribution {
+        self.build
+            .distribution
+            .unwrap_or(if self.platform.steam.app_id.is_some() {
+                Distribution::Steam
+            } else {
+                Distribution::Standalone
+            })
+    }
+
+    pub fn select_distribution(&mut self, value: &str) -> anyhow::Result<()> {
+        let target = self.build.target;
+        let distribution = Distribution::options(target)
+            .iter()
+            .copied()
+            .find(|option| option.id() == value)
+            .with_context(|| {
+                format!(
+                    "Unsupported sub-platform '{value}' for {}",
+                    target.concrete().label()
+                )
+            })?;
+        if distribution == Distribution::Steam {
+            ensure!(
+                self.platform.steam.app_id.is_some(),
+                "Set a Steam App ID in Build first"
+            );
+        } else {
+            self.platform.steam.app_id = None;
+        }
+        self.build.distribution = Some(distribution);
+        Ok(())
+    }
+
+    pub fn build_number(&self) -> u32 {
+        self.build
+            .number
+            .or_else(|| {
+                self.build
+                    .numbers
+                    .get(&self.build.target.counter_key())
+                    .copied()
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn next_number(&self, target: BuildTarget) -> anyhow::Result<u32> {
+        let previous = self
+            .build
+            .numbers
+            .get(&target.counter_key())
+            .copied()
+            .unwrap_or_default();
+        let legacy = match target {
+            BuildTarget::Android => self.platform.android.version_code,
+            _ => None,
+        };
+        let next = previous
+            .max(legacy.unwrap_or_default())
+            .checked_add(1)
+            .context("Build number exhausted")?;
+        ensure!(
+            target != BuildTarget::Android || next <= super::AndroidSettings::MAX_CODE,
+            "Android version code exhausted"
+        );
+        Ok(next)
     }
 
     pub fn game_id(&self) -> String {
@@ -430,7 +578,7 @@ impl Project {
         mode: RuntimeMode,
         user: Option<&Path>,
     ) -> anyhow::Result<(ModRegistry, LayeredVfs)> {
-        self.load_registry(mode, user, false)
+        self.load_registry(mode, user, false, None)
     }
     /// Editor-only compatibility review. Never used by a player.
     pub fn review_mod(
@@ -444,13 +592,43 @@ impl Project {
             info.game.as_deref() == Some(&self.game_id()),
             "wrong game for review"
         );
-        self.load_registry(mode, Some(workspace), true)
+        self.load_registry(mode, Some(workspace), true, None)
+    }
+    /// Read exactly the bytes seen by this patch, after earlier mods in load order.
+    pub fn patch_base(
+        &self,
+        workspace: Option<&Path>,
+        root: &Path,
+        key: &str,
+    ) -> anyhow::Result<Vec<u8>> {
+        let mut failure = None;
+        for mode in [RuntimeMode::Client, RuntimeMode::Server] {
+            match self.load_registry(
+                mode,
+                workspace,
+                false,
+                Some((root.canonicalize()?, key.to_owned())),
+            ) {
+                Ok((registry, _)) => {
+                    if let Some(base) = registry.patch_base {
+                        return Ok(base);
+                    }
+                }
+                Err(e) => {
+                    if failure.is_none() {
+                        failure = Some(e)
+                    }
+                }
+            }
+        }
+        Err(failure.unwrap_or_else(|| anyhow::anyhow!("Missing patch target {key}")))
     }
     fn load_registry(
         &self,
         mode: RuntimeMode,
         user: Option<&Path>,
         review: bool,
+        capture_patch: Option<(PathBuf, String)>,
     ) -> anyhow::Result<(ModRegistry, LayeredVfs)> {
         let mut roots = self.roots()?;
         let mut registry = ModRegistry::new();
@@ -466,6 +644,8 @@ impl Project {
         if review {
             registry.review = user.map(Path::canonicalize).transpose()?;
         }
+        registry.capture_patch = capture_patch;
+        registry.build_number = Some(self.build_number());
         registry.game = Some((self.game_id(), self.build.version.clone()));
         registry.packs = self.pack_catalog()?;
         let mut vfs = LayeredVfs::new();
@@ -573,9 +753,74 @@ impl Project {
         Ok(())
     }
 
+    /// A CLI export should only touch the counter, even in a hand-written
+    /// project. TOML spans distinguish real fields from comments and strings.
+    pub fn record_build(&mut self, target: BuildTarget, number: u32) -> anyhow::Result<()> {
+        #[derive(Deserialize)]
+        struct Manifest {
+            build: Option<Counters>,
+        }
+        #[derive(Deserialize)]
+        struct Counters {
+            numbers: Option<std::collections::BTreeMap<String, toml::Spanned<u32>>>,
+        }
+
+        let key = target.counter_key();
+        if !self.path.is_file() {
+            self.build.numbers.insert(key, number);
+            return self.save();
+        }
+        let mut text = std::fs::read_to_string(&self.path)?;
+        let mut current = toml::from_str::<Self>(&text)?;
+        let migrated = current.migrate_ios_counter();
+        current.path = self.path.clone();
+        if current.id.is_empty() {
+            current.id = current.game_id();
+        }
+        ensure!(
+            current.next_number(target)? == number,
+            "Project build number changed during export"
+        );
+        current.build.numbers.insert(key.clone(), number);
+        *self = current;
+        if migrated {
+            return self.save();
+        }
+        let positions = toml::from_str::<Manifest>(&text)?
+            .build
+            .and_then(|b| b.numbers);
+        let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
+        if let Some(fields) = positions {
+            if let Some(value) = fields.get(&key) {
+                text.replace_range(value.span(), &number.to_string());
+            } else if let Some(first) = fields.values().map(|v| v.span().start).min() {
+                let start = text[..first].rfind('\n').map_or(0, |i| i + 1);
+                text.insert_str(start, &format!("{key} = {number}{newline}"));
+            } else {
+                return self.save();
+            }
+        } else {
+            text.push_str(&format!(
+                "{newline}[build.numbers]{newline}{key} = {number}{newline}"
+            ));
+        }
+        // Inline or dotted tables may require reformatting with the normal writer.
+        let Ok(mut parsed) = toml::from_str::<Self>(&text) else {
+            return self.save();
+        };
+        if parsed.id.is_empty() {
+            parsed.id = parsed.game_id();
+        }
+        if toml::to_string(&parsed)? != toml::to_string(self)? {
+            return self.save();
+        }
+        crate::sandbox::atomic_write(&self.path, text.as_bytes()).context("update build number")
+    }
+
     pub fn save(&self) -> anyhow::Result<()> {
         self.platform.validate()?;
         self.roots()?;
-        std::fs::write(&self.path, toml::to_string_pretty(self)?).context("save project")
+        crate::sandbox::atomic_write(&self.path, toml::to_string_pretty(self)?.as_bytes())
+            .context("save project")
     }
 }

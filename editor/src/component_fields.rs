@@ -31,7 +31,6 @@ impl Editor {
         ui: &mut egui::Ui,
         definition: &engine::ecs::ComponentDefinition,
         data: &mut Value,
-        names: &[String],
     ) -> bool {
         let Some(object) = data.as_object_mut() else {
             ui.colored_label(egui::Color32::LIGHT_RED, "Component data must be an object");
@@ -58,7 +57,7 @@ impl Editor {
                         changed = true;
                     }
                 });
-                changed |= self.schema_value(ui, &field.schema, value, names, 0);
+                changed |= self.schema_value(ui, &field.schema, value, 0);
             });
         }
         changed
@@ -69,7 +68,6 @@ impl Editor {
         ui: &mut egui::Ui,
         schema: &Schema,
         value: &mut Value,
-        names: &[String],
         depth: usize,
     ) -> bool {
         if depth > 32 {
@@ -148,25 +146,11 @@ impl Editor {
                         &selected
                     })
                     .show_ui(ui, |ui| {
-                        for name in names {
-                            if let Schema::Component { component_type } = schema {
-                                fn has(
-                                    items: &[engine::scene::SceneEntity],
-                                    name: &str,
-                                    kind: &str,
-                                ) -> bool {
-                                    items.iter().any(|entity| {
-                                        (entity.script_id.as_deref() == Some(name)
-                                            && entity.components.contains_key(kind))
-                                            || has(&entity.children, name, kind)
-                                    })
-                                }
-                                if !self.document.as_ref().is_some_and(|doc| {
-                                    has(&doc.scene.entities, name, component_type)
-                                }) {
-                                    continue;
-                                }
-                            }
+                        let required = match schema {
+                            Schema::Component { component_type } => Some(component_type.as_str()),
+                            _ => None,
+                        };
+                        for name in self.entity_names(required) {
                             ui.selectable_value(&mut selected, name.clone(), name);
                         }
                     });
@@ -204,7 +188,7 @@ impl Editor {
             Schema::Nullable { inner } | Schema::Optional { inner } => {
                 let mut changed = false;
                 if matches!(inner.as_ref(), Schema::Entity | Schema::Component { .. }) {
-                    changed |= self.schema_value(ui, inner, value, names, depth + 1);
+                    changed |= self.schema_value(ui, inner, value, depth + 1);
                     if !value.is_null() && ui.small_button("Clear reference").clicked() {
                         *value = Value::Null;
                         changed = true;
@@ -217,7 +201,7 @@ impl Editor {
                     changed = true;
                 }
                 if present {
-                    changed |= self.schema_value(ui, inner, value, names, depth + 1);
+                    changed |= self.schema_value(ui, inner, value, depth + 1);
                 }
                 changed
             }
@@ -233,7 +217,7 @@ impl Editor {
                         let item = object
                             .entry(field.name.clone())
                             .or_insert_with(|| initial(&field.schema));
-                        changed |= self.schema_value(ui, &field.schema, item, names, depth + 1);
+                        changed |= self.schema_value(ui, &field.schema, item, depth + 1);
                     });
                 }
                 changed
@@ -256,7 +240,7 @@ impl Editor {
                                 remove = Some(index);
                             }
                         });
-                        changed |= self.schema_value(ui, element, item, names, depth + 1);
+                        changed |= self.schema_value(ui, element, item, depth + 1);
                     });
                 }
                 if let Some(index) = remove {
@@ -279,7 +263,7 @@ impl Editor {
                 let mut changed = false;
                 for (index, (schema, item)) in elements.iter().zip(items).enumerate() {
                     ui.push_id(index, |ui| {
-                        changed |= self.schema_value(ui, schema, item, names, depth + 1);
+                        changed |= self.schema_value(ui, schema, item, depth + 1);
                     });
                 }
                 changed

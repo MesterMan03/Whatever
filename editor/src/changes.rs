@@ -97,7 +97,8 @@ impl Editor {
             self.job.is_none(),
             "A check or build is already in progress."
         );
-        self.save_files(true)?;
+        self.restore_preview();
+        self.save_if_dirty()?;
         let game = self
             .project
             .as_ref()
@@ -132,7 +133,21 @@ impl Editor {
                     !self.studio.tabs.dirty_path(root, &path),
                     "Save your edits first so the backup includes them."
                 );
+                self.restore_preview();
+                let active = self
+                    .document
+                    .as_ref()
+                    .is_some_and(|d| d.path == root.join(&path));
+                ensure!(
+                    !active || !self.unsaved(),
+                    "Save the scene patch before removing it"
+                );
                 let backup = Removed::new(root, &path)?;
+                if active {
+                    self.document = None;
+                    self.sync_selection();
+                    self.preview_dirty = true;
+                }
                 self.logs
                     .push(format!("Removed {path} · backup in {}", backup.backup));
                 self.studio.review.last = Some(backup);

@@ -48,6 +48,8 @@ export type EventPayloads = {
     engineVersion: string;
     /** Project build version. Absent for loose mods launched without a game project. */
     gameVersion?: string;
+    /** Platform build number, absent in loose mod runs. */
+    buildNumber?: number;
     mode: RuntimeMode;
   };
   /** Fired when the game is shutting down. The process exits after all handlers return. */

@@ -60,6 +60,7 @@ type _EngineMsg =
       mod_id: string;
       engine_version: string;
       game_version?: string;
+      build_number?: number;
       mode: import("./types.ts").RuntimeMode;
     }
   | {
@@ -358,6 +359,7 @@ export function _dispatch(msg: _EngineMsg): void {
         modId: msg.mod_id,
         engineVersion: msg.engine_version,
         gameVersion: msg.game_version,
+        buildNumber: msg.build_number,
         mode: msg.mode,
       });
     else if (msg.type === "Shutdown") broadcast(event, { exitCode: msg.exit_code });

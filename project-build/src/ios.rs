@@ -12,17 +12,17 @@ pub(super) fn package(
     // The executable occupies Game.app/Game. Keep the resource directory distinct.
     fs::rename(root.join("Game"), root.join("GameData"))?;
     p.platform.validate()?;
-    let id = if p.platform.ios_bundle_id.is_empty() {
+    let id = if p.platform.ios.bundle_id.is_empty() {
         format!("engine.whatever.game.{}", p.game_id().replace('_', "-"))
     } else {
-        p.platform.ios_bundle_id.clone()
+        p.platform.ios.bundle_id.clone()
     };
     let mut swift = include_str!("../resources/ios/Game.swift").to_owned();
     swift.push('\n');
     swift.push_str(include_str!("../resources/ios/AppleServices.swift"));
     swift.push('\n');
     swift.push_str(include_str!("../resources/ios/Quic.swift"));
-    let (entitlements, framework, frame) = if p.platform.game_center {
+    let (entitlements, framework, frame) = if p.platform.ios.game_center {
         fs::write(
             root.join("Game.entitlements"),
             include_bytes!("../resources/ios/Game.entitlements"),
@@ -63,13 +63,10 @@ pub(super) fn package(
     fs::write(
         root.join("Info.plist"),
         include_str!("../resources/ios/Info.plist")
-            .replace(
-                "@BUILD_NUMBER@",
-                &p.platform.ios_build_number.unwrap_or(1).to_string(),
-            )
+            .replace("@BUILD_NUMBER@", &p.build_number().to_string())
             .replace(
                 "@ENCRYPTION_DECLARATION@",
-                match p.platform.ios_uses_non_exempt_encryption {
+                match p.platform.ios.uses_non_exempt_encryption {
                     None => "",
                     Some(false) => "<key>ITSAppUsesNonExemptEncryption</key><false/>",
                     Some(true) => "<key>ITSAppUsesNonExemptEncryption</key><true/>",
@@ -79,7 +76,14 @@ pub(super) fn package(
                 "@VERSION@",
                 &format!("{}.{}.{}", version.major, version.minor, version.patch),
             )
-            .replace("@NAME@", &xml(&p.name)),
+            .replace(
+                "@NAME@",
+                &xml(if p.platform.ios.label.trim().is_empty() {
+                    &p.name
+                } else {
+                    p.platform.ios.label.trim()
+                }),
+            ),
     )?;
     fs::write(
         root.join("Game.swift"),

@@ -15,12 +15,15 @@ impl GameServices {
         if mode != RuntimeMode::Client || settings.validate().is_err() {
             return Self::default();
         }
-        #[cfg(all(
-            target_arch = "x86_64",
-            not(target_vendor = "uwp"),
-            any(windows, target_os = "linux")
+        #[cfg(any(
+            target_os = "macos",
+            all(
+                target_arch = "x86_64",
+                not(target_vendor = "uwp"),
+                any(windows, target_os = "linux")
+            )
         ))]
-        if let Some(app) = settings.steam_app_id {
+        if let Some(app) = settings.steam.app_id {
             match whatever_platform::gaming::Steam::start(app) {
                 Ok(steam) => {
                     return Self {
@@ -33,7 +36,7 @@ impl GameServices {
             }
         }
         #[cfg(target_os = "ios")]
-        if settings.game_center {
+        if settings.ios.game_center {
             return Self {
                 provider: Some(Box::new(whatever_platform::gaming::GameCenter)),
                 steam: false,
@@ -68,22 +71,17 @@ impl GameServices {
             "provider" => return Value::from(if self.steam { "steam" } else { "gameCenter" }),
             "status" => Op::Status,
             "achievement" | "unlock" | "submission" | "submit" => {
-                let table = if matches!(action, "achievement" | "unlock") {
-                    &self.settings.achievements
-                } else {
-                    &self.settings.leaderboards
+                let achievement = matches!(action, "achievement" | "unlock");
+                let table = match (self.steam, achievement) {
+                    (true, true) => &self.settings.steam.achievements,
+                    (true, false) => &self.settings.steam.leaderboards,
+                    (false, true) => &self.settings.ios.achievements,
+                    (false, false) => &self.settings.ios.leaderboards,
                 };
-                let Some(ids) = table.get(key) else {
+                let Some(store_id) = table.get(key) else {
                     return fallback();
                 };
-                id = if self.steam {
-                    &ids.steam
-                } else {
-                    &ids.game_center
-                };
-                if id.is_empty() {
-                    return fallback();
-                }
+                id = store_id;
                 match action {
                     "unlock" => Op::Unlock,
                     "achievement" => Op::Achievement,
@@ -177,13 +175,19 @@ mod tests {
     fn identical_game_calls_resolve_per_store_and_require_core() -> anyhow::Result<()> {
         let settings: PlatformSettings = toml::from_str(
             r#"
-        steam_app_id = 480
+        [steam]
+        app_id = 480
+        [steam.achievements]
+        win = "ACH_WIN"
+        exclusive = "ONLY"
+        [steam.leaderboards]
+        lap = "FAST"
+        [ios]
         game_center = true
-        [achievements]
-        win = {steam="ACH_WIN", game_center="game.win"}
-        exclusive = {steam="ONLY"}
-        [leaderboards]
-        lap = {steam="FAST", game_center="game.fast"}
+        [ios.achievements]
+        win = "game.win"
+        [ios.leaderboards]
+        lap = "game.fast"
         "#,
         )?;
         let mut server = GameServices::new(RuntimeMode::Server, &settings);

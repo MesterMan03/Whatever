@@ -28,6 +28,7 @@ pub(super) enum Delta {
     },
     Text(Vec<Hunk>),
     Json(Vec<Edit>),
+    Scene(Vec<Edit>),
 }
 #[derive(Serialize, Deserialize)]
 pub(super) enum Op {
@@ -120,6 +121,50 @@ fn diff_json(a: &Value, b: &Value, path: String, edits: &mut Vec<Edit>) {
                         new: b.get(k).cloned(),
                     })
                 }
+            }
+        }
+        // Keep hierarchy additions and removals local to the changed rows.
+        // Named removals resolve against the current scene, even after reordering.
+        (Value::Array(a), Value::Array(b))
+            if a.len() != b.len() && (path == "/entities" || path.ends_with("/children")) =>
+        {
+            let prefix = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+            let suffix = a[prefix..]
+                .iter()
+                .rev()
+                .zip(b[prefix..].iter().rev())
+                .take_while(|(x, y)| x == y)
+                .count();
+            let old = &a[prefix..a.len() - suffix];
+            let new = &b[prefix..b.len() - suffix];
+            let common = old.len().min(new.len());
+            for i in 0..common {
+                diff_json(&old[i], &new[i], format!("{path}/{}", prefix + i), edits);
+            }
+            for i in (common..old.len()).rev() {
+                let key = old[i]
+                    .get("script_id")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(|s| format!("@{}", s.replace('~', "~0").replace('/', "~1")))
+                    .unwrap_or_else(|| (prefix + i).to_string());
+                edits.push(Edit {
+                    path: format!("{path}/{key}"),
+                    old: Some(old[i].clone()),
+                    new: None,
+                });
+            }
+            for (i, item) in new.iter().enumerate().skip(common) {
+                let key = if suffix == 0 {
+                    "-".to_owned()
+                } else {
+                    format!("+{}", prefix + i)
+                };
+                edits.push(Edit {
+                    path: format!("{path}/{key}"),
+                    old: None,
+                    new: Some(item.clone()),
+                });
             }
         }
         (Value::Array(a), Value::Array(b)) if a.len() == b.len() => {
@@ -334,6 +379,16 @@ impl Delta {
         );
         Ok(match mode {
             "replace" => Self::Replace(STANDARD.encode(b)),
+            "scene" => {
+                let mut edits = Vec::new();
+                diff_json(
+                    &serde_json::to_value(crate::scene::SceneDocument::parse(a)?)?,
+                    &serde_json::to_value(crate::scene::SceneDocument::parse(b)?)?,
+                    String::new(),
+                    &mut edits,
+                );
+                Self::Scene(edits)
+            }
             "json" => {
                 let mut edits = vec![];
                 diff_json(
@@ -459,8 +514,13 @@ impl Delta {
                 out.into_inner()
             }
             Self::Text(edits) => apply_text(std::str::from_utf8(input)?, edits)?,
-            Self::Json(edits) => {
-                let mut doc: Value = serde_json::from_slice(input)?;
+            Self::Json(edits) | Self::Scene(edits) if edits.is_empty() => input.to_vec(),
+            Self::Json(edits) | Self::Scene(edits) => {
+                let mut doc: Value = if matches!(self, Self::Scene(_)) {
+                    serde_json::to_value(crate::scene::SceneDocument::parse(input)?)?
+                } else {
+                    serde_json::from_slice(input)?
+                };
                 for e in edits {
                     let path = pointer(&doc, &e.path)?;
                     ensure!(
@@ -472,10 +532,25 @@ impl Delta {
                         *dst = value.clone()
                     } else {
                         let (parent, k) = path.rsplit_once('/').context("invalid JSON change")?;
-                        let map = doc
-                            .pointer_mut(parent)
-                            .and_then(Value::as_object_mut)
-                            .context("missing JSON object")?;
+                        let container =
+                            doc.pointer_mut(parent).context("missing JSON container")?;
+                        if let Some(list) = container.as_array_mut() {
+                            if let Some(value) = &e.new {
+                                let index = if k == "-" {
+                                    list.len()
+                                } else {
+                                    k.strip_prefix('+').context("invalid insertion")?.parse()?
+                                };
+                                ensure!(index <= list.len(), "invalid insertion index");
+                                list.insert(index, value.clone());
+                            } else {
+                                let index: usize = k.parse()?;
+                                ensure!(index < list.len(), "invalid removal index");
+                                list.remove(index);
+                            }
+                            continue;
+                        }
+                        let map = container.as_object_mut().context("missing JSON object")?;
                         let k = k.replace("~1", "/").replace("~0", "~");
                         if let Some(v) = &e.new {
                             map.insert(k, v.clone());

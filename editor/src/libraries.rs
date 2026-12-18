@@ -29,7 +29,9 @@ impl Editor {
                 }
             }
         }
-        if let Ok(root) = engine::project::starter_library() {
+        if self.project.is_some()
+            && let Ok(root) = engine::project::starter_library()
+        {
             for path in engine::vfs::DiskLayer::new("starter", &root).list("starter", "prefabs")? {
                 if path.ends_with(".wprefab") {
                     let prefab =
@@ -70,7 +72,7 @@ impl Editor {
         egui::Modal::new(egui::Id::new("prefab_catalog")).show(ctx, |ui| {
             ui.set_width(560.0);
             ui.horizontal(|ui| { ui.heading("Prefabs"); if ui.button("Close").clicked() { close = true; } });
-            ui.label("Place an independent, editable object. Official prefabs import their library on first use.");
+            ui.label(if self.project.is_some() {"Place an independent, editable object. Official prefabs import their library on first use."}else{"Place an editable instance of a prefab from this mod."});
             ui.add(egui::TextEdit::singleline(&mut self.prefab_search).hint_text("Search prefabs…").desired_width(f32::INFINITY));
             let search = self.prefab_search.to_lowercase();
             egui::ScrollArea::vertical().max_height(460.0).auto_shrink([false,false]).show(ui, |ui| {
@@ -84,7 +86,7 @@ impl Editor {
                     });
                 }
             });
-            if ui.button("Import .wasset library…").clicked() {
+            if self.project.is_some() && ui.button("Import .wasset library…").clicked() {
                 let result = self.choose_library_import(); self.report(result); close = true;
             }
         });
@@ -112,28 +114,40 @@ impl Editor {
             "declare this prefab's mod dependency first"
         );
         let prefab = engine::scene::PrefabDocument::parse(&self.vfs.read(&target)?)?;
-        let (registry, _) = self
-            .project
-            .as_ref()
-            .context("project")?
-            .registry(engine::runtime::RuntimeMode::Client)?;
-        let owner = registry.get(&target.mod_id).context("prefab owner")?;
-        engine::scene::validate_references(
-            &prefab.scene(),
-            owner,
-            &self.vfs,
-            &self.world.component_types,
-        )?;
+        if let Some(game) = self.project.as_ref().or(self.studio.target.as_ref()) {
+            let (registry, _) = game.registry_with_mod(
+                engine::runtime::RuntimeMode::Client,
+                self.studio.root.as_deref(),
+            )?;
+            let owner = registry.get(&target.mod_id).context("prefab owner")?;
+            engine::scene::validate_references(
+                &prefab.scene(),
+                owner,
+                &self.vfs,
+                &self.world.component_types,
+            )?;
+        }
         let mut validation = World::new();
         validation.component_types = self.world.component_types.clone();
         prefab.scene().instantiate(&mut validation)?;
         let doc = self.document.as_ref().context("open a scene")?;
-        self.project.as_ref().context("project")?.validate_scene(
-            &doc.path,
-            &prefab.scene(),
-            &self.vfs,
-            &self.world.component_types,
-        )?;
+        if let Some(project) = &self.project {
+            project.validate_scene(
+                &doc.path,
+                &prefab.scene(),
+                &self.vfs,
+                &self.world.component_types,
+            )?;
+        } else if let Some(root) = &self.studio.root {
+            let manifest: engine::mods::ModManifest =
+                toml::from_str(&std::fs::read_to_string(root.join("mod.toml"))?)?;
+            engine::scene::validate_references(
+                &prefab.scene(),
+                &manifest,
+                &self.vfs,
+                &self.world.component_types,
+            )?;
+        }
         let doc = self.document.as_mut().context("scene")?;
         let entity = prefab.scene().entities.remove(0);
         let instance_name = entity.name.clone();

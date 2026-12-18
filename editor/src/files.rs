@@ -9,6 +9,53 @@ use studio::{BLUE, DIM};
 mod tests {
     use super::*;
     #[test]
+    fn new_script_patches_keep_only_the_delta_on_disk() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!(
+            "studio-text-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_nanos()
+        ));
+        fs::create_dir(&dir)?;
+        let mut game = engine::project::create_project(
+            &dir.join("source"),
+            "text_game",
+            "Text",
+            &engine::project::default_core()?,
+        )?;
+        let root = engine::project::create_mod(
+            &dir.join("source/mods/addon"),
+            &engine::project::ModOptions::new("addon", "Addon"),
+        )?;
+        game.mods.push("mods/addon".into());
+        game.save()?;
+        let path = dir.join("source/mods/core/scripts/index.ts");
+        let original = (0..100)
+            .map(|i| format!("// line {i}\n"))
+            .collect::<String>();
+        fs::write(&path, &original)?;
+        let mut editor = Editor::new(None, None);
+        editor.project = Some(game);
+        editor.mod_roots.push(("addon".to_string(), root.clone()));
+        let target = "core://scripts/index.ts";
+        editor.create_working_copy(&root, "text", target, original.as_bytes())?;
+        let expected = format!("{original}export {{}};\n");
+        let tab = editor.studio.tabs.items.first_mut().context("patch tab")?;
+        tab.content = Content::Text(expected.clone());
+        tab.save()?;
+        let name = "changes/patch/core/scripts/index.ts";
+        assert!(!root.join("changes/original").exists());
+        assert_eq!(fs::read_to_string(path)?, original);
+        assert!(fs::metadata(root.join(name))?.len() < original.len() as u64);
+        editor.studio.tabs.remove(0);
+        editor.open_local(&root, name)?;
+        assert_eq!(editor.studio.tabs.text(), Some(expected.as_str()));
+        fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
     fn tab_switches_keep_edits_and_saves_detect_external_changes() -> Result<()> {
         let dir = std::env::temp_dir().join(format!("studio-files-{}", std::process::id()));
         fs::create_dir(&dir)?;
@@ -147,6 +194,7 @@ impl BinaryBuffer {
     }
 }
 struct FileTab {
+    patch: Option<(engine::mods::Patch, Vec<u8>)>,
     find: source::Find,
     id: u64,
     origin: Origin,
@@ -226,13 +274,30 @@ impl FileTab {
     fn editor_id(&self) -> egui::Id {
         egui::Id::new(("source_text", self.id, self.view, self.origin.label()))
     }
-    fn local(ctx: &egui::Context, root: &Path, name: &str) -> Result<Self> {
-        let data = read(root, name)?;
-        let binary=(matches!(name.split_once('/'),Some(("changes",rest)) if rest.starts_with("binary/") || rest.starts_with("replace/"))
+    fn local(
+        ctx: &egui::Context,
+        root: &Path,
+        name: &str,
+        project: Option<&Project>,
+        workspace: Option<&Path>,
+    ) -> Result<Self> {
+        let disk = read(root, name)?;
+        let (patch, data) = if let Some(key) = name.strip_prefix("changes/patch/") {
+            let base = project
+                .context("Choose a game to open this patch")?
+                .patch_base(workspace, root, key)?;
+            let (patch, data) = engine::mods::Patch::open(base, &disk)?;
+            (Some((patch, disk)), data)
+        } else {
+            (None, disk)
+        };
+        let binary=(matches!(name.split_once('/'),Some(("changes",rest)) if rest.starts_with("patch/") || rest.starts_with("binary/") || rest.starts_with("replace/"))
             && (data.starts_with(b"\x89PNG") || data.contains(&0) || std::str::from_utf8(&data).is_err()))
             .then(||BinaryBuffer{disk:data.clone(),pending:None});
         let content = Content::load(ctx, name, data);
-        let mut original = None;
+        let mut original = patch
+            .as_ref()
+            .map(|(p, _)| Content::load(ctx, name, p.original().to_vec()));
         if let Some((method, key)) = name
             .strip_prefix("changes/")
             .and_then(|v| v.split_once('/'))
@@ -258,6 +323,7 @@ impl FileTab {
             saved,
             binary,
             original,
+            patch,
             changes: None,
             view: View::Working,
         };
@@ -282,15 +348,34 @@ impl FileTab {
             .is_some_and(|buf| buf.pending.is_some())
             || matches!((&self.saved,&self.content),(Some(saved),Content::Text(text)) if saved != text)
     }
+    fn write(
+        patch: &mut Option<(engine::mods::Patch, Vec<u8>)>,
+        path: &Path,
+        bytes: &[u8],
+    ) -> Result<()> {
+        if let Some((patch, disk)) = patch {
+            let encoded = patch.encode(bytes)?;
+            engine::sandbox::atomic_write(path, &encoded)?;
+            *disk = encoded;
+        } else {
+            engine::sandbox::atomic_write(path, bytes)?;
+        }
+        Ok(())
+    }
     fn save(&mut self) -> Result<()> {
         if let (Origin::Local(root, name), Some(buf)) = (&self.origin, &mut self.binary) {
             if let Some(data) = &buf.pending {
                 let path = engine::sandbox::resolve_contained(root, name)?;
                 ensure!(
-                    read(root, name)? == buf.disk,
+                    read(root, name)?
+                        == self
+                            .patch
+                            .as_ref()
+                            .map_or(&buf.disk, |(_, disk)| disk)
+                            .as_slice(),
                     "{name} changed on disk. Reload before editing again."
                 );
-                engine::sandbox::atomic_write(&path, data)?;
+                Self::write(&mut self.patch, &path, data)?;
                 buf.disk = buf.pending.take().context("missing working file")?;
             }
             return Ok(());
@@ -305,7 +390,11 @@ impl FileTab {
         }
         let path = engine::sandbox::resolve_contained(root, name)?;
         ensure!(
-            fs::read(&path)? == saved.as_bytes(),
+            fs::read(&path)?
+                == self
+                    .patch
+                    .as_ref()
+                    .map_or(saved.as_bytes(), |(_, disk)| disk.as_slice()),
             "{name} changed on disk. Copy your edits before reloading."
         );
         let bytes = if saved.contains("\r\n") && !saved.replace("\r\n", "").contains('\n') {
@@ -313,7 +402,7 @@ impl FileTab {
         } else {
             text.clone()
         };
-        engine::sandbox::atomic_write(&path, bytes.as_bytes())?;
+        Self::write(&mut self.patch, &path, bytes.as_bytes())?;
         *text = bytes;
         saved.clone_from(text);
         self.compare();
@@ -446,6 +535,7 @@ impl Tabs {
                 saved: None,
                 binary: None,
                 original: None,
+                patch: None,
                 changes: None,
                 view: View::Working,
             });
@@ -520,6 +610,7 @@ impl Tabs {
             saved: None,
             binary: None,
             original: None,
+            patch: None,
             changes: None,
             view: View::Working,
         });
@@ -599,6 +690,9 @@ impl Tabs {
                                 let name = item.origin.name().rsplit('/').next().unwrap_or("");
                                 let kind = match &item.origin {
                                     Origin::Game(_) => "Game",
+                                    Origin::Local(_, _) if item.patch.is_some() => {
+                                        item.patch.as_ref().map_or("Patch", |(p, _)| p.label())
+                                    }
                                     Origin::Local(_, path) => studio::Change::parse(path)
                                         .map_or("File", |change| change.method),
                                     Origin::Guide => "Help",
@@ -738,10 +832,46 @@ impl Tabs {
 
 impl Editor {
     pub(super) fn open_local(&mut self, root: &Path, name: &str) -> Result<()> {
+        if name.ends_with(".wscene")
+            && (!name.starts_with("changes/")
+                || name.starts_with("changes/patch/")
+                || name.starts_with("changes/json/")
+                || name.starts_with("changes/replace/"))
+        {
+            return self.open_visual_scene(root, name);
+        }
+        if !name.starts_with("changes/")
+            && matches!(
+                name.rsplit('.').next(),
+                Some("glb" | "gltf" | "obj" | "wprefab")
+            )
+        {
+            let manifest = toml::from_str(&fs::read_to_string(root.join("mod.toml"))?)?;
+            if let Some(uri) = engine::project::resource_uri(&manifest, name) {
+                return self.preview_asset(
+                    name,
+                    &uri,
+                    &if name.ends_with(".wprefab") {
+                        read(root, name)?
+                    } else {
+                        Vec::new()
+                    },
+                    None,
+                    Some(root.to_owned()),
+                );
+            }
+        }
+        self.open_source_tab(root, name)
+    }
+    pub(super) fn open_source_tab(&mut self, root: &Path, name: &str) -> Result<()> {
         if !self.studio.tabs.focus_local(root, name) {
-            self.studio
-                .tabs
-                .open(FileTab::local(&self.ctx, root, name)?);
+            self.studio.tabs.open(FileTab::local(
+                &self.ctx,
+                root,
+                name,
+                self.project.as_ref().or(self.studio.target.as_ref()),
+                self.studio.root.as_deref(),
+            )?);
         }
         Ok(())
     }
@@ -820,7 +950,13 @@ impl Editor {
         }
         let tabs = &mut self.studio.tabs;
         if let Origin::Local(root, name) = &tabs.items[i].origin {
-            let mut fresh = FileTab::local(&self.ctx, root, name)?;
+            let mut fresh = FileTab::local(
+                &self.ctx,
+                root,
+                name,
+                self.project.as_ref().or(self.studio.target.as_ref()),
+                self.studio.root.as_deref(),
+            )?;
             tabs.serial += 1;
             fresh.id = tabs.serial;
             tabs.items[i] = fresh;
@@ -851,7 +987,13 @@ impl Editor {
             }) {
                 continue;
             }
-            match FileTab::local(&self.ctx, root, name) {
+            match FileTab::local(
+                &self.ctx,
+                root,
+                name,
+                self.project.as_ref().or(self.studio.target.as_ref()),
+                self.studio.root.as_deref(),
+            ) {
                 Ok(mut replacement) => {
                     tabs.serial += 1;
                     replacement.id = tabs.serial;
@@ -1012,10 +1154,11 @@ impl Editor {
                                     .clicked();
                             }
                             reload = ui.button("Reload").clicked();
-                            if ui
-                                .button("Open externally")
-                                .on_hover_text("Open the saved file in your configured editor")
-                                .clicked()
+                            if file.patch.is_none()
+                                && ui
+                                    .button("Open externally")
+                                    .on_hover_text("Open the saved file in your configured editor")
+                                    .clicked()
                             {
                                 external = Some((root.clone(), name.clone()));
                             }

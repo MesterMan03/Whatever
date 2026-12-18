@@ -1,5 +1,6 @@
 use super::*;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 fn target_path(project: &Project) -> anyhow::Result<PathBuf> {
     let root = project.path.parent().context("project directory")?;
@@ -32,11 +33,47 @@ pub(super) fn save_build_target(project: &Project, target: BuildTarget) -> anyho
     Ok(())
 }
 
+fn distribution_path(project: &Project, target: BuildTarget) -> anyhow::Result<PathBuf> {
+    engine::sandbox::resolve_contained(
+        project.path.parent().context("project root")?,
+        &format!(".whatever/distribution-{}", target.counter_key()),
+    )
+}
+pub(super) fn load_distribution(p: &Project, target: BuildTarget) -> ui::Distribution {
+    let saved = distribution_path(p, target)
+        .ok()
+        .and_then(|path| std::fs::read_to_string(path).ok());
+    let label = saved
+        .as_deref()
+        .unwrap_or(if p.platform.steam.app_id.is_some() {
+            "Steam"
+        } else {
+            "Standalone"
+        });
+    ui::Distribution::options(target)
+        .iter()
+        .copied()
+        .find(|d| d.label() == label)
+        .unwrap_or_default()
+}
+pub(super) fn save_distribution(
+    p: &Project,
+    target: BuildTarget,
+    distribution: ui::Distribution,
+) -> anyhow::Result<()> {
+    let path = distribution_path(p, target)?;
+    std::fs::create_dir_all(path.parent().context("settings folder")?)?;
+    engine::sandbox::atomic_write(&path, distribution.label().as_bytes())?;
+    Ok(())
+}
+
 pub(super) struct Preferences {
     pub editor: String,
     pub custom: String,
     pub steam_sdk: Option<PathBuf>,
     pub recent: Vec<String>,
+    // Only the local editor can nominate a directory for subsequent one-click exports.
+    build_outputs: BTreeMap<String, BTreeMap<String, PathBuf>>,
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -50,6 +87,7 @@ impl Default for Preferences {
             custom: String::new(),
             steam_sdk: None,
             recent: Vec::new(),
+            build_outputs: BTreeMap::new(),
         }
     }
 }
@@ -70,10 +108,13 @@ impl Preferences {
         if cfg!(test) {
             return Self::default();
         }
-        let Ok(bytes) = std::fs::read(Self::path()) else {
+        Self::load_from(&Self::path())
+    }
+    pub(super) fn load_from(path: &Path) -> Self {
+        let Ok(bytes) = std::fs::read(path) else {
             return Self::default();
         };
-        let Ok(v) = serde_json::from_slice::<Value>(&bytes) else {
+        let Ok(mut v) = serde_json::from_slice::<Value>(&bytes) else {
             return Self::default();
         };
         Self {
@@ -86,6 +127,10 @@ impl Preferences {
                 .as_str()
                 .map(PathBuf::from)
                 .filter(|p| p.is_absolute()),
+            build_outputs: v
+                .get_mut("build_outputs")
+                .and_then(|value| serde_json::from_value(value.take()).ok())
+                .unwrap_or_default(),
             recent: v["recent_projects"]
                 .as_array()
                 .map(|a| {
@@ -100,15 +145,56 @@ impl Preferences {
         if cfg!(test) {
             return Ok(());
         }
-        let path = Self::path();
+        self.save_to(&Self::path())
+    }
+    pub(super) fn save_to(&self, path: &Path) -> anyhow::Result<()> {
         std::fs::create_dir_all(path.parent().context("settings directory")?)?;
-        std::fs::write(
+        engine::sandbox::atomic_write(
             path,
-            serde_json::to_vec_pretty(
-                &json!({"script_editor":self.editor,"custom_editor":self.custom,"recent_projects":self.recent,"steam_sdk":self.steam_sdk}),
-            )?,
+            &serde_json::to_vec_pretty(&json!({
+                "script_editor": self.editor,
+                "custom_editor": self.custom,
+                "recent_projects": self.recent,
+                "steam_sdk": self.steam_sdk,
+                "build_outputs": self.build_outputs,
+            }))?,
         )?;
         Ok(())
+    }
+    fn output_key(target: BuildTarget, distribution: ui::Distribution) -> String {
+        let target = target.concrete();
+        let platform = target.counter_key();
+        if ui::Distribution::options(target).is_empty() {
+            platform
+        } else {
+            format!("{platform}/{}", distribution.id())
+        }
+    }
+    pub(super) fn build_output(
+        &self,
+        project: &Project,
+        target: BuildTarget,
+        distribution: ui::Distribution,
+    ) -> Option<&Path> {
+        self.build_outputs
+            .get(&display_path(&project.path))?
+            .get(&Self::output_key(target, distribution))
+            .map(PathBuf::as_path)
+            .filter(|path| path.is_absolute())
+    }
+    pub(super) fn remember_output(
+        &mut self,
+        project: &Project,
+        target: BuildTarget,
+        distribution: ui::Distribution,
+        path: PathBuf,
+    ) -> anyhow::Result<()> {
+        ensure!(path.is_absolute(), "Choose an absolute output folder");
+        self.build_outputs
+            .entry(display_path(&project.path))
+            .or_default()
+            .insert(Self::output_key(target, distribution), path);
+        self.save()
     }
     pub fn remember(&mut self, path: &Path) {
         let path = display_path(path);
@@ -220,11 +306,8 @@ impl Editor {
         if let Some(next) = selection {
             let result = (|| {
                 if let Some(path) = &next {
-                    // The authenticated Valve distribution contains both desktop APIs.
-                    for os in ["windows", "linux"] {
-                        steam_sdk::read_api(path, os)
-                            .context("Choose the full Steamworks SDK ZIP or sdk folder")?;
-                    }
+                    steam_sdk::read_api(path, self.build_target.os())
+                        .context("Choose the full Steamworks SDK ZIP or sdk folder")?;
                 }
                 let old = std::mem::replace(&mut self.preferences.steam_sdk, next);
                 if let Err(error) = self.preferences.save() {
@@ -327,7 +410,7 @@ impl Editor {
                 ui.vertical_centered(|ui| {
                     let width = (ui.available_width() - 44.).clamp(270., 832.);
                     ui.allocate_ui_with_layout(
-                        vec2(width, 0.),
+                        vec2(width, 425.),
                         egui::Layout::top_down(egui::Align::Min),
                         |ui| {
                             ui.set_width(width);
@@ -439,7 +522,8 @@ impl Editor {
         } else {
             ui.heading("Recent projects");
             egui::ScrollArea::vertical()
-                .max_height(360.)
+                .min_scrolled_height(244.)
+                .max_height(320.)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
                     for path in self.preferences.recent.clone() {

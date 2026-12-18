@@ -62,7 +62,7 @@ Engine.on("tick", () => {
 
 ## 3. Press Play
 
-Open `main.wscene` in the editor and press **Play**. Play saves the scene and project before launching the normal player. On Windows it is embedded in the editor viewport; Shift-click Play opens a separate window. Other platforms currently use a separate window.
+Open `main.wscene` in the editor and press **Play**. Play saves the scene and project before launching the normal player. The game opens in a separate window. Studio keeps the Scene view available for temporary live edits. Use F5 to play and Shift+F5 to stop.
 
 You should see the authored cube rotate in the running game. Stopping Play discards its runtime rotation and restores the authored scene.
 

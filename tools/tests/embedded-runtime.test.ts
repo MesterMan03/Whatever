@@ -44,6 +44,7 @@ name="Portable"
 mods=["mods/core","mods/observer"]
 [build]
 version="${gameVersion}"
+number=37
 ${discordApplicationId ? `[platform.discord]\napplication_id="${discordApplicationId}"` : ""}
 `);
   const game = gameVersion ? ["--project", project] : ["--mods", join(project, "mods")];
@@ -637,8 +638,8 @@ Message.onRequest(async({message,sourceModId,requestId})=>{
 
 test("init reports the project build version separately from the mod and engine", async () => {
   await run(`import {Engine} from "@whatever-engine/api";
-Engine.on("init", ({gameVersion, engineVersion}) => {
-  if (gameVersion !== "12.4.0-rc.3" || !engineVersion || gameVersion === engineVersion)
+Engine.on("init", ({gameVersion, engineVersion, buildNumber}) => {
+  if (buildNumber !== 37 || gameVersion !== "12.4.0-rc.3" || !engineVersion || gameVersion === engineVersion)
     throw Error("missing or incorrect game and engine versions");
   Engine.log("info", "PORTABLE_OK");
 });`, {}, "PORTABLE_OK", undefined, "12.4.0-rc.3");
@@ -648,8 +649,8 @@ test("camelCase engine fields round trip without renaming mod data or exposing p
   await run(`import {Scene, Entity, Component, BuiltInComponents as C, Engine, Mods, Profiler} from "@whatever-engine/api";
 export class Score extends Component {player_score = 3}
 let initialized = false;
-Engine.on("init", ({modId, engineVersion, gameVersion}) => {
-  initialized = modId === "core" && !!engineVersion && gameVersion === undefined;
+Engine.on("init", ({modId, engineVersion, gameVersion, buildNumber}) => {
+  initialized = buildNumber === undefined && modId === "core" && !!engineVersion && gameVersion === undefined;
 });
 const off = Engine.on("tick", event => {
   off();

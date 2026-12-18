@@ -4,7 +4,7 @@ Export on a Windows PC and run the game on an Xbox in Developer Mode. The editor
 
 ## Export a game
 
-Install the Windows SDK for MakeAppx. In the editor, open **Project & Build Settings**, set **Build target** to **Xbox (UWP x64)**, then choose **Build Game** and an empty output folder. The editor remembers the target locally for this checkout.
+Install the Windows SDK for MakeAppx. In the editor, open **Project & Build Settings**, select **Xbox x64** under **Build → Platform**, then choose **Build Game** and an empty output folder. The editor remembers the target locally for this checkout.
 
 To select Xbox for a single command-line export, run the following from the repository root. Create the parent output directory first.
 

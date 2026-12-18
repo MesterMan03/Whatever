@@ -189,6 +189,8 @@ pub enum EngineMessage {
         engine_version: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         game_version: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        build_number: Option<u32>,
         mode: crate::runtime::RuntimeMode,
     },
     Frame {

@@ -68,7 +68,8 @@ test("CLI scaffolding, editor validation, branded deployment and relocated scene
     expect(existsSync(join(mod, "types/whatever-engine.d.ts"))).toBe(false);
     const source = `import { Component, Engine, Scene } from "@whatever-engine/api";
 export class GameCounter extends Component { static readonly type = "core:GameCounter"; value = 0; }
-Engine.on("init", () => {
+Engine.on("init", ({buildNumber}) => {
+  if (typeof buildNumber !== "number") throw Error("missing build number");
   const scene = Scene.loadScene("core://main");
   if (Engine.mode !== "server" || scene.entityCount !== 2 || !scene.get("camera").id) throw Error("packaged scene mismatch");
   Engine.log("info", "PACKAGED_SCENE_READY");
@@ -110,7 +111,16 @@ Engine.on("init", () => {
       writeFileSync(join(libs, "steam_appid.txt"), "480");
       const steam = join(directory, "steam-game");
       writeFileSync(join(project, "whatever.wproject"), before +
-        '\n[platform]\nsteam_app_id = 480\n[platform.achievements]\nwin = {steam="ACH_WIN"}\n');
+        `
+[platform.steam]
+app_id = 480
+[platform.steam.achievements]
+win = "ACH_WIN"
+[platform.ios]
+game_center = true
+[platform.ios.achievements]
+win = "runner.win"
+`);
       const child = spawnCaptured([installedWmod, "package", project, "--output", steam], {
         env: { ...process.env, STEAM_SDK_LOCATION: sdk, WHATEVER_STEAM_SDK_ZIP: undefined },
       });
@@ -120,8 +130,13 @@ Engine.on("init", () => {
       expect(closure).toContain(plugin);
       expect(closure).toContain(library);
       expect(readFileSync(join(steam, "bin", library), "utf8")).toBe("test redistributable");
+      expect(readFileSync(join(steam,"steam_appid.txt"),"utf8").trim()).toBe("480");
       expect(existsSync(join(steam, "bin/steam_appid.txt"))).toBe(false);
-      expect(readFileSync(join(steam, "whatever.wproject"), "utf8")).toContain("ACH_WIN");
+      const steamProject = readFileSync(join(steam, "whatever.wproject"), "utf8");
+      expect(steamProject).toContain("[platform.steam.achievements]");
+      expect(steamProject).toContain("ACH_WIN");
+      expect(steamProject).not.toContain("[platform.ios");
+      expect(steamProject).not.toContain("runner.win");
       writeFileSync(join(project, "whatever.wproject"), before);
     }
     expect(existsSync(join(output,"mods/packaged_fixture/node_modules"))).toBe(false);
@@ -304,6 +319,97 @@ pack=false
   }
 }, 60000);
 
+test("macOS standalone, Steam and Xcode share one project counter", async () => {
+  const temp = mkdtempSync(join(tmpdir(), "whatever-mac-"));
+  try {
+    const project = join(temp, "project");
+    const kit = join(temp, "kit");
+    await wmod(["project", "create", project, "--id", "mac_fixture", "--name", "Mac Fixture"]);
+    const file = join(project, "whatever.wproject");
+    // Keep this fixture in the legacy format to cover projects saved before 0.16.4.
+    writeFileSync(file, "# Keep my notes\n" + readFileSync(file, "utf8") +
+      '\n[platform]\nsteam_app_id = 480\nmacos_bundle_id = "org.example.game"\n');
+    mkdirSync(join(kit, "bin"), { recursive: true });
+    for (const name of ["bin/Whatever", "bin/whatever-launcher", "bin/libwhatever_steam.dylib", "LICENSE"]) {
+      writeFileSync(join(kit, name), "fixture");
+    }
+    writeFileSync(join(kit, "bin/native-libraries.json"), '{"format":1,"player":[]}');
+    const version = JSON.parse(readFileSync(join(repository, "package.json"), "utf8")).version;
+    writeFileSync(join(kit, "distribution.json"), JSON.stringify({
+      format: 2, version, platform: "macos", architecture: "arm64",
+    }));
+    const sdk = join(temp, "sdk");
+    const redist = join(sdk, "redistributable_bin/osx");
+    mkdirSync(redist, { recursive: true });
+    writeFileSync(join(redist, "libsteam_api.dylib"), "redistributable");
+    let number = 0;
+    for (const sub of ["standalone", "steam", "xcode"]) {
+      const out = join(temp, sub);
+      const child = spawnCaptured([binary("wmod"), "package", project, "--target", "macos",
+        "--sub-platform", sub, "--runtime", kit, "--output", out], {
+        env: { ...process.env, WHATEVER_STEAM_SDK_ZIP: sdk },
+      });
+      const [stdout, stderr, status] = await Promise.all([text(child.stdout), text(child.stderr), child.exited]);
+      if (status !== 0) throw Error(stdout + stderr);
+      const metadata = JSON.parse(readFileSync(join(out, "build.json"), "utf8"));
+      expect(metadata.build_number).toBe(++number);
+      expect(metadata.sub_platform).toBe(sub);
+      expect(existsSync(join(out, "steam_appid.txt"))).toBe(sub === "steam");
+      expect(existsSync(join(out, "bin/libsteam_api.dylib"))).toBe(sub === "steam");
+      expect(existsSync(join(out, "Game.xcodeproj/project.pbxproj"))).toBe(sub === "xcode");
+    }
+    expect(readFileSync(file, "utf8")).toContain("# Keep my notes");
+    expect(readFileSync(file, "utf8")).toContain("macos-aarch64 = 3");
+    expect(readFileSync(join(temp, "xcode/Info.plist"), "utf8")).toContain("<key>CFBundleVersion</key><string>3</string>");
+    expect(readFileSync(join(temp, "xcode/Game.xcodeproj/project.pbxproj"), "utf8")).toContain("org.example.game");
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+}, 60000);
+
+test("saving a legacy project splits platform IDs and preserves build numbers", async () => {
+  const temp = mkdtempSync(join(tmpdir(), "whatever-platforms-"));
+  try {
+    const project = join(temp, "project");
+    await wmod(["project", "create", project, "--id", "legacy", "--name", "Legacy"]);
+    const file = join(project, "whatever.wproject");
+    writeFileSync(file, readFileSync(file, "utf8") + `
+[platform]
+steam_app_id = 480
+game_center = true
+ios_bundle_id = "com.example.runner"
+ios_build_number = 3
+ios_uses_non_exempt_encryption = false
+macos_bundle_id = "com.example.mac"
+[platform.achievements.win]
+steam = "ACH_WIN"
+game_center = "runner.win"
+[platform.android]
+label = "Run"
+[build.numbers]
+ios-aarch64 = 6
+windows-x86_64 = 1
+`);
+    await wmod(["mod", "create", join(project, "mods", "bonus"), "--id", "bonus", "--project", project]);
+    const saved = Bun.TOML.parse(readFileSync(file, "utf8"));
+    expect(saved.platform).toEqual({
+      steam: { app_id: 480, achievements: { win: "ACH_WIN" } },
+      ios: {
+        bundle_id: "com.example.runner",
+        uses_non_exempt_encryption: false,
+        game_center: true,
+        achievements: { win: "runner.win" },
+      },
+      macos: { bundle_id: "com.example.mac" },
+      android: { label: "Run" },
+    });
+    expect(saved.build).toMatchObject({ numbers: { "ios-aarch64": 6, "windows-x86_64": 1 } });
+    await wmod(["project", "check", project]);
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+}, 60000);
+
 test("iPhone export requires an exact local kit and keeps resources separate from the app executable", async () => {
   const temp = mkdtempSync(join(tmpdir(), "whatever-iphone-"));
   try {
@@ -366,21 +472,30 @@ test("iPhone export requires an exact local kit and keeps resources separate fro
     expect(existsSync(join(output, "Game.entitlements"))).toBe(false);
     const manifest = join(project, "whatever.wproject");
     writeFileSync(manifest, readFileSync(manifest, "utf8") + `
-[platform]
+[platform.ios]
+build_number = 3
 game_center = true
-ios_bundle_id = "com.example.runner"
-ios_build_number = 2
-ios_uses_non_exempt_encryption = false
-[platform.achievements]
-win = { steam = "ACH_WIN", game_center = "runner.win" }
-[platform.leaderboards]
-lap = { game_center = "runner.lap" }
+bundle_id = "com.example.runner"
+label = "Test & Go"
+uses_non_exempt_encryption = false
+[platform.ios.achievements]
+win = "runner.win"
+[platform.ios.leaderboards]
+lap = "runner.lap"
+[platform.steam]
+app_id = 480
+[platform.steam.achievements]
+win = "ACH_WIN"
 `);
     await wmod([...args, "--script-vm", "jsc-trusted"]);
     const enabled = readFileSync(join(output, "Game.xcodeproj/project.pbxproj"), "utf8");
     expect(enabled).toContain("com.example.runner");
+    expect(readFileSync(join(output, "Info.plist"),"utf8")).toContain("Test &amp; Go");
     expect(readFileSync(join(output, "Info.plist"), "utf8"))
-      .toContain("<key>CFBundleVersion</key><string>2</string>");
+      .toContain("<key>CFBundleVersion</key><string>4</string>");
+    const updated = readFileSync(manifest, "utf8");
+    expect(updated).toContain("ios-aarch64 = 4");
+    expect(updated).not.toContain("build_number");
     expect(readFileSync(join(output, "Info.plist"), "utf8"))
       .toContain("<key>ITSAppUsesNonExemptEncryption</key><false/>");
     expect(enabled).toContain("-framework GameKit");
@@ -391,7 +506,13 @@ lap = { game_center = "runner.lap" }
     expect(swift).toContain("GKLocalPlayer.local.authenticateHandler");
     expect(swift).toContain("GKAchievement.report");
     expect(swift).toContain("GKLeaderboard.submitScore");
-    expect(readFileSync(join(output, "GameData/whatever.wproject"), "utf8")).toContain("runner.lap");
+    const iosProject = readFileSync(join(output, "GameData/whatever.wproject"), "utf8");
+    expect(iosProject).toContain("[platform.ios.leaderboards]");
+    expect(iosProject).not.toContain("build_number");
+    expect(Bun.TOML.parse(iosProject).build).toMatchObject({ number: 4 });
+    expect(iosProject).toContain("runner.lap");
+    expect(iosProject).not.toContain("[platform.steam");
+    expect(iosProject).not.toContain("ACH_WIN");
     for (const file of ["build.json", "native-libraries.json"]) {
       expect(JSON.parse(readFileSync(join(output, file),"utf8")).script_vm).toBe("jsc-trusted");
     }

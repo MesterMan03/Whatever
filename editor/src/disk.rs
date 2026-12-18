@@ -158,6 +158,9 @@ impl Editor {
         }
         // Open and validate before replacing the document. Selection follows
         // a stable script ID across reordering and reparenting.
+        if old.patch.is_some() {
+            return Ok(Some(old.path.display().to_string()));
+        }
         let mut doc = Document::open(&old.path)?;
         if let Some(id) =
             entity_at(&old.scene.entities, &old.selected).and_then(|e| e.script_id.as_ref())

@@ -306,7 +306,7 @@ pub(crate) fn export_xbox(
         stage.join("Dependencies").join(FRAMEWORK),
     )
     .context("copy Xbox C++ framework dependency")?;
-    let mut build = serde_json::json!({"target":"xbox","arch":"x64","game_id":p.game_id(),"engine_version":VERSION,"identity":identity(&p.game_id())});
+    let mut build = serde_json::json!({"target":"xbox","arch":"x64","build_number":p.build_number(),"game_id":p.game_id(),"engine_version":VERSION,"identity":identity(&p.game_id())});
     build["script_vm"] = if trusted { TRUSTED_JSC } else { "wasm" }.into();
     fs::write(stage.join("build.json"), serde_json::to_vec_pretty(&build)?)?;
     publish(&stage, &dest)?;

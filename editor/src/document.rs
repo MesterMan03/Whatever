@@ -2,19 +2,38 @@ use anyhow::{Context, ensure};
 use std::path::{Path, PathBuf};
 use whatever_engine::scene::{SceneDocument, SceneEntity};
 
-#[derive(Clone)]
-struct Snapshot {
-    scene: SceneDocument,
-    selected: Vec<usize>,
+enum Snapshot {
+    Row(Vec<usize>, SceneEntity),
+    Tree {
+        scene: SceneDocument,
+        selected: Vec<usize>,
+    },
 }
 
+/// Ordinary live edits only touch the selected row. Structural edits need the whole tree.
+pub enum LiveBefore {
+    Row(Vec<usize>, SceneEntity),
+    Tree(SceneDocument),
+}
+pub fn inspector_row(e: &SceneEntity) -> SceneEntity {
+    SceneEntity {
+        name: e.name.clone(),
+        enabled: e.enabled,
+        tags: e.tags.clone(),
+        script_id: e.script_id.clone(),
+        components: e.components.clone(),
+        children: Vec::new(),
+    }
+}
 pub struct Document {
+    pub live_before: Option<LiveBefore>,
     pub scene: SceneDocument,
     pub path: PathBuf,
     pub selected: Vec<usize>,
     pub dirty: bool,
     pub transient: bool,
     disk: Option<Vec<u8>>,
+    pub patch: Option<whatever_engine::mods::Patch>,
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
 }
@@ -86,7 +105,9 @@ impl Document {
             selected: Vec::new(),
             dirty: false,
             transient: true,
+            patch: None,
             disk: None,
+            live_before: None,
             undo: Vec::new(),
             redo: Vec::new(),
         }
@@ -169,24 +190,53 @@ impl Document {
         let bytes = std::fs::read(path)?;
         Ok(Self {
             scene: SceneDocument::parse(&bytes)?,
+            patch: None,
             disk: Some(bytes),
             path: path.to_path_buf(),
             selected: Vec::new(),
             dirty: false,
             transient: false,
+            live_before: None,
             undo: Vec::new(),
             redo: Vec::new(),
         })
     }
+    pub fn checkpoint_row(&mut self) {
+        let Some(row) = entity_at(&self.scene.entities, &self.selected) else {
+            return;
+        };
+        if !self.transient {
+            self.record(Snapshot::Row(self.selected.clone(), inspector_row(row)));
+        } else if self.live_before.is_none() {
+            self.live_before = Some(LiveBefore::Row(self.selected.clone(), inspector_row(row)));
+            self.dirty = true;
+        } else if !matches!(&self.live_before, Some(LiveBefore::Row(path, _)) if path == &self.selected)
+        {
+            self.checkpoint();
+        }
+    }
     pub fn checkpoint(&mut self) {
         if self.transient {
+            if !matches!(self.live_before, Some(LiveBefore::Tree(_))) {
+                let mut tree = self.scene.clone();
+                if let Some(LiveBefore::Row(path, mut old)) = self.live_before.take()
+                    && let Some(row) = entity_mut(&mut tree.entities, &path)
+                {
+                    old.children = std::mem::take(&mut row.children);
+                    *row = old;
+                }
+                self.live_before = Some(LiveBefore::Tree(tree));
+            }
             self.dirty = true;
             return;
         }
-        self.undo.push(Snapshot {
+        self.record(Snapshot::Tree {
             scene: self.scene.clone(),
             selected: self.selected.clone(),
         });
+    }
+    fn record(&mut self, snapshot: Snapshot) {
+        self.undo.push(snapshot);
         if self.undo.len() > 100 {
             self.undo.remove(0);
         }
@@ -195,21 +245,35 @@ impl Document {
     }
     pub fn undo(&mut self) {
         if let Some(previous) = self.undo.pop() {
-            self.restore(previous, true);
+            let next = self.restore(previous);
+            self.redo.push(next);
             self.dirty = true;
         }
     }
     pub fn redo(&mut self) {
         if let Some(next) = self.redo.pop() {
-            self.restore(next, false);
+            let previous = self.restore(next);
+            self.undo.push(previous);
             self.dirty = true;
         }
     }
-    fn restore(&mut self, snapshot: Snapshot, undo: bool) {
+    fn restore(&mut self, snapshot: Snapshot) -> Snapshot {
+        let (scene, selected) = match snapshot {
+            Snapshot::Tree { scene, selected } => (scene, selected),
+            Snapshot::Row(path, mut row) => {
+                // Structural edits have their own snapshots, so this path is
+                // stable by the time the row edit reaches the top of the stack.
+                if let Some(current) = entity_mut(&mut self.scene.entities, &path) {
+                    std::mem::swap(&mut current.children, &mut row.children);
+                    std::mem::swap(current, &mut row);
+                }
+                return Snapshot::Row(path, row);
+            }
+        };
         let identity =
             entity_at(&self.scene.entities, &self.selected).and_then(|e| e.script_id.clone());
-        let current = Snapshot {
-            scene: std::mem::replace(&mut self.scene, snapshot.scene),
+        let current = Snapshot::Tree {
+            scene: std::mem::replace(&mut self.scene, scene),
             selected: self.selected.clone(),
         };
         self.selected = identity
@@ -229,15 +293,11 @@ impl Document {
                 }
                 find(&self.scene.entities, &mut Vec::new(), &id)
             })
-            .unwrap_or_else(|| snapshot.selected.clone());
+            .unwrap_or(selected);
         if entity_at(&self.scene.entities, &self.selected).is_none() {
             self.selected.clear();
         }
-        if undo {
-            self.redo.push(current);
-        } else {
-            self.undo.push(current);
-        }
+        current
     }
     pub fn copy_selected(&self) -> anyhow::Result<String> {
         Ok(serde_json::to_string(
@@ -335,6 +395,17 @@ impl Document {
         self.selected.push(index);
         Ok(())
     }
+    pub fn open_patch(path: &Path, base: Vec<u8>) -> anyhow::Result<Self> {
+        let disk = std::fs::read(path)?;
+        let (patch, data) = whatever_engine::mods::Patch::open(base, &disk)?;
+        let mut doc = Self::live(SceneDocument::parse(&data)?);
+        doc.transient = false;
+        doc.patch = Some(patch);
+        doc.path = path.to_owned();
+        doc.disk = Some(disk);
+        Ok(doc)
+    }
+
     pub fn matches_disk(&self, bytes: &[u8]) -> bool {
         self.disk.as_deref() == Some(bytes)
     }
@@ -353,6 +424,13 @@ impl Document {
                 std::fs::read(&self.path).is_ok_and(|bytes| &bytes == original),
                 "Scene changed or disappeared on disk. Save As to a separate file or reopen the scene."
             );
+        }
+        if !different_path && let Some(patch) = &self.patch {
+            let bytes = patch.encode(&serde_json::to_vec(&self.scene)?)?;
+            whatever_engine::sandbox::atomic_write(&self.path, &bytes)?;
+            self.disk = Some(bytes);
+            self.dirty = false;
+            return Ok(());
         }
         let parent = self.path.parent().context("scene directory")?;
         std::fs::create_dir_all(parent)?;
@@ -373,6 +451,7 @@ impl Document {
         file.sync_all()?;
         drop(file);
         std::fs::rename(&temporary, &self.path).context("replace saved scene")?;
+        self.patch = None;
         self.disk = Some(bytes);
         self.dirty = false;
         Ok(())
@@ -419,10 +498,12 @@ mod tests {
         Document {
             scene: serde_json::from_value(value).expect("scene"),
             path: PathBuf::from("test.wscene"),
+            patch: None,
             disk: None,
             selected: Vec::new(),
             dirty: false,
             transient: false,
+            live_before: None,
             undo: Vec::new(),
             redo: Vec::new(),
         }
@@ -433,7 +514,7 @@ mod tests {
             serde_json::json!({"version":1,"entities":[{"script_id":"parent"},{"script_id":"body","name":"Body"}]}),
         );
         doc.selected = vec![1];
-        doc.checkpoint();
+        doc.checkpoint_row();
         doc.scene.entities[1].enabled = false;
         doc.undo();
         assert_eq!(doc.selected, vec![1]);
@@ -444,7 +525,11 @@ mod tests {
         doc.move_entity(&[1], &[0], 0).expect("reparent");
         doc.undo();
         assert_eq!(doc.selected, vec![1]);
+        doc.undo();
+        assert!(doc.scene.entities[1].enabled);
         doc.redo();
+        doc.redo();
+        assert!(!doc.scene.entities[0].children[0].enabled);
         assert_eq!(doc.selected, vec![0, 0]);
         doc.delete();
         doc.undo();

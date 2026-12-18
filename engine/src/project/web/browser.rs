@@ -121,6 +121,7 @@ pub(crate) async fn load_web_bundle(
     meta.game.name = bundle.name;
     meta.game.tick_rate = bundle.tick_rate;
     let mut registry = ModRegistry::new();
+    registry.build_number = Some(bundle.build_number);
     registry.game = Some((bundle.id, bundle.version));
     for web_mod in bundle.mods {
         let manifest: ModManifest = toml::from_str(&web_mod.manifest)?;

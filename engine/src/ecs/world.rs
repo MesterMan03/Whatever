@@ -108,10 +108,10 @@ pub struct World {
 }
 
 impl World {
-    // The native phone player consumes only render data and hierarchy. Avoid
-    // copying script definitions, component handles and physics state at 60 Hz.
-    #[cfg(any(target_os = "android", target_os = "ios", test))]
-    pub(crate) fn mobile_render_snapshot(&self) -> World {
+    // Phone presentation and Studio's snapshot comparison only need render
+    // data and hierarchy. Avoid copying definitions, handles and physics state.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn render_snapshot(&self) -> World {
         World {
             allocator: self.allocator.clone(),
             disabled: self.disabled.clone(),
@@ -816,7 +816,7 @@ mod presentation_tests {
             .or_default()
             .insert(joint.index, 42);
         assert!(world.set_parent(joint, Some(parent)));
-        let frame = world.mobile_render_snapshot();
+        let frame = world.render_snapshot();
         assert!(frame.component_instances.is_empty());
         assert_eq!(frame.world_transform(&joint), world.world_transform(&joint));
         world.destroy_entity(parent);

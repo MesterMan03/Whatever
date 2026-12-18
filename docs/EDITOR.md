@@ -125,7 +125,11 @@ Centre the camera on the glass with local +Z facing into the room. See
 Scene drafts validate before applying. Invalid drafts stay editable and block
 saving. Saves replace the scene through a temporary file; leaving an unsaved scene
 offers Save, Discard or Cancel. Ctrl+S saves, Ctrl+Z/Ctrl+Y undo/redo, Ctrl+O opens
-a project, and Ctrl+B builds. Play saves the scene and project before launching
+a project, and Ctrl+B builds. Use Command on macOS. Ctrl+N creates a project.
+Ctrl+Shift+N and Ctrl+Shift+O create and open scenes. Ctrl+Shift+S saves as,
+Ctrl+Shift+Z redoes, and Ctrl+, opens preferences. In the hierarchy, use
+F2 to rename, Ctrl+D to duplicate, Ctrl+X/C/V to cut, copy and paste, and
+Delete to remove. Text fields keep their editing shortcuts. Play saves the scene and project before launching
 the player. Scripts remain ordinary files for a code editor.
 
 Component metadata reloads run on a background worker so the editor keeps
@@ -202,27 +206,32 @@ remain future work.
 
 ## Build Game
 
-**Project & Build Settings → Build target** selects the project default. **Desktop (host platform)** produces the launcher layout described below. On Windows, **Xbox (UWP x64)** produces an unsigned Developer Mode MSIX, its loose layout and its Visual C++ dependency. The installed Windows editor includes the Xbox player and uses MakeAppx from the Windows SDK. To override the saved target for one export, use `wmod package <project> --target xbox --output <folder>`. See [Xbox export and deployment](XBOX_UWP.md).
+**Project & build settings → Build** shows the selected OS and architecture under **Platform**.
+For desktop builds choose **Standalone** or **Steam** under **Sub-platform**.
+Windows x64 also offers [**Microsoft Store**](EXPORTS.md#microsoft-store-for-windows-pc) for PC packages through the GDK. macOS also offers **Xcode**. Each selection reveals its own settings.
+The next build number is shared across sub-platforms for that platform.
+See [export settings and counters](EXPORTS.md). On Windows, **Xbox (UWP x64)** produces an unsigned Developer Mode MSIX, its loose layout and its Visual C++ dependency. The installed Windows editor includes the Xbox player and uses MakeAppx from the Windows SDK. To override the saved target for one export, use `wmod package <project> --target xbox --output <folder>`. See [Xbox export and deployment](XBOX_UWP.md).
 
-**Web (WebGPU)** creates a static site and an itch.io ZIP. The browser runs QuickJS with a read-only asset bundle and browser-local saves. Password protection is unavailable. See [Web builds](WEB.md) for previewing, embedding and deployment.
+**Web WebAssembly** creates a static site and an itch.io ZIP. The browser runs QuickJS with a read-only asset bundle and browser-local saves. Password protection is unavailable. See [Web builds](WEB.md) for previewing, embedding and deployment.
 
-**Project & Build Settings → Platforms** accepts a public Discord application ID for [Rich Presence](SCRIPTING.md#discord). The core mod controls the activity on desktop clients. Leave it empty to disable the connection.
+**Build → Discord** accepts a public Discord application ID for [Rich Presence](SCRIPTING.md#discord). The core mod controls the activity on desktop clients. Leave it empty to disable the connection.
 
-**Project & Build Settings → Script runtime** applies to Play and to desktop or Xbox exports.
+**Build → Script runtime** applies to Play and to desktop or Xbox exports.
 QuickJS (Wasm) is the default. Windows x64 developers can choose
 **JavaScriptCore (trusted mods only)** for desktop and Xbox builds. Every loaded
 mod then runs without the Wasm memory and instruction limits. Press **F1** in
 the player to check the active VM. See [runtime selection](EMBEDDED_SCRIPTING.md#trusted-windows-development).
 
 Choose **Build Game** in the toolbar or Build menu, select an output folder, and
-wait for the build log to report completion. The editor packages the player with
+wait for the build log to report completion. Studio remembers a separate output folder
+for each project, platform and sub-platform across sessions. Use **Browse** to change it.
+The editor packages the player with
 its embedded VM, native libraries and selected mods, then generates
 the named launcher with its icon and Windows product/version metadata. Project
 Settings controls the name, company, version and optional custom icon. A default
 Whatever icon is supplied automatically. Builds run in the background.
 On Windows the launcher delegates foreground activation to its player. The player
-shows and focuses its standalone window after GPU initialization; embedded Play
-continues to use click-to-focus.
+shows and focuses its standalone window after GPU initialization.
 
 Installed editor distributions include their engine support payload. They require
 no development toolchain or manually assembled runtime directory for
@@ -329,9 +338,16 @@ on the current runtime side is skipped on that side. An unknown namespace or
 missing scene is an error. Mods may adopt
 `Scene.initialScene()` to attach behavior without making another instance.
 
-Play embeds the ordinary player process in the viewport on Windows. Shift-click
-Play keeps it in a separate window. Other platforms currently use separate-window
-Play. The player retains its console (F2), input, audio and sandboxed hosts.
+Play (F5) starts a separate player window. Use Shift+F5 to stop.
+The player retains its console (F2), input, audio and sandboxed hosts.
+The Scene view stays editable during Play. Live changes and their undo history
+last until Stop, which restores the authored scene.
+
+Select a GLB, glTF, OBJ or prefab to inspect it in the viewport. Orbit, zoom
+and frame the preview, then return to your previous scene. Prefabs also have a
+JSON view. Open a mod's own scene to edit it directly. For a scene owned by
+another mod, use **Game Assets → Patch scene** and save normally. See
+[visual scene patches](MODDING.md#working-on-an-asset).
 
 The **Console** tab next to **Files** shows preparation, build and player
 messages in both game and mod projects. You can reopen it from the status

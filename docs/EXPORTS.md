@@ -1,13 +1,34 @@
 # Building for another device
 
-In **Project & build settings → Build**, select a target, choose a player kit and click **Build game**. Use a separate output folder per platform. The desktop default still follows the computer running the editor. The explicit desktop targets are Windows x64, Linux x64 and macOS on Apple silicon.
+Choose **Project & build settings → Build → Platform**, a player kit and an output folder.
+Use a separate folder per platform. Desktop platforms offer **Standalone** and **Steam**.
+Windows x64 also offers **Microsoft Store** and macOS ARM64 offers **Xcode**. The sub-platform control disappears when only one format is available.
+Studio remembers the choice locally in `.whatever/`. It also remembers a separate output
+folder for each project, platform and sub-platform in your local editor settings.
+Use **Browse** to change the folder for the current selection. CLI builds can specify
+`--target windows --sub-platform steam` or `--target macos --sub-platform xcode`.
+Use `--sub-platform standalone` to leave a configured Steam App ID out of the export.
 
-The editor remembers the last target per checkout in `.whatever/build-target.json`. Keep `.whatever/` ignored by Git. Switching platforms and exporting leave `whatever.wproject` untouched. Shared settings such as the Android package name and script runtime stay in the project. Older projects can still supply `[build].target` as a fallback until the next project settings save. Command-line exports ignore the local editor selection. Pass `--target` in build scripts.
+In `whatever.wproject`, Steam, iOS and macOS use `[platform.steam]`, `[platform.ios]`
+and `[platform.macos]`. Android, Microsoft Store and Discord keep their existing sections.
+Steam and iOS each have their own [achievement and leaderboard mappings](SCRIPTING.md#game-services).
+Studio reads older flat `[platform]` settings and splits them on the next project save.
+Exporting keeps all settings in the source project and includes only the selected platform's
+settings and supported services in the packaged project.
+
+Each successful export updates one counter under `[build.numbers]` in `whatever.wproject`.
+Commit these counters with the project. Each OS and architecture has its own sequence,
+starting at 1. Sub-platforms share the same sequence. Play and failed exports consume no number.
+The exported project records a fixed `[build].number` for the console command `version` and
+the `buildNumber` property of the script init event. iOS uses `ios-aarch64` in `[build.numbers]`.
+Older iOS build numbers move there on save or export, keeping the higher value.
+Android continues above any existing explicit version code. For a previously published app
+with an automatically derived code, seed the counter with the last shipped code before exporting.
 
 ## Player kits
 
 - **Automatic** uses the included player on the host. A source build prepares the host player locally. Other targets use the cached player or download `WhateverPlayer-<platform>-<architecture>.zip` from [Whatever releases](https://github.com/MesterMan03/Whatever/releases) at exactly `v<editor version>`. The downloader needs curl on PATH. It never falls back to another release.
-- **Import ZIP** and **Folder** use a trusted local kit for the selected target. A folder must have `distribution.json` at its root. The kit and output folder stay local to the editor session and reset when you change targets. CLI users can pass `--runtime <folder-or-zip>`.
+- **Import ZIP** and **Folder** use a trusted local kit for the selected target. A folder must have `distribution.json` at its root. The kit selection resets when you change platforms or restart Studio. CLI users can pass `--runtime <folder-or-zip>`.
 - The editor checks the declared engine version, OS and CPU. This is a compatibility check. Only import binaries and sources you trust. Downloads live under `Whatever/players/<version>` in the user's cache directory.
 - Windows x64 and Android kits can include JavaScriptCore. iPhone exports use the system framework when you select JavaScriptCore. Targets without it automatically use QuickJS while keeping your desktop preference. An explicit incompatible CLI runtime selection fails. Play always runs locally.
 - For a Linux or macOS build exported on Windows, transfer and unpack the ZIP inside the output folder. It preserves the launcher and player execute permissions. Cross-exporting to Windows sets the filename and game icon but embedding PE resources requires a Windows host. Apple desktop builds are ad hoc signed by their build host. Distribution signing and notarization are separate.
@@ -24,43 +45,89 @@ The output parent directory must exist. Web and Xbox use their own [Web](WEB.md)
 
 These are opt-in client services. In project settings, enter your Steam App ID or enable Game Center and set the iOS bundle ID. Give each achievement and leaderboard a stable game key and enter its published ID for each supported store. The [game services examples](SCRIPTING.md#game-services) show the equivalent `whatever.wproject` tables. A game can ship to both stores from one project. Leave the corresponding provider off for a standalone release.
 
-### Steam on Windows and Linux x64
+### Steam on Windows x64, Linux x64 and macOS ARM64
 
 1. Define achievements and boards in Steamworks, publish the definitions and set the board sort order. Use the achievement **API name** and the leaderboard name. Enable client score writes for boards that accept client scores. Never put a publisher key in a project.
-2. In **Project & build settings → Platforms**, follow [Sign in to Steamworks](https://partner.steamgames.com/downloads/list) and download the SDK from Valve. Choose **Choose SDK ZIP…** for the original archive or **Choose sdk folder…** for the extracted folder containing `redistributable_bin`. The editor checks the Windows and Linux redistributables. It saves the path in your user preferences. The project records only the App ID and published mappings. **Clear path** restores environment-based discovery.
+2. In **Build → Steam**, follow [Sign in to Steamworks](https://partner.steamgames.com/downloads/list) and download the SDK from Valve. Choose **Choose SDK ZIP…** for the original archive or **Choose sdk folder…** for the extracted folder containing `redistributable_bin`. The editor checks the SDK for the selected platform. It saves the path in your user preferences. The project records only the App ID and published mappings. **Clear path** restores environment-based discovery.
 
 For the CLI or a build agent, set `WHATEVER_STEAM_SDK_ZIP` to an absolute archive path or `STEAM_SDK_LOCATION` to the absolute extracted `sdk` directory. The editor's saved selection takes priority, followed by the ZIP variable and then the folder variable.
 
 ```powershell
 $env:WHATEVER_STEAM_SDK_ZIP = (Resolve-Path "$HOME/Downloads/steamworks_sdk_165.zip").Path
-wmod package ./runner --target windows --output ./dist/runner
+wmod package ./runner --target windows --sub-platform steam --output ./dist/runner
 ```
 
-3. Check `bin/native-libraries.json`. A Steam build adds the engine's Steamworks Rust bridge and the target's `steam_api64.dll` or `libsteam_api.so`. The exporter leaves the rest of the SDK and `steam_appid.txt` out. Distribute Valve's library only under your SDK agreement.
+3. Check `bin/native-libraries.json`. A Steam build adds the engine's Steamworks Rust bridge and the target's `steam_api64.dll`, `libsteam_api.so` or `libsteam_api.dylib`. The exporter writes `steam_appid.txt` beside the launcher for local testing. Remove this file from the Steam depot before publishing. Distribute Valve's library only under your SDK agreement.
 4. Launch through Steam with an account that owns the app. For editor Play, start Steam and choose either SDK source. Play caches the matching redistributable outside the project and provides the child process with `SteamAppId` and `SteamGameId`. For a manual development launch, set these to the same decimal ID. Initialization checks the active App ID. A missing SDK, inactive Steam client or mismatched ID leaves services unavailable and the game playable.
 
-For a read-only smoke test, choose **Use Spacewar (480)** and **Apply IDs** in a test project. In **Achievements**, add a key named `winner` with the Steam API name `ACH_WIN_ONE_GAME`. Use `Achievements.status("winner")` from the client core. Expect `"locked"` or `"unlocked"` once Steam is ready. Allow a few seconds for the overlay to attach. This is Valve's shared test app. Use your own App ID and published API names for release.
+For a read-only smoke test, choose **Use Spacewar (480)** in a test project. In **Achievements**, add a key named `winner` with the Steam API name `ACH_WIN_ONE_GAME`. Use `Achievements.status("winner")` from the client core. Expect `"locked"` or `"unlocked"` once Steam is ready. Allow a few seconds for the overlay to attach. This is Valve's shared test app. Use your own App ID and published API names for release.
 
 On your own app, verify a fresh unlock, restart and check that the store still reports it. Try a slower time after a personal best and check the ranking in the store. A submitted score may leave the ranking unchanged. See [Steamworks stats and achievements](https://partner.steamgames.com/doc/api/ISteamUserStats).
 
 ### Game Center on iPhone
 
-Set **iOS build number** in the Platforms panel or set `ios_build_number = 2` under `[platform]`. Exports use this positive integer for `CFBundleVersion` and default to 1. Increment it for each new upload of the same game version. The game version in `[build]` supplies `CFBundleShortVersionString`.
+In **Build → iOS ARM64**, set **Home screen name** (`platform.ios.label`) to a short title.
+Leaving it empty uses the project name. The iOS counter supplies `CFBundleVersion` automatically
+and the game version supplies `CFBundleShortVersionString`.
 
 Enable the capability for the matching App ID and configure your achievements and leaderboards in App Store Connect. Sign with a team and provisioning profile that allow Game Center. The iPhone exporter adds GameKit, the Game Center entitlement and the authentication UI only when enabled. The native host handles sign-in. Test with a signed-in sandbox account, cancelled login, a change of account and a launch without connectivity. See [GameKit authentication](https://developer.apple.com/documentation/gamekit/authenticating-a-player).
 
+## Microsoft Store for Windows PC
+
+Select **Windows x64 → Microsoft Store**. On a Windows build machine, install the October 2026
+Microsoft GDK or newer. Studio detects `Microsoft GDK\bin\makepkg.exe` under Program Files.
+For a custom installation, set `WHATEVER_MAKEPKG` to the absolute path of the executable.
+The same exporter is available from the CLI.
+
+```sh
+wmod package ./game --target windows --sub-platform microsoft-store --output ./store-build
+```
+
+Leave all identity fields empty to build with a stable local test identity derived from the game ID.
+For a Store listing, copy the exact values from **Partner Center → Game setup → Identity**.
+Studio saves those fields in `whatever.wproject`. The following example uses placeholders.
+
+```toml
+[platform.microsoft_store]
+package_name = "YOUR_PACKAGE_IDENTITY_NAME"
+publisher = "CN=YOUR_PUBLISHER_ID"
+publisher_display_name = "YOUR_PUBLISHER_DISPLAY_NAME"
+store_id = "YOUR_STORE_ID"
+```
+
+**Additional identifiers** accepts the paired `title_id` (eight hex digits) and `msa_app_id`
+for games with those identifiers. Set `content_id` if you need to reuse the GUID assigned to a
+previous submission. These fields supply packaging metadata. Xbox services require their own integration.
+
+Studio creates the Windows game with its branded launcher, generates `MicrosoftGame.config`,
+logos and a splash screen from the project icon, and runs MakePkg in PC MSIXVC2 mode.
+The package version is `major.minor.windowsBuild.0`. The third field shares the Windows x64
+counter with Standalone and Steam. Each version field must fit in 0–65535.
+A failed MakePkg run leaves the previous build and counter intact.
+
+Keep the `.msixvc`, `.ekb` and validator XML together in the output's **Store** folder.
+Use the package for local testing or submit that folder separately with a real Partner Center
+identity. Follow Microsoft's [PC packaging and sideloading guide](https://learn.microsoft.com/en-us/gaming/gdk/docs/features/common/packaging/overviews/packaging-getting-started-for-pc-msixvc2?view=gdk-2610)
+for device setup, installation and submission. For console Developer Mode, use [Xbox x64](XBOX_UWP.md).
+
+## macOS Xcode
+
+Choose **macOS ARM64 → Xcode**, set the bundle ID and open `Game.xcodeproj`
+on a Mac. Choose your signing team for the Game target. The build phase packages
+the player and its libraries, game content, app icon and entitlements in the app.
+The macOS build counter supplies the bundle version. Select the Game scheme to run or archive.
+
 ## Android
 
-In **Project & build settings → Build → Android (APK)** or **Platforms**, set the package name, launcher label and version code. These overrides also apply to CLI builds. The project version supplies the visible version name, and the project icon supplies the launcher icon. To keep existing installations updatable, keep the same package name and signing key. Changing the package name creates a separate app with separate saves.
+In **Build → Android Universal**, set the package name and launcher label. These overrides also apply to CLI builds. The project version supplies the visible version name, and the project icon supplies the launcher icon. To keep existing installations updatable, keep the same package name and signing key. Changing the package name creates a separate app with separate saves.
 
 ```toml
 [platform.android]
 package_name = "com.example.mygame"
 label = "My Game"
-version_code = 42
 ```
 
-Omit any field to use its default. The exporter derives the package name from `engine.whatever.game.g` and the game ID with hyphens replaced by underscores. The label defaults to the project name. Automatic version codes use `major * 1000000 + minor * 1000 + patch + 1` with minor and patch below 1000. Custom codes range from 1 through 2100000000. Increase a custom code for each release. The generated `build.json` records the effective identifier, label and version code.
+Omit any field to use its default. The exporter derives the package name from `engine.whatever.game.g` and the game ID with hyphens replaced by underscores. The label defaults to the project name. The platform counter supplies the version code up to 2100000000. The generated `build.json` records the effective identifier, label and version code.
 
 Install a JDK and Android SDK Platform 36 with Build Tools 36 or newer in Android Studio's SDK Manager. Set `JAVA_HOME` to the JDK root or put java and keytool on PATH. Set `ANDROID_HOME` for a nonstandard SDK path. The default paths are `%LOCALAPPDATA%/Android/Sdk`, `~/Library/Android/sdk` and `~/Android/Sdk`.
 
@@ -117,7 +184,7 @@ The iPhone host activates a playback audio session, mixes with other apps and fe
 
 The iPhone client uses Network.framework for QUIC and TLS 1.3, Security.framework for server validation and CryptoKit for SHA-256. It connects to the same Whatever servers using the same packet schema. Strict trust uses system roots. Explicit trust on first use remembers the authenticated server key for self-signed servers. An operator-supplied CA file and hosting a listener are unavailable on iPhone. Allow Local Network access when connecting to a LAN server. Test a reliable message, an unreliable datagram, reconnect and rejection of an unexpected key.
 
-The kit builder compiles the embedded QuickJS guest to Pulley bytecode on the build host. The iPhone runs the interpreter and accepts only plain WPAK files. The editor leaves the encryption declaration unset by default. After auditing the signed game's dependencies and any custom code, set **Platforms → iOS encryption declaration**. The project field `platform.ios_uses_non_exempt_encryption` maps directly to the Boolean `ITSAppUsesNonExemptEncryption` in the generated plist. Apple describes operating-system encryption as typically exempt from documentation uploads in its [export guidance](https://developer.apple.com/documentation/security/complying-with-encryption-export-regulations).
+The kit builder compiles the embedded QuickJS guest to Pulley bytecode on the build host. The iPhone runs the interpreter and accepts only plain WPAK files. The editor leaves the encryption declaration unset by default. After auditing the signed game's dependencies and any custom code, set **Build → iOS ARM64 → iOS encryption declaration**. The project field `platform.ios.uses_non_exempt_encryption` maps directly to the Boolean `ITSAppUsesNonExemptEncryption` in the generated plist. Apple describes operating-system encryption as typically exempt from documentation uploads in its [export guidance](https://developer.apple.com/documentation/security/complying-with-encryption-export-regulations).
 
 ## Preparing local kits from this checkout
 

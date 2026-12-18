@@ -55,6 +55,26 @@ fn scene_patch_tracks_named_entities_after_insertion() -> Result<()> {
     Ok(())
 }
 #[test]
+fn scene_patch_keeps_unrelated_rows_for_insertions_and_deletions() -> Result<()> {
+    let a=br#"{"version":1,"entities":[{"name":"old","script_id":"a"},{"name":"keep","script_id":"b"}]}"#;
+    let b = br#"{"version":1,"entities":[{"name":"keep","script_id":"b"}]}"#;
+    let shifted=br#"{"version":1,"entities":[{"name":"unrelated"},{"name":"old","script_id":"a"},{"name":"keep","script_id":"b"}]}"#;
+    let deletion = Delta::create("scene", a, b)?;
+    assert!(!serde_json::to_string(&deletion)?.contains("keep"));
+    let result = deletion.apply(shifted)?;
+    let scene = crate::scene::SceneDocument::parse(&result)?;
+    assert_eq!(scene.entities[0].name, "unrelated");
+    assert_eq!(scene.entities[1].name, "keep");
+    let insertion = Delta::create("scene", b, a)?;
+    assert!(!serde_json::to_string(&insertion)?.contains("keep"));
+    assert_eq!(
+        crate::scene::SceneDocument::parse(&insertion.apply(b)?)?.entities[0].name,
+        "old"
+    );
+    Ok(())
+}
+
+#[test]
 fn delta_copy_insert_and_full_payload_both_guard_input() -> Result<()> {
     let mut state = 123u32;
     let bytes: Vec<_> = (0..20000)

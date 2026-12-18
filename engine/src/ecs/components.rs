@@ -124,7 +124,7 @@ impl ViewVisibility {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SpriteRenderer {
     /// VFS path to the texture, e.g. `"my_mod://textures/player.png"`.
     /// Omit for a camera screen with a white fallback.
@@ -150,7 +150,7 @@ pub const COMPONENT_MESH_RENDERER: &str = "core:mesh_renderer";
 /// - `.json` — `{"vertices":[[x,y,z,u,v],...], "indices":[...]}`
 /// - `.obj`  — Wavefront OBJ (materials are ignored)
 /// - Self-contained GLB / glTF 2.0 static scenes, including embedded base colors.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct MeshRenderer {
     /// VFS path to the mesh file.
     pub mesh: String,
@@ -303,7 +303,7 @@ fn default_point_light_range() -> f32 {
     10.0
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct TextRenderer {
     pub text: String,
     /// VFS path to a TTF/OTF font.

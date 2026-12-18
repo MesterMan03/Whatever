@@ -19,7 +19,7 @@ Usage:\n\
   wmod project check <project-or-directory>\n\
   wmod project bind-sdk <project-or-directory>\n\
   wmod project add <project-or-directory> <mod-directory>\n\
-  wmod package <project-or-directory> --output <build-directory> [--target desktop|windows|linux|macos|android|ios|xbox|web] [--script-vm wasm|jsc-trusted] [--runtime <kit>] [--encrypt] [--password-stdin]\n\
+  wmod package <project-or-directory> --output <build-directory> [--target desktop|windows|linux|macos|android|ios|xbox|web] [--sub-platform standalone|steam|microsoft-store|xcode] [--script-vm wasm|jsc-trusted] [--runtime <kit>] [--encrypt] [--password-stdin]\n\
   wmod pak --help                                 Plan, build, inspect, verify and unpack WPAK files\n\
   wmod library pack <folder> --output <file.wasset>\n\
   wmod library inspect <file.wasset>\n\
@@ -312,6 +312,7 @@ fn main() -> anyhow::Result<()> {
                     "runtime",
                     "output",
                     "target",
+                    "sub-platform",
                     "script-vm",
                     "encrypt",
                     "password-stdin",
@@ -321,6 +322,9 @@ fn main() -> anyhow::Result<()> {
             let mut collection = Project::open(Path::new(args.at(0, "project")?))?;
             if let Some(target) = args.options.get("target") {
                 collection.build.target = target.parse()?;
+            }
+            if let Some(distribution) = args.options.get("sub-platform") {
+                collection.select_distribution(distribution)?;
             }
             if let Some(vm) = args.options.get("script-vm") {
                 collection.build.script_vm = vm.parse()?;

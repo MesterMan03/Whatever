@@ -8,6 +8,14 @@ pub(super) enum ComponentHandle {
     JointA,
     JointB,
 }
+impl ComponentHandle {
+    fn component(self) -> &'static str {
+        match self {
+            Self::Collider => "core:collider",
+            Self::JointA | Self::JointB => "core:joint",
+        }
+    }
+}
 fn vector(value: &Value, default: [f32; 3]) -> Vec3 {
     value
         .as_array()
@@ -41,14 +49,24 @@ impl Editor {
         let kind = self.component_handle?;
         let doc = self.document.as_ref()?;
         let entity = entity_at(&doc.scene.entities, &doc.selected)?;
+        let data = entity.components.get(kind.component())?;
+        if self.live.is_none() && !self.preview_dirty {
+            let id = self.selected_id()?;
+            let resolved = self.world.custom.get(kind.component())?.get(&id.index)?;
+            let target = match kind {
+                ComponentHandle::Collider => {
+                    engine::ecs::referenced_entity(&resolved["body"]).unwrap_or(id)
+                }
+                ComponentHandle::JointA => {
+                    engine::ecs::referenced_entity(&resolved["bodyA"]).unwrap_or(id)
+                }
+                ComponentHandle::JointB => {
+                    engine::ecs::referenced_entity(&resolved["connectedBody"])?
+                }
+            };
+            return Some((data, self.world.world_transform(&target)?));
+        }
         let owner = crate::document::world_transform(&doc.scene, &doc.selected).ok()?;
-        let data = entity
-            .components
-            .get(if kind == ComponentHandle::Collider {
-                "core:collider"
-            } else {
-                "core:joint"
-            })?;
         let basis = match kind {
             ComponentHandle::Collider => self.reference_pose(&data["body"]).unwrap_or(owner),
             ComponentHandle::JointB => self
@@ -113,6 +131,9 @@ impl Editor {
                 scale: scale.to_array(),
             });
         }
+        if self.live.is_none() && !self.preview_dirty {
+            return self.world.world_transform(&self.selected_id()?);
+        }
         let doc = self.document.as_ref()?;
         crate::document::world_transform(&doc.scene, &doc.selected).ok()
     }
@@ -127,19 +148,16 @@ impl Editor {
             .context("component target is no longer available")?;
         let q = Quat::from_array(basis.rotation);
         let doc = self.document.as_mut().context("scene")?;
-        if checkpoint {
-            doc.checkpoint();
+        if checkpoint || doc.transient {
+            doc.checkpoint_row();
         }
+        doc.dirty = true;
         let entity = entity_mut(&mut doc.scene.entities, &doc.selected).context("entity")?;
         let data = entity
             .components
-            .get_mut(if kind == ComponentHandle::Collider {
-                "core:collider"
-            } else {
-                "core:joint"
-            })
+            .get_mut(kind.component())
             .context("component")?;
-        match self.tool {
+        let key = match self.tool {
             viewport::Tool::Move => {
                 let key = match kind {
                     ComponentHandle::Collider => "position",
@@ -150,6 +168,7 @@ impl Editor {
                     (q.inverse() * (Vec3::from(pose.position) - Vec3::from(basis.position)))
                         .to_array()
                 );
+                key
             }
             viewport::Tool::Rotate => {
                 if kind == ComponentHandle::Collider {
@@ -158,6 +177,7 @@ impl Editor {
                             .normalize()
                             .to_array()
                     );
+                    "rotation"
                 } else if matches!(data["type"].as_str(), Some("revolute" | "prismatic")) {
                     let key = if kind == ComponentHandle::JointA {
                         "axisA"
@@ -169,16 +189,19 @@ impl Editor {
                             .normalize()
                             .to_array()
                     );
+                    key
                 } else {
-                    data[if kind == ComponentHandle::JointA {
+                    let key = if kind == ComponentHandle::JointA {
                         "rotationA"
                     } else {
                         "rotationB"
-                    }] = json!(
+                    };
+                    data[key] = json!(
                         (q.inverse() * Quat::from_array(pose.rotation))
                             .normalize()
                             .to_array()
                     );
+                    key
                 }
             }
             viewport::Tool::Scale if kind == ComponentHandle::Collider => {
@@ -206,11 +229,23 @@ impl Editor {
                         shape["height"] = json!(height);
                     }
                 }
+                "shape"
             }
-            _ => {}
-        }
+            _ => return Ok(()),
+        };
+        let value = data[key].clone();
         self.sync_selection();
-        self.preview_dirty = true;
+        if self.live.is_none() && !self.preview_dirty {
+            // Keep the preview's resolved body references. Handles only change
+            // local physics fields, so no drawables need to be rebuilt.
+            let id = self.selected_id().context("preview entity")?;
+            let mut resolved = self
+                .world
+                .get_component(&id, kind.component())
+                .context("preview component")?;
+            resolved[key] = value;
+            self.preview_dirty = !self.world.set_component(&id, kind.component(), resolved);
+        }
         Ok(())
     }
     pub(super) fn draw_component_handle(&self, ui: &egui::Ui) {
@@ -357,6 +392,15 @@ mod tests {
         std::fs::remove_file(&path).expect("cleanup");
         editor.document.as_mut().expect("document").selected = vec![0, 0];
         editor.sync_selection();
+        editor
+            .document
+            .as_ref()
+            .expect("doc")
+            .scene
+            .instantiate(&mut editor.world)
+            .expect("preview");
+        editor.preview_dirty = false;
+        let id = editor.selected_id().expect("selected");
         editor.component_handle = Some(ComponentHandle::Collider);
         editor.tool = viewport::Tool::Move;
         let original = editor.document.as_ref().expect("doc").scene.entities[0].children[0]
@@ -369,6 +413,14 @@ mod tests {
         let data = &editor.document.as_ref().expect("doc").scene.entities[0].children[0].components
             ["core:collider"];
         assert!(vector(&data["position"], [0.0; 3]).distance(Vec3::new(1.0, 0.0, 2.0)) < 1e-5);
+        assert!(!editor.preview_dirty);
+        assert_eq!(
+            editor
+                .world
+                .get_component(&id, "core:collider")
+                .expect("collider")["position"],
+            data["position"]
+        );
         editor.document.as_mut().expect("doc").undo();
         assert_eq!(editor.document.as_ref().expect("doc").selected, vec![0, 0]);
         editor.tool = viewport::Tool::Scale;
@@ -390,6 +442,16 @@ mod tests {
         editor.apply_handle_pose(&pose, true).expect("frame");
         let data = &editor.document.as_ref().expect("doc").scene.entities[0].children[0].components
             ["core:joint"];
+        assert!(!editor.preview_dirty);
+        let joint = editor
+            .world
+            .get_component(&id, "core:joint")
+            .expect("joint");
+        assert_eq!(joint["anchorB"], data["anchorB"]);
+        assert_eq!(
+            engine::ecs::referenced_entity(&joint["connectedBody"]),
+            Some(editor.world.root_order[1])
+        );
         assert_eq!(data["anchorB"], json!([-1.0, 2.0, 0.0]));
         assert!(rotation(&data["rotationB"]).abs_diff_eq(Quat::from_rotation_x(0.5), 1e-5));
         assert_eq!(

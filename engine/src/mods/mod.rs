@@ -2,7 +2,7 @@
 mod change_tests;
 mod changes;
 mod delta;
-pub use changes::{Content, begin_change, workspace_files};
+pub use changes::{Content, Patch, begin_change, begin_patch, workspace_files};
 pub(crate) use changes::{ScriptEdits, compile_changes, compile_stage};
 pub use delta::{changed_lines, encode_png, preview_png, recolor_png};
 mod loader;

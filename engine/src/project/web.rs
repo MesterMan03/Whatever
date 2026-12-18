@@ -17,6 +17,8 @@ struct Bundle {
     id: String,
     name: String,
     version: String,
+    #[serde(default)]
+    build_number: u32,
     tick_rate: f64,
     mods: Vec<WebMod>,
 }
@@ -44,6 +46,7 @@ pub fn write_web_bundle(project: &super::Project, output: &std::path::Path) -> R
         id: project.game_id(),
         name: project.name.clone(),
         version: project.build.version.clone(),
+        build_number: project.build_number(),
         tick_rate: GameMeta::default().game.tick_rate,
         mods: Vec::new(),
     };

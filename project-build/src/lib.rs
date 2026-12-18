@@ -3,6 +3,7 @@ mod android;
 mod build;
 mod ios;
 mod kits;
+pub mod microsoft_store;
 mod mobile;
 mod web;
 mod xbox;

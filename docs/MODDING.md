@@ -28,14 +28,13 @@ manifest and package. A universal mod has no fixed Game Assets tree.
 
 New workspaces start on **Guide**. It includes a searchable offline API
 reference, patching instructions and examples. Switch to the scene tab to
-inspect the game, including your mod's asset changes. The scene and Game
-Assets previews are read-only. Work on your copies in **Files**. The **Tabs**
+inspect the game, including your mod's asset changes. Game Assets are read-only until you request a patch.
+Scenes owned by your mod open directly in the visual editor. The **Tabs**
 menu groups your work separately from game previews. Use Ctrl+Tab to switch
 tabs, Ctrl+Shift+Tab to go back and Ctrl+W to close a file.
 
 **Console** is beside Files and in the status bar. It opens on a failed Play
-or Build. On Windows, hold Shift while clicking Play to use a separate player
-window.
+or Build. Play always opens a separate window.
 
 ## Test scripts without a game window
 
@@ -185,14 +184,12 @@ waits until its first tick so the provider can register the handler.
    from mounted WPAKs. Select a file to preview, then click **Modify**. A
    right-click on the file also opens the menu. Check the full path if
    multiple results have the same name.
-3. Save your changes to the working file. Repeating the same action opens
-   that file again. Keep `changes/original` intact for subsequent builds.
-   Click a working file in **Files** to open a tab. For text and structural
-   patches, **Changes** highlights removed and added lines against the saved
-   baseline, including unsaved edits. Use **Working copy** to edit, **Original**
-   to inspect the baseline, and **Open externally** for your system editor.
-   **Reload** reads the latest saved file from disk. **Find** (Ctrl+F)
-   searches the active text tab. Ctrl+H opens replacement in an editable tab.
+3. For a scene, click **Patch scene**, then edit the hierarchy, inspector and
+   transforms as usual. **Save patch** or Ctrl+S writes the differences.
+   Reopen the patch from **Changes** to continue. For text and structural
+   patches, Studio reconstructs the working copy from the mounted game data
+   and your saved edits. **Original** shows the baseline. Ctrl+F finds text
+   and Ctrl+H replaces it in editable files.
 4. For prefabs, scenes and JSON files, choose **Edit fields**, search for
    the property and **Apply edit**. **All axes** keeps a scale uniform.
    **Browse game assets** inserts a mounted resource path. For a PNG, use
@@ -219,10 +216,12 @@ waits until its first tick so the provider can register the handler.
 | Binary patch | Compares compressed costs of copy/insert data, a full payload and, for same-size PNGs, changed pixels. Byte-based forms check the input hash. Pixel patches check the affected colors, so separate regions can compose. |
 | Add script mixin | A [decorated handler](SCRIPTING.md#script-mixins) compiled alongside the target script. Select a method or named function, choose when to run it and click **Create mixin**. |
 
-A `core://textures/coin.png` binary edit lives in
-`changes/binary/core/textures/coin.png`. Its reference copy lives in
-`changes/original/core/textures/coin.png`. The build generates
-`changes/built/core/textures/coin.png` and omits both working copies.
+A patch for `core://scripts/index.ts` lives in
+`changes/patch/core/scripts/index.ts`. This file contains encoded operations.
+Edit it through Studio. No extra original or complete edited copy is needed.
+A packaged mod contains the corresponding `changes/built` entry. Older workspaces
+with paired files under `changes/original` and `changes/text`, `json` or `binary`
+remain readable. Keep those older pairs together.
 Keep the workspace for future edits. A WMOD uses the WPAK archive format
 and contains the manifests, compiled patches, mixin source and ordinary mod
 content. Game exports compile base-mod changes in the staging tree.

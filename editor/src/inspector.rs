@@ -363,13 +363,7 @@ fn color_field(
     }
     changed
 }
-fn reference(
-    ui: &mut egui::Ui,
-    data: &mut Value,
-    key: &str,
-    label: &str,
-    names: &[String],
-) -> bool {
+fn reference(ui: &mut egui::Ui, data: &mut Value, key: &str, label: &str, editor: &Editor) -> bool {
     let old = data
         .get(key)
         .and_then(|v| v.get("$entity"))
@@ -387,7 +381,7 @@ fn reference(
             })
             .show_ui(ui, |ui| {
                 ui.selectable_value(&mut current, String::new(), "None");
-                for name in names {
+                for name in editor.entity_names(None) {
                     ui.selectable_value(&mut current, name.clone(), name);
                 }
             });
@@ -405,6 +399,29 @@ fn reference(
 }
 
 impl Editor {
+    // Only collect targets while an entity picker is open. Component filtering
+    // shares the same traversal even for large live hierarchies.
+    pub(super) fn entity_names(&self, required: Option<&str>) -> Vec<&String> {
+        fn collect<'a>(
+            items: &'a [SceneEntity],
+            required: Option<&str>,
+            out: &mut Vec<&'a String>,
+        ) {
+            for item in items {
+                if let Some(name) = &item.script_id
+                    && required.is_none_or(|k| item.components.contains_key(k))
+                {
+                    out.push(name);
+                }
+                collect(&item.children, required, out);
+            }
+        }
+        let mut names = Vec::new();
+        if let Some(doc) = &self.document {
+            collect(&doc.scene.entities, required, &mut names);
+        }
+        names
+    }
     pub(super) fn scene_physics_world(&mut self, checkpoint: bool) -> anyhow::Result<String> {
         let doc = self.document.as_mut().context("open a scene")?;
         let mut paths = Vec::new();
@@ -542,15 +559,9 @@ impl Editor {
             false
         }
     }
-    fn component_form(
-        &mut self,
-        ui: &mut egui::Ui,
-        kind: &str,
-        data: &mut Value,
-        names: &[String],
-    ) -> bool {
+    fn component_form(&mut self, ui: &mut egui::Ui, kind: &str, data: &mut Value) -> bool {
         if let Some(definition) = self.world.component_types.get(kind).cloned() {
-            return self.custom_component_form(ui, &definition, data, names);
+            return self.custom_component_form(ui, &definition, data);
         }
         let mut changed = false;
         if !data.is_object() {
@@ -854,7 +865,7 @@ impl Editor {
                     "dynamic",
                     &["dynamic", "fixed", "kinematicPosition", "kinematicVelocity"],
                 );
-                changed |= reference(ui, data, "world", "Physics world", names);
+                changed |= reference(ui, data, "world", "Physics world", self);
                 changed |= number(
                     ui,
                     data,
@@ -947,10 +958,10 @@ impl Editor {
                     changed = true;
                 }
                 if attachment == "Another body" {
-                    changed |= reference(ui, data, "body", "Attached body", names);
+                    changed |= reference(ui, data, "body", "Attached body", self);
                 }
                 if attachment == "Standalone" {
-                    changed |= reference(ui, data, "world", "Physics world", names);
+                    changed |= reference(ui, data, "world", "Physics world", self);
                 }
                 let old = data
                     .get("shape")
@@ -1092,18 +1103,6 @@ impl Editor {
             });
             return;
         };
-        let mut names = Vec::new();
-        fn collect(items: &[SceneEntity], names: &mut Vec<String>) {
-            for item in items {
-                if let Some(name) = &item.script_id {
-                    names.push(name.clone());
-                }
-                collect(&item.children, names);
-            }
-        }
-        if let Some(doc) = &self.document {
-            collect(&doc.scene.entities, &mut names);
-        }
         let mut changed = false;
         changed |= ui
             .checkbox(&mut entity.enabled, "Enabled")
@@ -1225,7 +1224,7 @@ impl Editor {
                             );
                         });
                         ui.add_space(6.0);
-                        changed |= self.component_form(ui, &kind, data, &names);
+                        changed |= self.component_form(ui, &kind, data);
                     });
                 });
             ui.add_space(5.0);

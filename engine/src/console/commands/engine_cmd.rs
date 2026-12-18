@@ -6,7 +6,6 @@ use std::sync::Arc;
 
 pub fn node() -> CommandNode {
     CommandNode::engine("engine", "Engine information and settings").with_subcommands(vec![
-        CommandNode::engine("version", "Show engine version").with_handler(Arc::new(run_version)),
         CommandNode::engine("fps", "Show current frames per second")
             .with_handler(Arc::new(run_fps)),
         CommandNode::engine("fpscap", "Get or set the FPS cap ('off' to disable)")
@@ -32,11 +31,24 @@ pub fn node() -> CommandNode {
     ])
 }
 
-fn run_version(_args: ParsedArgs, _ctx: &CommandContext) -> CommandResult {
-    Ok(vec![format!(
-        "Whatever engine v{}",
-        env!("CARGO_PKG_VERSION")
-    )])
+pub fn version() -> CommandNode {
+    CommandNode::engine("version", "Show game, build and engine versions").with_handler(Arc::new(
+        |_, ctx| {
+            let game = ctx.mod_registry.game.as_ref().map_or_else(
+                || "Loose mods".to_string(),
+                |(id, v)| {
+                    format!(
+                        "{id} v{v} · build {}",
+                        ctx.mod_registry.build_number.unwrap_or_default()
+                    )
+                },
+            );
+            Ok(vec![format!(
+                "{game} · Whatever engine v{}",
+                env!("CARGO_PKG_VERSION")
+            )])
+        },
+    ))
 }
 
 fn run_fps(_args: ParsedArgs, ctx: &CommandContext) -> CommandResult {
