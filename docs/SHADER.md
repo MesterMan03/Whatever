@@ -433,7 +433,7 @@ Use `camera.postParams` to update eight floats without switching pipelines.
 A camera shader reads them as `wePost.params[0]` and `wePost.params[1]`.
 The colours passed to and returned from `camera_main` are linear. Convert
 to display codes before reducing a colour palette, then convert back before
-returning. Screen panels render after this pass. See [camera settings](SCRIPTING.md).
+returning. Screen panels render after this pass. See [camera settings](scripting/cameras.md).
 
 ## Future extensions (planned)
 

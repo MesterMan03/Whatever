@@ -11,7 +11,7 @@ Use `--sub-platform standalone` to leave a configured Steam App ID out of the ex
 
 In `whatever.wproject`, Steam, iOS and macOS use `[platform.steam]`, `[platform.ios]`
 and `[platform.macos]`. Android, Microsoft Store and Discord keep their existing sections.
-Steam and iOS each have their own [achievement and leaderboard mappings](SCRIPTING.md#game-services).
+Steam and iOS each have their own [achievement and leaderboard mappings](scripting/game-services.md).
 Studio reads older flat `[platform]` settings and splits them on the next project save.
 Exporting keeps all settings in the source project and includes only the selected platform's
 settings and supported services in the packaged project.
@@ -43,7 +43,7 @@ The output parent directory must exist. Web and Xbox use their own [Web](WEB.md)
 
 ## Steamworks and Game Center
 
-These are opt-in client services. In project settings, enter your Steam App ID or enable Game Center and set the iOS bundle ID. Give each achievement and leaderboard a stable game key and enter its published ID for each supported store. The [game services examples](SCRIPTING.md#game-services) show the equivalent `whatever.wproject` tables. A game can ship to both stores from one project. Leave the corresponding provider off for a standalone release.
+These are opt-in client services. In project settings, enter your Steam App ID or enable Game Center and set the iOS bundle ID. Give each achievement and leaderboard a stable game key and enter its published ID for each supported store. The [game services examples](scripting/game-services.md) show the equivalent `whatever.wproject` tables. A game can ship to both stores from one project. Leave the corresponding provider off for a standalone release.
 
 ### Steam on Windows x64, Linux x64 and macOS ARM64
 

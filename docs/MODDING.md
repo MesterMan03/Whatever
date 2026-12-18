@@ -196,11 +196,11 @@ waits until its first tick so the provider can register the handler.
    **Recolor** or **Use game file**. **Compare** shows both images for a
    binary patch. You can also edit externally, then reload.
 5. The right-hand **Changes** tab lists your working copies. **Check changes**
-   saves edits and validates client and server content. Expand **Resolved
+   saves edits and checks every mode supported by the game. Expand **Resolved
    changes** for the applied operations. **Remove** keeps a backup in
    `.whatever/removed`. **Undo removal** brings back the last removed edit
    during this session.
-6. **Play** previews the workspace. A compatible open workspace takes
+6. **Play client** and **Server** each check and preview the chosen mode. A compatible open workspace takes
    precedence over an installed user mod with the same ID. Leave only one
    installed copy of each mod for ordinary play.
 7. Choose **Build mod**, review the changes and output path, then click
@@ -214,7 +214,7 @@ waits until its first tick so the provider can register the handler.
 | Text patch | UTF-8 line edits with surrounding context. Moved lines can still match. Ambiguous matches are rejected. |
 | Structural patch | Changes to JSON values, including scene and prefab data. Checks old values and follows named entities by `script_id` when available. |
 | Binary patch | Compares compressed costs of copy/insert data, a full payload and, for same-size PNGs, changed pixels. Byte-based forms check the input hash. Pixel patches check the affected colors, so separate regions can compose. |
-| Add script mixin | A [decorated handler](SCRIPTING.md#script-mixins) compiled alongside the target script. Select a method or named function, choose when to run it and click **Create mixin**. |
+| Add script mixin | A [decorated handler](scripting/mixins.md) compiled alongside the target script. Select a method or named function, choose when to run it and click **Create mixin**. |
 
 A patch for `core://scripts/index.ts` lives in
 `changes/patch/core/scripts/index.ts`. This file contains encoded operations.

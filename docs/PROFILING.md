@@ -17,7 +17,7 @@
 
 ## Orchestra in Scripts
 
-Select **Scripts** in F3 to see the last [Orchestra](SCRIPTING.md#orchestra) batches delivered for each mod up to the selected tick in the retained history. Each summary shows graph elapsed time, job count, pool size and peak concurrent jobs. The first 32 nodes show the Musician index, start offset and duration. Overlap means the job intervals intersected. These wall-clock intervals include preemption and VM setup. Compare them with simulation tick time separately.
+Select **Scripts** in F3 to see the last [Orchestra](scripting/orchestra.md) batches delivered for each mod up to the selected tick in the retained history. Each summary shows graph elapsed time, job count, pool size and peak concurrent jobs. The first 32 nodes show the Musician index, start offset and duration. Overlap means the job intervals intersected. These wall-clock intervals include preemption and VM setup. Compare them with simulation tick time separately.
 
 ## Using another monitor
 
@@ -66,4 +66,4 @@ All files stay local. Captures contain adapter and game names, mod names, operat
 
 The desktop player requests supported timestamp capabilities when creating its device. Until collection is enabled there are no profiling queries, readback buffers or per-script call tables. During recording an eight-buffer pool returns hardware samples asynchronously. A full pool drops timing for that submission. No forced GPU synchronization is used. Each submission can hold 256 ranges, reserving room for late full passes. Missing, invalid and partial GPU samples are excluded from frame percentiles. Several final frames can still be waiting for hardware when a capture ends. CPU timings and submission counts work without hardware timestamps. Material timings require timestamps inside a render pass. Use a silent capture for benchmarks because drawing the inspector itself costs time.
 
-For named synchronous script regions see [the scripting reference](SCRIPTING.md#profiler).
+For named synchronous script regions see [the scripting reference](scripting/profiler.md).

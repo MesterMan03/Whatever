@@ -1,66 +1,15 @@
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { scriptingSources } from "./scripting.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const destination = path.join(root, "website/src/content/docs");
 const github = "https://github.com/MesterMan03/Whatever/blob/main/";
 const edit = "https://github.com/MesterMan03/Whatever/edit/main/";
 const read = (name) => readFile(path.join(root, name), "utf8").then((s) => s.replace(/\r\n/g, "\n"));
-const slug = (text) => text.toLowerCase().replace(/[`]/g, "").replace(/[^\p{L}\p{N}_\-\s]/gu, "").trim().replace(/\s/g, "-");
 
-// Split only real Markdown headings, never example code inside fenced blocks.
-const subheadings = new Map();
-function sections(markdown) {
-  const result = new Map();
-  let current = "Introduction";
-  let fence = null;
-  result.set(current, []);
-  for (const line of markdown.split("\n")) {
-    const marker = line.match(/^\s*(`{3,}|~{3,})/);
-    if (marker) {
-      if (!fence) fence = marker[1];
-      else if (marker[1][0] === fence[0] && marker[1].length >= fence.length) fence = null;
-    }
-    if (!fence && line.startsWith("## ")) {
-      current = line.slice(3);
-      if (result.has(current)) throw new Error(`Duplicate reference heading: ${current}`);
-      result.set(current, []);
-    }
-    if (!fence && /^#{3,6} /.test(line)) {
-      const anchor = slug(line.replace(/^#+ /, ""));
-      if (!subheadings.has(anchor)) subheadings.set(anchor, slug(current));
-    }
-    result.get(current).push(line);
-  }
-  return result;
-}
-
-const scripting = sections(await read("docs/SCRIPTING.md"));
-const groups = [
-  ["overview", "Scripting overview", ["Introduction", "Upgrading to 0.16.1", "Upgrading to 0.16.0", "Upgrading to 0.14.0", "Upgrading to 0.13.2", "Upgrading to 0.12.0", "Components and runtime", "Script mixins"]],
-  ["orchestra", "Orchestra jobs and scores", ["`Orchestra`"]],
-  ["engine", "Engine, input, and window", ["`Engine`", "`Input`", "Touch input, display and platform", "Controllers and actions", "`Window`", "Window pointer and text", "Application lifecycle and saves"]],
-  ["timing", "Ticks and snapshots", ["`Time`", "Tick order and direct calls", "Live scene access and retained snapshots", "`Profiler`"]],
-  ["components", "Schemas and custom components", ["`Type`, `Struct`, and custom `Component` classes"]],
-  ["entities", "Entities and references", ["`Entity`", "Entity lifecycle and startup scenes"]],
-  ["scenes", "Scenes and built-in components", ["`Scene`"]],
-  ["physics", "Physics API", ["`Physics`"]],
-  ["animation", "Animation and pose constraints", ["Animation and pose constraints"]],
-  ["audio", "Audio and microphone", ["`Audio`", "`Microphone`"]],
-  ["game-services", "Steamworks and Game Center", ["Game services"]],
-  ["discord", "Discord", ["`Discord`"]],
-  ["files", "Persistent files", ["`File`"]],
-  ["mods", "Mods and messaging", ["`Mods`", "`Message`"]],
-  ["console", "Console commands", ["`Console`"]],
-  ["network", "Networking", ["`Network`"]],
-  ["sides", "Runtime sides and entries", ["Mod sides and script entries"]],
-];
-const sectionRoutes = new Map(groups.flatMap(([route, , headings]) => headings.map((h) => [slug(h), `reference/api/${route}/`])));
-for (const [anchor, parent] of subheadings) {
-  const route = sectionRoutes.get(parent);
-  if (route && !sectionRoutes.has(anchor)) sectionRoutes.set(anchor, route);
-}
+const scripting = await scriptingSources(root);
 const docRoutes = new Map([
   ["docs/ASSETS.md", "reference/assets/"],
   ["docs/EDITOR.md", "reference/editor/"],
@@ -72,22 +21,15 @@ const docRoutes = new Map([
   ["docs/SHADER.md", "reference/shaders/"],
   ["docs/SANDBOX.md", "reference/sandbox/"],
   ["docs/IPC.md", "protocol/specification/"],
-  ["docs/SCRIPTING.md", "reference/api/overview/"],
+  ...Array.from(scripting, ([source, slug]) => [source, `reference/api/${slug}/`]),
 ]);
 
 function links(markdown, source) {
   return markdown.replace(/\]\(([^\s)]+)\)/g, (all, href) => {
-    // The scripting reference is split across pages. A local anchor in
-    // the source can therefore point to a different generated page.
-    if (source === "docs/SCRIPTING.md" && href.startsWith("#")) {
-      const route = sectionRoutes.get(href.slice(1));
-      return route ? `](/${route}${href})` : all;
-    }
     if (/^(?:[a-z]+:|#|\/)/i.test(href)) return all;
     const [filename, fragment] = href.split("#");
     const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(source), filename));
-    let route = docRoutes.get(resolved);
-    if (resolved === "docs/SCRIPTING.md" && fragment) route = sectionRoutes.get(fragment) || route;
+    const route = docRoutes.get(resolved);
     return route ? `](/${route}${fragment ? `#${fragment}` : ""})` : `](${github}${resolved}${fragment ? `#${fragment}` : ""})`;
   });
 }
@@ -102,23 +44,13 @@ async function page(route, title, body, source, order) {
   await writeFile(filename, `${frontmatter.join("\n")}${links(body, source).replace(/^# [^\n]+\n/, "")}\n`);
 }
 
-const used = new Set(["Internal scripting ABI reference"]);
-for (const [index, [route, title, headings]] of groups.entries()) {
-  const body = headings.map((h) => {
-    if (!scripting.has(h)) throw new Error(`Scripting reference changed: missing '${h}'. Update website/scripts/generate-docs.mjs.`);
-    used.add(h);
-    return scripting.get(h).join("\n");
-  }).join("\n\n");
-  await page(`reference/api/${route}`, title, body, "docs/SCRIPTING.md", index + 1);
-}
-const unmapped = [...scripting.keys()].filter((h) => !used.has(h));
-if (unmapped.length) throw new Error(`Unmapped scripting reference sections: ${unmapped.join(", ")}`);
+let order = 0;
 for (const [source, route] of docRoutes) {
-  if (source === "docs/SCRIPTING.md") continue;
   const markdown = await read(source);
   const title = markdown.match(/^# (.+)$/m)?.[1];
   if (!title) throw new Error(`Missing title in ${source}`);
-  await page(route.replace(/\/$/, ""), title, markdown, source);
+  const position = scripting.has(source) ? ++order : undefined;
+  await page(route.replace(/\/$/, ""), title.replaceAll("`", ""), markdown, source, position);
 }
 
 // The native enums use named-field and unit variants. Fail on unfamiliar syntax
@@ -211,4 +143,4 @@ for (const [source, names, direction] of [
 }
 catalogue += "\n### `TagQuery`\n\n```json\n{\"all\":[],\"any\":[],\"none\":[],\"includeDisabled\":false}\n```\n\nAll four fields default to empty arrays / false when omitted; unknown fields are rejected. Tag strings are 1–128 UTF-8 bytes with no control characters. An entity has at most 32 unique tags.\n";
 await page("protocol/messages", "Native message catalogue", catalogue, "engine/src/script/ipc.rs");
-console.log(`Generated ${groups.length + docRoutes.size} documentation pages from canonical sources.`);
+console.log(`Generated ${docRoutes.size + 1} documentation pages from canonical sources.`);

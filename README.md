@@ -67,7 +67,7 @@ It builds three user mods through editor controls and produces a local HTML repo
 
 ## Platform integrations
 
-[Web builds](docs/WEB.md) run a project's client mods in a WebGPU browser. Each export contains a static site and an upload ZIP for itch.io. [Discord Rich Presence](docs/SCRIPTING.md#discord) is an opt-in desktop feature configured per project.
+[Web builds](docs/WEB.md) run a project's client mods in a WebGPU browser. Each export contains a static site and an upload ZIP for itch.io. [Discord Rich Presence](docs/scripting/discord.md) is an opt-in desktop feature configured per project.
 
 ## Project Layout
 
@@ -136,6 +136,11 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
       export.rs         CSV, JSON, HTML and Perfetto writers
       viewer.html       Offline timeline and material inspector
     renderer/           wgpu, camera feeds, instancing, panel surfaces and GPU timestamp queries
+      gpu.rs            Shared buffer, image, pipeline and render pass builders
+      graphics.rs       Retained graphics API for mods
+      graphics/         WGSL and draw validation, snapshot data, GPU residency and pass execution
+        benchmark.rs    Offline GPU benchmark for scripted graphics projects
+        readback.rs     Explicit PNG exports and test readbacks
       planar/           Apertures, budgets, reflected mesh selection, detail levels and glass shaders
       render/feeds.rs   Named output cameras and full-quality planar mirrors
       render/reflections.rs  Scheduled planar textures shared by nearby glass
@@ -266,6 +271,7 @@ player/                 Whatever executable; depends on shared engine crate
     src/ios.rs          Swift callbacks, Metal surface and frame statistics
   uwp/                  Xbox XAML host, Rust player entry points, manifest and icons
 editor/                 Separate native editor application (own Cargo.toml)
+  build.rs              Bundle the offline scripting guide and Windows icon
   windows/editor.ico    Windows executable and installer icon
   src/app.rs            Window, renderer, input and background build jobs
   src/lighting.rs       Light volume fitting, viewport preview and bake progress
@@ -332,6 +338,7 @@ runtime/                @whatever-engine/api TypeScript package
     environment.ts      Contained virtual source filesystem
   embedded/             SDK entry for engine deliveries and class registration
   src/                  Public namespaces, direct calls and entity references
+    graphics.ts         GPU resources, typed uploads, render and compute passes
     animation.ts        Layered clips, joint masks, fades, sockets and constraints
     pose.ts             Pose transforms, quaternion math and inverse kinematics
     host-fields.ts      Conversion between SDK and native field names
@@ -404,7 +411,8 @@ docs/
   EXPORTS.md            Desktop player kits, Android APKs and iPhone builds
   WEB.md                Building, hosting and embedding a WebGPU game
   EMBEDDED_SCRIPTING.md Embedded VM/compiler, live calls and component references
-  SCRIPTING.md          Public API, scene format and IPC reference
+  SCRIPTING.md          Scripting API index
+  scripting/            One reference page per scripting subsystem
   PHYSICS.md            Native physics configuration and lifecycle
   SHADER.md             Shader contract, mesh formats and patterns
   SANDBOX.md            Wasm isolation, capabilities and broker containment
@@ -412,6 +420,7 @@ docs/
 website/                Astro Starlight modding documentation site
   src/content/docs/     Authored tutorials and guides; references generated from docs/
   scripts/              Reference generation and built-site link verification
+    scripting.mjs       Read and validate the scripting index for docs and examples
   astro.config.mjs      Theme, navigation and configurable deployment base
 ```
 
@@ -435,7 +444,7 @@ with **GitHub Actions** as its source.
 
 ## Editor and game builds
 
-Open **Project & build settings → Platforms** for Steamworks and iPhone Game Center. Map one game key per achievement or leaderboard, then call `Achievements.unlock("first_win")` or `Leaderboards.submit("fastest", timeMs)` in the core client. See [API examples](docs/SCRIPTING.md#game-services) and [store setup](docs/EXPORTS.md#steamworks-and-game-center).
+Open **Project & build settings → Platforms** for Steamworks and iPhone Game Center. Map one game key per achievement or leaderboard, then call `Achievements.unlock("first_win")` or `Leaderboards.submit("fastest", timeMs)` in the core client. See [API examples](docs/scripting/game-services.md) and [store setup](docs/EXPORTS.md#steamworks-and-game-center).
 
 Run `bun run build:native`, then `cargo run -p whatever-editor -- games/test` to open the current mod collection. A project is a `whatever.wproject` manifest selecting ordinary mod directories. Scenes are versioned JSON `.wscene` files in each mod's `scenes/` folder; scripts instantiate them with `Scene.loadScene("my_mod://main")`.
 
@@ -483,7 +492,7 @@ Mods are loaded in topological dependency order. `core` always loads first.
 
 Set `default_mode = "client"` or `"server"` in the `[game]` section of core's `meta.toml`. The CLI `--mode client|server` overrides it; old metadata defaults to client mode.
 
-The simulation owns ECS and mod VMs on a worker with independent tick deadlines. It samples input/events, executes synchronous mod callbacks in dependency order, applies editor commands, advances native physics, then publishes presentation/editor state. Later calls and mods see preceding writes immediately. Async hooks do not overlap their own pending invocation. See [tick semantics](docs/SCRIPTING.md#tick-order-and-direct-calls).
+The simulation owns ECS and mod VMs on a worker with independent tick deadlines. It samples input/events, executes synchronous mod callbacks in dependency order, applies editor commands, advances native physics, then publishes presentation/editor state. Later calls and mods see preceding writes immediately. Async hooks do not overlap their own pending invocation. See [tick semantics](docs/scripting/timing.md#tick-order-and-direct-calls).
 
 Rendering runs on the window thread. Camera, geometry and lights interpolate local transforms on the fixed tick schedule. The last three samples let an early update arrive while the previous transition finishes. A small allowance for publishing the snapshot changes gradually as the workload varies. Reparenting, entity replacement and camera cuts snap to the new state. A stall holds the latest available pose. Interpolation only affects the rendered view. Physics, script queries and the editor still see the current simulation state.
 
@@ -552,13 +561,13 @@ my_game://textures/player.png
 
 ## Scripting
 
-[Orchestra](docs/SCRIPTING.md#orchestra) runs independent computations in isolated native workers. The engine uses the same scheduler for CPU lighting bakes. Play [Riverkin](games/riverkin/README.md) to compare parallel and inline survival decisions and pathfinding in a live valley.
+[Orchestra](docs/scripting/orchestra.md) runs independent computations in isolated native workers. The engine uses the same scheduler for CPU lighting bakes. Play [Riverkin](games/riverkin/README.md) to compare parallel and inline survival decisions and pathfinding in a live valley.
 
 By default scripted mods run in isolated QuickJS Wasm instances inside Wasmtime. On Windows x64, choose **Project & Build Settings → Script runtime → JavaScriptCore (trusted mods only)** for [native scripting](docs/EMBEDDED_SCRIPTING.md#trusted-windows-development) in Play, desktop games and Xbox exports. iPhone exports also support [trusted JavaScriptCore](docs/EXPORTS.md#iphone) using the system framework. The CLI accepts `--script-vm jsc-trusted` or `--script-vm wasm` for a single build. Press F1 in the game to see the active VM. The engine discovers raw JS/TS/JSON sources, extracts metadata and compiles them on the destination machine using its embedded TypeScript compiler. Installed games are self-contained and mods distribute source. Entity/component operations and physics queries execute immediately against native state. See [embedded scripting](docs/EMBEDDED_SCRIPTING.md).
 
 The VM embeds `@whatever-engine/api`. Leave it external in mod bundles. Installing the package is optional for editor types. The VM resolves only this package and contained local sources. See [runtime policy](docs/SANDBOX.md).
 
-See [`docs/SCRIPTING.md`](docs/SCRIPTING.md) for the full reference.
+Browse the [scripting API by subsystem](docs/SCRIPTING.md).
 
 ### Regenerating type declarations
 
@@ -572,7 +581,7 @@ bun run build:runtime
 
 New games own their main scripts, scenes and assets in `core`. The editor imports editable starter assets from its separate library when needed. The source checkout's test game keeps its own shaders and font. Diagnostic scripts and sample assets live in [`games/test/mods/debug`](games/test/mods/debug/README.md). Open F2 and enter `help dev`; nested help works too, such as `help dev render light`. Tests that delay ticks, log every tick or exercise the sandbox run only when requested. The client debug suite provides the demonstration camera; the server entry imports only headless tools. [Markbench](games/test/mods/markbench/README.md) runs two animated scenes on desktop and eight microbenchmarks on the server. Build the release player with `bun run build:native --release --runtime-only`, then use `bun run markbench standard` for a frame trace or `bun run markbench quick` for a smoke test. Use `--no-instancing` to measure the [GPU mesh batching](docs/SHADER.md#mesh-instancing) savings.
 
-[`games/test/mods/network_example`](games/test/mods/network_example/README.md) is a QUIC messenger with separate client/server entries and a shared typed specification. Start a headless server and run `netdemo host 4444`; in each client (F2), run `netdemo connect localhost:4444`. Clients receive increasing player IDs and can use `netdemo tell 2 "hello"`, `netdemo say "hello everyone"`, `netdemo players` and `netdemo ping` (QUIC datagram). The demo defaults to TOFU; add `strict` after the address to require a trusted certificate. See [Network API](docs/SCRIPTING.md#network) for transport, trust and client-data details.
+[`games/test/mods/network_example`](games/test/mods/network_example/README.md) is a QUIC messenger with separate client/server entries and a shared typed specification. Start a headless server and run `netdemo host 4444`; in each client (F2), run `netdemo connect localhost:4444`. Clients receive increasing player IDs and can use `netdemo tell 2 "hello"`, `netdemo say "hello everyone"`, `netdemo players` and `netdemo ping` (QUIC datagram). The demo defaults to TOFU; add `strict` after the address to require a trusted certificate. See [Network API](docs/scripting/network.md) for transport, trust and client-data details.
 
 TLS keys and saved trust live in the engine-owned local-data directory `WhateverNetwork/<game_id>`, outside mod file access. Servers generate a persistent development identity automatically, or operators can supply `--tls-cert <chain.pem> --tls-key <key.pem>`. Clients use the OS trust roots, optionally extended with `--tls-ca <authority.pem>`. `--network-data <directory>` selects an isolated identity/trust directory, useful for tests and separate server instances. Players provide only a server address.
 

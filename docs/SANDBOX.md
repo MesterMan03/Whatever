@@ -27,9 +27,22 @@ The engine owns the VM, SDK and TypeScript compiler. Source compilation and
 metadata inspection happen on the destination machine without evaluating mod code
 or loading project plugins. See [embedded scripting](EMBEDDED_SCRIPTING.md).
 
+## Graphics resources
+
+[Graphics](scripting/graphics.md) runs on clients. The simulation resolves resource
+IDs against the calling mod and accepts WGSL assets from that mod's VFS prefix.
+Published surfaces let scene materials sample a named color image. A material
+cannot use the name to edit the producer's resources.
+
+The host checks buffer ranges, attachment dependencies, shader declarations and
+per-mod allocation limits. Binary uploads allow up to 1 KiB of metadata and
+32 MiB of data, charged one call plus one per full KiB of data. VM fuel measures
+script work only. Draw and dispatch limits cap submitted counts, while shader
+cost and GPU memory overhead depend on the program and graphics driver.
+
 ## Orchestra isolation
 
-Only compiled exports in the submitting mod's package can be selected as [worker jobs](SCRIPTING.md#orchestra). Each Musician uses an isolated context with the same import policy. Its host callback rejects live engine services, including scene access, file operations and nested submissions. A worker can retain module state across jobs from the same package and entry. Jobs must communicate through arguments and results.
+Only compiled exports in the submitting mod's package can be selected as [worker jobs](scripting/orchestra.md). Each Musician uses an isolated context with the same import policy. Its host callback rejects live engine services, including scene access, file operations and nested submissions. A worker can retain module state across jobs from the same package and entry. Jobs must communicate through arguments and results.
 
 The simulation enforces queue and encoded payload limits and validates dependency indices before dispatch. QuickJS workers have a 96 MiB linear memory ceiling per VM and use the normal execution fuel budget. The trusted JavaScriptCore caveats above also apply to workers. Cancelling a performance prevents late delivery. Execution limits still apply to a job already in progress.
 

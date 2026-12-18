@@ -1,5 +1,9 @@
 # Editor, projects and deployment
 
+Use **Hide UI** in the viewport toolbar to hide game screen panels while
+inspecting a scene. Click again to restore them. This setting belongs to
+the editor session and leaves the scene, player window and gizmos intact.
+
 Custom component fields may reference a component directly, for example
 `session: RunSession | null = null`. The field picker lists only scene entities
 containing that component type. The reference preserves the entity's authored ID
@@ -29,8 +33,8 @@ version = "1.0.0"
 ```
 
 Each mod directory contains an ordinary `mod.toml`. Paths are relative to the
-manifest; external directories are supported. A collection must contain its mods'
-dependencies, including dependencies used only on the other runtime side. Build
+manifest. External directories are supported. A preview needs the dependencies
+of mods active in the selected mode. A build checks all modes declared by core. Build
 settings are optional; older projects use the default Whatever icon, an empty
 company and version `0.1.0`. The display name also determines the launcher name.
 
@@ -120,7 +124,7 @@ output a unique name and set the pixel resolution. Enter the same name under
 or sprite to the main view or to camera feeds. To reflect the viewer, enable
 **Planar mirror** and enter the physical width and height in world units.
 Centre the camera on the glass with local +Z facing into the room. See
-[camera feeds](SCRIPTING.md#live-camera-textures) for material orientation and limits.
+[camera feeds](scripting/cameras.md#live-camera-textures) for material orientation and limits.
 
 Scene drafts validate before applying. Invalid drafts stay editable and block
 saving. Saves replace the scene through a temporary file; leaving an unsaved scene
@@ -167,8 +171,8 @@ Set **Surface pixels per unit** to 1 or 2, give the panel the aspect ratio
 of the display, and choose a shader that samples its texture. Child panels
 inherit this surface. The viewport shows the artwork moving with the object.
 Return the value to zero for screen or parent layout. See
-[panels on a moving surface](SCRIPTING.md#panels-on-a-moving-surface).
-See the [screen panel scripting examples](SCRIPTING.md#builtincomponentsscreenpanel).
+[panels on a moving surface](scripting/panels.md#panels-on-a-moving-surface).
+See the [screen panel scripting examples](scripting/panels.md).
 
 Choose **Fly (F6)** on the scene toolbar, or hover over the viewport and
 press **F6**. Mouse motion turns the view in place. Move with WASD, descend
@@ -214,7 +218,7 @@ See [export settings and counters](EXPORTS.md). On Windows, **Xbox (UWP x64)** p
 
 **Web WebAssembly** creates a static site and an itch.io ZIP. The browser runs QuickJS with a read-only asset bundle and browser-local saves. Password protection is unavailable. See [Web builds](WEB.md) for previewing, embedding and deployment.
 
-**Build → Discord** accepts a public Discord application ID for [Rich Presence](SCRIPTING.md#discord). The core mod controls the activity on desktop clients. Leave it empty to disable the connection.
+**Build → Discord** accepts a public Discord application ID for [Rich Presence](scripting/discord.md). The core mod controls the activity on desktop clients. Leave it empty to disable the connection.
 
 **Build → Script runtime** applies to Play and to desktop or Xbox exports.
 QuickJS (Wasm) is the default. Windows x64 developers can choose
@@ -277,7 +281,7 @@ game publisher's responsibility; the installers below distribute the editor.
 
 Packaging remaps external mods to `mods/<id>`, preserves their sources, scenes,
 assets and relative imports, and omits `.git`, `node_modules` and logs. It validates
-both runtime sides and scene documents, rejects symlinks and overlapping source
+the declared runtime modes and scene documents, rejects symlinks and overlapping source
 paths, and stages output before publishing it. Choose a new or empty directory,
 or an existing Whatever build to rebuild. Unrelated nonempty directories are
 rejected. A previous build is backed up during publication and restored if the
@@ -338,7 +342,15 @@ on the current runtime side is skipped on that side. An unknown namespace or
 missing scene is an error. Mods may adopt
 `Scene.initialScene()` to attach behavior without making another instance.
 
-Play (F5) starts a separate player window. Use Shift+F5 to stop.
+**Play client** (F5) checks the client and starts a separate player window.
+**Server** in the toolbar opens the same launch choices as **Console → Test server**.
+The server checks only its own side and uses the editor console. Shift+F5 stops either preview.
+Both launch commands select the mode explicitly, regardless of the game's default.
+Set `sides = ["client"]` or `sides = ["server"]` under `[mod]` in the core manifest
+to ship a single-mode project. Full project checks and builds cover all declared modes.
+Omitting `sides` enables both. To run the same check without launching a player,
+use `whatever-editor whatever.wproject --check --mode client` or
+`whatever-editor whatever.wproject --check --mode server`.
 The player retains its console (F2), input, audio and sandboxed hosts.
 The Scene view stays editable during Play. Live changes and their undo history
 last until Stop, which restores the authored scene.

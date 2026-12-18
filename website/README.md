@@ -20,13 +20,15 @@ Dependencies have their own `website/bun.lock`; no native toolchain is needed.
 ## Content
 
 - Write tutorials and guides in `src/content/docs/`.
-- Edit the existing canonical references in `../docs/`: `SCRIPTING.md`, `EDITOR.md`,
-  `PHYSICS.md`, `SHADER.md`, `SANDBOX.md`, and `IPC.md`.
-- `scripts/generate-docs.mjs` splits the scripting reference into focused pages and
-  generates a native message catalogue from `engine/src/script/ipc.rs` and shared DTOs.
-  Generated pages are gitignored and recreated before dev/build; don't edit them.
-- Every scripting H2 must be mapped to a page. New native enum syntax must be
-  handled explicitly. Generation fails instead of silently dropping reference content.
+- Edit the [scripting reference](../docs/SCRIPTING.md) in `../docs/scripting/` and
+  the other references in `../docs/`.
+- Give each new subsystem a lowercase, hyphenated filename and a top-level heading.
+  Add one link on its own line in `../docs/SCRIPTING.md`, like
+  `- [Audio playback](scripting/audio.md)`. Studio and the website follow that order.
+- `scripts/scripting.mjs` checks the index for missing or duplicate pages.
+  `scripts/generate-docs.mjs` generates the reference pages and the native message
+  catalogue from Rust definitions. Update the generator for new native enum syntax.
+  The dev and build commands recreate the generated files, which Git ignores.
 - After changing canonical files while dev is running, run `bun run docs:generate`
   or restart the dev server. Authored guide edits reload normally.
 - Links in Markdown use root-relative documentation routes, such as
@@ -37,8 +39,8 @@ Dependencies have their own `website/bun.lock`; no native toolchain is needed.
 It doesn't fetch external websites. The native IPC specification distinguishes
 declared variants from inactive/unimplemented behavior.
 
-`bun run docs:check-examples` rebuilds the API and type-checks the homepage and
-tutorial snippets against its declarations. This separate check needs the root
+`bun run docs:check-examples` rebuilds the API and type-checks the homepage,
+tutorial and scripting reference snippets against its declarations. This separate check needs the root
 development dependencies (`bun install --frozen-lockfile`), but no native toolchain.
 CI runs it before allowing a Pages deployment.
 

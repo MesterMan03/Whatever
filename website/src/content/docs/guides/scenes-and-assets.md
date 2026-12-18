@@ -88,4 +88,4 @@ entity.editComponent("core:transform", (transform) => {
 
 Use `entity.copyComponent(BuiltInComponents.Transform)` to retain the previous values across edits.
 
-For file shapes, hierarchy, clone behavior, tags, references, and built-in component options, use the [scene reference](/reference/api/scenes/) and [entity reference](/reference/api/entities/). Custom WGSL and supported mesh formats are in the [shader reference](/reference/shaders/).
+See [scenes](/reference/api/scenes/) for file formats and spawning, and [entities](/reference/api/entities/) for hierarchy, cloning, tags and references. For built-in components, see [transforms](/reference/api/transforms/), [renderers](/reference/api/renderers/), [cameras](/reference/api/cameras/), [lighting](/reference/api/lighting/) and [panels](/reference/api/panels/). Custom WGSL and supported mesh formats are in the [shader reference](/reference/shaders/).

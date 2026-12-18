@@ -19,15 +19,22 @@ The site uses [Astro Starlight](https://starlight.astro.build/). It builds stati
 | Content | Edit |
 | --- | --- |
 | Tutorials and guides | `website/src/content/docs/getting-started/` and `guides/` |
-| Full scripting API | `docs/SCRIPTING.md` |
+| Scripting API | `docs/scripting/<subsystem>.md` for each page and `docs/SCRIPTING.md` for the index |
 | Editor / physics / shaders / sandbox | Their existing `docs/*.md` references |
 | Wire contract and examples | `docs/IPC.md` |
 | Native message fields | The actual types in `engine/src/script/ipc.rs` and related native DTOs |
 | Navigation and theme | `website/astro.config.mjs`, `website/src/styles/docs.css` |
 
-The generator divides the scripting reference into focused pages and renders the native message catalogue from Rust definitions. Generated pages are ignored by Git. Don't edit their output. Regenerate after changing canonical files; restart the dev server or run `bun run docs:generate` while it is running.
+To add a subsystem, create a Markdown file in `docs/scripting/` with a top-level heading.
+Use a lowercase filename with hyphens between words. Link it once on its own line in
+`docs/SCRIPTING.md`, for example `- [Audio playback](scripting/audio.md)`.
+The filename determines the website route (`/reference/api/audio/` in this example).
+Both the website sidebar and Studio's offline guide follow the index order.
 
-New scripting reference sections must be mapped in `website/scripts/generate-docs.mjs`. The build fails if a section is unaccounted for or a native message uses syntax the generator doesn't understand. The legacy IPC summary in `SCRIPTING.md` is replaced on the site by the dedicated protocol specification and generated catalogue.
+The generator checks for missing or duplicate links and builds the native message catalogue
+from Rust definitions. If a native message introduces unfamiliar syntax, update
+`website/scripts/generate-docs.mjs`. Git ignores generated pages. After editing a reference,
+restart the dev server or run `bun run docs:generate`.
 
 ## Verify a change
 
@@ -37,7 +44,7 @@ bun run docs:preview
 ```
 
 With the root development dependencies installed, also run `bun run docs:check-examples`.
-It rebuilds the API and type-checks the tutorial and homepage examples against its
+It rebuilds the API and type-checks the scripting reference, tutorial and homepage examples against its
 declarations. CI requires this check before deployment.
 
 The build generates the reference, renders all pages, creates the search index, and checks local links, anchors, and assets. Set `DOCS_BASE` to a repository subpath when checking a project-site deployment. See `website/README.md` for Windows and POSIX examples.

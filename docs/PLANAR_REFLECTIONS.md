@@ -2,7 +2,7 @@
 
 Use a planar material on flat transparent geometry that should pick up the
 surrounding room at close range. Whatever reuses the main scene and the same
-off-axis projection as [mirror cameras](SCRIPTING.md#live-camera-textures).
+off-axis projection as [mirror cameras](scripting/cameras.md#live-camera-textures).
 A material can still sample its own texture. It needs no camera entity,
 target name, duplicate scene or screen-space trace.
 

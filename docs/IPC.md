@@ -21,8 +21,9 @@ Client `Init` and changed `Tick` messages carry an optional `viewport` with logi
 
 The engine-owned guest exports `initialize`, `allocate`, `deallocate`,
 `compile_sources`, `load_package`, `evaluate`, `drain_jobs`, `result_pointer` and
-`result_length`. Its only imports are checked `whatever.request`,
-`whatever.response`, and the QuickJS clock callback. There are no WASI imports.
+`result_length`. The host supplies checked `whatever.request`,
+`whatever.response`, typed data calls and the QuickJS clock callback.
+There are no WASI imports.
 Memory ranges and buffer sizes are checked at the host boundary. Serialized
 native Wasmtime caches or QuickJS bytecode supplied by mods are never accepted.
 
@@ -41,6 +42,19 @@ The [generated message catalogue](/protocol/messages/) follows
 `engine/src/script/ipc.rs`; physics/network payloads follow their native schemas.
 Regular mods should use the public SDK rather than this private ABI.
 
+## Graphics requests
+
+The [Graphics SDK](scripting/graphics.md) sends declarations and state changes
+through `graphics`. The actions are `available`, `create`, `draws`, `enable`,
+`invalidate` and `destroy`. Creation returns a numeric ID scoped to the calling
+mod. The SDK keeps it in a private weak map.
+
+`whatever.graphics_write` takes two pointer and length pairs. The first selects
+UTF-8 metadata with an ID and optional offset or rectangle. The second selects
+raw bytes. The engine copies that range during the call. Render snapshots share
+unchanged resources. The renderer creates native objects, updates changed ranges
+and executes enabled passes without a return trip to the VM.
+
 ## Orchestra requests
 
 The SDK uses the scoped JSON operation `orchestra` with an `action` field. The simulation supplies the mod identity and source package. Workers have no live host capability.
@@ -52,7 +66,7 @@ The SDK uses the scoped JSON operation `orchestra` with an `action` field. The s
 | `cancel` | `id`, optional node `index` | null |
 | `poll` | None | null or `{ id, results, stats }` |
 
-A node names a compiled `module`, export `name`, argument references `args`, an optional `operation` (empty, map, reduce, finale), a `cost` estimate and `hidden` flag. Nonnegative arguments index earlier nodes. Negative arguments index the encoded input table starting at −1. A result carries a serialized `value`, an `error` or null for a successful hidden node. The SDK measures delivery locally. See [limits and statistics](SCRIPTING.md#orchestra).
+A node names a compiled `module`, export `name`, argument references `args`, an optional `operation` (empty, map, reduce, finale), a `cost` estimate and `hidden` flag. Nonnegative arguments index earlier nodes. Negative arguments index the encoded input table starting at −1. A result carries a serialized `value`, an `error` or null for a successful hidden node. The SDK measures delivery locally. See [limits and statistics](scripting/orchestra.md).
 
 ## Ordering and failure
 
