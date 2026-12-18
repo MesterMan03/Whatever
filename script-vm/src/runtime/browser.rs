@@ -116,6 +116,9 @@ pub fn web_host_data(kind: u8, request: &[u8], data: &[u8]) -> Result<Vec<u8>, J
             HostRequest::Commit(serde_json::from_slice(request)?, data.to_vec())
         }
         3 if data.len().is_multiple_of(20) => HostRequest::MoveMany(data.to_vec()),
+        4 if data.len() <= 32 << 20 && request.len() <= 1024 => {
+            HostRequest::GraphicsWrite(serde_json::from_slice(request)?, data.to_vec())
+        }
         _ => return Err(JsError::new("invalid typed request")),
     })
 }

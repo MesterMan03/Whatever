@@ -2,7 +2,9 @@
 #![cfg_attr(target_vendor = "uwp", recursion_limit = "256")]
 
 // Keep graphics dependencies in their own shared library to fit Windows' export limit.
-#[cfg(all(feature = "shared-render-deps", not(target_arch = "wasm32")))]
+// rustdoc only needs the public crates. Resolving the DLL anchor can crash
+// the Windows doctest collector before it reads any examples.
+#[cfg(all(not(doc), feature = "shared-render-deps", not(target_arch = "wasm32")))]
 use whatever_render_deps as _;
 
 pub mod audio;

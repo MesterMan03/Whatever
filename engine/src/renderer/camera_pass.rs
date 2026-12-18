@@ -39,36 +39,60 @@ pub(super) fn color_target(
     samples: u32,
     [width, height]: [u32; 2],
 ) -> wgpu::TextureView {
-    let mut usage = wgpu::TextureUsages::RENDER_ATTACHMENT;
-    if samples == 1 {
-        usage |= wgpu::TextureUsages::TEXTURE_BINDING;
-    }
-    ctx.device
-        .create_texture(&wgpu::TextureDescriptor {
-            label: Some("camera_color"),
-            size: wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-            dimension: wgpu::TextureDimension::D2,
-            format: ctx.output_format(),
-            mip_level_count: 1,
-            sample_count: samples,
-            usage,
-            view_formats: &[],
-        })
+    super::gpu::Image::target([width, height], ctx.output_format(), samples, samples == 1)
+        .create(&ctx.device, "camera_color", &[])
         .create_view(&Default::default())
 }
 
+pub(super) struct Effect {
+    pipeline: wgpu::RenderPipeline,
+    retain_scene: bool,
+}
+
+// The world resolve survives UI changes. An unchanged staged overlay can also be reused.
+pub(super) struct Snapshot {
+    pub overlay: Option<(f32, Vec<egui::ClippedPrimitive>)>,
+    pub vp: glam::Mat4,
+    pub eye: glam::Vec3,
+    pub lights: super::lighting::GpuLightingData,
+    pub clear: wgpu::Color,
+    pub rect: Option<[u32; 4]>,
+    pub params: [f32; 8],
+    pub graphics: super::graphics::Graphics,
+    pub meshes: Vec<(u32, wgpu::Buffer, u64, bool)>,
+}
+
+impl Snapshot {
+    // Callback primitives and externally managed textures can change without
+    // a tessellation or texture delta. Only compare native egui meshes.
+    pub fn same_overlay(&self, ui: &super::render::EguiOutput) -> bool {
+        let Some((scale, jobs)) = &self.overlay else {
+            return false;
+        };
+        ui.textures_delta.is_empty()
+            && *scale == ui.screen_descriptor.pixels_per_point
+            && jobs.len() == ui.paint_jobs.len()
+            && jobs.iter().zip(&ui.paint_jobs).all(|(a, b)| {
+                use egui::epaint::Primitive;
+                let (Primitive::Mesh(x), Primitive::Mesh(y)) = (&a.primitive, &b.primitive) else {
+                    return false;
+                };
+                a.clip_rect == b.clip_rect
+                    && matches!(x.texture_id, egui::TextureId::Managed(_))
+                    && x == y
+            })
+    }
+}
+
 pub(super) struct CameraPass {
+    pub snapshot: Option<Snapshot>,
     pub msaa: Option<wgpu::TextureView>,
     size: [u32; 2],
     color: Option<(wgpu::TextureView, wgpu::BindGroup)>,
     pub(super) layout: wgpu::BindGroupLayout,
     uniform: wgpu::Buffer,
     sampler: wgpu::Sampler,
-    pub(super) effects: HashMap<String, Option<wgpu::RenderPipeline>>,
+    pub(super) effects: HashMap<String, Option<Effect>>,
     current: Option<String>,
     pub(super) params: [f32; 8],
     rect: Option<[u32; 4]>,
@@ -109,18 +133,19 @@ impl CameraPass {
                     ),
                 ],
             });
-        let uniform = ctx.device.create_buffer(&wgpu::BufferDescriptor {
-            size: 64,
-            label: Some("camera_post_rect"),
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let uniform = super::gpu::buffer(
+            &ctx.device,
+            "camera_post_rect",
+            64,
+            wgpu::BufferUsages::UNIFORM,
+        );
         let sampler = ctx.device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
         Self {
+            snapshot: None,
             msaa: None,
             size: [ctx.config.width, ctx.config.height],
             color: None,
@@ -137,6 +162,7 @@ impl CameraPass {
         self.params = params;
         let wanted = shader.filter(|v| !v.is_empty());
         if self.current.as_deref() != wanted {
+            self.snapshot = None;
             self.current = wanted.map(str::to_owned);
             if wanted.is_none() {
                 self.color = None;
@@ -144,6 +170,7 @@ impl CameraPass {
         }
     }
     pub fn resize(&mut self, ctx: &WgpuContext, count: u32, size: [u32; 2]) {
+        self.snapshot = None;
         self.size = size;
         self.msaa = None;
         self.msaa = (count > 1).then(|| color_target(ctx, count, size));
@@ -155,7 +182,7 @@ impl CameraPass {
         format: wgpu::TextureFormat,
         vfs: &dyn Vfs,
         path: &str,
-    ) -> anyhow::Result<wgpu::RenderPipeline> {
+    ) -> anyhow::Result<Effect> {
         let uri = VfsPath::parse(path).context("invalid camera shader URI")?;
         let text = String::from_utf8(vfs.read(&uri)?).context("camera shader UTF-8")?;
         let code = source(&text)?;
@@ -168,33 +195,20 @@ impl CameraPass {
             bind_group_layouts: &[binding],
             push_constant_ranges: &[],
         });
-        Ok(
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(path),
-                layout: Some(&layout),
-                vertex: wgpu::VertexState {
-                    module: &module,
-                    entry_point: Some("weCameraVertex"),
-                    buffers: &[],
-                    compilation_options: Default::default(),
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &module,
-                    entry_point: Some("weCameraFragment"),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format,
-                        blend: None,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                    compilation_options: Default::default(),
-                }),
-                primitive: Default::default(),
-                depth_stencil: None,
-                multisample: Default::default(),
-                multiview: None,
-                cache: None,
-            }),
-        )
+        let pipeline = super::gpu::Pipeline {
+            label: path,
+            layout: Some(&layout),
+            vertex: "weCameraVertex",
+            ..super::gpu::Pipeline::fullscreen(&module, "weCameraFragment", format, None)
+        }
+        .create(device);
+        Ok(Effect {
+            pipeline,
+            retain_scene: text
+                .lines()
+                .take(8)
+                .any(|s| s.trim() == "// whatever:cache-static"),
+        })
     }
     pub fn prepare(&mut self, ctx: &WgpuContext, vfs: &dyn Vfs, rect: Option<[u32; 4]>) {
         self.rect = None;
@@ -254,10 +268,20 @@ impl CameraPass {
             .write_buffer(&self.uniform, 0, bytemuck::cast_slice(&params));
         self.rect = Some(rect);
     }
+    pub fn retains_scene(&self) -> bool {
+        self.active()
+            && self
+                .current
+                .as_ref()
+                .and_then(|path| self.effects.get(path))
+                .and_then(Option::as_ref)
+                .is_some_and(|effect| effect.retain_scene)
+    }
     pub fn active(&self) -> bool {
         self.rect.is_some()
     }
     pub fn invalidate(&mut self) {
+        self.snapshot = None;
         self.effects.clear();
         self.rect = None;
     }
@@ -284,23 +308,15 @@ impl CameraPass {
         ) else {
             return;
         };
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("camera_post"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(clear),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            timestamp_writes: writes,
-            depth_stencil_attachment: None,
-            occlusion_query_set: None,
-        });
+        let mut pass = super::gpu::Pass {
+            color: Some((view, wgpu::LoadOp::Clear(clear))),
+            timestamps: writes,
+            ..Default::default()
+        }
+        .begin(encoder, "camera_post");
         pass.set_viewport(x as f32, y as f32, w as f32, h as f32, 0., 1.);
         pass.set_scissor_rect(x, y, w, h);
-        pass.set_pipeline(effect);
+        pass.set_pipeline(&effect.pipeline);
         pass.set_bind_group(0, group, &[]);
         pass.draw(0..3, 0..1);
     }

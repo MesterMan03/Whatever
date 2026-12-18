@@ -2,6 +2,8 @@ mod camera;
 mod camera_pass;
 mod clusters;
 mod context;
+mod gpu;
+pub(crate) mod graphics;
 mod instancing;
 mod lighting;
 mod mesh;

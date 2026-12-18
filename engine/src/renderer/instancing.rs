@@ -187,12 +187,12 @@ pub(super) fn upload(
     let limit = device.limits().max_buffer_size;
     anyhow::ensure!(size <= limit, "{label} exceeds device buffer limit");
     if buffer.as_ref().is_none_or(|b| b.size() < size) {
-        *buffer = Some(device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some(label),
-            size: size.next_power_of_two().min(limit),
-            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        }));
+        *buffer = Some(super::gpu::buffer(
+            device,
+            label,
+            size.next_power_of_two().min(limit),
+            wgpu::BufferUsages::VERTEX,
+        ));
     }
     if let Some(buffer) = buffer {
         queue.write_buffer(buffer, 0, bytes);

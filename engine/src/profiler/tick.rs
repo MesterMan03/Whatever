@@ -63,6 +63,7 @@ impl ScriptSample {
             HostRequest::Pose { .. } => "write pose",
             HostRequest::Scalar { .. } => "write scalar",
             HostRequest::MoveMany(_) => "move many",
+            HostRequest::GraphicsWrite(..) => "graphics write",
         }
     }
 

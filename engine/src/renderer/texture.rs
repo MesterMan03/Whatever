@@ -79,40 +79,9 @@ pub(super) fn upload_rgba(
     wrap: [wgpu::AddressMode; 2],
     mag_filter: wgpu::FilterMode,
 ) -> GpuTexture {
-    let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("rgba_texture"),
-        size: wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        view_formats: &[],
-    });
-
-    queue.write_texture(
-        wgpu::TexelCopyTextureInfo {
-            texture: &texture,
-            mip_level: 0,
-            origin: wgpu::Origin3d::ZERO,
-            aspect: wgpu::TextureAspect::All,
-        },
-        pixels,
-        wgpu::TexelCopyBufferLayout {
-            offset: 0,
-            bytes_per_row: Some(4 * width),
-            rows_per_image: Some(height),
-        },
-        wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        },
-    );
+    let texture =
+        super::gpu::Image::writable([width, height], format).create(device, "rgba_texture", &[]);
+    super::gpu::write_image(queue, &texture, [0, 0], [width, height], pixels);
 
     let view = texture.create_view(&Default::default());
     let sampler = device.create_sampler(&wgpu::SamplerDescriptor {

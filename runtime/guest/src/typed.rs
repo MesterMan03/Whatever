@@ -17,6 +17,7 @@ unsafe extern "C" {
     fn pose(p: *const u8, n: usize, field: i32, x: f32, y: f32, z: f32, w: f32) -> i32;
     fn read_pose(p: *const u8, n: usize, world: i32) -> i32;
     fn move_many(p: *const u8, n: usize) -> i32;
+    fn graphics_write(p: *const u8, n: usize, v: *const u8, len: usize) -> i32;
     fn read_columns(p: *const u8, n: usize) -> i32;
     fn commit_columns(p: *const u8, n: usize, v: *const u8, len: usize) -> i32;
     fn component_sync(p: *const u8, n: usize) -> i32;
@@ -87,6 +88,14 @@ fn write_pose(
         )
     };
     String::from_utf8(receive(&ctx, size)?).map_err(|_| Error::Unknown)
+}
+fn upload(ctx: Ctx<'_>, request: String, view: TypedArray<u8>) -> Result<()> {
+    // Both ranges remain borrowed with no reentry until the host copy completes.
+    let size = unsafe {
+        let bytes = view.as_bytes().ok_or(Error::Unknown)?;
+        graphics_write(request.as_ptr(), request.len(), bytes.as_ptr(), bytes.len())
+    };
+    receive(&ctx, size).map(|_| ())
 }
 fn batch(ctx: Ctx<'_>, view: TypedArray<u8>) -> Result<String> {
     // No JS is allowed to resize or detach the backing ArrayBuffer during this borrow.
@@ -178,6 +187,7 @@ pub(super) fn install(ctx: &Ctx<'_>) -> Result<()> {
     globals.set("__writePose", Func::from(write_pose))?;
     globals.set("__readPose", Func::from(read))?;
     globals.set("__moveMany", Func::from(batch))?;
+    globals.set("__graphicsWrite", Func::from(upload))?;
     globals.set("__readColumns", Func::from(columns))?;
     globals.set("__commitColumns", Func::from(commit))?;
     globals.set("__componentSync", Func::from(sync))?;

@@ -168,25 +168,19 @@ impl Pipeline {
             label: Some("skeletal deformation"),
             source: wgpu::ShaderSource::Wgsl(SHADER.into()),
         });
-        let compute = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("skeletal deformation"),
-            layout: None,
-            module: &module,
-            entry_point: Some("deform"),
-            compilation_options: Default::default(),
-            cache: None,
-        });
+        let compute =
+            crate::renderer::gpu::compute(device, "skeletal deformation", None, &module, "deform");
         let layout = compute.get_bind_group_layout(0);
         Self { compute, layout }
     }
 
     pub fn bind(&self, device: &wgpu::Device, input: &Input, output: &wgpu::Buffer) -> Instance {
-        let palette = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("joint palette"),
-            size: input.palette_bytes.get(),
-            usage: Usage::STORAGE | Usage::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let palette = crate::renderer::gpu::buffer(
+            device,
+            "joint palette",
+            input.palette_bytes.get(),
+            Usage::STORAGE,
+        );
         let entries = [(&input.vertices, 0), (&palette, 1), (output, 2)].map(|(buf, binding)| {
             wgpu::BindGroupEntry {
                 binding,
@@ -217,7 +211,7 @@ impl Pipeline {
         }
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("skin visible meshes"),
-            timestamp_writes: timer.and_then(|t| t.compute(GpuStage::Skinning)),
+            timestamp_writes: timer.and_then(|t| t.compute(GpuStage::Skinning, "")),
         });
         pass.set_pipeline(&self.compute);
         for job in jobs {

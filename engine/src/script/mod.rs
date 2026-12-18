@@ -20,3 +20,5 @@ pub use render_updates::RenderCommand;
 pub use runtime::{bind_target_types, compile_sources, inspect_components, load_component_types};
 #[cfg(not(target_arch = "wasm32"))]
 pub use storage::mod_data_root;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use storage::resolve_mod_data_path;

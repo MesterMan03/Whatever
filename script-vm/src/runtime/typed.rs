@@ -135,6 +135,18 @@ pub(super) fn link(linker: &mut Linker<HostState>) -> Result<()> {
     )?;
     linker.func_wrap(
         "whatever",
+        "graphics_write",
+        |c: Caller<'_, HostState>, p: i32, n: i32, v: i32, len: i32| {
+            invoke(c, 1 + len.max(0) as usize / 1024, |c| {
+                Ok(HostRequest::GraphicsWrite(
+                    serde_json::from_slice(&input(c, p, n, 1024)?)?,
+                    input(c, v, len, 32 << 20)?,
+                ))
+            })
+        },
+    )?;
+    linker.func_wrap(
+        "whatever",
         "move_many",
         |c: Caller<'_, HostState>, p: i32, n: i32| {
             let count = (n.max(0) as usize / 20).max(1);

@@ -62,6 +62,8 @@ impl<'a, T> IntoIterator for &'a SharedRows<T> {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct World {
     #[serde(skip)]
+    pub(crate) graphics: crate::renderer::graphics::Graphics,
+    #[serde(skip)]
     pub(crate) script_state: super::query::ScriptState,
     #[serde(skip)]
     pub(crate) scene_changes: super::snapshot::SceneChanges,
@@ -113,6 +115,7 @@ impl World {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn render_snapshot(&self) -> World {
         World {
+            graphics: self.graphics.clone(),
             allocator: self.allocator.clone(),
             disabled: self.disabled.clone(),
             parents: self.parents.clone(),
@@ -135,6 +138,7 @@ impl World {
 
     pub fn new() -> Self {
         World {
+            graphics: Default::default(),
             script_state: Default::default(),
             scene_changes: Default::default(),
             skip_scene_journal: false,

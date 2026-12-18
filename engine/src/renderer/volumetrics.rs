@@ -183,31 +183,7 @@ impl Pipelines {
             source: wgpu::ShaderSource::Wgsl(source(multisampled)),
         });
         let make = |entry: &str, format, blend| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(entry),
-                layout: None,
-                vertex: wgpu::VertexState {
-                    module: &shader,
-                    entry_point: Some("triangle"),
-                    buffers: &[],
-                    compilation_options: Default::default(),
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &shader,
-                    entry_point: Some(entry),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format,
-                        blend,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                    compilation_options: Default::default(),
-                }),
-                primitive: Default::default(),
-                depth_stencil: None,
-                multisample: Default::default(),
-                multiview: None,
-                cache: None,
-            })
+            super::gpu::Pipeline::fullscreen(&shader, entry, format, blend).create(device)
         };
         Self {
             multisampled,
@@ -268,35 +244,20 @@ impl Resources {
             sampler,
             map: None,
             pipes: Pipelines::new(device, multisampled, format),
-            params: device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("visible light shafts"),
-                size: std::mem::size_of::<Frame>() as u64,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }),
+            params: super::gpu::buffer(
+                device,
+                "visible light shafts",
+                std::mem::size_of::<Frame>() as u64,
+                wgpu::BufferUsages::UNIFORM,
+            ),
         }
     }
     fn resize(&mut self, device: &Device, size: [u32; 2]) {
         if self.map.as_ref().is_some_and(|(s, _)| *s == size) {
             return;
         }
-        let [width, height] = size;
-        let view = device
-            .create_texture(&wgpu::TextureDescriptor {
-                label: Some("integrated light"),
-                size: wgpu::Extent3d {
-                    width,
-                    height,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: FORMAT,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                    | wgpu::TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
-            })
+        let view = super::gpu::Image::target(size, FORMAT, 1, true)
+            .create(device, "integrated light", &[])
             .create_view(&Default::default());
         self.map = Some((size, view));
     }
@@ -382,17 +343,9 @@ impl Volumetrics {
                 layout: &pipe.get_bind_group_layout(0),
                 entries,
             });
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some(name),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: to,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load,
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                timestamp_writes: timer.and_then(|t| {
+            let mut pass = super::gpu::Pass {
+                color: Some((to, load)),
+                timestamps: timer.and_then(|t| {
                     t.pass(
                         GpuStage::Volumetrics,
                         name,
@@ -404,7 +357,8 @@ impl Volumetrics {
                     )
                 }),
                 ..Default::default()
-            });
+            }
+            .begin(encoder, name);
             pass.set_pipeline(pipe);
             pass.set_bind_group(0, &group, &[]);
             pass.draw(0..3, 0..1);

@@ -861,6 +861,32 @@ impl Simulation {
             let HostRequest::Json(mut request) = operation else {
                 return self.typed_call(id, operation).map(HostReply::Bytes);
             };
+            if request["op"] == "graphics" {
+                let available = self.mode == RuntimeMode::Client;
+                if request["action"] == "available" {
+                    return Ok(HostReply::Json(available.into()));
+                }
+                anyhow::ensure!(available, "graphics requires a client");
+                #[cfg(not(target_arch = "wasm32"))]
+                if matches!(request["action"].as_str(), Some("exportPng" | "pngStatus")) {
+                    let result =
+                        self.world
+                            .graphics
+                            .png_command(&self.meta.game.id, id, request)?;
+                    if result.is_null() {
+                        self.changed = true;
+                    }
+                    return Ok(HostReply::Json(result));
+                }
+                let result = self.world.graphics.command_with_manifest(
+                    id,
+                    self.registry.get(id),
+                    self.vfs.as_ref(),
+                    request,
+                )?;
+                self.changed = true;
+                return Ok(HostReply::Json(result));
+            }
             if request["op"] == "orchestra" {
                 #[cfg(not(target_arch = "wasm32"))]
                 {
@@ -978,6 +1004,10 @@ impl Simulation {
             self.samples.push(sample);
         }
         self.script_host.runtime = Some(runtime);
+        if result.is_err() {
+            self.world.graphics.remove(id);
+            self.changed = true;
+        }
         if result.is_ok()
             && boot
             && let Some(script) = self.script_host.scripts.get_mut(id)
@@ -1337,6 +1367,48 @@ mod tests {
     use super::*;
 
     #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    #[ignore = "requires a GPU and a scripted WHATEVER_GRAPHICS_PROJECT fixture"]
+    fn benchmark_graphics_project() -> anyhow::Result<()> {
+        use crate::{debug::DebugConfig, runtime::LaunchOptions};
+        let Some(dir) = std::env::var_os("WHATEVER_GRAPHICS_PROJECT") else {
+            return Ok(());
+        };
+        let root = std::path::PathBuf::from(dir);
+        let log = std::fs::File::create(root.join("benchmark.log"))?;
+        let game = LoadedGame::load(
+            &LaunchOptions {
+                project: Some(root.join("whatever.wproject")),
+                mode: Some(RuntimeMode::Client),
+                ..Default::default()
+            },
+            &DebugConfig::from_args(&[]),
+            &root,
+            Arc::new(std::sync::Mutex::new(std::io::BufWriter::new(log))),
+        )?;
+        let (_tx, rx) = mpsc::channel();
+        let mut sim = Simulation::with_audio(
+            game,
+            Arc::new(Shared::default()),
+            rx,
+            AudioManager::headless(),
+        )?;
+        let _ = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::WARN)
+            .try_init();
+        sim.initialize_scripts();
+        crate::renderer::graphics::benchmark::run(&root, || {
+            sim.tick();
+            anyhow::ensure!(
+                sim.script_host.is_ready("core"),
+                "client failed on tick {}",
+                sim.tick_number
+            );
+            Ok(sim.world.graphics.clone())
+        })
+    }
+
+    #[test]
     #[ignore = "uses the embedded client VM"]
     fn physics_playground_project_starts_and_moves_from_analog_input() -> anyhow::Result<()> {
         use crate::{debug::DebugConfig, runtime::LaunchOptions};
@@ -1433,6 +1505,85 @@ mod tests {
         let simulation =
             Simulation::with_audio(game, shared, rx, AudioManager::headless()).expect("simulation");
         (simulation, tx, directory)
+    }
+
+    fn boot_graphics_fixture(sim: &mut Simulation) -> anyhow::Result<()> {
+        let system = sim
+            .script_host
+            .runtime
+            .as_ref()
+            .is_some_and(|vm| vm.uses_jsc());
+        let package = crate::script::compile_with_packs(&sim.registry, "core", system, None)?;
+        sim.script_host
+            .register("core", package, "index.ts", RuntimeMode::Client)?;
+        sim.run_script("core", true)?;
+        Ok(())
+    }
+
+    #[test]
+    fn graphics_reference_registers_its_wgsl_and_passes() -> anyhow::Result<()> {
+        let reference = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/scripting/graphics.md"),
+        )?;
+        let block = |lang: &str| {
+            reference
+                .split_once(&format!("```{lang}"))
+                .and_then(|(_, tail)| tail.split_once("```"))
+                .map(|(body, _)| body)
+                .context("graphics snippet")
+        };
+        let (mut sim, _tx, directory) = empty_client();
+        let root = directory.join("core");
+        std::fs::create_dir_all(root.join("shaders"))?;
+        std::fs::write(root.join("shaders/tiles.wgsl"), block("wgsl")?)?;
+        std::fs::write(root.join("index.ts"), block("ts")?)?;
+        boot_graphics_fixture(&mut sim)?;
+        drop(sim);
+        std::fs::remove_dir_all(directory)?;
+        Ok(())
+    }
+
+    #[test]
+    fn graphics_sdk_keeps_subviews_and_rejects_stale_handles() -> anyhow::Result<()> {
+        let (mut sim, _tx, directory) = empty_client();
+        let root = directory.join("core");
+        std::fs::write(
+            root.join("index.ts"),
+            r#"
+          import { Graphics } from "@whatever-engine/api";
+          if (!Graphics.available()) throw Error("missing graphics");
+          const bytes = new Uint8Array([5,1,2,3,4,6]);
+          const buf = Graphics.createBuffer({size:4, data:bytes.subarray(1,5)});
+          const image = Graphics.createTexture({width:2,height:2});
+          image.writeRegion({x:1,y:0,width:1,height:1},bytes.subarray(1,5));
+          const surface = Graphics.createSurface({name:"core:display",texture:image,sampler:Graphics.createSampler()});
+          if(surface.name!=="core:display") throw Error("missing surface");
+          let errors=0;
+          try {image.destroy()} catch {errors++}
+          surface.destroy();
+          image.destroy();
+          const target = Graphics.createRenderTarget({width:32,height:32});
+          const pass = Graphics.createRenderPass({color:target,draws:[],update:"manual"});
+          pass.invalidate();
+          pass.setEnabled(false);
+          pass.setDraws([]);
+          try {target.destroy()} catch {errors++}
+          try {buf.write(bytes)} catch {errors++}
+          pass.destroy();
+          target.destroy();
+          target.destroy();
+          try {pass.invalidate()} catch {errors++}
+          if(errors!==4 || !pass.destroyed) throw Error("invalid graphics lifetime");
+        "#,
+        )?;
+        boot_graphics_fixture(&mut sim)?;
+        assert_eq!(
+            sim.world.graphics.test_bytes("core", 1),
+            Some([1, 2, 3, 4].as_slice())
+        );
+        drop(sim);
+        std::fs::remove_dir_all(directory)?;
+        Ok(())
     }
 
     #[test]

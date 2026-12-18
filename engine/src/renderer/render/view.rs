@@ -27,7 +27,7 @@ pub(super) struct Layouts<'a> {
 
 pub(super) struct View {
     camera_buffer: wgpu::Buffer,
-    camera_bind_group: wgpu::BindGroup,
+    pub(super) camera_bind_group: wgpu::BindGroup,
     lighting_buffer: wgpu::Buffer,
     light_masks: wgpu::Buffer,
     local_lights: wgpu::Buffer,
@@ -40,6 +40,7 @@ pub(super) struct View {
 }
 
 pub(super) struct Content<'a> {
+    pub graphics: &'a crate::renderer::graphics::Backend,
     pub ctx: &'a WgpuContext,
     pub scene: &'a Scene,
     pub text: &'a GlyphonText,
@@ -79,14 +80,7 @@ impl View {
 
     fn create(layouts: &Layouts<'_>, shared: Option<&Self>) -> Self {
         let device = layouts.device;
-        let buffer = |label, size, usage| {
-            device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some(label),
-                size,
-                usage: usage | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            })
-        };
+        let buffer = |label, size, usage| crate::renderer::gpu::buffer(device, label, size, usage);
         let camera_buffer = buffer("camera_buffer", 112, wgpu::BufferUsages::UNIFORM);
         let camera_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("camera_bg"),
@@ -249,42 +243,22 @@ impl View {
 
         // Scene pass — sprites, meshes, and text share the same pass.
         {
-            let output_view = output.color;
-            let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some(if planar {
-                    "planar_reflection"
-                } else if secondary {
-                    "camera_feed"
-                } else {
-                    "main_pass"
-                }),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: msaa.unwrap_or(output_view),
-                    resolve_target: msaa.map(|_| output_view),
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(output.clear),
-                        store: if msaa.is_some() {
-                            wgpu::StoreOp::Discard
-                        } else {
-                            wgpu::StoreOp::Store
-                        },
-                    },
-                })],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: output.depth,
-                    depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(1.0),
-                        store: if output.store_depth {
-                            wgpu::StoreOp::Store
-                        } else {
-                            wgpu::StoreOp::Discard
-                        },
-                    }),
-                    stencil_ops: None,
-                }),
-                timestamp_writes: output.timestamps,
-                occlusion_query_set: output.occlusion,
-            });
+            let label = if planar {
+                "planar_reflection"
+            } else if secondary {
+                "camera_feed"
+            } else {
+                "main_pass"
+            };
+            let mut rpass = crate::renderer::gpu::Pass {
+                color: Some((output.color, wgpu::LoadOp::Clear(output.clear))),
+                depth: Some((output.depth, 1.)),
+                msaa,
+                store_depth: output.store_depth,
+                timestamps: output.timestamps,
+                occlusion: output.occlusion,
+            }
+            .begin(encoder, label);
 
             if let Some([x, y, width, height]) = output.rect {
                 rpass.set_bind_group(0, &self.camera_bind_group, &[]);
@@ -455,6 +429,14 @@ impl View {
                 if rebind {
                     rpass.set_bind_group(0, &self.camera_bind_group, &[]);
                     rpass.set_bind_group(2, &self.lighting_bind_group, &[]);
+                }
+
+                if !secondary {
+                    draws += content.graphics.draw_scene(
+                        &mut rpass,
+                        &self.camera_bind_group,
+                        content.timer,
+                    );
                 }
 
                 // --- Text quads grouped by shader (no back-cull) ------------------

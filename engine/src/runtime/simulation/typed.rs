@@ -49,6 +49,15 @@ impl Simulation {
     pub(super) fn typed_call(&mut self, owner: &str, request: HostRequest) -> Result<Vec<u8>> {
         match request {
             HostRequest::Json(_) => anyhow::bail!("unexpected generic operation"),
+            HostRequest::GraphicsWrite(request, bytes) => {
+                ensure!(
+                    self.mode == RuntimeMode::Client,
+                    "graphics requires a client"
+                );
+                self.world.graphics.upload(owner, request, bytes)?;
+                self.changed = true;
+                return Ok(Vec::new());
+            }
             HostRequest::Columns(request) => return self.columns(owner, request),
             HostRequest::Commit(request, bytes) => {
                 return self.commit_columns(owner, request, &bytes);

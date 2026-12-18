@@ -193,21 +193,8 @@ fn image(
     format: TextureFormat,
     [width, height]: [u32; 2],
 ) -> TextureView {
-    device
-        .create_texture(&wgpu::TextureDescriptor {
-            label: Some(name),
-            size: wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-            dimension: wgpu::TextureDimension::D2,
-            format,
-            mip_level_count: 1,
-            sample_count: 1,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        })
+    super::gpu::Image::target([width, height], format, 1, true)
+        .create(device, name, &[])
         .create_view(&Default::default())
 }
 
@@ -217,31 +204,7 @@ fn pipeline(
     entry: &str,
     format: TextureFormat,
 ) -> RenderPipeline {
-    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some(entry),
-        layout: None,
-        vertex: wgpu::VertexState {
-            module,
-            entry_point: Some("triangle"),
-            buffers: &[],
-            compilation_options: Default::default(),
-        },
-        fragment: Some(wgpu::FragmentState {
-            module,
-            entry_point: Some(entry),
-            targets: &[Some(wgpu::ColorTargetState {
-                format,
-                blend: None,
-                write_mask: wgpu::ColorWrites::ALL,
-            })],
-            compilation_options: Default::default(),
-        }),
-        primitive: Default::default(),
-        depth_stencil: None,
-        multisample: Default::default(),
-        multiview: None,
-        cache: None,
-    })
+    super::gpu::Pipeline::fullscreen(module, entry, format, None).create(device)
 }
 
 pub(super) fn source(multisampled: bool) -> std::borrow::Cow<'static, str> {
@@ -276,20 +239,12 @@ fn draw<const N: usize>(
         layout: &pipe.get_bind_group_layout(0),
         entries: &entries,
     });
-    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-        label: Some("scene reconstruction"),
-        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-            view: output,
-            resolve_target: None,
-            ops: wgpu::Operations {
-                load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                store: wgpu::StoreOp::Store,
-            },
-        })],
-        depth_stencil_attachment: None,
-        timestamp_writes,
-        occlusion_query_set: None,
-    });
+    let mut pass = super::gpu::Pass {
+        color: Some((output, wgpu::LoadOp::Clear(wgpu::Color::BLACK))),
+        timestamps: timestamp_writes,
+        ..Default::default()
+    }
+    .begin(encoder, "scene reconstruction");
     pass.set_pipeline(pipe);
     pass.set_bind_group(0, &bind, &[]);
     pass.draw(0..3, 0..1);
@@ -442,12 +397,12 @@ impl Reconstruction {
                 min_filter: wgpu::FilterMode::Linear,
                 ..Default::default()
             }),
-            params: device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("reconstruction constants"),
-                size: 80,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }),
+            params: super::gpu::buffer(
+                device,
+                "reconstruction constants",
+                80,
+                wgpu::BufferUsages::UNIFORM,
+            ),
             spatial: pipeline(device, &module(device, false), "reconstruct", format),
             temporal: None,
         });

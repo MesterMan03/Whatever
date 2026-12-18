@@ -24,26 +24,8 @@ pub(super) fn create_depth_view(
     samples: u32,
     sampled: bool,
 ) -> wgpu::TextureView {
-    device
-        .create_texture(&wgpu::TextureDescriptor {
-            label: Some("depth_texture"),
-            size: wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: samples,
-            dimension: wgpu::TextureDimension::D2,
-            format: DEPTH_FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                | if sampled {
-                    wgpu::TextureUsages::TEXTURE_BINDING
-                } else {
-                    wgpu::TextureUsages::empty()
-                },
-            view_formats: &[],
-        })
+    super::gpu::Image::target([width, height], DEPTH_FORMAT, samples, sampled)
+        .create(device, "depth_texture", &[])
         .create_view(&Default::default())
 }
 
@@ -62,22 +44,13 @@ fn draw_overlay(
     egui: &EguiOutput,
     timer: Option<&Timestamps>,
 ) {
-    let mut rpass = encoder
-        .begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("egui_pass"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Load,
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            depth_stencil_attachment: None,
-            timestamp_writes: timer.and_then(|t| t.pass(GpuStage::Ui, "", Work::default())),
-            occlusion_query_set: None,
-        })
-        .forget_lifetime();
+    let mut rpass = super::gpu::Pass {
+        color: Some((view, wgpu::LoadOp::Load)),
+        timestamps: timer.and_then(|t| t.pass(GpuStage::Ui, "", Work::default())),
+        ..Default::default()
+    }
+    .begin(encoder, "egui_pass")
+    .forget_lifetime();
     renderer.render(&mut rpass, &egui.paint_jobs, &egui.screen_descriptor);
 }
 
@@ -151,7 +124,7 @@ impl MaterialSource {
 pub(super) struct OpeningShaders {
     ready: HashMap<PipelineKey, MaterialPipelines>,
     errors: HashSet<PipelineKey>,
-    camera: Option<(String, Option<wgpu::RenderPipeline>)>,
+    camera: Option<(String, Option<super::camera_pass::Effect>)>,
 }
 
 /// Resource handles needed to compile pipelines off the presentation
@@ -360,58 +333,38 @@ impl MaterialCompiler {
             });
 
         let create = |depth: bool| {
-            self.device
-                .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                    label: Some(shader_path),
-                    layout: Some(&pipeline_layout),
-                    vertex: wgpu::VertexState {
-                        module: &shader,
-                        entry_point: Some(if instanced { "vs_instanced" } else { "vs_main" }),
-                        buffers: &layouts,
-                        compilation_options: Default::default(),
+            let target = wgpu::ColorTargetState {
+                format: self.format,
+                blend: (!opaque && !reflection).then_some(wgpu::BlendState::ALPHA_BLENDING),
+                write_mask: if depth {
+                    wgpu::ColorWrites::empty()
+                } else {
+                    wgpu::ColorWrites::ALL
+                },
+            };
+            super::gpu::Pipeline {
+                label: shader_path,
+                layout: Some(&pipeline_layout),
+                module: &shader,
+                vertex: if instanced { "vs_instanced" } else { "vs_main" },
+                buffers: &layouts,
+                fragment: Some((if depth { "weDepthOnly" } else { fragment }, target)),
+                primitive: wgpu::PrimitiveState {
+                    cull_mode: back_cull.then_some(wgpu::Face::Back),
+                    ..Default::default()
+                },
+                depth: Some(super::gpu::depth_state(
+                    DEPTH_FORMAT,
+                    reflection || (!read_only && (!prepass || depth)),
+                    if prepass && !depth {
+                        wgpu::CompareFunction::Equal
+                    } else {
+                        wgpu::CompareFunction::Less
                     },
-                    fragment: Some(wgpu::FragmentState {
-                        module: &shader,
-                        entry_point: Some(if depth { "weDepthOnly" } else { fragment }),
-                        targets: &[Some(wgpu::ColorTargetState {
-                            format: self.format,
-                            blend: (!opaque && !reflection)
-                                .then_some(wgpu::BlendState::ALPHA_BLENDING),
-                            write_mask: if depth {
-                                wgpu::ColorWrites::empty()
-                            } else {
-                                wgpu::ColorWrites::ALL
-                            },
-                        })],
-                        compilation_options: Default::default(),
-                    }),
-                    primitive: wgpu::PrimitiveState {
-                        topology: wgpu::PrimitiveTopology::TriangleList,
-                        cull_mode: if back_cull {
-                            Some(wgpu::Face::Back)
-                        } else {
-                            None
-                        },
-                        ..Default::default()
-                    },
-                    depth_stencil: Some(wgpu::DepthStencilState {
-                        format: DEPTH_FORMAT,
-                        depth_write_enabled: reflection || (!read_only && (!prepass || depth)),
-                        depth_compare: if prepass && !depth {
-                            wgpu::CompareFunction::Equal
-                        } else {
-                            wgpu::CompareFunction::Less
-                        },
-                        stencil: wgpu::StencilState::default(),
-                        bias: wgpu::DepthBiasState::default(),
-                    }),
-                    multisample: wgpu::MultisampleState {
-                        count: samples,
-                        ..Default::default()
-                    },
-                    multiview: None,
-                    cache: None,
-                })
+                )),
+                samples,
+            }
+            .create(&self.device)
         };
 
         Ok(MaterialPipelines {
@@ -500,51 +453,14 @@ pub struct Renderer {
     lighting_bind_group_layout: wgpu::BindGroupLayout,
     egui_renderer: egui_wgpu::Renderer,
     pub(super) surfaces: super::surfaces::PanelSurfaces,
+    pub(super) graphics: super::graphics::Backend,
     pub text: GlyphonText,
 }
 
 impl Renderer {
     pub async fn new(ctx: WgpuContext) -> anyhow::Result<Self> {
-        let camera_bgl = ctx
-            .device
-            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("camera_bgl"),
-                entries: &[wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                }],
-            });
-
-        let texture_bgl = ctx
-            .device
-            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("texture_bgl"),
-                entries: &[
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 0,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Texture {
-                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                            view_dimension: wgpu::TextureViewDimension::D2,
-                            multisampled: false,
-                        },
-                        count: None,
-                    },
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 1,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                        count: None,
-                    },
-                ],
-            });
-
+        let camera_bgl = super::gpu::camera_layout(&ctx.device);
+        let texture_bgl = super::gpu::texture_layout(&ctx.device);
         let storage_layout = |binding| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::FRAGMENT,
@@ -626,6 +542,7 @@ impl Renderer {
             lighting_bind_group_layout: lighting_bgl,
             egui_renderer,
             surfaces: Default::default(),
+            graphics: Default::default(),
             text,
             timings: Default::default(),
             last_present: web_time::Instant::now(),
@@ -809,16 +726,126 @@ impl Renderer {
         } else {
             vp
         };
-        self.main_view
-            .camera(&self.ctx.queue, render_vp, pos, &self.post.params);
-        let frustum = super::visibility::Frustum::new(vp);
-        let feed_frusta;
         let extents = self.reconstruction.size;
         let viewport = viewport.map(|rect| {
             let scale = self.reconstruction.settings.render_scale;
             rect.map(|n| (n as f32 * scale).round() as u32)
         });
         let clip = clipped_viewport(viewport.unwrap_or([0, 0, extents[0], extents[1]]), extents);
+        let clear_color = if viewport.is_some() {
+            wgpu::Color {
+                r: 0.022,
+                g: 0.026,
+                b: 0.034,
+                a: 1.0,
+            }
+        } else if camera_vp.is_some() {
+            wgpu::Color {
+                r: 0.1,
+                g: 0.1,
+                b: 0.15,
+                a: 1.0,
+            }
+        } else {
+            wgpu::Color {
+                r: 0.0,
+                g: 0.0,
+                b: 0.0,
+                a: 1.0,
+            }
+        };
+
+        // An opt-in camera may reuse a completed resolve only for static inputs.
+        // The buffer handle also distinguishes a mesh recreated at the same ECS index.
+        let cacheable = camera_vp.is_some()
+            && !self.debug_lights
+            && clip.is_some()
+            && self.post.retains_scene()
+            && !self.volumetrics.enabled()
+            && self.feeds.is_empty()
+            && self.scene.panes.is_empty()
+            && self.scene.entity_sprites.is_empty()
+            && self.sources.volume.is_none()
+            && self.sources.local.is_empty()
+            && self.sources.baked.is_empty()
+            && self.text.quads().next().is_none()
+            && self.graphics.source.static_inputs()
+            && self.scene.entity_meshes.values().all(|mesh| {
+                !mesh.skinned() && mesh.panel_material.is_none() && mesh.feed.is_none()
+            });
+        let reuse = cacheable
+            && self.post.snapshot.as_ref().is_some_and(|s| {
+                s.vp == render_vp
+                    && s.eye == pos
+                    && s.rect == clip
+                    && s.clear == clear_color
+                    && s.params == self.post.params
+                    && s.graphics.same_snapshot(&self.graphics.source)
+                    && bytemuck::bytes_of(&s.lights) == bytemuck::bytes_of(&self.sources.global)
+                    && s.meshes.len() == self.scene.entity_meshes.len()
+                    && s.meshes.iter().all(|(id, buffer, revision, visible)| {
+                        self.scene.entity_meshes.get(id).is_some_and(|m| {
+                            *buffer == m.vertex_buffer
+                                && *revision == m.revision
+                                && *visible == m.visible_in(false)
+                        })
+                    })
+            });
+
+        // The queued texture already includes the camera effect and the last
+        // overlay. Keep presenting it until either input changes. Collect real
+        // delayed samples, but do not report a synthetic GPU world submission.
+        let staged = frame.is_none() && !self.reconstruction.active();
+        if reuse
+            && staged
+            && self.staged_color.is_some()
+            && let (Some(snapshot), Some(ui)) = (&self.post.snapshot, egui_output)
+            && snapshot.same_overlay(ui)
+        {
+            if let Some(timer) = &mut self.timestamps {
+                timer.begin();
+                timer.collect(&self.ctx.queue, &mut self.scene_gpu_samples);
+            }
+            self.timings.frame_number += 1;
+            self.timings.encode_ms = 0.;
+            self.timings.submit_ms = 0.;
+            self.timings.present_ms = 0.;
+            self.timings.lighting.upload_bytes = 0;
+            self.timings.lighting.prepare_ms = 0.;
+            self.timings.reflections = Default::default();
+            self.timings.draw_calls = 0;
+            self.timings.unbatched_draw_calls = 0;
+            self.timings.gpu_frame = self.scene_gpu_samples.last().map(|s| s.0);
+            self.timings.gpu_ms = self.scene_gpu_samples.last().map(|s| s.1);
+            self.timings.cpu_ms = frame_start.elapsed().as_secs_f64() * 1000.;
+            self.counters.uploads = 0;
+            self.counters.bytes = 0;
+            self.counters.batching_ms = 0.;
+            self.mesh_upload_ms = 0.;
+            self.cpu.mark("Reuse queued frame");
+            return Ok(());
+        }
+        if let Some(s) = &mut self.post.snapshot {
+            s.overlay = None;
+        }
+        self.main_view
+            .camera(&self.ctx.queue, render_vp, pos, &self.post.params);
+        let frustum = super::visibility::Frustum::new(vp);
+        let mut graphics_uploads = super::scene::Uploads::default();
+        self.graphics.sync(
+            &self.ctx.device,
+            &self.ctx.queue,
+            [
+                &self.camera_bind_group_layout,
+                &self.texture_bind_group_layout,
+                &self.lighting_bind_group_layout,
+            ],
+            self.ctx.output_format(),
+            self.samples,
+            &mut graphics_uploads,
+        );
+        self.cpu.mark("Graphics uploads");
+        let feed_frusta;
         if camera_vp.is_some()
             && let Some(rect) = clip
         {
@@ -928,7 +955,7 @@ impl Renderer {
         if let Some(t) = &self.timestamps {
             t.begin();
         }
-        let uploads = self.scene.upload_meshes(
+        let mut uploads = self.scene.upload_meshes(
             &mut encoder,
             &self.ctx.device,
             &frustum,
@@ -938,6 +965,14 @@ impl Renderer {
         );
         self.mesh_upload_ms = upload.elapsed().as_secs_f64() * 1000.0;
         self.cpu.mark("Skinning and uploads");
+        uploads.count += graphics_uploads.count;
+        uploads.bytes += graphics_uploads.bytes;
+        draws += self.graphics.encode(
+            &mut encoder,
+            &self.main_view.camera_bind_group,
+            self.timestamps.as_ref(),
+        );
+        self.cpu.mark("Graphics passes");
         if self.main_view.clusters.stats.shadow_faces > 0 {
             self.shadows.render(
                 &self.ctx,
@@ -967,29 +1002,6 @@ impl Renderer {
         };
 
         self.cpu.mark("UI buffers");
-        let clear_color = if viewport.is_some() {
-            wgpu::Color {
-                r: 0.022,
-                g: 0.026,
-                b: 0.034,
-                a: 1.0,
-            }
-        } else if camera_vp.is_some() {
-            wgpu::Color {
-                r: 0.1,
-                g: 0.1,
-                b: 0.15,
-                a: 1.0,
-            }
-        } else {
-            wgpu::Color {
-                r: 0.0,
-                g: 0.0,
-                b: 0.0,
-                a: 1.0,
-            }
-        };
-
         self.post.prepare(
             &self.ctx,
             vfs,
@@ -1092,6 +1104,7 @@ impl Renderer {
         }
         self.cpu.mark("Profiler counters");
         let content = view::Content {
+            graphics: &self.graphics,
             ctx: &self.ctx,
             scene: &self.scene,
             text: &self.text,
@@ -1166,31 +1179,54 @@ impl Renderer {
             reflections.stats.encode_ms += started.elapsed().as_secs_f64() * 1000.;
         }
         self.cpu.mark("Glass passes");
-        let (count, saved, prepare) = self.main_view.draw(
-            &content,
-            &mut encoder,
-            &frustum,
-            view::Output {
-                color: self.post.target(&view),
-                depth: &self.depth_view,
-                store_depth: !cfg!(any(target_os = "ios", target_os = "android"))
-                    || self.sampled_depth,
-                msaa: self.post.msaa.as_ref(),
-                clear: clear_color,
-                rect: clip.filter(|_| camera_vp.is_some()),
-                timestamps: content
-                    .timer
-                    .and_then(|t| t.pass(GpuStage::Scene, "", Work::default())),
-                capture: false,
-                reflection: None,
-                occlusion: self.glass.tests.as_ref().and_then(occlusion::Tests::active),
-            },
-        )?;
-        draws += count;
-        saved_draws += saved;
-        self.mesh_upload_ms += prepare;
+        if !reuse {
+            self.post.snapshot = None;
+            let (count, saved, prepare) = self.main_view.draw(
+                &content,
+                &mut encoder,
+                &frustum,
+                view::Output {
+                    color: self.post.target(&view),
+                    depth: &self.depth_view,
+                    store_depth: !cfg!(any(target_os = "ios", target_os = "android"))
+                        || self.sampled_depth,
+                    msaa: self.post.msaa.as_ref(),
+                    clear: clear_color,
+                    rect: clip.filter(|_| camera_vp.is_some()),
+                    timestamps: content
+                        .timer
+                        .and_then(|t| t.pass(GpuStage::Scene, "", Work::default())),
+                    capture: false,
+                    reflection: None,
+                    occlusion: self.glass.tests.as_ref().and_then(occlusion::Tests::active),
+                },
+            )?;
+            draws += count;
+            saved_draws += saved;
+            self.mesh_upload_ms += prepare;
 
-        self.counters.batching_ms = prepare;
+            self.counters.batching_ms = prepare;
+            if cacheable && self.post.active() {
+                self.post.snapshot = Some(super::camera_pass::Snapshot {
+                    overlay: None,
+                    vp: render_vp,
+                    eye: pos,
+                    rect: clip,
+                    clear: clear_color,
+                    params: self.post.params,
+                    graphics: self.graphics.source.clone(),
+                    lights: self.sources.global,
+                    meshes: self
+                        .scene
+                        .entity_meshes
+                        .iter()
+                        .map(|(&id, m)| {
+                            (id, m.vertex_buffer.clone(), m.revision, m.visible_in(false))
+                        })
+                        .collect(),
+                });
+            }
+        }
         self.cpu.mark("Main view");
         if camera_vp.is_some()
             && viewport.is_none()
@@ -1263,6 +1299,8 @@ impl Renderer {
         self.ctx
             .queue
             .submit(egui_staging.into_iter().chain(std::iter::once(main_cmd)));
+        #[cfg(not(target_arch = "wasm32"))]
+        self.graphics.exports(&self.ctx.device, &self.ctx.queue);
         self.cpu.mark("Submit");
         if let (Some(tests), Some(buffer)) = (self.glass.tests.as_mut(), visibility) {
             tests.submit(buffer, frame_start);
@@ -1327,6 +1365,12 @@ impl Renderer {
             adapter: self.ctx.adapter_name.clone(),
             ..Default::default()
         };
+        if staged
+            && let (Some(snapshot), Some(ui)) = (&mut self.post.snapshot, egui_output)
+            && ui.textures_delta.free.is_empty()
+        {
+            snapshot.overlay = Some((ui.screen_descriptor.pixels_per_point, ui.paint_jobs.clone()));
+        }
         self.cpu.mark("Frame cleanup");
         if let Some(frame) = frame {
             self.present(frame, web_time::Instant::now());

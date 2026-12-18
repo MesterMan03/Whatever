@@ -55,6 +55,7 @@ Object.assign(globalThis, {
   __readColumns: (request) => packet(native(5, request)),
   __commitColumns: (request, values) => native(6, request, values),
   __moveMany: (rows) => native(7, rows),
+  __graphicsWrite: (request, data) => native(8, request, data),
 });
 const api = sdk();
 const parse = JSON.parse;

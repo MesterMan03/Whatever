@@ -34,7 +34,7 @@ pub fn mod_data_root(game_id: &str, mod_id: &str) -> anyhow::Result<std::path::P
     Ok(base.join("Whatever").join(game_id).join(mod_id))
 }
 
-fn resolve_mod_data_path(
+pub(crate) fn resolve_mod_data_path(
     game_id: &str,
     mod_id: &str,
     path: &str,

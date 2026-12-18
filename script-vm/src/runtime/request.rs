@@ -23,6 +23,7 @@ pub enum HostRequest {
         value: f64,
     },
     MoveMany(Vec<u8>),
+    GraphicsWrite(Value, Vec<u8>),
 }
 
 pub enum HostReply {

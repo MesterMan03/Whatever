@@ -265,6 +265,11 @@ impl Turn {
                 self.charge((bytes.len() / 20).saturating_sub(1))?;
                 HostRequest::MoveMany(bytes)
             }
+            8 => {
+                let bytes = ctx.read_bytes(get(2)?, api::UINT8, 32 << 20)?;
+                self.charge(bytes.len() / 1024)?;
+                HostRequest::GraphicsWrite(serde_json::from_str(&text(1, 1024)?)?, bytes)
+            }
             _ => anyhow::bail!("unknown native operation"),
         };
         let HostReply::Bytes(data) = HOST.with(|f| f(request))? else {
@@ -273,7 +278,7 @@ impl Turn {
         ensure!(data.len() <= MAX_BUFFER, "oversized engine response");
         match op {
             2 | 7 => Ok(ctx.string(std::str::from_utf8(&data)?)),
-            3 | 6 => Ok(undefined()),
+            3 | 6 | 8 => Ok(undefined()),
             _ => ctx.bytes(&data),
         }
     }

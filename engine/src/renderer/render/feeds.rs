@@ -57,10 +57,18 @@ pub(super) struct Target {
     pub depth: wgpu::TextureView,
     binding: wgpu::BindGroup,
 }
+
 #[derive(Default)]
 pub(super) struct Feeds {
     sources: Vec<Source>,
+    had_surfaces: bool,
     pub targets: Vec<Target>,
+}
+
+impl Feeds {
+    pub(super) fn is_empty(&self) -> bool {
+        self.targets.is_empty() && self.sources.is_empty()
+    }
 }
 
 impl Renderer {
@@ -101,7 +109,13 @@ impl Renderer {
         rebind: bool,
     ) -> Vec<Frustum> {
         let feeds = &mut self.feeds;
-        if feeds.sources.is_empty() && feeds.targets.is_empty() {
+        // Clear old material slots once after the last published surface disappears.
+        let had_surfaces = std::mem::replace(&mut feeds.had_surfaces, self.graphics.has_surfaces());
+        if !had_surfaces
+            && !feeds.had_surfaces
+            && feeds.sources.is_empty()
+            && feeds.targets.is_empty()
+        {
             return Vec::new();
         }
         let mut visible = HashSet::new();
@@ -202,7 +216,8 @@ impl Renderer {
                 .targets
                 .iter()
                 .find(|cam| cam.name == name)
-                .map(|t| &t.binding);
+                .map(|t| &t.binding)
+                .or_else(|| self.graphics.surface(name));
             if slot.as_ref() != target {
                 *slot = target.cloned();
             }

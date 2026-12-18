@@ -37,21 +37,11 @@ struct Target {
 }
 impl Target {
     fn new(device: &wgpu::Device, bgl: &wgpu::BindGroupLayout, size: [u32; 2]) -> Self {
-        let [width, height] = size;
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("panel surface"),
-            size: wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: TARGET,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[SAMPLE],
-        });
+        let texture = super::gpu::Image::target(size, TARGET, 1, true).create(
+            device,
+            "panel surface",
+            &[SAMPLE],
+        );
         // Paint in egui's gamma space. Sample as linear colours, just like
         // the scene's other base-colour textures.
         let image = GpuTexture {
@@ -114,22 +104,15 @@ impl Painter {
             .gpu
             .update_buffers(device, queue, &mut commands, &jobs, &desc);
         {
-            let mut pass = commands
-                .begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("panel surface pass"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: &target.output,
-                        resolve_target: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                            store: wgpu::StoreOp::Store,
-                        },
-                    })],
-                    depth_stencil_attachment: None,
-                    timestamp_writes: None,
-                    occlusion_query_set: None,
-                })
-                .forget_lifetime();
+            let mut pass = super::gpu::Pass {
+                color: Some((
+                    &target.output,
+                    wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                )),
+                ..Default::default()
+            }
+            .begin(&mut commands, "panel surface pass")
+            .forget_lifetime();
             self.gpu.render(&mut pass, &jobs, &desc);
         }
         // Submit before another target can update the shared vertex buffers.
@@ -155,6 +138,7 @@ impl Renderer {
     /// Update live material sources before drawing a scene. RenderPoses and
     /// sync_render_transforms call this automatically in the game players.
     pub fn sync_panels(&mut self, world: &World, vfs: &dyn Vfs) {
+        self.graphics.source = world.graphics.clone();
         self.sync_camera_sources(world);
         let device = &self.ctx.device;
         let limit = device.limits().max_texture_dimension_2d;

@@ -135,20 +135,9 @@ fn depth_array(
     size: u32,
     layers: u32,
 ) -> (wgpu::Texture, wgpu::TextureView) {
-    let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("local shadow maps"),
-        size: wgpu::Extent3d {
-            width: size,
-            height: size,
-            depth_or_array_layers: layers,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: DEPTH,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-        view_formats: &[],
-    });
+    let mut image = super::gpu::Image::target([size, size], DEPTH, 1, true);
+    image.layers = layers;
+    let texture = image.create(device, "local shadow maps", &[]);
     let view = texture.create_view(&wgpu::TextureViewDescriptor {
         dimension: Some(wgpu::TextureViewDimension::D2Array),
         ..Default::default()
@@ -157,12 +146,12 @@ fn depth_array(
 }
 
 fn uniform(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
-    device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("local shadow transforms"),
+    super::gpu::buffer(
+        device,
+        "local shadow transforms",
         size,
-        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    })
+        wgpu::BufferUsages::UNIFORM,
+    )
 }
 
 impl Pipelines {
@@ -191,39 +180,28 @@ impl Pipelines {
         });
         let build = |instanced: bool| {
             let buffers = [Vertex::desc(), Instance::desc()];
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("local shadow pass"),
+            let mut state = super::gpu::depth_state(DEPTH, true, wgpu::CompareFunction::Less);
+            state.bias = wgpu::DepthBiasState {
+                constant: 2,
+                slope_scale: 1.25,
+                clamp: 0.,
+            };
+            super::gpu::Pipeline {
+                label: "local shadow pass",
                 layout: Some(&pipeline),
-                vertex: wgpu::VertexState {
-                    module: &source,
-                    entry_point: Some(if instanced {
-                        "local_position"
-                    } else {
-                        "world_position"
-                    }),
-                    buffers: &buffers[..if instanced { 2 } else { 1 }],
-                    compilation_options: Default::default(),
+                module: &source,
+                vertex: if instanced {
+                    "local_position"
+                } else {
+                    "world_position"
                 },
+                buffers: &buffers[..if instanced { 2 } else { 1 }],
                 fragment: None,
-                primitive: wgpu::PrimitiveState {
-                    cull_mode: None,
-                    ..Default::default()
-                },
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: DEPTH,
-                    depth_write_enabled: true,
-                    depth_compare: wgpu::CompareFunction::Less,
-                    stencil: Default::default(),
-                    bias: wgpu::DepthBiasState {
-                        constant: 2,
-                        slope_scale: 1.25,
-                        clamp: 0.,
-                    },
-                }),
-                multisample: Default::default(),
-                multiview: None,
-                cache: None,
-            })
+                primitive: Default::default(),
+                depth: Some(state),
+                samples: 1,
+            }
+            .create(device)
         };
         let faces = (0..FACES)
             .map(|i| {
@@ -349,26 +327,19 @@ impl ShadowMaps {
             ctx.queue
                 .write_buffer(&self.matrices, (i * 64) as u64, bytes);
             stats.upload_bytes += 128;
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("local shadow depth"),
-                color_attachments: &[],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &face.target,
-                    depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(1.),
-                        store: wgpu::StoreOp::Store,
-                    }),
-                    stencil_ops: None,
-                }),
-                timestamp_writes: timer.and_then(|t| {
+            let mut pass = super::gpu::Pass {
+                depth: Some((&face.target, 1.)),
+                store_depth: true,
+                timestamps: timer.and_then(|t| {
                     t.pass(
                         super::GpuStage::Shadow,
                         &format!("Face {}", i + 1),
                         super::Work::group(&draws),
                     )
                 }),
-                occlusion_query_set: None,
-            });
+                ..Default::default()
+            }
+            .begin(encoder, "local shadow depth");
             if let Some(buffer) = &face.stream.buffer {
                 pass.set_vertex_buffer(1, buffer.slice(..));
             }

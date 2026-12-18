@@ -60,6 +60,8 @@ export function guestFactory(module, host) {
         typed(() => host.webHostData(2, bytes(p, n, 65536), bytes(v, length, 800000)), length / 8),
       move_many: (p, n) =>
         typed(() => host.webHostData(3, empty, bytes(p, n, 65536 * 20)), n / 20),
+      graphics_write: (p, n, v, length) =>
+        typed(() => host.webHostData(4, bytes(p, n, 1024), bytes(v, length, 32 << 20)), 1 + Math.floor(length / 1024)),
     };
     guest = new WebAssembly.Instance(module, {
       whatever,
