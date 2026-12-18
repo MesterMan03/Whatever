@@ -1,0 +1,483 @@
+use super::{memory::Memory, program::Program, spec::*};
+use crate::vfs::Vfs;
+use anyhow::{Context, Result, ensure};
+use serde_json::{Value, json};
+use std::{collections::BTreeMap, sync::Arc};
+
+#[derive(Clone, Default)]
+pub(crate) struct Graphics(pub(super) Arc<BTreeMap<String, Arc<Owner>>>);
+
+#[derive(Clone, Default)]
+pub(super) struct Owner {
+    pub rows: BTreeMap<Id, Resource>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub export: Option<Arc<super::readback::Export>>,
+    next: Id,
+    bytes: usize,
+}
+
+#[derive(Clone)]
+pub(super) struct Resource {
+    pub spec: Arc<Spec>,
+    pub program: Option<Arc<Program>>,
+    pub data: Arc<Memory>,
+    pub enabled: bool,
+    pub revision: u64,
+    cost: usize,
+    gpu_written: bool,
+}
+
+impl Graphics {
+    pub(crate) fn same_snapshot(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
+    pub(crate) fn static_inputs(&self) -> bool {
+        self.0.values().all(|owner| {
+            owner.rows.values().all(|resource| {
+                !resource.enabled
+                    || match resource.spec.as_ref() {
+                        Spec::ComputePass(_) => false,
+                        Spec::RenderPass(pass) => {
+                            pass.main() || pass.update == Some(Update::Manual)
+                        }
+                        _ => true,
+                    }
+            })
+        })
+    }
+
+    #[cfg(test)]
+    pub fn test_bytes(&self, owner: &str, id: Id) -> Option<&[u8]> {
+        Some(
+            self.0
+                .get(owner)?
+                .rows
+                .get(&id)?
+                .data
+                .base
+                .as_ref()?
+                .as_slice(),
+        )
+    }
+    pub fn remove(&mut self, owner: &str) {
+        Arc::make_mut(&mut self.0).remove(owner);
+    }
+    #[cfg(test)]
+    pub fn command(&mut self, owner: &str, vfs: &dyn Vfs, request: Value) -> Result<Value> {
+        self.command_with_manifest(owner, None, vfs, request)
+    }
+    pub fn command_with_manifest(
+        &mut self,
+        owner: &str,
+        manifest: Option<&crate::mods::ModManifest>,
+        vfs: &dyn Vfs,
+        request: Value,
+    ) -> Result<Value> {
+        let action: Action = serde_json::from_value(request)?;
+        let owners = Arc::make_mut(&mut self.0);
+        let rows = Arc::make_mut(owners.entry(owner.into()).or_default());
+        match action {
+            Action::Create { descriptor } => {
+                ensure!(rows.rows.len() < 512, "graphics resource limit reached");
+                let id = rows
+                    .next
+                    .checked_add(1)
+                    .context("graphics handle limit reached")?;
+                if let Spec::Surface {
+                    name,
+                    texture,
+                    sampler,
+                } = &descriptor
+                {
+                    rows.check_surface(owner, name, *texture, *sampler)?;
+                }
+                let program = Program::load(owner, manifest, vfs, &descriptor)?.map(Arc::new);
+                let mut cost = descriptor.size()? + program.as_ref().map_or(0, |p| p.code.len());
+                if let Spec::RenderPass(p) = &descriptor
+                    && p.samples != 1
+                {
+                    ensure!(
+                        p.samples == 4 && p.depth.is_none(),
+                        "4x MSAA uses private depth"
+                    );
+                    let color = p.color.context("MSAA requires a color target")?;
+                    let [w, h] = rows.target(color, false)?;
+                    let Spec::Target(image) = rows.spec(color)? else {
+                        anyhow::bail!("missing resolve target");
+                    };
+                    cost += (w * h * (image.bpp() + 4) * p.samples) as usize;
+                }
+                ensure!(
+                    rows.bytes + cost <= 128 << 20,
+                    "graphics allocation limit reached"
+                );
+                let enabled = match &descriptor {
+                    Spec::RenderPass(p) => p.enabled,
+                    Spec::ComputePass(p) => p.enabled,
+                    _ => true,
+                };
+                rows.validate(id, &descriptor)?;
+                if let Spec::ComputePass(p) = &descriptor {
+                    let pipeline = rows.rows[&p.pipeline].spec.clone();
+                    for (&i, &kind) in p.bindings.iter().zip(pipeline.bindings()) {
+                        if kind == Binding::WriteStorage {
+                            rows.rows
+                                .get_mut(&i)
+                                .context("missing compute output")?
+                                .gpu_written = true;
+                        }
+                    }
+                }
+                rows.rows.insert(
+                    id,
+                    Resource {
+                        spec: Arc::new(descriptor),
+                        program,
+                        data: Arc::default(),
+                        enabled,
+                        revision: 0,
+                        cost,
+                        gpu_written: false,
+                    },
+                );
+                rows.bytes += cost;
+                rows.next = id;
+                return Ok(json!(id));
+            }
+            Action::LoadAsset { id, path } => {
+                let Spec::Buffer { size } = rows.spec(id)? else {
+                    anyhow::bail!("expected buffer");
+                };
+                let path = crate::vfs::VfsPath::parse(&path).context("expected mod://path.bin")?;
+                ensure!(
+                    path.mod_id == owner && path.path.ends_with(".bin"),
+                    "buffer assets must be .bin files in the calling mod"
+                );
+                let bytes = vfs.read(&path)?;
+                ensure!(bytes.len() == *size as usize, "buffer asset size mismatch");
+                self.upload(owner, json!({"id":id}), bytes)?;
+            }
+            Action::Destroy { id } => {
+                ensure!(
+                    !rows.rows.values().any(|r| r.spec.references(id)),
+                    "destroy dependent passes or surfaces first"
+                );
+                let old = rows.rows.remove(&id).context("unknown graphics resource")?;
+                rows.bytes -= old.cost;
+            }
+            Action::Draws { id, draws } => {
+                let Spec::RenderPass(original) = rows.spec(id)? else {
+                    anyhow::bail!("expected render pass")
+                };
+                let spec = Spec::RenderPass(RenderPass {
+                    draws,
+                    ..original.clone()
+                });
+                rows.validate(id, &spec)?;
+                rows.pass(id)?.spec = Arc::new(spec);
+            }
+            Action::Enable { id, enabled } => rows.pass(id)?.enabled = enabled,
+            Action::Invalidate { id } => rows.pass(id)?.revision += 1,
+        }
+        Ok(Value::Null)
+    }
+    pub fn upload(&mut self, owner: &str, request: Value, bytes: Vec<u8>) -> Result<()> {
+        let u: Upload = serde_json::from_value(request)?;
+        let rows = Arc::make_mut(
+            Arc::make_mut(&mut self.0)
+                .get_mut(owner)
+                .context("no graphics resources")?,
+        );
+        let spec = rows.spec(u.id)?;
+        let region = u.range(spec, bytes.len())?;
+        let size = spec.size()?;
+        let is_buffer = matches!(spec, Spec::Buffer { .. });
+        let (pitch, unit) = match spec {
+            Spec::Texture(i) => ((i.width * i.bpp()) as usize, i.bpp() as usize),
+            _ => (size, 1),
+        };
+        // No CPU shadow contains live compute output. A partial replacement could
+        // otherwise resurrect stale bytes when the bounded edit log compacts.
+        let gpu_written = rows.rows[&u.id].gpu_written;
+        ensure!(
+            !gpu_written || bytes.len() == size,
+            "compute output requires a full CPU replacement"
+        );
+        let remains_gpu_written = gpu_written && rows.writable(u.id);
+        let row = rows
+            .rows
+            .get_mut(&u.id)
+            .context("missing graphics resource")?;
+        row.gpu_written = remains_gpu_written;
+        Arc::make_mut(&mut row.data).write(region, bytes, size, pitch, unit, is_buffer);
+        Ok(())
+    }
+}
+impl Owner {
+    fn spec(&self, id: Id) -> Result<&Spec> {
+        Ok(&self
+            .rows
+            .get(&id)
+            .context("unknown graphics resource")?
+            .spec)
+    }
+    fn pass(&mut self, id: Id) -> Result<&mut Resource> {
+        let entry = self.rows.get_mut(&id).context("unknown graphics pass")?;
+        ensure!(
+            matches!(&*entry.spec, Spec::RenderPass(_) | Spec::ComputePass(_)),
+            "expected graphics pass"
+        );
+        Ok(entry)
+    }
+    fn writable(&self, id: Id) -> bool {
+        self.rows.values().any(|r| {
+            let Spec::ComputePass(pass) = &*r.spec else {
+                return false;
+            };
+            pass.bindings
+                .iter()
+                .zip(self.rows[&pass.pipeline].spec.bindings())
+                .any(|(&i, &t)| i == id && t == Binding::WriteStorage)
+        })
+    }
+    fn check_bindings(&self, pipeline: Id, ids: &[Id]) -> Result<&Program> {
+        let resource = self.rows.get(&pipeline).context("missing pipeline")?;
+        let program = resource.program.as_deref().context("expected pipeline")?;
+        let kinds = resource.spec.bindings();
+        ensure!(
+            ids.len() == kinds.len(),
+            "wrong number of graphics bindings"
+        );
+        for (n, (&id, &kind)) in ids.iter().zip(kinds).enumerate() {
+            let valid = match (self.spec(id)?, kind) {
+                (
+                    Spec::Buffer { size },
+                    Binding::Storage | Binding::WriteStorage | Binding::Uniform,
+                ) => {
+                    if kind == Binding::WriteStorage {
+                        ensure!(
+                            ids.iter().filter(|&&other| other == id).count() == 1,
+                            "aliased compute output"
+                        )
+                    }
+                    *size >= program.minimum[n] && (kind != Binding::Uniform || *size <= 65536)
+                }
+                (Spec::Texture(image) | Spec::Target(image), Binding::Texture) => {
+                    image.format != Format::Depth32Float
+                }
+                (Spec::Target(image), Binding::Depth) => image.format == Format::Depth32Float,
+                (Spec::Sampler { .. }, Binding::Sampler) => true,
+                _ => false,
+            };
+            ensure!(valid, "wrong resource or buffer size at binding {n}");
+        }
+        Ok(program)
+    }
+    fn target(&self, id: Id, depth: bool) -> Result<[u32; 2]> {
+        let Spec::Target(image) = self.spec(id)? else {
+            anyhow::bail!("expected render target")
+        };
+        ensure!(
+            depth == (image.format == Format::Depth32Float),
+            "wrong attachment format"
+        );
+        Ok([image.width, image.height])
+    }
+    fn validate(&self, id: Id, spec: &Spec) -> Result<()> {
+        match spec {
+            Spec::ComputePass(p) => self.check_compute(p)?,
+            Spec::RenderPass(p) => {
+                self.check_attachments(id, p)?;
+                ensure!(p.draws.len() <= 256, "too many draws");
+                let mut vertices = 0;
+                for draw in &p.draws {
+                    vertices += self.check_draw(id, p, draw)?;
+                }
+                ensure!(vertices <= 32 << 20, "pass exceeds vertex budget");
+            }
+            _ => return Ok(()),
+        }
+        let other_passes = self.rows.iter().filter(|(k, r)| {
+            **k != id && matches!(&*r.spec, Spec::ComputePass(_) | Spec::RenderPass(_))
+        });
+        ensure!(other_passes.count() < 64, "pass limit exceeded");
+        Ok(())
+    }
+
+    fn check_surface(&self, owner: &str, name: &str, texture: Id, sampler: Id) -> Result<()> {
+        ensure!(
+            name.len() <= 128
+                && name
+                    .split_once(':')
+                    .is_some_and(|(prefix, local)| prefix == owner && !local.is_empty()),
+            "surface name must be mod_id:name"
+        );
+        ensure!(
+            !self
+                .rows
+                .values()
+                .any(|r| matches!(&*r.spec,Spec::Surface{name:other,..} if other==name)),
+            "duplicate surface name"
+        );
+        ensure!(
+            matches!(self.spec(texture)?,Spec::Texture(image)|Spec::Target(image) if image.format!=Format::Depth32Float),
+            "surface requires a color image"
+        );
+        ensure!(
+            matches!(self.spec(sampler)?, Spec::Sampler { .. }),
+            "surface requires a sampler"
+        );
+        Ok(())
+    }
+
+    fn check_compute(&self, p: &ComputePass) -> Result<()> {
+        ensure!(
+            matches!(self.spec(p.pipeline)?, Spec::ComputePipeline { .. }),
+            "expected compute pipeline"
+        );
+        let program = self.check_bindings(p.pipeline, &p.bindings)?;
+        ensure!(
+            p.groups.iter().all(|n| (1..=65535).contains(n)),
+            "invalid compute group count"
+        );
+        let groups = p.groups.iter().map(|n| u64::from(*n)).product::<u64>();
+        ensure!(
+            groups * u64::from(program.threads) <= 16 << 20,
+            "compute work limit exceeded"
+        );
+        Ok(())
+    }
+
+    fn check_attachments(&self, id: Id, p: &RenderPass) -> Result<()> {
+        if p.main() {
+            ensure!(
+                p.update != Some(Update::Manual)
+                    && p.clear_color.is_none()
+                    && p.clear_depth.is_none(),
+                "main passes share scene clears and draw every frame"
+            );
+        }
+        ensure!(
+            p.clear_depth
+                .is_none_or(|d| (p.depth.is_some() || p.samples == 4) && (0.0..=1.0).contains(&d)),
+            "invalid clear depth"
+        );
+        ensure!(
+            p.clear_color
+                .is_none_or(|v| p.color.is_some() && v.iter().all(|c| c.is_finite())),
+            "invalid clear color"
+        );
+        let color = p.color.map(|c| self.target(c, false)).transpose()?;
+        let depth = p.depth.map(|d| self.target(d, true)).transpose()?;
+        ensure!(
+            color.is_none() || depth.is_none() || color == depth,
+            "mismatched render target sizes"
+        );
+        for target in [p.color, p.depth].into_iter().flatten() {
+            for (&other, r) in &self.rows {
+                if id == other || matches!(&*r.spec, Spec::Surface { .. }) {
+                    continue;
+                }
+                if let Spec::RenderPass(q) = r.spec.as_ref() {
+                    ensure!(
+                        q.depth != Some(target) && q.color != Some(target),
+                        "render target already has a writer"
+                    );
+                    if q.main() {
+                        continue;
+                    }
+                }
+                ensure!(
+                    other > id || !r.spec.references(target),
+                    "create the producer before its consumer"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    fn check_draw(&self, id: Id, p: &RenderPass, draw: &Draw) -> Result<u64> {
+        let Spec::Pipeline(pipe) = self.spec(draw.pipeline)? else {
+            anyhow::bail!("expected render pipeline")
+        };
+        let program = self.check_bindings(draw.pipeline, &draw.bindings)?;
+        ensure!(
+            p.main() || !program.lighting,
+            "scene lighting requires a main pass"
+        );
+        ensure!(
+            !p.main() && p.color.is_none() || program.fragment,
+            "missing fragment entry point"
+        );
+        for &input in &draw.bindings {
+            ensure!(
+                Some(input) != p.color && Some(input) != p.depth,
+                "render pass cannot sample its own attachment"
+            );
+            if !p.main() && matches!(self.spec(input)?, Spec::Target(_)) {
+                let later = self
+                    .rows
+                    .range((std::ops::Bound::Excluded(id), std::ops::Bound::Unbounded));
+                let late_writer = later.into_iter().any(|(_, r)| {
+                    matches!(r.spec.as_ref(),
+                       Spec::RenderPass(q) if q.depth==Some(input)||q.color==Some(input)
+                    )
+                });
+                ensure!(!late_writer, "create the producer before its consumer");
+            }
+        }
+        self.check_ranges(pipe, draw)
+    }
+
+    fn check_ranges(&self, pipe: &Pipeline, draw: &Draw) -> Result<u64> {
+        let (count, end_v) = match (draw.vertex_count, &draw.indices) {
+            (Some(count), None) => (
+                count,
+                draw.first_vertex
+                    .checked_add(count)
+                    .context("vertex range overflow")?,
+            ),
+            (None, Some(indices)) if draw.first_vertex == 0 => {
+                let Spec::Buffer { size } = self.spec(indices.buffer)? else {
+                    anyhow::bail!("expected index buffer")
+                };
+                let end = indices
+                    .first
+                    .checked_add(indices.count)
+                    .context("index range overflow")?;
+                ensure!(
+                    end <= size / indices.format().byte_size() as u32,
+                    "draw reads past index buffer end"
+                );
+                // Indexed fetches can be produced entirely on the GPU. WebGPU bounds
+                // checks those fetches against each bound vertex buffer.
+                (indices.count, 1)
+            }
+            _ => anyhow::bail!("supply either vertexCount or indices"),
+        };
+        ensure!(count > 0 && draw.instance_count > 0, "empty draw");
+        let end_i = draw
+            .first_instance
+            .checked_add(draw.instance_count)
+            .context("instance range overflow")?;
+        ensure!(
+            draw.buffers.len() == pipe.buffers.len(),
+            "wrong vertex buffer count"
+        );
+        for (&buffer, layout) in draw.buffers.iter().zip(&pipe.buffers) {
+            let Spec::Buffer { size } = self.spec(buffer)? else {
+                anyhow::bail!("expected vertex buffer")
+            };
+            let end = if layout.step_mode == Some(Step::Instance) {
+                end_i
+            } else {
+                end_v
+            };
+            ensure!(end <= size / layout.stride, "draw reads past buffer end");
+        }
+        let vertices = u64::from(count) * u64::from(draw.instance_count);
+        ensure!(vertices <= 16 << 20, "draw exceeds vertex budget");
+        Ok(vertices)
+    }
+}
