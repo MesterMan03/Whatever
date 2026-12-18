@@ -42,6 +42,13 @@ test("native presentation components preserve their scene field names and own th
   expect(panel.order).toBe(2);
   expect(hostComponent(panel.id, panel)).toMatchObject({ fontSize: 16, borderWidth: 3, surfaceScale: 2 });
   expect(typeof Scene.addScreenPanel).toBe("function");
+  const icon = new C.ScreenPanel({ cornerRadius: 7, paths: [[[0, 0], [1, 1]]], strokeWidth: 2 });
+  expect(hostComponent(icon.id, icon)).toMatchObject({ cornerRadius: 7, paths: icon.paths, strokeWidth: 2 });
+  const shape = new C.MeshRenderer({
+    shader: "demo://mesh.wgsl",
+    geometry: { vertices: [[0, 0, 0, 0, 0, 0, 1, 0], [0, 0, 1, 0, 1, 0, 1, 0], [1, 0, 0, 1, 0, 0, 1, 0]], indices: [0, 1, 2], doubleSided: true },
+  });
+  expect(hostComponent(shape.id, shape)).toMatchObject({ geometry: shape.geometry });
   const beam = new C.SpotLight({ outerDegrees: 34, mode: "mixed", shadows: true });
   expect(hostComponent(beam.id, beam)).toMatchObject({ outerDegrees: 34, mode: "mixed", shadows: true });
   expect(new C.PointLight().shadows).toBe(false);

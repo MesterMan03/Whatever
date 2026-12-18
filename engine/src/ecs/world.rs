@@ -767,6 +767,7 @@ mod presentation_tests {
             id.index,
             MeshRenderer {
                 mesh: "demo://door.glb".into(),
+                geometry: None,
                 shader: "demo://door.wgsl".into(),
                 texture: None,
                 scene: None,

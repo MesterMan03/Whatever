@@ -15,9 +15,9 @@ pub use components::{
     AmbientLight, COMPONENT_AMBIENT_LIGHT, COMPONENT_DIRECTIONAL_LIGHT, COMPONENT_LIGHT_VOLUME,
     COMPONENT_MESH_RENDERER, COMPONENT_POINT_LIGHT, COMPONENT_SPOT_LIGHT,
     COMPONENT_SPRITE_RENDERER, COMPONENT_TEXT_RENDERER, COMPONENT_TRANSFORM, CameraComponent,
-    CameraTarget, DirectionalLight, LightMode, LightVolume, MeshRenderer, MistVolume, PointLight,
-    ReflectionQuality, ReflectionSettings, SpotLight, SpriteRenderer, TextRenderer, Transform,
-    ViewVisibility, VolumetricQuality,
+    CameraTarget, DirectionalLight, LightMode, LightVolume, MeshGeometry, MeshRenderer, MistVolume,
+    PointLight, ReflectionQuality, ReflectionSettings, SpotLight, SpriteRenderer, TextRenderer,
+    Transform, ViewVisibility, VolumetricQuality,
 };
 pub use components::{COMPONENT_RIGID_BODY_STATE, RigidBodyState};
 pub use components::{COMPONENT_SCREEN_PANEL, ScreenPanel, TextAlign};

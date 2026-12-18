@@ -730,6 +730,8 @@ impl Editor {
                 changed |= color_field(ui, data, "background", "Background", true, [0.; 4]);
                 changed |= color_field(ui, data, "border", "Border", true, [1.; 4]);
                 changed |= boolean(ui, data, "circle", "Circular background", false);
+                changed |= number(ui, data, "cornerRadius", "Corner radius", 0., 0.0..=255.);
+                changed |= number(ui, data, "strokeWidth", "Path stroke", 1., 0.0..=64.);
                 changed |= number(ui, data, "borderWidth", "Border width", 0., 0.0..=1024.);
                 changed |= number(ui, data, "padding", "Padding", 8., 0.0..=1024.);
                 let mut text = data["text"].as_str().unwrap_or("").to_owned();

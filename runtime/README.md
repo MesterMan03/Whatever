@@ -348,6 +348,10 @@ Prefer direct field access on built-in components. Individual scalar, text and a
 
 ### `BuiltInComponents.MeshRenderer`
 
+- `entity.hasComponent("core:mesh_renderer")` checks presence without reading the mesh
+
+- `geometry?: BuiltInComponents.MeshGeometry` for [inline indexed triangles](../docs/scripting/renderers.md#procedural-meshes)
+
 - `cameraFeed: string | null`
 - `visibility: "both" | "main" | "camera"`
 - `bakeOccluder: boolean`
@@ -409,7 +413,7 @@ Omnidirectional point light. Position comes from `core:transform`.
 
 ### `BuiltInComponents.ScreenPanel`
 
-- `new BuiltInComponents.ScreenPanel({ surfaceScale?, anchor?, offset?, size?, text?, color?, background?, border?, borderWidth?, circle?, padding?, fontSize?, monospace?, align?, order? })` for `core:screen_panel`
+- `new BuiltInComponents.ScreenPanel({ surfaceScale?, anchor?, offset?, size?, text?, color?, background?, border?, borderWidth?, cornerRadius?, circle?, paths?, strokeWidth?, padding?, fontSize?, monospace?, align?, order? })` for `core:screen_panel`
 
 ### `BuiltInComponents.SpotLight`
 

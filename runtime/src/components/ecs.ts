@@ -334,8 +334,15 @@ export namespace BuiltInComponents {
     }
   }
 
+  /** Each vertex is [x, y, z, u, v, nx, ny, nz]. Indices are zero-based. */
+  export type MeshGeometry = {
+    vertices: [number, number, number, number, number, number, number, number][];
+    indices: number[];
+    doubleSided?: boolean;
+  };
+
   /**
-   * MeshRenderer component.  Renders arbitrary geometry loaded from a mesh file.
+   * MeshRenderer component. Renders a mesh file or inline indexed geometry.
    *
    * Supported mesh formats (detected by file extension):
    * - `.json`        — `{"vertices":[[x,y,z,u,v],...], "indices":[...]}`
@@ -348,8 +355,10 @@ export namespace BuiltInComponents {
     bakeOccluder: boolean;
     /** Cast opaque shadows for lights with live shadow maps. */
     castShadows: boolean;
-    /** VFS path to the mesh file. */
+    /** VFS mesh used when geometry is absent. */
     mesh: string;
+    /** Local indexed triangles, for small procedural objects. */
+    geometry?: MeshGeometry;
     /** VFS path to a WGSL shader that satisfies the engine shader contract. */
     shader: string;
     /** Optional name of a scene in a glTF asset. */
@@ -362,6 +371,7 @@ export namespace BuiltInComponents {
     constructor(
       init: ViewOptions & {
         mesh?: string;
+        geometry?: MeshGeometry;
         bakeOccluder?: boolean;
         castShadows?: boolean;
         shader: string;
@@ -370,6 +380,7 @@ export namespace BuiltInComponents {
       },
     ) {
       this.mesh = init.mesh ?? "";
+      if (init.geometry) this.geometry = init.geometry;
       this.cameraFeed = init.cameraFeed ?? null;
       this.visibility = init.visibility ?? "both";
       this.bakeOccluder = init.bakeOccluder ?? false;
@@ -738,6 +749,11 @@ export namespace BuiltInComponents {
     background?: [number, number, number, number];
     border?: [number, number, number, number];
     borderWidth?: number;
+    /** Rounded fill and inside border, in virtual units. */
+    cornerRadius?: number;
+    /** Open polylines in normalized panel coordinates. Uses color and strokeWidth. */
+    paths?: [number, number][][];
+    strokeWidth?: number;
     /** Inscribe a circular fill and border in the panel. Layout stays rectangular. */
     circle?: boolean;
     padding?: number;
@@ -751,7 +767,7 @@ export namespace BuiltInComponents {
     align?: "left" | "center" | "right";
     order?: number;
   };
-  /** Passive 2D text, circles and rectangles, in a 720-unit-high viewport. Parent
+  /** Passive 2D text, line art, circles and rectangles, in a 720-unit-high viewport. Parent
    * directly to another panel for local coordinates, clipping and stacking. */
   export class ScreenPanel implements NativeComponentData {
     readonly id = SCREEN_PANEL_ID;
@@ -765,6 +781,9 @@ export namespace BuiltInComponents {
     border: [number, number, number, number];
     borderWidth: number;
     circle: boolean;
+    cornerRadius: number;
+    paths?: [number, number][][];
+    strokeWidth: number;
     padding: number;
     fontSize: number;
     font: string;
@@ -784,6 +803,9 @@ export namespace BuiltInComponents {
       this.border = init.border ?? [1, 1, 1, 1];
       this.borderWidth = init.borderWidth ?? 0;
       this.circle = init.circle ?? false;
+      this.cornerRadius = init.cornerRadius ?? 0;
+      if (init.paths) this.paths = init.paths;
+      this.strokeWidth = init.strokeWidth ?? 1;
       this.padding = init.padding ?? 8;
       this.fontSize = init.fontSize ?? 18;
       this.font = init.font ?? "";
@@ -892,7 +914,8 @@ export interface ComponentSetRegistry {
   };
   [BuiltInComponents.CAMERA_ID]: BuiltInComponents.CameraOptions;
   [BuiltInComponents.MESH_RENDERER_ID]: BuiltInComponents.ViewOptions & {
-    mesh: string;
+    mesh?: string;
+    geometry?: BuiltInComponents.MeshGeometry;
     bakeOccluder?: boolean;
     castShadows?: boolean;
     shader: string;
@@ -1144,6 +1167,10 @@ export class Entity {
   hasComponent(selector: Selector): boolean {
     const kind = selectorId(selector);
     if (kind === "core:entity" || kind === "core:world_transform") return this.exists;
+    // A mesh may contain thousands of inline vertices. Checking for a
+    // renderer in a frame loop must not marshal the full component.
+    if (kind === "core:mesh_renderer")
+      return _native("component_row", { id: this.id, kind, presenceOnly: true }) !== null;
     return _readComponentRow(this.id, kind) !== null;
   }
   getTags(): readonly string[] {

@@ -1025,6 +1025,17 @@ impl Simulation {
                     return Ok(serde_json::Value::Null);
                 };
                 let kind = request["kind"].as_str().context("invalid component type")?;
+                if kind == "core:mesh_renderer" && request["presenceOnly"] == true {
+                    return Ok(
+                        if self.world.allocator.is_alive(&id)
+                            && self.world.mesh_renderers.contains_key(&id.index)
+                        {
+                            serde_json::Value::Bool(true)
+                        } else {
+                            serde_json::Value::Null
+                        },
+                    );
+                }
                 if kind == "core:world_transform" {
                     let Some(pose) = self.world.script_world_pose(id) else {
                         return Ok(serde_json::Value::Null);

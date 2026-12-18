@@ -53,6 +53,10 @@ pub struct ScreenPanel {
     pub border: [f32; 4],
     pub border_width: f32,
     pub circle: bool,
+    pub corner_radius: f32,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub paths: Vec<Vec<[f32; 2]>>,
+    pub stroke_width: f32,
     pub padding: f32,
     pub font_size: f32,
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -77,6 +81,9 @@ impl Default for ScreenPanel {
             border: [1.; 4],
             border_width: 0.,
             circle: false,
+            corner_radius: 0.,
+            paths: Vec::new(),
+            stroke_width: 1.,
             padding: 8.,
             font_size: 18.,
             font: String::new(),
@@ -144,7 +151,44 @@ pub struct SpriteRenderer {
 
 pub const COMPONENT_MESH_RENDERER: &str = "core:mesh_renderer";
 
-/// Renders arbitrary geometry loaded from a mesh file.
+/// A small local-space triangle list. Snapshots share it until explicitly replaced.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MeshGeometry {
+    pub vertices: Vec<[f32; 8]>,
+    pub indices: Vec<u32>,
+    pub double_sided: bool,
+}
+
+impl<'de> Deserialize<'de> for MeshGeometry {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Data {
+            vertices: Vec<[f32; 8]>,
+            indices: Vec<u32>,
+            #[serde(default)]
+            double_sided: bool,
+        }
+        let data = Data::deserialize(deserializer)?;
+        let count = data.vertices.len();
+        if !(3..=65536).contains(&count)
+            || !(3..=393216).contains(&data.indices.len())
+            || !data.indices.len().is_multiple_of(3)
+            || data.indices.iter().any(|&i| i as usize >= count)
+            || data.vertices.iter().flatten().any(|x| !x.is_finite())
+        {
+            return Err(serde::de::Error::custom("invalid indexed mesh geometry"));
+        }
+        Ok(Self {
+            vertices: data.vertices,
+            indices: data.indices,
+            double_sided: data.double_sided,
+        })
+    }
+}
+
+/// Renders arbitrary geometry loaded from a mesh file or supplied inline.
 ///
 /// The mesh file format is detected from the file extension:
 /// - `.json` — `{"vertices":[[x,y,z,u,v],...], "indices":[...]}`
@@ -152,8 +196,11 @@ pub const COMPONENT_MESH_RENDERER: &str = "core:mesh_renderer";
 /// - Self-contained GLB / glTF 2.0 static scenes, including embedded base colors.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct MeshRenderer {
-    /// VFS path to the mesh file.
+    /// VFS path to the mesh file, used when geometry is absent.
+    #[serde(default)]
     pub mesh: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub geometry: Option<std::sync::Arc<MeshGeometry>>,
     /// Opt in immovable shadow casters for offline light volumes.
     #[serde(default, rename = "bakeOccluder")]
     pub bake_occluder: bool,

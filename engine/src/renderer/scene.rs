@@ -109,6 +109,7 @@ pub struct MeshDrawable {
     pub(super) visibility: ViewVisibility,
     mirrored: bool,
     pub texture_path: Option<String>,
+    inline: Option<Arc<crate::ecs::MeshGeometry>>,
     pub mesh_path: String,
     pub scene_name: Option<String>,
     pub shader_path: String,
@@ -330,7 +331,38 @@ impl Scene {
             && drawable.mode == mode
             && drawable.shader_path == mesh_renderer.shader
             && drawable.reflection == reflection
+            && match (&drawable.inline, &mesh_renderer.geometry) {
+                (None, None) => true,
+                (Some(old), Some(new)) => {
+                    Arc::ptr_eq(old, new)
+                        || (mode == Mode::Cpu
+                            && old.vertices.len() == new.vertices.len()
+                            && old.double_sided == new.double_sided
+                            && old.indices == new.indices)
+                }
+                _ => false,
+            }
         {
+            // Deforming a fixed topology only replaces the vertex upload. Keep
+            // the index buffer, materials and pipelines alive across edits.
+            if let (Some(old), Some(new)) = (&drawable.inline, &mesh_renderer.geometry)
+                && !Arc::ptr_eq(old, new)
+            {
+                drawable.source = Arc::new(super::mesh::inline_vertices(new));
+                drawable.geometry = Arc::new(planar::Source::new(new.indices.clone(), Vec::new()));
+                drawable.inline = Some(new.clone());
+                drawable.source_bounds = Bounds::from_vertices(&drawable.source);
+                drawable.local_bounds = drawable.source_bounds.filter(|_| culling);
+                drawable.reflection_bounds =
+                    drawable.source_bounds.and_then(|b| b.transform(transform));
+                drawable.world_bounds = drawable.reflection_bounds.filter(|_| culling);
+                drawable.dirty = true;
+                drawable.revision = drawable.revision.wrapping_add(1);
+                drawable.shadow_stamp = caster_stamp(casts);
+                if !self.panes.is_empty() {
+                    self.pending_reflection_meshes.insert(entity_idx);
+                }
+            }
             if drawable.feed != mesh_renderer.camera_feed {
                 drawable.feed.clone_from(&mesh_renderer.camera_feed);
                 drawable.feed_material = None;
@@ -353,11 +385,17 @@ impl Scene {
             return Ok(());
         }
 
-        // Ensure the CPU mesh is cached.
+        // Procedural objects have an entity lifetime. Never put successive edits
+        // into the VFS asset cache or alias two objects that share a fallback.
         let key = (mesh_renderer.mesh.clone(), mesh_renderer.scene.clone());
-        if !self.mesh_cpu_cache.contains_key(&key) {
-            let cpu = load_mesh_scene(vfs, &mesh_renderer.mesh, mesh_renderer.scene.as_deref())
-                .map_err(|e| anyhow::anyhow!("load mesh '{}': {e:#}", mesh_renderer.mesh))?;
+        let mut transient = None;
+        if mesh_renderer.geometry.is_some() || !self.mesh_cpu_cache.contains_key(&key) {
+            let cpu = if let Some(data) = &mesh_renderer.geometry {
+                super::mesh::CpuMesh::inline(data)?
+            } else {
+                load_mesh_scene(vfs, &mesh_renderer.mesh, mesh_renderer.scene.as_deref())
+                    .map_err(|e| anyhow::anyhow!("load mesh '{}': {e:#}", mesh_renderer.mesh))?
+            };
             let limit = device.limits().max_buffer_size;
             anyhow::ensure!(
                 (cpu.vertices.len() as u64) * std::mem::size_of::<Vertex>() as u64 <= limit
@@ -391,22 +429,27 @@ impl Scene {
                     back_cull: !cpu.materials[p.material].double_sided,
                 })
                 .collect();
-            self.mesh_cpu_cache.insert(
-                key.clone(),
-                CachedMesh {
-                    bind_pose: None,
-                    bounds: Bounds::from_vertices(&cpu.vertices),
-                    vertices: Arc::new(cpu.vertices),
-                    geometry: Arc::new(planar::Source::new(cpu.indices, cpu.skins)),
-                    index_buffers: [None, None],
-                    local_buffer: None,
-                    batches,
-                    materials: materials.into(),
-                },
-            );
+            let entry = CachedMesh {
+                bind_pose: None,
+                bounds: Bounds::from_vertices(&cpu.vertices),
+                vertices: Arc::new(cpu.vertices),
+                geometry: Arc::new(planar::Source::new(cpu.indices, cpu.skins)),
+                index_buffers: [None, None],
+                local_buffer: None,
+                batches,
+                materials: materials.into(),
+            };
+            if mesh_renderer.geometry.is_some() {
+                transient = Some(entry);
+            } else {
+                self.mesh_cpu_cache.insert(key.clone(), entry);
+            }
         }
 
-        let cached = self.mesh_cpu_cache.get_mut(&key).expect("just inserted");
+        let cached = transient
+            .as_mut()
+            .or_else(|| self.mesh_cpu_cache.get_mut(&key))
+            .expect("just inserted");
         if mode == Mode::Cpu && cached.bind_pose.is_none() && !cached.geometry.skins.is_empty() {
             cached.bind_pose = gpu::Input::new(device, &cached.vertices, &cached.geometry.skins);
         }
@@ -533,6 +576,7 @@ impl Scene {
                 visibility: mesh_renderer.visibility,
                 mirrored,
                 texture_path: mesh_renderer.texture.clone(),
+                inline: mesh_renderer.geometry.clone(),
                 mesh_path: mesh_renderer.mesh.clone(),
                 scene_name: mesh_renderer.scene.clone(),
                 shader_path: mesh_renderer.shader.clone(),

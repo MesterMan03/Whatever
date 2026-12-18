@@ -33,7 +33,25 @@ pub struct MeshMaterial {
     pub wrap: [wgpu::AddressMode; 2],
 }
 
+pub(super) fn inline_vertices(data: &crate::ecs::MeshGeometry) -> Vec<Vertex> {
+    data.vertices
+        .iter()
+        .map(|&[x, y, z, u, v, nx, ny, nz]| Vertex {
+            position: [x, y, z],
+            tex_coords: [u, v],
+            normal: [nx, ny, nz],
+            color: [1.; 4],
+        })
+        .collect()
+}
+
 impl CpuMesh {
+    pub(super) fn inline(data: &crate::ecs::MeshGeometry) -> anyhow::Result<Self> {
+        let mut mesh = Self::plain(inline_vertices(data), data.indices.clone())?;
+        mesh.materials[0].double_sided = data.double_sided;
+        Ok(mesh)
+    }
+
     fn plain(vertices: Vec<Vertex>, indices: Vec<u32>) -> anyhow::Result<Self> {
         anyhow::ensure!(
             !indices.is_empty() && indices.len().is_multiple_of(3),
@@ -97,12 +115,18 @@ struct MeshJson {
     /// `[0, 0, 1]`) or `[x, y, z, u, v, nx, ny, nz]` (8 floats with explicit normal).
     vertices: Vec<Vec<f32>>,
     indices: Vec<u32>,
+    #[serde(default, rename = "doubleSided")]
+    double_sided: bool,
 }
 
 fn load_json(vfs: &dyn Vfs, path: &str) -> anyhow::Result<CpuMesh> {
     let bytes = read_vfs(vfs, path)?;
+    parse_json(&bytes, path)
+}
+
+fn parse_json(bytes: &[u8], path: &str) -> anyhow::Result<CpuMesh> {
     let json: MeshJson =
-        serde_json::from_slice(&bytes).with_context(|| format!("parsing mesh JSON '{path}'"))?;
+        serde_json::from_slice(bytes).with_context(|| format!("parsing mesh JSON '{path}'"))?;
     let vertices = json
         .vertices
         .iter()
@@ -123,7 +147,9 @@ fn load_json(vfs: &dyn Vfs, path: &str) -> anyhow::Result<CpuMesh> {
             })
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
-    CpuMesh::plain(vertices, json.indices)
+    let mut mesh = CpuMesh::plain(vertices, json.indices)?;
+    mesh.materials[0].double_sided = json.double_sided;
+    Ok(mesh)
 }
 
 // --- OBJ ---------------------------------------------------------------------
@@ -210,4 +236,56 @@ fn read_vfs(vfs: &dyn Vfs, path: &str) -> anyhow::Result<Vec<u8>> {
         VfsPath::parse(path).ok_or_else(|| anyhow::anyhow!("invalid VFS path: '{path}'"))?;
     vfs.read(&vfs_path)
         .with_context(|| format!("reading mesh '{path}'"))
+}
+
+#[cfg(test)]
+mod inline_tests {
+    use super::*;
+    use crate::ecs::MeshRenderer;
+    use serde_json::json;
+
+    #[test]
+    fn json_round_trip_preserves_two_sided_geometry() -> anyhow::Result<()> {
+        let geometry = crate::ecs::MeshGeometry {
+            vertices: vec![
+                [0., 0., 0., 0., 0., 0., 1., 0.],
+                [0., 0., 1., 0., 1., 0., 1., 0.],
+                [1., 0., 0., 1., 0., 0., 1., 0.],
+            ],
+            indices: vec![0, 1, 2],
+            double_sided: true,
+        };
+        let mesh = parse_json(&serde_json::to_vec(&geometry)?, "sheet.json")?;
+        assert!(mesh.materials[0].double_sided);
+        assert_eq!(mesh.indices, geometry.indices);
+        let old = json!({"vertices": geometry.vertices, "indices": geometry.indices});
+        assert!(!parse_json(&serde_json::to_vec(&old)?, "old.json")?.materials[0].double_sided);
+        Ok(())
+    }
+
+    #[test]
+    fn indexed_surface_is_validated_and_keeps_its_winding() -> anyhow::Result<()> {
+        let mut row = json!({"shader":"test://sheet.wgsl","geometry":{
+            "vertices":[[0,0,0,0,0,0,1,0],[0,0,1,0,1,0,1,0],[1,0,0,1,0,0,1,0]],
+            "indices":[0,1,2], "doubleSided":true,
+        }});
+        let m: MeshRenderer = serde_json::from_value(row.clone())?;
+        let geometry = m.geometry.context("missing inline data")?;
+        let cpu = CpuMesh::inline(&geometry)?;
+        assert_eq!(cpu.vertices[1].position, [0., 0., 1.]);
+        assert_eq!(cpu.vertices[1].tex_coords, [0., 1.]);
+        assert_eq!(cpu.vertices[1].normal, [0., 1., 0.]);
+        assert_eq!(cpu.indices, [0, 1, 2]);
+        assert!(cpu.materials[0].double_sided);
+        for invalid in [
+            json!([]),
+            json!([0, 1]),
+            json!([1, 2, 3]),
+            json!([-1, 0, 1]),
+        ] {
+            row["geometry"]["indices"] = invalid;
+            assert!(serde_json::from_value::<MeshRenderer>(row.clone()).is_err());
+        }
+        Ok(())
+    }
 }

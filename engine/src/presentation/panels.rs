@@ -184,6 +184,59 @@ fn draw_screen_panels(painter: &Painter, viewport: Rect, world: &World) {
     );
 }
 
+// Interpolate the two edge colours across the rounded silhouette. Only
+// rounded gradients need a custom mesh. Solid rectangles use egui's AA.
+fn gradient(painter: &Painter, rect: Rect, radius: f32, left: Color32, right: Color32) {
+    let mut mesh = egui::Mesh::default();
+    if radius <= 0. {
+        mesh.colored_vertex(rect.left_top(), left);
+        mesh.colored_vertex(rect.right_top(), right);
+        mesh.colored_vertex(rect.right_bottom(), right);
+        mesh.colored_vertex(rect.left_bottom(), left);
+        mesh.add_triangle(0, 1, 2);
+        mesh.add_triangle(0, 2, 3);
+    } else {
+        let shade = |x: f32| {
+            let t = ((x - rect.left()) / rect.width()).clamp(0., 1.);
+            let lerp = |a: u8, b: u8| ((1. - t) * a as f32 + t * b as f32).round() as u8;
+            Color32::from_rgba_premultiplied(
+                lerp(left.r(), right.r()),
+                lerp(left.g(), right.g()),
+                lerp(left.b(), right.b()),
+                lerp(left.a(), right.a()),
+            )
+        };
+        let centers = rect.shrink(radius);
+        let corners = [
+            centers.right_bottom(),
+            centers.left_bottom(),
+            centers.left_top(),
+            centers.right_top(),
+        ];
+        let aa = (1. / painter.ctx().pixels_per_point()).min(radius);
+        let steps = (radius.sqrt().ceil() as usize * 2).clamp(4, 24);
+        let count = (steps + 1) * 4;
+        mesh.colored_vertex(rect.center(), shade(rect.center().x));
+        for (i, corner) in corners.into_iter().enumerate() {
+            for j in 0..=steps {
+                let angle = std::f32::consts::FRAC_PI_2 * (i as f32 + j as f32 / steps as f32);
+                let d = egui::Vec2::angled(angle);
+                let p = corner + d * (radius - aa * 0.5);
+                mesh.colored_vertex(p, shade(p.x));
+                mesh.colored_vertex(p + d * aa, Color32::TRANSPARENT);
+            }
+        }
+        for i in 0..count {
+            let a = 1 + (2 * i) as u32;
+            let b = 1 + (2 * ((i + 1) % count)) as u32;
+            mesh.add_triangle(0, a, b);
+            mesh.add_triangle(a, a + 1, b);
+            mesh.add_triangle(b, a + 1, b + 1);
+        }
+    }
+    painter.add(mesh);
+}
+
 fn paint_panel(
     painter: &Painter,
     families: &[egui::FontFamily],
@@ -195,6 +248,7 @@ fn paint_panel(
     let rect = frame.rect;
     let half = rect.width().min(rect.height()) * 0.5;
     let border = (panel.border_width * scale).clamp(0., half);
+    let radius = (panel.corner_radius * scale).clamp(0., half);
     if panel.circle {
         painter.circle(
             rect.center(),
@@ -203,24 +257,40 @@ fn paint_panel(
             Stroke::new(border, color(panel.border)),
         );
     } else if let Some(end) = panel.background_end {
-        let mut m = egui::Mesh::default();
-        m.colored_vertex(rect.left_top(), color(panel.background));
-        m.colored_vertex(rect.right_top(), color(end));
-        m.colored_vertex(rect.right_bottom(), color(end));
-        m.colored_vertex(rect.left_bottom(), color(panel.background));
-        m.add_triangle(0, 1, 2);
-        m.add_triangle(0, 2, 3);
-        painter.add(m);
+        gradient(&painter, rect, radius, color(panel.background), color(end));
     } else if panel.background[3] > 0. {
-        painter.rect_filled(rect, 0., color(panel.background));
+        painter.rect_filled(rect, radius, color(panel.background));
     }
     if !panel.circle && border > 0. && panel.border[3] > 0. {
         painter.rect_stroke(
             rect,
-            0.,
+            radius,
             Stroke::new(border, color(panel.border)),
             StrokeKind::Inside,
         );
+    }
+    if !panel.paths.is_empty() && panel.stroke_width > 0. && panel.color[3] > 0. {
+        let stroke = Stroke::new(
+            (panel.stroke_width * scale).min(half * 2.),
+            color(panel.color),
+        );
+        for path in panel.paths.iter().take(32) {
+            let points: Vec<_> = path
+                .iter()
+                .take(128)
+                .filter_map(|&[x, y]| {
+                    let p = rect.min
+                        + vec2(
+                            x.clamp(0., 1.) * rect.width(),
+                            y.clamp(0., 1.) * rect.height(),
+                        );
+                    p.is_finite().then_some(p)
+                })
+                .collect();
+            if points.len() >= 2 {
+                painter.add(egui::Shape::line(points, stroke));
+            }
+        }
     }
     let inner = rect.shrink(border + (panel.padding * scale).max(0.));
     let visible = inner.intersect(frame.clip);
@@ -445,6 +515,43 @@ mod tests {
                 egui::FontFamily::Name(path.into())
             );
         }
+    }
+
+    #[test]
+    fn rounded_gradients_and_paths_share_the_panel_clip() {
+        let mut world = World::new();
+        add(
+            &mut world,
+            json!({
+                "cornerRadius":99,"offset":[12,30],"size":[48,32],
+                "background":[0,0,0,1],"backgroundEnd":[1,1,1,1],
+                "paths":[[[0,0.5],[0.5,1],[1,0]]],"strokeWidth":2
+            }),
+        );
+        let ctx = egui::Context::default();
+        let view = Rect::from_min_size(pos2(0., 0.), vec2(1280., 720.));
+        let out = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(view),
+                ..Default::default()
+            },
+            |ctx| {
+                draw_screen_panels(
+                    &ctx.layer_painter(egui::LayerId::background()),
+                    view,
+                    &world,
+                );
+            },
+        );
+        assert!(out.shapes.iter().any(
+            |s| matches!(&s.shape,egui::Shape::Mesh(m) if m.vertices.len()>4 && m.is_valid())
+        ));
+        assert!(
+            out.shapes
+                .iter()
+                .any(|s| matches!(&s.shape,egui::Shape::Path(p)
+            if p.points==[pos2(12.,46.),pos2(36.,62.),pos2(60.,30.)] && p.stroke.width==2.))
+        );
     }
 
     #[test]
