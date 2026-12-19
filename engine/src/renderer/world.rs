@@ -131,7 +131,8 @@ pub fn collect_lights(world: &World) -> FrameLights {
 
     // Directional lights (up to 4).
     let mut dir_count = 0u32;
-    for dl in world
+    let mut sun_bounds = [[0.; 4]; 4];
+    for (&index, dl) in world
         .directional_lights
         .iter()
         .filter(|(i, _)| {
@@ -140,9 +141,16 @@ pub fn collect_lights(world: &World) -> FrameLights {
                 .live_id(**i)
                 .is_some_and(|id| world.is_active(&id))
         })
-        .map(|(_, light)| light)
         .take(4)
     {
+        if dl.shadows
+            && dl.intensity > 0.
+            && dl.shadow_radius > 0.
+            && let Some(id) = world.allocator.live_id(index)
+        {
+            let [x, y, z] = world.world_transform(&id).unwrap_or_default().position;
+            sun_bounds[dir_count as usize] = [x, y, z, dl.shadow_radius];
+        }
         data.dir_lights[dir_count as usize] = GpuDirectionalLight {
             direction: dl.direction,
             _pad0: 0.0,
@@ -155,6 +163,7 @@ pub fn collect_lights(world: &World) -> FrameLights {
 
     let mut lights = FrameLights {
         global: data,
+        sun_bounds,
         ..Default::default()
     };
     lights.collect_local(world);

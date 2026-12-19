@@ -48,7 +48,8 @@ impl Program {
         );
         let bytes = vfs.read(&path)?;
         ensure!(bytes.len() <= 256 * 1024, "graphics shader exceeds 256 KiB");
-        let code = String::from_utf8(bytes)?;
+        let original = String::from_utf8(bytes)?;
+        let code = crate::renderer::expand_shader(&original).into_owned();
         let module = naga::front::wgsl::parse_str(&code)
             .map_err(|e| anyhow::anyhow!("{}", e.emit_to_string(&code)))?;
         let info = naga::valid::Validator::new(
@@ -117,9 +118,21 @@ impl Program {
                     continue;
                 }
                 if stage == ShaderStage::Vertex && slot.group == 2 {
+                    // Only the engine's appended WGSL is allowed to declare
+                    // clustered resources. Keep other mod bindings private.
+                    let shared = ep.stage == ShaderStage::Fragment
+                        && (1..=6).contains(&slot.binding)
+                        && module
+                            .global_variables
+                            .get_span(h)
+                            .to_range()
+                            .is_some_and(|range| range.start >= original.len());
                     ensure!(
-                        slot.binding == 0 && var.space == AddressSpace::Uniform && size <= 416,
-                        "group 2 is reserved for the scene lighting uniform"
+                        shared
+                            || (slot.binding == 0
+                                && var.space == AddressSpace::Uniform
+                                && size <= 416),
+                        "group 2 is reserved for the scene lighting uniform and clustered helpers"
                     );
                     lighting = true;
                     continue;

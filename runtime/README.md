@@ -394,6 +394,7 @@ Uniform fill light. Multiple ambient lights are additive. No position needed.
 
 Infinitely distant light (sun-like). Max 4 active simultaneously.
 
+- `new BuiltInComponents.DirectionalLight({ direction?, color?, intensity?, shadows?, shadowRadius? })`
 - `getDirection()`, `setDirection(x, y, z)` — normalised world-space direction (default: `[0, -1, 0]`)
 - `getColor()`, `setColor(r, g, b)` — RGB colour (default: white)
 - `getIntensity()`, `setIntensity(v)` — multiplier (default: `1.0`)

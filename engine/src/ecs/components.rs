@@ -273,8 +273,6 @@ fn default_ambient_intensity() -> f32 {
 pub const COMPONENT_DIRECTIONAL_LIGHT: &str = "core:directional_light";
 
 /// Infinite-distance directional light (like the sun).
-/// `direction` is the normalized world-space vector pointing **toward** the light
-/// (i.e. the negation of the light's travel direction).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DirectionalLight {
     /// Normalized world-space direction toward the light source.
@@ -285,6 +283,11 @@ pub struct DirectionalLight {
     /// Brightness multiplier.
     #[serde(default = "default_light_intensity")]
     pub intensity: f32,
+    /// Reserve one orthographic live shadow face centered on the light entity.
+    #[serde(default)]
+    pub shadows: bool,
+    #[serde(default = "default_point_light_range", rename = "shadowRadius")]
+    pub shadow_radius: f32,
 }
 
 /// Realtime by default, preserving projects that have never built lighting.

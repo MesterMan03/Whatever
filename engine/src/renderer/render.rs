@@ -856,16 +856,19 @@ impl Renderer {
             if self.volume.count == 0 {
                 self.sources.local.extend_from_slice(&self.sources.baked);
             }
-            let legacy =
+            let mut legacy =
                 self.main_view
                     .clusters
                     .prepare(&self.sources, vp, pos, rect, self.debug_lights);
             let shadows_changed = self.shadows.prepare(
                 &self.ctx.device,
+                &mut self.sources.global,
+                &self.sources.sun_bounds,
                 &mut self.main_view.clusters.lights,
                 &mut self.main_view.clusters.stats,
                 self.debug_lights,
             );
+            legacy.dir_lights = self.sources.global.dir_lights;
             let rebind = volume_changed || shadows_changed;
             if rebind {
                 let layouts = view::Layouts {

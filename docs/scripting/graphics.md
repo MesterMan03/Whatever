@@ -110,6 +110,8 @@ Use `createPipeline({ shader, ...options })` with a UTF-8 WGSL asset from the ca
 
 Each pipeline's `bindings` array assigns slots in order starting at zero. Pass actual handles in that same order. `uniform` and `storage` accept buffers, `texture` accepts a color texture or target, `depth` accepts a depth target and `sampler` accepts a sampler. Compute also accepts `writeStorage` for read-write buffers. A writable buffer can occur only once in a dispatch. CPU writes to compute output must replace the entire buffer, including the first replacement after destroying its last writer.
 
+To sample [scene lights and live shadows](../LIGHTING.md#live-shadows) in a main-pass fragment shader, put `// whatever:clustered` on its own line within the first eight lines of the WGSL file. The engine supplies the clustered lighting helpers and reserves group 2 bindings 1–6 for them.
+
 | Render option | Values, default first |
 |---|---|
 | `topology` | `triangle-list`, `triangle-strip`, `line-list`, `line-strip`, `point-list` |

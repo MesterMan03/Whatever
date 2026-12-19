@@ -80,7 +80,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     for (var i = 0u; i < lighting.dir_light_count; i++) {
         let L = normalize(lighting.dir_lights[i].direction);
         let H = normalize(L + V);
-        let light = lighting.dir_lights[i].color * lighting.dir_lights[i].intensity;
+        let light = lighting.dir_lights[i].color * lighting.dir_lights[i].intensity
+            * weSunShadow(lighting.dir_lights[i]._pad0, in.world_pos, N);
         color += light * (max(dot(N, L), 0.0) * base.rgb + pow(max(dot(N, H), 0.0), 32.0) * 0.3);
     }
 

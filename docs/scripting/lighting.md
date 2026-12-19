@@ -29,9 +29,11 @@ Live components and mutable drafts for `editComponent("core:directional_light")`
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `direction` | `[x, y, z]` | `[0, -1, 0]` | Normalised direction the light travels **towards** (world space) |
+| `direction` | `[x, y, z]` | `[0, -1, 0]` | Normalised world-space direction towards the light source |
 | `color` | `[r, g, b]` | `[1, 1, 1]` | RGB colour, each channel in `[0.0, 1.0]` |
 | `intensity` | `number` | `1.0` | Multiplier for the colour |
+| `shadows` | `boolean` | `false` | Reserve one orthographic [shadow map](../LIGHTING.md#live-shadows) centred on the light's transform. Enable `castShadows` on the meshes that cast shadows. |
+| `shadowRadius` | `number` | `10` | Half-width of the shadow volume in world units. Include both casters and receivers in the volume. |
 
 | Method | Returns | Description |
 |---|---|---|
@@ -43,8 +45,11 @@ Live components and mutable drafts for `editComponent("core:directional_light")`
 | `setIntensity(v)` | `this` | Change the intensity |
 
 ```ts
-// Sun shining down and slightly forward
-Scene.addDirectionalLight([0, -1, -0.3], [1, 0.95, 0.8], 1.2);
+// Sun above the scene with a 12-unit-wide shadow volume
+const sun = Scene.addDirectionalLight([0, 1, 0.3], [1, 0.95, 0.8], 1.2);
+const light = sun.getComponent(BuiltInComponents.DirectionalLight)!;
+light.shadowRadius = 6;
+light.shadows = true;
 ```
 
 ## `BuiltInComponents.LightVolume`

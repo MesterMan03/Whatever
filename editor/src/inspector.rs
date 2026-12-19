@@ -806,6 +806,18 @@ impl Editor {
                 );
                 if kind == "core:directional_light" {
                     changed |= vector(ui, data, "direction", "Direction", [0.0, 1.0, 0.0]);
+                    changed |= boolean(ui, data, "shadows", "Live shadows", false);
+                    if data.get("shadows").and_then(|v| v.as_bool()) == Some(true) {
+                        changed |= number(
+                            ui,
+                            data,
+                            "shadowRadius",
+                            "Shadow radius",
+                            10.0,
+                            0.01..=100000.0,
+                        );
+                        ui.weak("One shadow face, centered on the light transform. Mark opaque meshes as live casters.");
+                    }
                 }
                 if matches!(kind, "core:point_light" | "core:spot_light") {
                     changed |= number(ui, data, "range", "Range", 10.0, 0.01..=100000.0);

@@ -1,6 +1,7 @@
-//! Bounded depth-array shadows for live clustered point and spot lights.
+//! Bounded depth-array shadows for directional, point and spot lights.
 //! One face per cone or six contiguous faces per point. Static faces
 //! survive camera movement and only depend on light and caster poses.
+use super::GpuLightingData;
 use super::clusters::{LightStats, LocalLight};
 use super::instancing::{Instance, InstanceStream, Mode};
 use super::scene::{Scene, Vertex};
@@ -57,8 +58,40 @@ struct Plan {
 }
 
 impl Plan {
-    fn select(&mut self, lights: &mut [LocalLight], stats: &mut LightStats, enabled: bool) {
+    fn select(
+        &mut self,
+        global: &mut GpuLightingData,
+        bounds: &[[f32; 4]; 4],
+        lights: &mut [LocalLight],
+        stats: &mut LightStats,
+        enabled: bool,
+    ) {
         self.views.clear();
+        // Sun requests reserve one face each. A fixed world-space receiver
+        // region avoids shimmering, camera dependencies and idle re-renders.
+        for (sun, &[x, y, z, radius]) in global
+            .dir_lights
+            .iter_mut()
+            .zip(bounds)
+            .take(global.dir_light_count as usize)
+        {
+            sun._pad0 = 0.;
+            if !enabled || !radius.is_finite() || radius < 1e-4 {
+                continue;
+            }
+            let Some(dir) = (-Vec3::from(sun.direction)).try_normalize() else {
+                continue;
+            };
+            let up = if dir.y.abs() > 0.99 { Vec3::Z } else { Vec3::Y };
+            let center = Vec3::new(x, y, z);
+            let projection =
+                Mat4::orthographic_rh(-radius, radius, -radius, radius, 0., 2. * radius);
+            let vp = projection * Mat4::look_to_rh(center - dir * radius, dir, up);
+            if vp.is_finite() {
+                self.views.push(vp);
+                sun._pad0 = self.views.len() as f32;
+            }
+        }
         // Cluster ranking is stable on ties and already includes the full
         // camera frustum test. A point light is always accepted as a unit.
         for light in lights {
@@ -272,11 +305,14 @@ impl ShadowMaps {
     pub fn prepare(
         &mut self,
         device: &wgpu::Device,
+        global: &mut GpuLightingData,
+        bounds: &[[f32; 4]; 4],
         lights: &mut [LocalLight],
         stats: &mut LightStats,
         debug: bool,
     ) -> bool {
-        self.plan.select(lights, stats, self.enabled && !debug);
+        self.plan
+            .select(global, bounds, lights, stats, self.enabled && !debug);
         if self.plan.views.is_empty() || self.gpu.is_some() {
             return false;
         }

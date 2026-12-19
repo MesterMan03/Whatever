@@ -4,6 +4,7 @@ use bytemuck::{Pod, Zeroable};
 #[derive(Copy, Clone, Default, Pod, Zeroable)]
 pub struct GpuDirectionalLight {
     pub direction: [f32; 3],
+    /// One-based live orthographic shadow index. Formerly padding.
     pub _pad0: f32,
     pub color: [f32; 3],
     pub intensity: f32,

@@ -52,6 +52,29 @@ fn weShadow(lamp: WeLocalLight, p: vec3f, n: vec3f) -> f32 {
         + textureSampleCompareLevel(weShadowMaps,weShadowSampler,uv+vec2f(-d.x,d.y),layer,q.z));
 }
 
+// The fourth scalar of each directional light holds the one-based map
+// index. The basis length recovers the world-unit texel size for bias.
+fn weSunShadow(face:f32, p:vec3f, n:vec3f) -> f32 {
+    if (face < 1. || face > 8.) { return 1.; }
+    let index = u32(face)-1u;
+    let vp = weShadowViews[index];
+    let pixel = 1./vec2f(textureDimensions(weShadowMaps));
+    let worldTexel = pixel.x*2./max(1.e-8,length(vec3f(vp[0].x,vp[1].x,vp[2].x)));
+    let q = (vp * vec4f(p + n * (.68 * worldTexel), 1.)).xyz;
+    if (q.z <= 0. || q.z >= 1. || any(abs(q.xy) > vec2f(1.))) { return 1.; }
+    let uv = q.xy * vec2f(.5, -.5) + .5;
+    let d = .77 * pixel;
+    let layer = i32(index);
+    let z = q.z-.24*pixel.x;
+    let visibility = .25 * (
+        textureSampleCompareLevel(weShadowMaps,weShadowSampler,uv+d,layer,z)
+        + textureSampleCompareLevel(weShadowMaps,weShadowSampler,uv-d,layer,z)
+        + textureSampleCompareLevel(weShadowMaps,weShadowSampler,uv+vec2f(d.x,-d.y),layer,z)
+        + textureSampleCompareLevel(weShadowMaps,weShadowSampler,uv+vec2f(-d.x,d.y),layer,z));
+    let bounds = max(max(abs(q.x),abs(q.y)),abs(2.*q.z-1.));
+    return mix(visibility,1.,smoothstep(.94,1.,bounds));
+}
+
 struct WeIterator {
     tile: u32,
     slice: u32,

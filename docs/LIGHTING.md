@@ -25,10 +25,10 @@ Ambient and directional sources keep their existing live uniform.
 ## Live shadows
 
 On an opaque mesh renderer enable **Cast live shadows** (`castShadows`).
-On a point light or spot light enable **Live shadows** (`shadows`).
+On a directional light, point light or spot light enable **Live shadows** (`shadows`).
 Both options default to false. The light must contribute live direct
 illumination. The receiving surface needs a clustered shader that applies
-`weShadow`. The built-in clustered materials do this. A receiver can be
+`weShadow` for local lights and `weSunShadow(sun.pad, worldPosition, worldNormal)` for directional lights. Use the scalar immediately after the direction vector as the shadow handle. The built-in clustered materials do this. A receiver can be
 excluded from the caster pass, for example a floor under a chair.
 
 ```ts
@@ -41,7 +41,11 @@ const door = Scene.spawnMesh("core://door.glb", "core://lit.wgsl", [0, 0, -4],
 
 The renderer reserves eight 1024 × 1024 depth faces per view on first use
 (32 MiB). Each cone uses one face. A point light requires six together.
-Visible lights compete in the same ranked order as direct lighting.
+A directional light uses one orthographic face centered on its transform.
+Set `shadowRadius` in world units to the half extent of the volume that
+contains both casters and receivers. A smaller radius resolves finer detail.
+Directional lights reserve their faces first. Visible local lights compete
+in the same ranked order as direct lighting.
 If there is insufficient space for a light, it stays lit and unshadowed.
 A smaller request can still use the remaining faces. This budget is
 independent of the 1,024-light limit. Reuse fixed lamps and select a few

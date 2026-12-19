@@ -101,6 +101,8 @@ impl LocalLight {
 #[derive(Clone, Default)]
 pub struct FrameLights {
     pub global: GpuLightingData,
+    /// World center and half extent of each requested directional shadow.
+    pub sun_bounds: [[f32; 4]; 4],
     pub local: Vec<(u32, LocalLight)>,
     pub baked: Vec<(u32, LocalLight)>,
     pub volume: Option<LightVolume>,

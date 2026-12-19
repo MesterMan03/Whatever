@@ -641,23 +641,31 @@ export namespace BuiltInComponents {
   /** DirectionalLight component. Simulates an infinitely distant light source (e.g. the sun). */
   export class DirectionalLight implements NativeComponentData {
     readonly id = DIRECTIONAL_LIGHT_ID;
-    /** Normalised direction the light travels *towards* (world space). */
+    /** Normalised direction towards the light source (world space). */
     direction: [number, number, number];
     /** RGB colour, each channel in `[0.0, 1.0]`. Defaults to white. */
     color: [number, number, number];
     /** Multiplier for the colour. Defaults to `1.0`. */
     intensity: number;
+    /** Live shadows in a box centered on the light transform. Costs one shadow face. */
+    shadows: boolean;
+    /** Half-width of the orthographic shadow volume in world units. Defaults to 10. */
+    shadowRadius: number;
 
     constructor(
       init: {
         direction?: [number, number, number];
         color?: [number, number, number];
         intensity?: number;
+        shadows?: boolean;
+        shadowRadius?: number;
       } = {},
     ) {
       this.direction = init.direction ?? [0, -1, 0];
       this.color = init.color ?? [1, 1, 1];
       this.intensity = init.intensity ?? 1.0;
+      this.shadows = init.shadows ?? false;
+      this.shadowRadius = init.shadowRadius ?? 10;
     }
 
     getDirection(): [number, number, number] {

@@ -32,14 +32,26 @@ fn rejects_partial_point_shadow_sets_and_fills_the_last_spot() {
         lamp(false),
         lamp(false),
     ];
-    plan.select(&mut lights, &mut stats, true);
+    plan.select(
+        &mut GpuLightingData::default(),
+        &[[0.; 4]; 4],
+        &mut lights,
+        &mut stats,
+        true,
+    );
     assert_eq!(lights.map(|l| l.shadow), [1., 2., 0., 8., 0.]);
     assert_eq!(stats.shadow_faces, 8);
     assert_eq!(stats.shadow_overflow, 2);
     assert_eq!(plan.views.len(), 8);
     let mut off = [lamp(false), lamp(true)];
     let mut stats = LightStats::default();
-    plan.select(&mut off, &mut stats, false);
+    plan.select(
+        &mut GpuLightingData::default(),
+        &[[0.; 4]; 4],
+        &mut off,
+        &mut stats,
+        false,
+    );
     assert_eq!(off.map(|l| l.shadow), [0., 0.]);
     assert_eq!(stats.shadow_overflow, 0);
     assert_eq!(stats.shadow_faces, 0);
@@ -51,7 +63,13 @@ fn projected_depth_covers_every_cube_face_and_cone_boundary() {
     let mut plan = Plan::default();
     let mut stats = LightStats::default();
     let mut lights = [lamp(true), lamp(false)];
-    plan.select(&mut lights, &mut stats, true);
+    plan.select(
+        &mut GpuLightingData::default(),
+        &[[0.; 4]; 4],
+        &mut lights,
+        &mut stats,
+        true,
+    );
     let origin = Vec3::from(lights[0].position);
     for (i, direction) in AXES.into_iter().enumerate() {
         let project = |offset| plan.views[i].project_point3(origin + offset);
@@ -84,4 +102,29 @@ fn both_shadow_vertex_stages_validate() {
     .validate(&module)
     .expect("shadow shader contract");
     assert_eq!(module.entry_points.len(), 2);
+}
+
+#[test]
+fn directional_face_tracks_the_light_and_never_splits_a_point_light() {
+    let mut plan = Plan::default();
+    let mut global = GpuLightingData::default();
+    global.dir_light_count = 2;
+    global.dir_lights[0].direction = [0., 1., 0.];
+    let center = Vec3::new(5., 2., -7.);
+    let bounds = [center.extend(1.5).to_array(); 4];
+    let mut stats = LightStats::default();
+    let mut lamps = [lamp(true), lamp(false), lamp(false)];
+    plan.select(&mut global, &bounds, &mut lamps, &mut stats, true);
+    assert_eq!(global.dir_lights[0]._pad0, 1.);
+    assert_eq!(global.dir_lights[1]._pad0, 0.); // degenerate direction
+    assert_eq!(lamps.map(|l| l.shadow), [2., 8., 0.]);
+    assert_eq!(stats.shadow_faces, 8);
+    assert_eq!(stats.shadow_overflow, 1);
+    let vp = plan.views[0];
+    assert!((vp.project_point3(center) - Vec3::Z * 0.5).length() < 1e-5);
+    assert!(vp.project_point3(center + Vec3::Y).z < 0.5);
+    assert!(vp.project_point3(center + Vec3::X * 1.6).x.abs() > 1.);
+    plan.select(&mut global, &bounds, &mut [], &mut stats, false);
+    assert_eq!(global.dir_lights[0]._pad0, 0.);
+    assert_eq!(stats.shadow_faces, 0);
 }
