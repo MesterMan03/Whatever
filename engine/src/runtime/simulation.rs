@@ -1608,6 +1608,44 @@ mod tests {
     }
 
     #[test]
+    fn typed_geometry_is_atomic_and_preserves_live_materials() -> anyhow::Result<()> {
+        let (mut sim, _tx, directory) = empty_client();
+        std::fs::write(
+            directory.join("core/index.ts"),
+            r#"
+          import { BuiltInComponents as B, Scene } from "@whatever-engine/api";
+          const entity = Scene.createEntity().setComponent(new B.Transform());
+          const v = new Float32Array(26).subarray(1,25);
+          v[8] = 1;
+          v[17] = 1;
+          const t = new Uint32Array([9,0,1,2,9]).subarray(1,4);
+          let errors=0;
+          try {entity.setMeshGeometry(v,t)} catch {errors++}
+          entity.setComponent(new B.MeshRenderer({shader:"core://mesh.wgsl",castShadows:true}));
+          const live = entity.getComponent(B.MeshRenderer)!;
+          if(live.geometry) throw Error("unexpected mesh");
+          entity.setMeshGeometry(v,t,true);
+          if(live.geometry?.vertices[1][0]!==1) throw Error("stale geometry");
+          v[8]=2;
+          entity.setMeshGeometry(v,t,true);
+          v[8]=NaN;
+          try {entity.setMeshGeometry(v,t)} catch {errors++}
+          v[8]=3;
+          t[1]=3;
+          try {entity.setMeshGeometry(v,t)} catch {errors++}
+          const saved=entity.copyComponent(B.MeshRenderer)!;
+          if(errors!==3 || saved.geometry?.vertices[1][0]!==2 ||
+             !saved.geometry.doubleSided || !saved.castShadows || saved.shader!=="core://mesh.wgsl")
+            throw Error("bad mesh update");
+        "#,
+        )?;
+        boot_graphics_fixture(&mut sim)?;
+        drop(sim);
+        std::fs::remove_dir_all(directory)?;
+        Ok(())
+    }
+
+    #[test]
     fn typed_poses_are_live_before_render_updates_are_collected() -> anyhow::Result<()> {
         use serde_json::json;
         let (mut sim, _tx, directory) = empty_client();

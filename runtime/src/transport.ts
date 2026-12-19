@@ -1,6 +1,6 @@
 import { scriptComponent } from "./host-fields.ts";
 /** Private synchronous Wasm boundary for engine capabilities. */
-import { readPose, writePose, moveMany } from "./typed.ts";
+import { readPose, writePose, moveMany, graphicsWrite } from "./typed.ts";
 type Native = (payload: string) => string;
 const native = (globalThis as unknown as { __engineCall?: Native }).__engineCall;
 let deliver: (message: any) => void = () => {};
@@ -107,6 +107,40 @@ export function _commitScalarRow(id: string, kind: string, row: ComponentRow): v
   reads.clear();
   if (aliasedKinds.has(kind)) componentRows.delete(kind);
   _rememberComponentRow(id, kind, row);
+}
+export function _setMeshGeometry(
+  id: string,
+  vertices: Float32Array,
+  indices: Uint32Array,
+  doubleSided: boolean,
+): void {
+  if (
+    !(vertices instanceof Float32Array) ||
+    vertices.length < 24 ||
+    vertices.length % 8 ||
+    vertices.length > 65536 * 8 ||
+    !(indices instanceof Uint32Array) ||
+    indices.length < 3 ||
+    indices.length % 3 ||
+    indices.length > 393216
+  )
+    throw Error("Invalid indexed mesh geometry");
+  const bytes = new Uint8Array(vertices.byteLength + indices.byteLength);
+  bytes.set(new Uint8Array(vertices.buffer, vertices.byteOffset, vertices.byteLength));
+  bytes.set(
+    new Uint8Array(indices.buffer, indices.byteOffset, indices.byteLength),
+    vertices.byteLength,
+  );
+  graphicsWrite(
+    JSON.stringify({
+      action: "setMeshGeometry",
+      entity: id,
+      vertices: vertices.length / 8,
+      doubleSided,
+    }),
+    bytes,
+  );
+  invalidateWrite("component_patch", { id, kind: "core:mesh_renderer" }, "");
 }
 function invalidateWrite(op: string, args: object, payload: string): void {
   reads.clear();

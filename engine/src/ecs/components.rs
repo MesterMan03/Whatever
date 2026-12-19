@@ -162,6 +162,43 @@ pub struct MeshGeometry {
     pub double_sided: bool,
 }
 
+impl MeshGeometry {
+    fn valid(&self) -> bool {
+        (3..=65536).contains(&self.vertices.len())
+            && (3..=393216).contains(&self.indices.len())
+            && self.indices.len().is_multiple_of(3)
+            && self
+                .indices
+                .iter()
+                .all(|&i| (i as usize) < self.vertices.len())
+            && self.vertices.iter().flatten().all(|x| x.is_finite())
+    }
+
+    /// Typed-array uploads have the same layout and limits as inline JSON.
+    /// Validate the entire packet before changing the live renderer.
+    pub(crate) fn from_packet(count: usize, double_sided: bool, bytes: &[u8]) -> Option<Self> {
+        if !(3..=65536).contains(&count) {
+            return None;
+        }
+        let (points, faces) = bytes.split_at_checked(count * 32)?;
+        if !(12..=393216 * 4).contains(&faces.len()) || !faces.len().is_multiple_of(12) {
+            return None;
+        }
+        let mesh = Self {
+            vertices: points
+                .chunks_exact(32)
+                .map(bytemuck::pod_read_unaligned)
+                .collect(),
+            indices: faces
+                .chunks_exact(4)
+                .map(bytemuck::pod_read_unaligned)
+                .collect(),
+            double_sided,
+        };
+        mesh.valid().then_some(mesh)
+    }
+}
+
 impl<'de> Deserialize<'de> for MeshGeometry {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         #[derive(Deserialize)]
@@ -173,20 +210,15 @@ impl<'de> Deserialize<'de> for MeshGeometry {
             double_sided: bool,
         }
         let data = Data::deserialize(deserializer)?;
-        let count = data.vertices.len();
-        if !(3..=65536).contains(&count)
-            || !(3..=393216).contains(&data.indices.len())
-            || !data.indices.len().is_multiple_of(3)
-            || data.indices.iter().any(|&i| i as usize >= count)
-            || data.vertices.iter().flatten().any(|x| !x.is_finite())
-        {
-            return Err(serde::de::Error::custom("invalid indexed mesh geometry"));
-        }
-        Ok(Self {
+        let geometry = Self {
             vertices: data.vertices,
             indices: data.indices,
             double_sided: data.double_sided,
-        })
+        };
+        if !geometry.valid() {
+            return Err(serde::de::Error::custom("invalid indexed mesh geometry"));
+        }
+        Ok(geometry)
     }
 }
 

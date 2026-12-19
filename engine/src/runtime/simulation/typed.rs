@@ -1,5 +1,5 @@
 use super::{EntityId, HostRequest, RenderCommand, RuntimeMode, ScriptMessage, Simulation};
-use crate::ecs::COMPONENT_TRANSFORM;
+use crate::ecs::{COMPONENT_MESH_RENDERER, COMPONENT_TRANSFORM, MeshGeometry};
 use crate::schema::Schema;
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
@@ -54,7 +54,37 @@ impl Simulation {
                     self.mode == RuntimeMode::Client,
                     "graphics requires a client"
                 );
-                self.world.graphics.upload(owner, request, bytes)?;
+                if request["action"] == "setMeshGeometry" {
+                    let id = request["entity"]
+                        .as_str()
+                        .and_then(EntityId::parse)
+                        .filter(|id| self.world.is_alive(id))
+                        .context("invalid mesh entity")?;
+                    let count = request["vertices"]
+                        .as_u64()
+                        .and_then(|n| usize::try_from(n).ok())
+                        .context("missing vertex count")?;
+                    let double_sided = request["doubleSided"]
+                        .as_bool()
+                        .context("missing doubleSided")?;
+                    let geometry = MeshGeometry::from_packet(count, double_sided, &bytes)
+                        .context("invalid indexed mesh geometry")?;
+                    self.world
+                        .mesh_renderers
+                        .get_mut(&id.index)
+                        .context("setMeshGeometry requires a mesh renderer")?
+                        .geometry = Some(Arc::new(geometry));
+                    self.world.mark_component(id, COMPONENT_MESH_RENDERER);
+                    self.physics
+                        .component_changed(&self.world, id, COMPONENT_MESH_RENDERER);
+                    if self.world.transforms.contains_key(&id.index) {
+                        self.render_cmds.push(RenderCommand::UpsertMesh {
+                            entity_idx: id.index,
+                        });
+                    }
+                } else {
+                    self.world.graphics.upload(owner, request, bytes)?;
+                }
                 self.changed = true;
                 return Ok(Vec::new());
             }

@@ -2,6 +2,7 @@ import { hostComponent, scriptFields } from "../host-fields.ts";
 import {
   _pose,
   _submitPositions,
+  _setMeshGeometry,
   _native,
   _readComponentRow,
   _requestNow,
@@ -1222,6 +1223,13 @@ export class Entity {
   /** Attach or replace a registered component instance. */
   setComponent(component: NativeComponent | Component): this {
     _setComponentImpl(this._entityId, component);
+    return this;
+  }
+
+  /** Replace an existing client mesh renderer's inline geometry in one binary upload.
+   * Supply position XYZ, UV and normal XYZ per vertex, followed by triangle indices. */
+  setMeshGeometry(vertices: Float32Array, indices: Uint32Array, doubleSided = false): this {
+    _setMeshGeometry(this._entityId, vertices, indices, doubleSided);
     return this;
   }
 

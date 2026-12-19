@@ -38,7 +38,16 @@ const geometry: BuiltInComponents.MeshGeometry = {
 entity.setComponent(new BuiltInComponents.MeshRenderer({ geometry, shader: "core://shaders/mesh.wgsl" }));
 ```
 
-Each vertex contains position XYZ, UV and normal XYZ, all finite. Supply 3 to 65,536 vertices and one or more triangles with at most 393,216 indices in total. Indices are zero-based. `doubleSided` defaults to false. Component data passes through the script bridge, so keep geometry compact and prefer file assets for large static meshes.
+Each vertex contains position XYZ, UV and normal XYZ, all finite. Supply 3 to 65,536 vertices and one or more triangles with at most 393,216 indices in total. Indices are zero-based. `doubleSided` defaults to false. Prefer file assets for large static meshes.
+
+For frequent deformation on a client, attach a mesh renderer once and use `entity.setMeshGeometry(vertices, indices, doubleSided?)`. Supply a flat `Float32Array` with eight values per vertex and a `Uint32Array` with three indices per triangle. This sends the mesh in one binary upload, preserving the material and shadow settings. Both arrays can be reused immediately. Invalid geometry throws and leaves the previous mesh intact.
+
+```ts
+const points = new Float32Array(geometry.vertices.flat());
+const triangles = new Uint32Array(geometry.indices);
+points[1] += 0.1;
+entity.setMeshGeometry(points, triangles, true);
+```
 
 A `.json` mesh asset accepts the same `vertices`, `indices` and optional `doubleSided` flag. Exporting a thin modeled surface with `doubleSided: true` keeps the interior visible without duplicating triangles.
 

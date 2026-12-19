@@ -265,6 +265,7 @@ A live entity in the scene. Returned by `Scene.createEntity`, `Scene.listEntitie
 - `entity.setRotation([x, y, z, w])` → `this` — set local quaternion, preserve position and scale
 - `entity.destroy()` — destroy the hierarchy immediately
 - `entity.setComponent(component)` → `this` — registered native/custom class instances only
+- `entity.setMeshGeometry(vertices, indices, doubleSided?)` → `this` — client mesh renderer
 - `entity.removeComponent(componentIdOrClass)` → `this`
 - `entity.getComponent(componentIdOrClass)` → `T | null` — live handle for editable components
 - `entity.move(position)` → `this` — update `core:transform` position, preserve rotation/scale
