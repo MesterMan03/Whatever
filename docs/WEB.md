@@ -92,8 +92,9 @@ target/release/wmod package games/coinwatch --target web --output dist/Coinwatch
 bun run serve:web dist/Coinwatch-Web 8140
 ```
 
-When the automatic Web player is missing, incomplete or from a different engine version,
-a source build of Studio or `wmod` runs `bun run build:web` on the next Web export.
+On Web export, source builds of Studio and `wmod` check the local Web runtime against the checkout.
+They rebuild missing or incomplete kits and refresh the runtime when the engine, scripting API,
+or other Web build inputs change, including edits made within the same engine version.
 Installed and manually selected kits must already match the editor version.
 
 `build:web` rebuilds the API and browser guest, compiles the player for `wasm32-unknown-unknown`, generates bindings and stages the runtime at `target/web-player/`. It leaves the native script guest in place. After building, `bun run test:web` checks the staged QuickJS guest, its host call budget, keyboard shortcuts, focus and UI coordinates. Also exercise the exported site in a WebGPU browser to check graphics and host permissions. Pass `--runtime <web-player-directory>` to `wmod package` for a different matching kit. Host and kit versions must match.

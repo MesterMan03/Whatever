@@ -22,48 +22,52 @@ const PLAYER: &[&str] = &[
 ];
 const GAME: &str = "game.bundle";
 
-fn runtime(kit: Option<&Path>, progress: &mut impl FnMut(String)) -> Result<PathBuf> {
+fn runtime(
+    kit: Option<&Path>,
+    progress: &mut impl FnMut(String),
+) -> Result<(PathBuf, Option<fs::File>)> {
     if let Some(path) = kit {
-        return if path.join("web/version.txt").is_file() {
-            check_player(&path.join("web"))
+        let path = if path.join("web/version.txt").is_file() {
+            check_player(&path.join("web"))?
         } else {
-            check_player(path)
+            check_player(path)?
         };
+        return Ok((path, None));
     }
     if let Some(distribution) = project::distribution_root()? {
-        return check_player(&distribution.join("web"))
-            .context("Reinstall the matching Web player from this editor distribution");
+        let path = check_player(&distribution.join("web"))
+            .context("Reinstall the matching Web player from this editor distribution")?;
+        return Ok((path, None));
     }
     let source = whatever_engine::development_root();
+    ensure!(
+        source.join("tools/build-web.ts").is_file(),
+        "Missing Web player build tools. Supply a matching kit with --runtime."
+    );
     let target = std::env::var_os("CARGO_TARGET_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| source.join("target"));
     let target = std::path::absolute(target)?;
-    let root = target.join("web-player");
-    source_player(&root, || {
-        ensure!(
-            source.join("tools/build-web.ts").is_file(),
-            "Missing Web player build tools. Supply a matching kit with --runtime."
-        );
-        crate::build::run(
-            std::process::Command::new("bun")
-                .current_dir(&source)
-                .env("CARGO_TARGET_DIR", &target)
-                .args(["run", "build:web"]),
-            &format!("Building Web player {}…", env!("CARGO_PKG_VERSION")),
-            progress,
-        )
-    })
-}
-
-// Only the checkout's automatic kit may be rebuilt. Validate the output again
-// in case this executable and the checked-out sources are different versions.
-fn source_player(root: &Path, rebuild: impl FnOnce() -> Result<()>) -> Result<PathBuf> {
-    if let Ok(ready) = check_player(root) {
-        return Ok(ready);
-    }
-    rebuild()?;
-    check_player(root)
+    // The generated SDK and browser guest are shared across Cargo target directories.
+    // Hold the checkout lock until the export has copied the runtime kit.
+    let shared_target = source.join("target");
+    fs::create_dir_all(&shared_target)?;
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(shared_target.join("web-player.lock"))?;
+    lock.lock().context("Lock the source Web player kit")?;
+    crate::build::run(
+        std::process::Command::new("bun")
+            .current_dir(&source)
+            .env("CARGO_TARGET_DIR", &target)
+            .args(["tools/build-web.ts", "--if-needed"]),
+        "Checking the source Web player…",
+        progress,
+    )?;
+    // The running editor can be a different version from the checkout.
+    Ok((check_player(&target.join("web-player"))?, Some(lock)))
 }
 
 fn check_player(root: &Path) -> Result<PathBuf> {
@@ -145,7 +149,7 @@ pub(super) fn export(
         !project.build.encrypt_packs,
         "disable password protection before exporting to the web"
     );
-    let runtime = runtime(kit, &mut progress)?;
+    let (runtime, runtime_lock) = runtime(kit, &mut progress)?;
     let destination = destination(project, &runtime, output)?;
     let id = project.game_id();
     ensure!(
@@ -168,6 +172,7 @@ pub(super) fn export(
     for name in PLAYER {
         fs::copy(runtime.join(name), site.join(name))?;
     }
+    drop(runtime_lock);
     project::game_icon(project)?.save(site.join("icon.png"))?;
     let entry = site.join("index.html");
     let html = fs::read_to_string(&entry)?;

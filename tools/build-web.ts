@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { checkVersions } from "./check-versions.ts";
 
@@ -8,6 +9,46 @@ const target = resolve(process.env.CARGO_TARGET_DIR ?? join(root, "target"));
 const output = join(target, "web-player");
 const environment = { ...process.env };
 const version = checkVersions();
+const siteFiles = ["index.html", "player.js", "input.js", "audio.js", "guest.js"];
+const kitFiles = [...siteFiles, "whatever.js", "whatever_bg.wasm", "guest.wasm", "LICENSE.txt"];
+const stamp = join(output, "sources.sha256");
+
+function sourceFingerprint(): string {
+  const files = [
+    ".cargo/config.toml", "Cargo.toml", "Cargo.lock", "LICENSE", "package.json", "bun.lock", "tsconfig.json",
+    "runtime/package.json", "runtime/tsconfig.dts.json", "runtime/tsconfig.json",
+    "runtime/guest/Cargo.toml", "runtime/guest/Cargo.lock", "runtime/guest/polyfills.js",
+    "tools/build-web.ts", "tools/build-script-assets.ts", "tools/build-script-guest.ts",
+    "tools/check-versions.ts",
+  ];
+  // Cover the browser SDK, guest and local Rust dependencies. Generated files are outputs.
+  function addTree(directory: string) {
+    for (const entry of readdirSync(join(root, directory), { withFileTypes: true })) {
+      const path = directory + "/" + entry.name;
+      if (entry.isDirectory()) addTree(path);
+      else files.push(path);
+    }
+  }
+  for (const directory of [
+    "runtime/src", "runtime/compiler", "runtime/embedded", "runtime/guest/src",
+    "player/web", "engine", "platform", "script-vm", "orchestra",
+  ]) addTree(directory);
+  const hash = createHash("sha256");
+  for (const file of files.sort()) {
+    hash.update(file).update("\0").update(createHash("sha256").update(readFileSync(join(root, file))).digest());
+  }
+  return hash.digest("hex");
+}
+
+const fingerprint = sourceFingerprint();
+if (process.argv.includes("--if-needed") &&
+    existsSync(stamp) && readFileSync(stamp, "utf8").trim() === fingerprint &&
+    kitFiles.every(name => statSync(join(output, name), { throwIfNoEntry: false })?.isFile()) &&
+    existsSync(join(output, "version.txt")) &&
+    readFileSync(join(output, "version.txt"), "utf8").trim() === version) {
+  console.error(`Using current Whatever Web ${version} runtime`);
+  process.exit(0);
+}
 
 function run(command: string, args: string[], capture = false): string {
   const child = spawnSync(command, args, {
@@ -38,15 +79,18 @@ if (process.platform === "win32") {
   }
 }
 
+console.error(`Building Whatever Web ${version} runtime…`);
 run(process.execPath, ["run", "build:runtime"]);
 run(process.execPath, ["tools/build-script-guest.ts", "--browser"]);
 run("cargo", ["build", "--locked", "--release", "--target", "wasm32-unknown-unknown", "-p", "whatever-web-player"]);
+if (sourceFingerprint() !== fingerprint) throw Error("Web runtime sources changed during the build. Retry the export.");
 mkdirSync(output, { recursive: true });
+rmSync(stamp, { force: true });
 run(bindgen, [
   "--target", "web", "--out-dir", output, "--out-name", "whatever", "--no-typescript",
   join(target, "wasm32-unknown-unknown/release/whatever_web_player.wasm"),
 ]);
-for (const name of ["index.html", "player.js", "input.js", "audio.js", "guest.js"]) {
+for (const name of siteFiles) {
   copyFileSync(join(root, "player/web/site", name), join(output, name));
 }
 copyFileSync(join(root, "target/web-guest/guest.wasm"), join(output, "guest.wasm"));
@@ -55,4 +99,6 @@ writeFileSync(join(output, "LICENSE.txt"), [
   readFileSync(join(root, "engine/resources/RUNTIME-LICENSES.md"), "utf8"),
 ].join("\n\n"));
 writeFileSync(join(output, "version.txt"), version + "\n");
+if (sourceFingerprint() !== fingerprint) throw Error("Web runtime sources changed during staging. Retry the export.");
+writeFileSync(stamp, fingerprint + "\n");
 console.log(`Built Whatever Web ${version} in ${output}`);

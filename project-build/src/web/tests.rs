@@ -63,13 +63,8 @@ entry = "scripts/index.ts"
     fs::write(kit.join("version.txt"), "0.0.0")?;
     assert!(runtime(Some(&kit), &mut |_| {}).is_err());
     assert_eq!(fs::read_to_string(kit.join("version.txt"))?, "0.0.0");
-    assert!(source_player(&kit, || Ok(())).is_err());
-    let rebuilt = source_player(&kit, || {
-        fs::write(kit.join("version.txt"), env!("CARGO_PKG_VERSION"))?;
-        Ok(())
-    })?;
-    assert_eq!(rebuilt, kit.canonicalize()?);
-    source_player(&kit, || anyhow::bail!("matching player was rebuilt"))?;
+    fs::write(kit.join("version.txt"), env!("CARGO_PKG_VERSION"))?;
+    assert_eq!(runtime(Some(&kit), &mut |_| {})?.0, kit.canonicalize()?);
     assert!(destination(&project, &kit, &core.join("site")).is_err());
     assert!(destination(&project, &kit, &source).is_err());
     assert!(destination(&project, &kit, &kit.join("site")).is_err());
