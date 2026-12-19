@@ -3,6 +3,7 @@
 ## Graphics
 
 - `Graphics.available()`
+- `Graphics.memoryUsage()` → `{ bytes, limit, resources }`
 - `Graphics.createBuffer({ size, data? })` → `write(data, byteOffset?)`, `loadAsset(path)`
 - `Graphics.createTexture({ width, height, format?, data? })` → `write(data)`, `writeRegion(region, data)`
 - `Graphics.createSampler({ filter?, address? }?)`

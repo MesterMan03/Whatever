@@ -27,7 +27,23 @@ pub(super) struct Resource {
     gpu_written: bool,
 }
 
+// Trusted native scripts may stage high-resolution color, depth and MSAA
+// targets simultaneously. This is an accounting ceiling, not a reservation.
+// The VM is selected by the host, never by the graphics request.
+fn byte_limit(trusted_native: bool) -> usize {
+    if trusted_native { 768 << 20 } else { 128 << 20 }
+}
+
 impl Graphics {
+    pub(crate) fn memory_usage(&self, owner: &str, trusted_native: bool) -> Value {
+        let rows = self.0.get(owner);
+        json!({
+            "bytes": rows.map_or(0, |r|r.bytes),
+            "resources": rows.map_or(0, |r|r.rows.len()),
+            "limit": byte_limit(trusted_native),
+        })
+    }
+
     pub(crate) fn same_snapshot(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
     }
@@ -65,7 +81,7 @@ impl Graphics {
     }
     #[cfg(test)]
     pub fn command(&mut self, owner: &str, vfs: &dyn Vfs, request: Value) -> Result<Value> {
-        self.command_with_manifest(owner, None, vfs, request)
+        self.command_with_manifest(owner, None, vfs, request, false)
     }
     pub fn command_with_manifest(
         &mut self,
@@ -73,6 +89,7 @@ impl Graphics {
         manifest: Option<&crate::mods::ModManifest>,
         vfs: &dyn Vfs,
         request: Value,
+        trusted_native: bool,
     ) -> Result<Value> {
         let action: Action = serde_json::from_value(request)?;
         let owners = Arc::make_mut(&mut self.0);
@@ -108,9 +125,11 @@ impl Graphics {
                     };
                     cost += (w * h * (image.bpp() + 4) * p.samples) as usize;
                 }
+                let limit = byte_limit(trusted_native);
                 ensure!(
-                    rows.bytes + cost <= 128 << 20,
-                    "graphics allocation limit reached"
+                    cost <= limit.saturating_sub(rows.bytes),
+                    "graphics allocation limit reached for {owner}: {} bytes in use, {cost} requested, {limit} allowed",
+                    rows.bytes
                 );
                 let enabled = match &descriptor {
                     Spec::RenderPass(p) => p.enabled,

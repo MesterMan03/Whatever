@@ -173,6 +173,11 @@ export namespace Graphics {
   export function available(): boolean {
     return call("available");
   }
+  /** Logical bytes charged to this mod, its ceiling and live resource count.
+   * Includes private multisample attachments. This is not device-wide VRAM usage. */
+  export function memoryUsage(): { bytes: number; limit: number; resources: number } {
+    return call("memoryUsage");
+  }
   /** Queue a native RGBA8 target export to private mod storage. */
   export function exportPng(target: RenderTarget, path: string): void {
     call("exportPng", { id: id(target), path });

@@ -878,11 +878,21 @@ impl Simulation {
                     }
                     return Ok(HostReply::Json(result));
                 }
+                let trusted = matches!(
+                    self.shared.script_vm.get(),
+                    Some(crate::project::ScriptVm::JscTrusted)
+                );
+                if request["action"] == "memoryUsage" {
+                    return Ok(HostReply::Json(
+                        self.world.graphics.memory_usage(id, trusted),
+                    ));
+                }
                 let result = self.world.graphics.command_with_manifest(
                     id,
                     self.registry.get(id),
                     self.vfs.as_ref(),
                     request,
+                    trusted,
                 )?;
                 self.changed = true;
                 return Ok(HostReply::Json(result));

@@ -409,7 +409,7 @@ fn sdk_shaders_and_baked_buffers_respect_ownership() -> Result<()> {
     let mut g = Graphics::default();
     let shader = json!({"action":"create","descriptor":{"kind":"pipeline","shader":"sdk://scene.wgsl","vertex":"lit"}});
     assert!(g.command("test", &Shaders, shader.clone()).is_err());
-    g.command_with_manifest("test", Some(&manifest), &Shaders, shader)?;
+    g.command_with_manifest("test", Some(&manifest), &Shaders, shader, false)?;
     let target = create(&mut g, json!({"kind":"target","width":2,"height":2}))?;
     assert!(
         create(
@@ -442,5 +442,26 @@ fn sdk_shaders_and_baked_buffers_respect_ownership() -> Result<()> {
     g.command("test", &Shaders, load(id, "test://stream.bin"))?;
     assert!(!g.same_snapshot(&previous));
     assert_eq!(g.test_bytes("test", id), Some([7; 16].as_slice()));
+    Ok(())
+}
+
+#[test]
+fn graphics_budget_is_host_selected_and_tracks_destroyed_targets() -> Result<()> {
+    let mut g = Graphics::default();
+    let image =
+        json!({"action":"create","descriptor":{"kind":"target","width":4096,"height":4096}});
+    for _ in 0..2 {
+        g.command("test", &Shaders, image.clone())?;
+    }
+    assert_eq!(g.memory_usage("test", false)["bytes"], 128 << 20);
+    assert!(g.command("test", &Shaders, image.clone()).is_err());
+    let id = g.command_with_manifest("test", None, &Shaders, image, true)?;
+    assert_eq!(
+        g.memory_usage("test", true),
+        json!({"bytes":192 << 20,"resources":3,"limit":768 << 20})
+    );
+    assert_eq!(g.memory_usage("other", true)["bytes"], 0);
+    g.command("test", &Shaders, json!({"action":"destroy","id":id}))?;
+    assert_eq!(g.memory_usage("test", false)["resources"], 2);
     Ok(())
 }
