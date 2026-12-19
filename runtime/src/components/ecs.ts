@@ -753,6 +753,8 @@ export namespace BuiltInComponents {
     cornerRadius?: number;
     /** Open polylines in normalized panel coordinates. Uses color and strokeWidth. */
     paths?: [number, number][][];
+    /** Fill each path as a convex polygon. Clockwise in screen coordinates. */
+    fillPaths?: boolean;
     strokeWidth?: number;
     /** Inscribe a circular fill and border in the panel. Layout stays rectangular. */
     circle?: boolean;
@@ -783,6 +785,7 @@ export namespace BuiltInComponents {
     circle: boolean;
     cornerRadius: number;
     paths?: [number, number][][];
+    fillPaths: boolean;
     strokeWidth: number;
     padding: number;
     fontSize: number;
@@ -805,6 +808,7 @@ export namespace BuiltInComponents {
       this.circle = init.circle ?? false;
       this.cornerRadius = init.cornerRadius ?? 0;
       if (init.paths) this.paths = init.paths;
+      this.fillPaths = init.fillPaths ?? false;
       this.strokeWidth = init.strokeWidth ?? 1;
       this.padding = init.padding ?? 8;
       this.fontSize = init.fontSize ?? 18;

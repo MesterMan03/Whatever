@@ -269,7 +269,10 @@ fn paint_panel(
             StrokeKind::Inside,
         );
     }
-    if !panel.paths.is_empty() && panel.stroke_width > 0. && panel.color[3] > 0. {
+    if !panel.paths.is_empty()
+        && (panel.fill_paths || panel.stroke_width > 0.)
+        && panel.color[3] > 0.
+    {
         let stroke = Stroke::new(
             (panel.stroke_width * scale).min(half * 2.),
             color(panel.color),
@@ -287,7 +290,13 @@ fn paint_panel(
                     p.is_finite().then_some(p)
                 })
                 .collect();
-            if points.len() >= 2 {
+            if panel.fill_paths && points.len() >= 3 {
+                painter.add(egui::Shape::convex_polygon(
+                    points,
+                    color(panel.color),
+                    Stroke::NONE,
+                ));
+            } else if !panel.fill_paths && points.len() >= 2 {
                 painter.add(egui::Shape::line(points, stroke));
             }
         }

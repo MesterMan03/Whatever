@@ -34,6 +34,7 @@ container, then adds the offset. A half anchor centers that axis.
 | `circle` | `false` | Draw the solid background and border as a centered circle using the shorter side as diameter. Ignores `backgroundEnd`. Text, child layout and clipping keep the rectangular bounds. |
 | `cornerRadius` | 0 | Virtual units of rounding for rectangular fills, horizontal gradients and inside borders. Clamped to half the short side. Clip and hit bounds stay rectangular. |
 | `paths`, `strokeWidth` | absent, 1 | Up to 32 open polylines with up to 128 normalized [x, y] points each. Coordinates clamp to 0 to 1. Lines use `color` and a width in virtual units. Repeat the first point to close a path. |
+| `fillPaths` | false | Fill each path with `color` as a convex polygon. Supply at least three points in clockwise screen order. Filled paths ignore `strokeWidth`. |
 | `borderWidth`, `padding` | 0, 8 | Inside border and additional text inset. Children use the full outer rectangle |
 | `order` | 0 | Signed 32-bit integer. Higher values draw later among siblings, ties use entity index. All children draw above their parent inside its group |
 | `surfaceScale` | 0 | Positive pixels per logical unit start a material surface on this entity |

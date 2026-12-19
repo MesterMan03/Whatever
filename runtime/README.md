@@ -414,7 +414,7 @@ Omnidirectional point light. Position comes from `core:transform`.
 
 ### `BuiltInComponents.ScreenPanel`
 
-- `new BuiltInComponents.ScreenPanel({ surfaceScale?, anchor?, offset?, size?, text?, color?, background?, border?, borderWidth?, cornerRadius?, circle?, paths?, strokeWidth?, padding?, fontSize?, monospace?, align?, order? })` for `core:screen_panel`
+- `new BuiltInComponents.ScreenPanel({ surfaceScale?, anchor?, offset?, size?, text?, color?, background?, border?, borderWidth?, cornerRadius?, circle?, paths?, fillPaths?, strokeWidth?, padding?, fontSize?, monospace?, align?, order? })` for `core:screen_panel`
 
 ### `BuiltInComponents.SpotLight`
 

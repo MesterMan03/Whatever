@@ -56,6 +56,7 @@ pub struct ScreenPanel {
     pub corner_radius: f32,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub paths: Vec<Vec<[f32; 2]>>,
+    pub fill_paths: bool,
     pub stroke_width: f32,
     pub padding: f32,
     pub font_size: f32,
@@ -83,6 +84,7 @@ impl Default for ScreenPanel {
             circle: false,
             corner_radius: 0.,
             paths: Vec::new(),
+            fill_paths: false,
             stroke_width: 1.,
             padding: 8.,
             font_size: 18.,
