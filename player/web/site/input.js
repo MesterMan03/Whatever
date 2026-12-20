@@ -87,7 +87,7 @@ export function controls(canvas, hint, unlock) {
     primary = null;
     keys.clear();
     buttons.clear();
-    pointer.down = false;
+    pointer.down = pointer.middle = pointer.secondary = false;
     resetEdges();
   }
   clear();
@@ -201,7 +201,7 @@ export function controls(canvas, hint, unlock) {
   // A long press can select the canvas itself in WebKit. Pointer events
   // already handle game taps. Leave the loader and copyable reports alone.
   const prevent = event => { if (event.cancelable) event.preventDefault(); };
-  for (const type of ["contextmenu", "selectstart", "dragstart"])
+  for (const type of ["contextmenu", "selectstart", "dragstart", "auxclick"])
     canvas.addEventListener(type, prevent);
   if (screen.os === "ios") canvas.addEventListener("touchstart", prevent, { passive: false });
   canvas.addEventListener("mousemove", event => {
@@ -220,6 +220,11 @@ export function controls(canvas, hint, unlock) {
     if (pointing()) {
       point(event);
       if (event.button === 0) pointer.pressed = pointer.down = true;
+      if (event.button === 1) {
+        prevent(event); // Middle-button autoscroll takes over the drag.
+        pointer.middle = true;
+      }
+      if (event.button === 2) pointer.secondary = true;
     } else if (captured()) {
       const button = mouseNames[event.button] ?? "Other" + event.button;
       if (!buttons.has(button)) down.push(button);
@@ -227,6 +232,8 @@ export function controls(canvas, hint, unlock) {
     } else lock();
   });
   window.addEventListener("mouseup", event => {
+    if (event.button === 1) pointer.middle = false;
+    if (event.button === 2) pointer.secondary = false;
     if (event.button === 0 && pointer.down) {
       pointer.down = false;
       pointer.released = true;
@@ -247,6 +254,7 @@ export function controls(canvas, hint, unlock) {
       if (next < 3 || mode < 3) primary = null;
       mode = next;
       if (primary === null) pointer.down = false;
+      pointer.middle = pointer.secondary = false;
       buttons.clear();
       if (pointing() || !mode) {
         if (captured()) document.exitPointerLock();
@@ -256,6 +264,7 @@ export function controls(canvas, hint, unlock) {
     sample() {
       const focused = document.hasFocus() && !document.hidden;
       pointer.width = 720 * canvas.width / Math.max(1, canvas.height);
+      pointer.pixelHeight = canvas.height;
       screen.width = pointer.width;
       screen.pixelRatio = window.devicePixelRatio || 1;
       const data = JSON.stringify({

@@ -114,6 +114,25 @@ test("the web SDK routes Discord through the host and enforces a fresh call budg
   expect(create()("evaluate", "2 + 2", 1)).toBe("4");
 });
 
+test("pointer mode retains auxiliary drags without creating brush clicks", () => {
+  withCanvas(({ input, sample, canvas, win }) => {
+    input.setMode(3);
+    const mouse = (target, type, button) => target.dispatchEvent(
+      Object.assign(new Event(type, { cancelable: true }), { button, clientX: 588, clientY: 344 }));
+    mouse(canvas, "mousedown", 2);
+    expect(sample().pointer).toMatchObject({secondary:true, middle:false, pressed:false, down:false});
+    expect(mouse(canvas, "mousedown", 1)).toBe(false);
+    mouse(win, "mouseup", 2);
+    expect(sample().pointer).toMatchObject({secondary:false, middle:true, x:640, pixelHeight:1080});
+    expect(sample().pointer.middle).toBe(true);
+    win.dispatchEvent(new Event("blur"));
+    expect(sample().pointer.middle).toBe(false);
+    mouse(canvas, "mousedown", 2);
+    input.setMode(1);
+    expect(sample().pointer.secondary).toBe(false);
+  });
+});
+
 // Model only the events used by the exported input adapter. The browser owns
 // fullscreen, so this fixture deliberately allows Escape's default action.
 function withCanvas(run, navigator = {}) {
