@@ -12,23 +12,22 @@ pub(super) fn package(
     // The executable occupies Game.app/Game. Keep the resource directory distinct.
     fs::rename(root.join("Game"), root.join("GameData"))?;
     p.platform.validate()?;
-    let id = if p.platform.ios.bundle_id.is_empty() {
-        format!("engine.whatever.game.{}", p.game_id().replace('_', "-"))
-    } else {
-        p.platform.ios.bundle_id.clone()
-    };
+    let id = p.platform.apple.identifier(&p.game_id());
     let mut swift = include_str!("../resources/ios/Game.swift").to_owned();
     swift.push('\n');
     swift.push_str(include_str!("../resources/ios/AppleServices.swift"));
     swift.push('\n');
     swift.push_str(include_str!("../resources/ios/Quic.swift"));
-    let (entitlements, framework, frame) = if p.platform.ios.game_center {
+    let (entitlements, framework, frame) = if p.platform.apple.game_center {
         fs::write(
             root.join("Game.entitlements"),
-            include_bytes!("../resources/ios/Game.entitlements"),
+            include_str!("../resources/ios/Game.entitlements").replace(
+                "@GAME_CENTER@",
+                project::AppleSettings::GAME_CENTER_ENTITLEMENT,
+            ),
         )?;
         swift.push('\n');
-        swift.push_str(include_str!("../resources/ios/GameCenter.swift"));
+        swift.push_str(project::AppleSettings::GAME_CENTER_SWIFT);
         (
             "CODE_SIGN_ENTITLEMENTS = Game.entitlements;",
             " -framework GameKit",
@@ -66,11 +65,7 @@ pub(super) fn package(
             .replace("@BUILD_NUMBER@", &p.build_number().to_string())
             .replace(
                 "@ENCRYPTION_DECLARATION@",
-                match p.platform.ios.uses_non_exempt_encryption {
-                    None => "",
-                    Some(false) => "<key>ITSAppUsesNonExemptEncryption</key><false/>",
-                    Some(true) => "<key>ITSAppUsesNonExemptEncryption</key><true/>",
-                },
+                p.platform.apple.encryption_plist(),
             )
             .replace(
                 "@VERSION@",
@@ -78,10 +73,10 @@ pub(super) fn package(
             )
             .replace(
                 "@NAME@",
-                &xml(if p.platform.ios.label.trim().is_empty() {
+                &xml(if p.platform.apple.label.trim().is_empty() {
                     &p.name
                 } else {
-                    p.platform.ios.label.trim()
+                    p.platform.apple.label.trim()
                 }),
             ),
     )?;

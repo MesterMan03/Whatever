@@ -1,44 +1,7 @@
+pub(super) use super::super::tests::read;
 use super::super::{Color, Reconstruction};
 use super::*;
-use wgpu::{BufferUsages, TexelCopyBufferLayout};
-
-pub(super) fn read(device: &Device, queue: &Queue, t: &Texture) -> Result<Vec<u8>> {
-    let len = t.width() * 4;
-    let stride = len.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
-    let dst = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("native reconstruction readback"),
-        size: u64::from(stride * t.height()),
-        usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
-    let mut encoder = device.create_command_encoder(&Default::default());
-    encoder.copy_texture_to_buffer(
-        t.as_image_copy(),
-        wgpu::TexelCopyBufferInfo {
-            buffer: &dst,
-            layout: TexelCopyBufferLayout {
-                bytes_per_row: Some(stride),
-                ..Default::default()
-            },
-        },
-        t.size(),
-    );
-    queue.submit([encoder.finish()]);
-    let (send, receive) = std::sync::mpsc::channel();
-    dst.slice(..).map_async(wgpu::MapMode::Read, move |r| {
-        let _ = send.send(r);
-    });
-    device.poll(wgpu::PollType::Wait)?;
-    receive.recv()??;
-    let mapped = dst.slice(..).get_mapped_range();
-    let result = mapped
-        .chunks_exact(stride as usize)
-        .flat_map(|row| row[..len as usize].iter().copied())
-        .collect();
-    drop(mapped);
-    dst.unmap();
-    Ok(result)
-}
+use wgpu::TexelCopyBufferLayout;
 
 #[test]
 #[ignore = "requires a Direct3D 12 adapter"]
@@ -70,7 +33,7 @@ fn dx12_provider_pixels_gamma_and_edges() -> Result<()> {
         for method in [
             Upscaler::Nis,
             Upscaler::Fsr1,
-            Upscaler::CatmullRom,
+            Upscaler::Bilinear,
             Upscaler::Auto,
         ] {
             r.configure(
@@ -140,6 +103,7 @@ fn dx12_provider_pixels_gamma_and_edges() -> Result<()> {
                     &mut encoder,
                     &output,
                     &output,
+                    false,
                     None,
                     None,
                     None,

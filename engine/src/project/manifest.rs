@@ -118,7 +118,8 @@ impl BuildTarget {
     }
 
     pub fn supports_jsc(self) -> bool {
-        (self.os() == "windows" && self.arch() == "x86_64")
+        self.os() == "macos"
+            || (self.os() == "windows" && self.arch() == "x86_64")
             || matches!(self, Self::Xbox | Self::Ios | Self::Android)
     }
 
@@ -141,7 +142,7 @@ pub enum Distribution {
     Standalone,
     Steam,
     MicrosoftStore,
-    Xcode,
+    AppStore,
 }
 impl Distribution {
     pub fn id(self) -> &'static str {
@@ -149,7 +150,7 @@ impl Distribution {
             Self::Standalone => "standalone",
             Self::Steam => "steam",
             Self::MicrosoftStore => "microsoft-store",
-            Self::Xcode => "xcode",
+            Self::AppStore => "app-store",
         }
     }
     pub fn label(self) -> &'static str {
@@ -157,13 +158,13 @@ impl Distribution {
             Self::Standalone => "Standalone",
             Self::Steam => "Steam",
             Self::MicrosoftStore => "Microsoft Store",
-            Self::Xcode => "Xcode",
+            Self::AppStore => "App Store",
         }
     }
     pub fn options(target: BuildTarget) -> &'static [Self] {
         match target.concrete() {
             BuildTarget::Windows => &[Self::Standalone, Self::Steam, Self::MicrosoftStore],
-            BuildTarget::Macos => &[Self::Standalone, Self::Steam, Self::Xcode],
+            BuildTarget::Macos => &[Self::Standalone, Self::Steam, Self::AppStore],
             BuildTarget::Linux | BuildTarget::Desktop => &[Self::Standalone, Self::Steam],
             _ => &[],
         }
@@ -196,8 +197,8 @@ impl ScriptVm {
     }
     pub fn check_host(self) -> anyhow::Result<()> {
         ensure!(
-            self == Self::Wasm || cfg!(all(windows, target_arch = "x86_64")),
-            "JavaScriptCore requires a Windows x64 build host. Choose QuickJS (Wasm) for this platform."
+            self == Self::Wasm || BuildTarget::Desktop.supports_jsc(),
+            "Native JavaScriptCore Play requires macOS or Windows x64. Choose QuickJS (Wasm) for this platform."
         );
         Ok(())
     }
@@ -265,7 +266,7 @@ impl Default for BuildSettings {
 
 impl Project {
     fn migrate_ios_counter(&mut self) -> bool {
-        let Some(old) = self.platform.ios.legacy_build_number.take() else {
+        let Some(old) = self.platform.apple.legacy_build_number.take() else {
             return false;
         };
         let counter = self

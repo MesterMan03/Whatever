@@ -1,7 +1,7 @@
 # Runtime and SDK imports
 
 By default, each scripted mod runs in an isolated QuickJS Wasm instance.
-Trusted Windows x64 and Xbox builds can use JavaScriptCore instead.
+Trusted macOS, iOS, Windows x64, Xbox and Android builds can use JavaScriptCore instead.
 Both backends use the same SDK. The embedded TypeScript compiler transforms distributed JS/TS/JSON source
 on the destination machine without a development toolchain. Native SDK calls execute
 synchronously against authoritative engine state.

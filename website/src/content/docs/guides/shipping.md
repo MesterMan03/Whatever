@@ -26,11 +26,11 @@ Add optional `icon = "branding/icon.png"` only after adding that file. Build set
 
 ## Build in the editor
 
-Set the name, company, version, and optional icon in **Project & Build Settings**. Choose the OS and architecture under **Build → Platform**. For desktop builds select **Standalone** or **Steam**. Windows x64 also offers **Microsoft Store**. Install the October 2026 GDK or newer to generate a PC package in the output's `Store` folder. Leave identity fields empty for local tests or copy the listing's identity from Partner Center. macOS ARM64 also offers **Xcode**. On Windows, **Xbox x64** creates a Developer Mode MSIX and a loose layout.
+Set the name, company, version, and optional icon in **Project & Build Settings**. Choose the OS and architecture under **Build → Platform**. For desktop builds select **Standalone** or **Steam**. Windows x64 also offers **Microsoft Store**. Install the October 2026 GDK or newer to generate a PC package in the output's `Store` folder. Leave identity fields empty for local tests or copy the listing's identity from Partner Center. macOS ARM64 also offers **App Store**. All three Mac options create an Xcode project. Only **App Store** offers Game Center on Mac. On Windows, **Xbox x64** creates a Developer Mode MSIX and a loose layout.
 
 A successful export increments the platform's counter in `[build.numbers]`. Sub-platforms share a counter. The iOS and Android counters supply the bundle version and version code. Use **Home screen name** on iOS to give the icon a shorter caption. Check the game, build and engine versions in the player with the `version` command.
 
-Under **Script runtime**, keep **QuickJS (Wasm)** for untrusted mods. On Windows x64, **JavaScriptCore (trusted mods only)** enables native scripting for Play and exports. All loaded mods lose the Wasm memory and instruction limits. Review the [sandbox policy](/reference/sandbox/) before switching.
+Under **Script runtime**, keep **QuickJS (Wasm)** for untrusted mods. On macOS and Windows x64, **JavaScriptCore (trusted mods only)** enables native scripting for Play and exports. All loaded mods lose the Wasm memory and instruction limits. Review the [sandbox policy](/reference/sandbox/) before switching.
 
 Choose **Build Game**, select an output folder, and wait for the build log to report completion. Press **F1** in the game to check the active VM.
 
@@ -48,6 +48,6 @@ Override the saved runtime for a single build with `--script-vm wasm` or `--scri
 
 The output contains a branded launcher at the root, `bin/` with the native player and shared libraries, a project manifest, and mod sources and assets. Keep the whole folder together. Each private library ships once. The game resolves its data beside the installation.
 
-Windows desktop exports using JavaScriptCore include `bin/jsc/JavaScriptCore.dll` and its dependencies. Both backends use `bin/whatever_script_vm.dll` for the host and compiler.
+macOS uses the system JavaScriptCore framework. Windows desktop exports using JavaScriptCore include `bin/jsc/JavaScriptCore.dll` and its dependencies. Both backends use `bin/whatever_script_vm.dll` for the host and compiler.
 
 Packaging supports rebuilding a previous Whatever output and rejects unrelated nonempty destinations. It stages output and validates selected mods and scenes before publishing. See the [editor/deployment reference](/reference/editor/#build-game) for the exact layout and rebuild contract.

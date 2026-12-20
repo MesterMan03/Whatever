@@ -27,26 +27,33 @@ Window.setSize(1280, 720);
 ## `Window.setPresentation(options?: PresentationOptions)`
 
 Select scene rendering and presentation independently of the size of the window or TV.
-The 3D camera, MSAA, light tiles and camera effects use the internal image size.
+The 3D camera, MSAA and light tiles use the internal image size.
 Screen panels, text and the developer console are drawn at output resolution.
 Calling this method replaces the full configuration. Passing no argument restores
 native rendering. Repeating an unchanged configuration preserves history.
 
 ```ts
-Window.setPresentation({ upscaler: "auto", renderScale: 2 / 3, sharpness: 0.35, frameGeneration: false });
+import { RenderScale, Window } from "@whatever-engine/api";
+
+Window.setPresentation({ upscaler: "auto", renderScale: RenderScale.Quality });
 ```
 
-- `upscaler` selects `"auto"` (default), `"nis"` (NVIDIA Image Scaling),
-  `"fsr1"` (AMD FidelityFX Super Resolution 1), `"fsr3"` (AMD FSR 3.1 temporal)
-  or `"catmullRom"`.
-  On DX12 desktop Windows Auto chooses NIS on NVIDIA and FSR 1 elsewhere.
-  At full resolution only FSR 3.1 requests temporal Native AA. On Windows x64
-  DX12 hardware, FSR 3.1 uses current depth, camera and mesh motion, a reactive mask
-  and a subpixel sample sequence. If unavailable, scaled output falls back
-  to FSR 1 on DX12, then portable Catmull-Rom.
+- `upscaler` defaults to `"auto"`. On supported Macs and iPhones, scaled rendering
+  tries `"metalFxTemporal"` first, then `"metalFxSpatial"`. Temporal uses depth,
+  camera jitter and motion vectors. Camera effects run at display resolution after
+  Temporal so grain and dithering stay out of its history. Spatial runs after the
+  camera effect and also handles generated frames, which lack their own depth.
+  Choose Spatial directly to avoid temporal accumulation.
+- On Windows DX12, Auto chooses `"nis"` (NVIDIA Image Scaling) on NVIDIA and
+  `"fsr1"` (AMD FidelityFX Super Resolution 1) elsewhere. On Windows x64 DX12,
+  `"fsr3"` requests AMD FSR 3.1 temporal scaling or Native AA at full resolution.
+  Scaled FSR 3.1 requests fall back to FSR 1 on DX12.
+- `"bilinear"` is the portable filter and the fallback if no native scaler is
+  available. Check the active method in F3 or `Profiler.latest()?.frame?.upscaler`.
 - `renderScale` sets the fraction of each dimension from 0.5 to 1 (default 1).
-  A 3840 × 2160 panel at two thirds renders the scene at 2560 × 1440.
-- `sharpness` controls detail recovery during enlargement, 0 to 1 (default 0.35).
+  The `RenderScale` presets are `Native` (1), `UltraQuality` (0.77), `Quality` (0.67),
+  `Balanced` (0.59) and `Performance` (0.5). At native size MetalFX is bypassed.
+- `sharpness` controls NIS and FSR detail recovery, 0 to 1 (default 0.35).
 - `frameGeneration` optionally inserts a motion-compensated midpoint between two
   scene frames (default false). The Windows x64 DX12 build uses the bundled
   AMD FSR 3.1 optical flow and frame interpolation provider independently
@@ -60,7 +67,7 @@ Window.setPresentation({ upscaler: "auto", renderScale: 2 / 3, sharpness: 0.35, 
 
 ## `Window.resetPresentation()`
 
-Discard the previous view at a cut, teleport or jump in time. The next view renders
+Call this on a cut, teleport or timeline rewind to discard temporal history. The next view renders
 without interpolation. A resize, lost surface or inactive camera also invalidates history.
 
 ## `Window.setMode(mode)`

@@ -309,6 +309,7 @@ fn macos_xcode_uses_the_macos_build_counter_and_shared_player() -> anyhow::Resul
     game.build
         .numbers
         .insert(BuildTarget::Macos.counter_key(), 8);
+    game.select_distribution("app-store")?;
     game.platform.macos.bundle_id = "org.example.macgame".into();
     assert_eq!(game.next_number(BuildTarget::Macos)?, 9);
     assert_eq!(game.next_number(BuildTarget::Ios)?, 1);
@@ -321,9 +322,54 @@ fn macos_xcode_uses_the_macos_build_counter_and_shared_player() -> anyhow::Resul
     let project = std::fs::read_to_string(output.join("Game.xcodeproj/project.pbxproj"))?;
     assert!(project.contains("org.example.macgame"));
     assert!(project.contains("bin/Whatever"));
+    assert!(project.contains(r#"outputPaths = ("$(TARGET_BUILD_DIR)/$(EXECUTABLE_PATH)""#));
+    // The installed-game marker routes logs out of the signed app.
+    assert!(project.contains("cp whatever.wproject build.json "));
+    assert!(project.contains(r#"cp bin/native-libraries.json \"$res/\""#));
+    assert!(!project.contains(r#"cp bin/native-libraries.json \"$mac/\""#));
+    #[cfg(target_os = "macos")]
+    {
+        let contents = output.join("Game.app/Contents");
+        assert_eq!(
+            super::installation::player_manifest(&contents.join("MacOS")),
+            contents.join("Resources/native-libraries.json")
+        );
+        assert_eq!(
+            super::installation::player_manifest(&output.join("bin")),
+            output.join("bin/native-libraries.json")
+        );
+    }
     assert!(project.contains("ARCHS = arm64"));
     assert!(!project.contains("@SCRIPT@"));
     assert!(output.join("Game.iconset/icon_512x512@2x.png").is_file());
+    assert!(!plist.contains("ITSAppUsesNonExemptEncryption"));
+    assert!(!output.join("GameCenter.swift").exists());
+    assert!(!project.contains("GameKit"));
+    assert!(!std::fs::read_to_string(output.join("Game.entitlements"))?.contains("game-center"));
+    game.platform.macos.bundle_id.clear();
+    game.platform.apple.bundle_id = "org.example.shared".into();
+    game.platform.apple.game_center = true;
+    for encrypted in [false, true] {
+        game.platform.apple.uses_non_exempt_encryption = Some(encrypted);
+        let output = dir.0.join(format!("shared-{encrypted}"));
+        std::fs::create_dir(&output)?;
+        super::macos::write_project(&game, &output)?;
+        let plist = std::fs::read_to_string(output.join("Info.plist"))?;
+        assert!(plist.contains(&format!(
+            "<key>ITSAppUsesNonExemptEncryption</key><{encrypted}/>"
+        )));
+        let project = std::fs::read_to_string(output.join("Game.xcodeproj/project.pbxproj"))?;
+        assert!(project.contains("org.example.shared"));
+        assert!(project.contains("-framework GameKit"));
+        assert!(project.contains("libWhateverGameCenter.dylib"));
+        assert!(
+            std::fs::read_to_string(output.join("GameCenter.swift"))?.contains("whatever_gc_start")
+        );
+        assert!(
+            std::fs::read_to_string(output.join("Game.entitlements"))?
+                .contains("com.apple.developer.game-center")
+        );
+    }
     Ok(())
 }
 

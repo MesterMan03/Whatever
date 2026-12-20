@@ -35,10 +35,22 @@ impl GameServices {
                 Err(error) => tracing::warn!("Steamworks unavailable: {error:#}"),
             }
         }
-        #[cfg(target_os = "ios")]
-        if settings.ios.game_center {
+        #[cfg(any(target_os = "ios", target_os = "macos"))]
+        if settings.apple.game_center {
+            use whatever_platform::gaming::GameCenter;
+            #[cfg(target_os = "ios")]
+            let host = GameCenter;
+            #[cfg(target_os = "macos")]
+            let host = match GameCenter::from_bundle() {
+                Ok(Some(host)) => host,
+                Ok(None) => return Self::default(),
+                Err(error) => {
+                    tracing::warn!("Game Center unavailable: {error:#}");
+                    return Self::default();
+                }
+            };
             return Self {
-                provider: Some(Box::new(whatever_platform::gaming::GameCenter)),
+                provider: Some(Box::new(host)),
                 steam: false,
                 settings: settings.clone(),
             };
@@ -75,8 +87,8 @@ impl GameServices {
                 let table = match (self.steam, achievement) {
                     (true, true) => &self.settings.steam.achievements,
                     (true, false) => &self.settings.steam.leaderboards,
-                    (false, true) => &self.settings.ios.achievements,
-                    (false, false) => &self.settings.ios.leaderboards,
+                    (false, true) => &self.settings.apple.achievements,
+                    (false, false) => &self.settings.apple.leaderboards,
                 };
                 let Some(store_id) = table.get(key) else {
                     return fallback();

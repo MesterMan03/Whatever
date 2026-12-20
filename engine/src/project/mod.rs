@@ -18,7 +18,7 @@ mod macos;
 mod manifest;
 mod platform;
 pub use platform::{
-    AndroidSettings, DiscordSettings, IosSettings, MacosSettings, MicrosoftStoreSettings,
+    AndroidSettings, AppleSettings, DiscordSettings, MacosSettings, MicrosoftStoreSettings,
     PlatformSettings, SteamSettings,
 };
 mod scaffold;

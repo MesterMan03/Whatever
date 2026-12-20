@@ -399,7 +399,9 @@ impl Rows<'_> {
             "fsr3" => "AMD FSR 3.1",
             "motion" => "Motion interpolation",
             "off" => "Off",
-            "catmullRom" => "Catmull-Rom",
+            "metalFxSpatial" => "MetalFX Spatial",
+            "metalFxTemporal" => "MetalFX Temporal",
+            "bilinear" => "Bilinear",
             _ => "—",
         };
         self.pair(

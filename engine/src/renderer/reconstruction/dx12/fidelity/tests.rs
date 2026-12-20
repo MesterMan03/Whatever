@@ -367,6 +367,7 @@ fn temporal_pipeline_preserves_color_order_and_cuts() -> Result<()> {
                 &mut encoder,
                 &depth,
                 &output,
+                false,
                 Some(sample),
                 None,
                 None,

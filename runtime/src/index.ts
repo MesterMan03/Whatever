@@ -42,7 +42,7 @@ export type {
 export { Time } from "./time.ts";
 export type { MemoryUsage } from "./profiler.ts";
 export type { WindowMode, InputMode, PresentationOptions, Upscaler } from "./components/window.ts";
-export { Window } from "./components/window.ts";
+export { RenderScale, Window } from "./components/window.ts";
 export { File } from "./components/file.ts";
 export { Graphics } from "./graphics.ts";
 export { Discord } from "./components/discord.ts";

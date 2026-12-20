@@ -196,7 +196,7 @@ fn builtins(items: &mut archive::Shaders) -> Result<()> {
         let mut pass =
             |name, bindings: &[Binding]| bake(items, &wgsl, &[bindings], "triangle", Some(name));
         if !multisampled {
-            pass("reconstruct", &[Resource, Sampler, Uniform])?;
+            pass("reconstruct", &[Resource, Sampler])?;
         }
         pass("analyse", &[Resource, Sampler, Uniform, Resource, Resource])?;
         pass(

@@ -26,6 +26,8 @@ This enables the core philosophy of "you can do whatever": both developers and p
 # Build the engine-owned VM (Clang/LLVM with Wasm support required)
 bun install --frozen-lockfile
 rustup target add wasm32-unknown-unknown
+# On macOS, supply llvm-ar for the Wasm guest
+rustup component add llvm-tools-preview
 bun run build:runtime
 bun run build:guest
 
@@ -148,8 +150,8 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
       render/view.rs    Shared scene pass for the main camera, feeds and glass
       render/web.rs     WebGPU command reuse for unchanged mesh batches
       reconstruction.rs Scene scaling, frame interpolation and presentation history
-      reconstruction/   Direct3D 12 spatial and temporal upscalers, motion and frame generation
-      reconstruction.wgsl  Bounded cubic filtering, depth reprojection and optical flow
+      reconstruction/   MetalFX and DX12 upscalers, shared motion inputs and frame generation
+      reconstruction.wgsl  Bilinear scaling, depth reprojection and optical flow
       opening.rs        First scene worker, model and shader loading progress
       xbox_shaders.rs   Windows export of Direct3D shader stages for Xbox
       fxc.rs            In-memory Direct3D shader compiler and diagnostics
@@ -213,6 +215,7 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
     watchdog.rs         Slow-tick diagnostics
   vendor/               NVIDIA Image Scaling, AMD FSR 1 shaders and the signed FSR 3.1 runtime
   resources/RUNTIME-LICENSES.md  Embedded scripting and graphics third-party notices
+  resources/apple/GameCenter.swift   Shared GameKit host for iOS and Mac App Store exports
   resources/JSC-LICENSES.txt    JavaScriptCore and ICU notices for Windows and Android exports
   resources/core/       Stock core template packaged with the editor
   resources/starter/    Official .wasset source: prefabs, meshes, surfaces, UI, audio and scripts
@@ -223,7 +226,7 @@ script-vm/              Shared script runtime and compiler with an embedded Quic
   src/runtime/browser.rs  Browser JavaScript and typed host callbacks
   src/runtime/shared.js   Module linking and SDK bindings shared with JavaScriptCore
   src/runtime/typed.rs  Typed Wasm imports and bounded transfer buffers
-  src/runtime/jsc.rs    Trusted JavaScriptCore runtime for Windows x64, Xbox, Android and iOS
+  src/runtime/jsc.rs    Trusted JavaScriptCore runtime for macOS, Windows x64, Xbox, Android and iOS
   src/runtime/jsc/      JavaScriptCore C bindings and in-memory module loader
   src/source_cache.rs   Compiler fingerprint and portable transpiled-source cache
   src/apple_hash.rs     iPhone CryptoKit interface
@@ -248,7 +251,6 @@ project-build/          Game exporters used by the editor and wmod
   resources/ios/        Xcode project, Swift UIKit host, C bridge and Mac instructions
     AppleServices.swift   AVAudioEngine playback and CryptoKit hashing
     Quic.swift            Apple QUIC transport and system certificate validation
-    GameCenter.swift      Optional GameKit login, dashboards, achievements and scores
     Game.entitlements     Game Center signing entitlement
   src/web.rs            Static website and itch.io ZIP export
   src/web/tests.rs      Site contents, protected destinations and rebuild checks
@@ -445,13 +447,13 @@ with **GitHub Actions** as its source.
 
 ## Editor and game builds
 
-Open **Project & build settings → Platforms** for Steamworks and iPhone Game Center. Map one game key per achievement or leaderboard, then call `Achievements.unlock("first_win")` or `Leaderboards.submit("fastest", timeMs)` in the core client. See [API examples](docs/scripting/game-services.md) and [store setup](docs/EXPORTS.md#steamworks-and-game-center).
+Open **Project & build settings → Platforms** for Steamworks and Apple Game Center. Map one game key per achievement or leaderboard, then call `Achievements.unlock("first_win")` or `Leaderboards.submit("fastest", timeMs)` in the core client. See [API examples](docs/scripting/game-services.md) and [store setup](docs/EXPORTS.md#steamworks-and-game-center).
 
 Run `bun run build:native`, then `cargo run -p whatever-editor -- games/test` to open the current mod collection. A project is a `whatever.wproject` manifest selecting ordinary mod directories. Scenes are versioned JSON `.wscene` files in each mod's `scenes/` folder; scripts instantiate them with `Scene.loadScene("my_mod://main")`.
 
 `wmod` creates projects and mods, validates collections and packages games through the same shared code as the editor. Deployed games contain a branded launcher, a `bin/` directory with the player and shared libraries, and ordinary mod sources. See [the editor and deployment guide](docs/EDITOR.md) for commands and the folder contract.
 
-In **Project & build settings → Build**, choose the host desktop, Windows x64, Linux x64, Apple silicon macOS, Android or iOS. Import a matching kit folder or ZIP, or let Build Game download the exact release from GitHub. See [desktop and mobile exports](docs/EXPORTS.md) for installing the Android APK and signing the Xcode project on a Mac.
+In **Project & build settings → Build**, choose the host desktop, Windows x64, Linux x64, Apple silicon macOS, Android or iOS. Import a matching kit folder or ZIP, or let Build Game download the exact release from GitHub. On macOS, Standalone, Steam and App Store each generate `Game.xcodeproj`. Only App Store offers Game Center on Mac. See [desktop and mobile exports](docs/EXPORTS.md) for installing the Android APK and signing the Xcode project on a Mac.
 
 Choose **Build Game** and an output folder in the editor, or run `wmod package <project> --output <folder>`. The tools supply the player with its embedded VM and the branded launcher. Project settings control the game name, icon, company and version. Installed editor releases include their support binaries. A source checkout builds them when needed. On Windows choose **Xbox (UWP x64)** in project settings or pass `--target xbox` to export a Developer Mode MSIX and deployable layout. See [Xbox export and deployment](docs/XBOX_UWP.md).
 
@@ -499,9 +501,9 @@ Rendering runs on the window thread. Camera, geometry and lights interpolate loc
 
 FPS caps use fixed deadlines and skip missed slots. The simulation runs independently of the display. It catches up after short overruns with fixed steps and drops excess backlog after a long stall. Published snapshots currently copy the world. Pending GPU updates coalesce by entity and renderer type while frames are paused.
 
-The player's F1 overlay shows presented frames and completed simulation ticks per second, both measured against wall time. With VSync on, the player requests a one-frame presentation queue and waits for the next buffer on a worker. The window thread keeps processing input and uses the latest simulation snapshot once the buffer is ready.
+The player's F1 overlay shows presented frames and completed simulation ticks per second, both measured against wall time. With VSync on, the player waits for the next buffer on a worker. The window thread keeps processing input and uses the latest simulation snapshot once the buffer is ready.
 
-On systems that miss refreshes while waiting for the next buffer, compare a run with `WHATEVER_VSYNC_QUEUE_FRAMES=2`. This asks the backend to allow an extra queued frame. That can smooth uneven workloads at the cost of more input delay. The request is a hint to the backend. The default is one frame with VSync and two without.
+With VSync, macOS, Windows, iOS and Android request a two-frame queue to reduce missed refreshes while waiting for a drawable. Other platforms request one frame. Set `WHATEVER_VSYNC_QUEUE_FRAMES=1` to favor lower input latency. The backend treats queue depth as a hint. Without VSync the request is always two frames.
 
 To profile a desktop run, set `WHATEVER_FRAME_TRACE` to a new CSV file path. Frame rows include the frame and tick numbers plus CPU stage timings. GPU rows associate asynchronously resolved timings with frame numbers on supported adapters. The companion `passes,frame,scene_ms,camera_ms,reconstruction_ms` rows divide that interval at the ends of the scene, camera effects and reconstruction passes. A skipped pass takes zero. These counters exclude the HUD, swap chain wait, any later real endpoint and display latency. Add `WHATEVER_TRACE_CAMERA=1` to record `view,frame,sample_ms,x,y,z` in the same file. The timestamp is the local time of the interpolation sample in milliseconds since trace setup. Compare distance moved per sample interval on a straight path at steady speed. For a comparison run with the previous arrival-time interpolation, set `WHATEVER_DISABLE_FIXED_PRESENTATION=1`. Remove the variables for normal play.
 
@@ -564,7 +566,7 @@ my_game://textures/player.png
 
 [Orchestra](docs/scripting/orchestra.md) runs independent computations in isolated native workers. The engine uses the same scheduler for CPU lighting bakes. Play [Riverkin](games/riverkin/README.md) to compare parallel and inline survival decisions and pathfinding in a live valley.
 
-By default scripted mods run in isolated QuickJS Wasm instances inside Wasmtime. On Windows x64, choose **Project & Build Settings → Script runtime → JavaScriptCore (trusted mods only)** for [native scripting](docs/EMBEDDED_SCRIPTING.md#trusted-windows-development) in Play, desktop games and Xbox exports. iPhone exports also support [trusted JavaScriptCore](docs/EXPORTS.md#iphone) using the system framework. The CLI accepts `--script-vm jsc-trusted` or `--script-vm wasm` for a single build. Press F1 in the game to see the active VM. The engine discovers raw JS/TS/JSON sources, extracts metadata and compiles them on the destination machine using its embedded TypeScript compiler. Installed games are self-contained and mods distribute source. Entity/component operations and physics queries execute immediately against native state. See [embedded scripting](docs/EMBEDDED_SCRIPTING.md).
+By default scripted mods run in isolated QuickJS Wasm instances inside Wasmtime. On macOS or Windows x64, choose **Project & Build Settings → Script runtime → JavaScriptCore (trusted mods only)** for [native scripting](docs/EMBEDDED_SCRIPTING.md#trusted-desktop-development) in Play and desktop games. Windows also supports Xbox exports. iPhone exports also support [trusted JavaScriptCore](docs/EXPORTS.md#iphone) using the system framework. The CLI accepts `--script-vm jsc-trusted` or `--script-vm wasm` for a single build. Press F1 in the game to see the active VM. The engine discovers raw JS/TS/JSON sources, extracts metadata and compiles them on the destination machine using its embedded TypeScript compiler. Installed games are self-contained and mods distribute source. Entity/component operations and physics queries execute immediately against native state. See [embedded scripting](docs/EMBEDDED_SCRIPTING.md).
 
 The VM embeds `@whatever-engine/api`. Leave it external in mod bundles. Installing the package is optional for editor types. The VM resolves only this package and contained local sources. See [runtime policy](docs/SANDBOX.md).
 

@@ -88,7 +88,7 @@ fn prepare(
     vm.check_host()?;
     if let Some(files) = installed()? {
         files.validate()?;
-        if vm == ScriptVm::JscTrusted {
+        if cfg!(windows) && vm == ScriptVm::JscTrusted {
             ensure!(
                 files
                     .player
@@ -140,7 +140,7 @@ fn prepare(
         "Collecting the player's native libraries…",
         progress,
     )?;
-    if vm == ScriptVm::JscTrusted {
+    if cfg!(windows) && vm == ScriptVm::JscTrusted {
         run(
             Command::new("powershell.exe")
                 .current_dir(&source)
@@ -306,7 +306,9 @@ pub fn prepare_player_for(
         vm.check_host()?;
         let player = exe.with_file_name(format!("Whatever{}", std::env::consts::EXE_SUFFIX));
         if exe.file_stem().is_some_and(|s| s == "whatever-editor") && matching_player(&player) {
-            if vm == ScriptVm::JscTrusted && !exe.with_file_name("jsc/JavaScriptCore.dll").is_file()
+            if cfg!(windows)
+                && vm == ScriptVm::JscTrusted
+                && !exe.with_file_name("jsc/JavaScriptCore.dll").is_file()
             {
                 run(
                     Command::new("powershell.exe")

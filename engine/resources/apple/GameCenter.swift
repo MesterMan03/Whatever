@@ -1,34 +1,89 @@
 // Appended only to exports that enable Game Center.
 @preconcurrency import GameKit
 
+#if os(macOS)
+import AppKit
+private typealias GameWindow = NSWindow
+private typealias LoginController = NSViewController
+
+// The macOS player is prebuilt. Its signed companion receives the same
+// four callbacks as the iOS bridging header without linking to a Rust ABI.
+public typealias GCFlag = @convention(c) @Sendable (Bool) -> Void
+public typealias GCResult = @convention(c) @Sendable (UnsafePointer<CChar>, Bool, Bool) -> Void
+public typealias GCNext = @convention(c) @Sendable (UnsafeMutablePointer<UInt8>?, Int, UnsafeMutablePointer<Int32>) -> UInt8
+
+@_cdecl("whatever_gc_start")
+public func startGameCenter(_ auth: @escaping GCFlag, _ loaded: @escaping GCFlag,
+                     _ result: @escaping GCResult, _ next: @escaping GCNext) {
+    Task { @MainActor in
+        let host = GameCenterHost(auth, loaded, result, next)
+        // The simulation can start before winit creates the game window.
+        let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                if let window = NSApp.mainWindow { host.frame(in: window) }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+    }
+}
+#else
+private typealias GameWindow = UIWindow
+private typealias LoginController = UIViewController
+#endif
+
 @MainActor
 private final class GameCenterHost {
+    #if os(macOS)
+    private let whatever_gc_auth: GCFlag
+    private let whatever_gc_loaded: GCFlag
+    private let whatever_gc_result: GCResult
+    private let whatever_gc_next: GCNext
+    private weak var loginSheet: NSWindow?
+
+    init(_ auth: @escaping GCFlag, _ loaded: @escaping GCFlag,
+         _ result: @escaping GCResult, _ next: @escaping GCNext) {
+        whatever_gc_auth = auth
+        whatever_gc_loaded = loaded
+        whatever_gc_result = result
+        whatever_gc_next = next
+    }
+    #else
     static let shared = GameCenterHost()
-    private weak var window: UIWindow?
+    #endif
+    private weak var window: GameWindow?
     private var started = false
     private var generation = 0
     private var playerID: String?
-    private var pendingLogin: UIViewController?
+    private var pendingLogin: LoginController?
     private var identifier = [UInt8](repeating: 0, count: 128)
 
-    func frame(in window: UIWindow) {
+    func frame(in window: GameWindow) {
         if self.window !== window {
             self.window = window
             GKAccessPoint.shared.parentWindow = window
         }
         if !started {
             started = true
-            GKLocalPlayer.local.authenticateHandler = { controller, error in
+            GKLocalPlayer.local.authenticateHandler = { [weak self] controller, error in
                 DispatchQueue.main.async {
-                    GameCenterHost.shared.authenticationChanged(controller, error)
+                    self?.authenticationChanged(controller, error)
                 }
             }
         }
+        #if os(macOS)
+        if let login = pendingLogin, window.attachedSheet == nil {
+            pendingLogin = nil
+            let sheet = NSWindow(contentViewController: login)
+            loginSheet = sheet
+            window.beginSheet(sheet)
+        }
+        #else
         if let login = pendingLogin, let root = window.rootViewController,
            root.presentedViewController == nil, root.viewIfLoaded?.window != nil {
             pendingLogin = nil
             root.present(login, animated: true)
         }
+        #endif
         guard let playerID else { return }
         guard GKLocalPlayer.local.isAuthenticated, playerID == GKLocalPlayer.local.gamePlayerID else {
             reset()
@@ -62,7 +117,11 @@ private final class GameCenterHost {
         whatever_gc_auth(false)
     }
 
-    private func authenticationChanged(_ controller: UIViewController?, _ error: Error?) {
+    private func authenticationChanged(_ controller: LoginController?, _ error: Error?) {
+        #if os(macOS)
+        if let sheet = loginSheet { sheet.sheetParent?.endSheet(sheet) }
+        loginSheet = nil
+        #endif
         pendingLogin = controller
         let player = GKLocalPlayer.local
         guard controller == nil, player.isAuthenticated else {

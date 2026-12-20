@@ -23,6 +23,16 @@ function run(args: string[], capture = false): string {
   return child.stdout ?? "";
 }
 
+// Apple's ar cannot index the Wasm objects produced by clang. Prefer the
+// matching Rust toolchain's llvm-tools component when no archiver is configured.
+if (process.platform === "darwin" && !environment.AR_wasm32_unknown_unknown && !environment.AR && !environment.TARGET_AR) {
+  const libdir = spawnSync("rustc", ["--print", "target-libdir"], { cwd: root, encoding: "utf8" });
+  if (libdir.status === 0) {
+    const archiver = join(dirname(libdir.stdout.trim()), "bin", "llvm-ar");
+    if (existsSync(archiver)) environment.AR_wasm32_unknown_unknown = archiver;
+  }
+}
+
 if (process.platform === "win32") {
   const tools = join(root, "target/build-tools");
   const llvm = existsSync(tools) && readdirSync(tools).find(name => name.startsWith("clang+llvm-"));

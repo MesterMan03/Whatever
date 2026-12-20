@@ -18,11 +18,11 @@ does not enforce Wasm fuel or a hard per-mod memory ceiling. Memory exhaustion
 or a native VM failure can bring down the process. Choose QuickJS for
 untrusted mods. This applies to editor Play, exported games and development
 players started with `WHATEVER_SCRIPT_VM=jsc-trusted`.
-See [trusted Windows development](EMBEDDED_SCRIPTING.md#trusted-windows-development).
+See [trusted desktop development](EMBEDDED_SCRIPTING.md#trusted-desktop-development).
 The same trust requirement applies to the dedicated [Xbox JSC build](XBOX_UWP.md#trusted-javascriptcore-development).
 Only that player requests code generation and loads the packaged JavaScriptCore library.
 Mods cannot select the backend. The standard Xbox export keeps the Wasm limits.
-The [iPhone JSC export](EXPORTS.md#iphone) also requires trusted mods. Its signed bundle fixes the VM selection. The public iOS framework has no per-turn execution deadline or per-context heap limit. A hung script can stall the entire simulation.
+The [macOS](EXPORTS.md#macos-xcode) and [iPhone](EXPORTS.md#iphone) JSC exports also require trusted mods. Each signed app bundle fixes the VM selection. The public Apple framework has no per-turn execution deadline or per-context heap limit. A hung script can stall the entire simulation.
 
 On [Android](EXPORTS.md#android), the signed APK selects the VM before opening game files. Only trusted JSC builds include the native JavaScriptCore library. They fall back to QuickJS on devices without 4 KB memory pages. Scripts running in JavaScriptCore have no hard heap, time or instruction limit. Keep the default QuickJS runtime for untrusted mods.
 The engine owns the VM, SDK and TypeScript compiler. Source compilation and

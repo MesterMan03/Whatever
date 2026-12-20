@@ -755,9 +755,12 @@ impl Renderer {
             }
         };
 
+        // Grain and other camera effects must stay out of temporal history.
+        let post_after = self.reconstruction.metal_temporal() && viewport.is_none();
         // An opt-in camera may reuse a completed resolve only for static inputs.
         // The buffer handle also distinguishes a mesh recreated at the same ECS index.
-        let cacheable = camera_vp.is_some()
+        let cacheable = !post_after
+            && camera_vp.is_some()
             && !self.debug_lights
             && clip.is_some()
             && self.post.retains_scene()
@@ -1005,10 +1008,17 @@ impl Renderer {
         };
 
         self.cpu.mark("UI buffers");
+        let post_rect = if post_after {
+            let [w, h] = [self.ctx.config.width, self.ctx.config.height];
+            Some([0, 0, w, h])
+        } else {
+            clip
+        };
         self.post.prepare(
             &self.ctx,
             vfs,
-            clip.filter(|_| camera_vp.is_some() && !self.debug_lights),
+            post_rect.filter(|_| camera_vp.is_some() && !self.debug_lights),
+            self.reconstruction.temporal_output().filter(|_| post_after),
         );
         // Pre-warm any pipelines that are not yet compiled.  This must happen
         // outside the render pass (pipelines cannot be built mid-pass).
@@ -1189,7 +1199,11 @@ impl Renderer {
                 &mut encoder,
                 &frustum,
                 view::Output {
-                    color: self.post.target(&view),
+                    color: if post_after {
+                        &view
+                    } else {
+                        self.post.target(&view)
+                    },
                     depth: &self.depth_view,
                     store_depth: !cfg!(any(target_os = "ios", target_os = "android"))
                         || self.sampled_depth,
@@ -1240,7 +1254,11 @@ impl Renderer {
                 &self.ctx.device,
                 &self.ctx.queue,
                 &mut encoder,
-                self.post.target(&view),
+                if post_after {
+                    &view
+                } else {
+                    self.post.target(&view)
+                },
                 &self.depth_view,
                 self.ctx.output_format(),
                 extents,
@@ -1252,14 +1270,17 @@ impl Renderer {
             );
             self.cpu.mark("Volumetric light");
         }
-        if self.post.active() {
-            let writes = content
+        let post_timing = || {
+            content
                 .timer
-                .and_then(|t| t.pass(GpuStage::Post, "", Work::default()));
-            self.post.draw(&mut encoder, &view, clear_color, writes);
+                .and_then(|t| t.pass(GpuStage::Post, "", Work::default()))
+        };
+        if !post_after && self.post.active() {
+            self.post
+                .draw(&mut encoder, &view, clear_color, post_timing());
             draws += 1;
+            self.cpu.mark("Post effects");
         }
-        self.cpu.mark("Post effects");
         if self.reconstruction.active() {
             let sample = camera_vp.filter(|_| viewport.is_none()).map(|vp| Sample {
                 vp,
@@ -1272,12 +1293,19 @@ impl Renderer {
                 &mut encoder,
                 &self.depth_view,
                 &output,
+                post_after && self.post.active(),
                 sample,
                 Some(&self.scene),
                 content.timer,
             );
         }
         self.cpu.mark("Reconstruction");
+        if post_after && self.post.active() && self.reconstruction.metal_temporal() {
+            self.post
+                .draw(&mut encoder, &output, clear_color, post_timing());
+            draws += 1;
+            self.cpu.mark("Post effects");
+        }
         let visibility = self
             .glass
             .tests
@@ -1497,11 +1525,21 @@ impl Renderer {
         if self.reconstruction.settings.upscaler != settings.upscaler {
             self.reset_presentation();
         }
+        let previous_size = self.reconstruction.size;
+        self.reconstruction.configure(
+            &self.ctx.device,
+            &self.ctx.queue,
+            self.ctx.output_format(),
+            size,
+            samples,
+            settings,
+        );
         let needs_depth = settings.frame_generation
+            || self.reconstruction.metal_temporal()
             || settings.upscaler == super::Upscaler::Fsr3
             || self.volumetrics.enabled();
         if self.samples != samples
-            || self.reconstruction.size != dimensions
+            || previous_size != dimensions
             || self.sampled_depth != needs_depth
         {
             self.reset_presentation();
@@ -1516,14 +1554,6 @@ impl Renderer {
             );
             self.post.resize(&self.ctx, samples, dimensions);
         }
-        self.reconstruction.configure(
-            &self.ctx.device,
-            &self.ctx.queue,
-            self.ctx.output_format(),
-            size,
-            samples,
-            settings,
-        );
     }
 
     pub fn set_presentation(&mut self, settings: PresentationSettings) {

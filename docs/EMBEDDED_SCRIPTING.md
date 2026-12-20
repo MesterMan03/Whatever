@@ -25,30 +25,36 @@ The iPhone kit builder uses `compile-ios-vm` to precompile the engine-owned Quic
 
 The iOS exporter can bake System.register caches for trusted games and pin the VM in the signed app bundle. Apple’s public JavaScriptCore framework runs each mod in a separate context group. This path does not use private watchdog, rejection callback or heap statistics APIs. Long-running code cannot be forcibly interrupted by a VM budget. The engine can still log slow ticks. See [iPhone setup and profiling](EXPORTS.md#iphone).
 
-## Trusted Windows development
+## Trusted desktop development
 
-On Windows x64, open **Project & Build Settings → Script runtime** and choose
+On macOS or Windows x64, open **Project & Build Settings → Script runtime** and choose
 **JavaScriptCore (trusted mods only)**. This selects native JavaScriptCore for
-**Play**, desktop exports and [Xbox exports](XBOX_UWP.md#trusted-javascriptcore-development).
+**Play** and supported desktop exports. Windows also supports [Xbox exports](XBOX_UWP.md#trusted-javascriptcore-development).
 The choice applies to **every mod loaded by the process**, including user mods.
 Read the [limits](SANDBOX.md) before enabling it. An existing project that
 requests JSC prompts for trust before the first Play of the session.
 
 The editor saves `script_vm = "jsc-trusted"` under `[build]` in `whatever.wproject`.
 Omitting the setting selects `wasm` (QuickJS), the default on every platform.
-Linux and macOS support QuickJS only. Override the setting for one export with
+Linux supports QuickJS only. Override the setting for one export with
 `wmod package games/coinwatch --script-vm jsc-trusted --output builds/coinwatch`.
 Use `--script-vm wasm` to export the isolated runtime again.
 
 Press **F1** and check **Script VM**, or look for `Script runtime: JavaScriptCore (native)`
 in the startup log. These report the initialized VM. The root `build.json` records
-the export choice. A desktop export pins it in `bin/native-libraries.json`
-and includes `bin/jsc/JavaScriptCore.dll` and its dependencies only for JSC.
+the export choice. A desktop export pins it in `bin/native-libraries.json` or, for a macOS app, `Contents/Resources/native-libraries.json`.
+
+On macOS, the VM calls the system JavaScriptCore framework. No separate JSC
+download or library folder is needed. The public API provides no execution
+watchdog or private heap counters. For a development player, set
+`WHATEVER_SCRIPT_VM=jsc-trusted`. Run `bun run test:jsc` after building the player.
+
+On Windows, only JSC games include `bin/jsc/JavaScriptCore.dll` and its dependencies.
 Both backends use `whatever_script_vm.dll` for the host and compiler.
 Rebuilding with QuickJS removes the private JSC folder. A missing JSC library
 stops startup. The player never silently switches to another VM.
 
-### Source development
+### Windows source development
 
 From the repository root in PowerShell, after installing the normal build prerequisites,
 build and test the release player with the following commands.
@@ -100,7 +106,7 @@ host operations including typed columns. Deliveries call a retained JavaScript
 function directly. A warm source cache lets this backend skip initializing
 the Wasm compiler.
 
-The [JavaScriptCore watchdog](https://github.com/WebKit/WebKit/blob/main/Source/JavaScriptCore/API/JSContextRefPrivate.h)
+On Windows, the [JavaScriptCore watchdog](https://github.com/WebKit/WebKit/blob/main/Source/JavaScriptCore/API/JSContextRefPrivate.h)
 allows 5 seconds for module initialization and 0.5 seconds per ordinary
 delivery. Heap metrics use JavaScriptCore heap size and capacity, so the RSS
 field is an estimate. This backend depends on private WebKit exports. When

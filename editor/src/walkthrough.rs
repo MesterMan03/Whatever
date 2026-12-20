@@ -266,6 +266,68 @@ fn welcome_shows_multiple_recent_projects() -> Result<()> {
 }
 
 #[test]
+fn macos_distribution_controls_and_legacy_xcode_selection() -> Result<()> {
+    let root = std::env::temp_dir().join(format!(
+        "whatever-editor-mac-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_nanos()
+    ));
+    let mut project = engine::project::create_project(
+        &root,
+        "mac_qa",
+        "Mac QA",
+        &engine::development_root().join("engine/resources/core"),
+    )?;
+    project.platform.apple.game_center = true;
+    project.save()?;
+    let mac = BuildTarget::Macos;
+    preferences::save_build_target(&project, mac)?;
+    fs::write(
+        root.join(format!(".whatever/distribution-{}", mac.counter_key())),
+        "Xcode",
+    )?;
+    let settings = root.join("editor.json");
+    let output = root.join("Previous Mac export");
+    fs::write(
+        &settings,
+        serde_json::to_vec(&serde_json::json!({
+            "build_outputs": { (display_path(&project.path)): { (format!("{}/xcode", mac.counter_key())): output } }
+        }))?,
+    )?;
+    let mut walk = Walk::new(PathBuf::new());
+    walk.editor.preferences = preferences::Preferences::load_from(&settings);
+    walk.editor.set_project(project.clone())?;
+    walk.editor.show_settings = true;
+    walk.editor.studio.settings = 0;
+    walk.settle();
+    assert_eq!(walk.editor.distribution, ui::Distribution::AppStore);
+    assert_eq!(
+        walk.editor.build_destination(&project),
+        Some(output.as_path())
+    );
+    assert!(walk.find("Xcode").is_err());
+    walk.find("Enable Game Center")?;
+    walk.find("Apple encryption declaration")?;
+    for option in ["Standalone", "Steam"] {
+        walk.click(option)?;
+        walk.find("Bundle ID")?;
+        assert!(walk.find("Enable Game Center").is_err());
+        assert!(walk.find("Apple encryption declaration").is_err());
+        assert_eq!(walk.find("Steam App ID").is_ok(), option == "Steam");
+        assert!(walk.editor.build_destination(&project).is_none());
+    }
+    walk.click("App Store")?;
+    walk.find("Enable Game Center")?;
+    assert!(walk.find("Steam App ID").is_err());
+    assert!(Project::open(&project.path)?.platform.apple.game_center);
+    drop(walk);
+    fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[test]
 fn build_target_stays_local_across_editor_sessions() -> Result<()> {
     let root = std::env::temp_dir().join(format!(
         "whatever-editor-target-{}-{}",

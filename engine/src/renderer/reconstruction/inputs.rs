@@ -1,5 +1,6 @@
-use super::super::{GpuStage, Timestamps, Work, image};
+use super::native_image as image;
 use super::objects;
+use crate::renderer::{GpuStage, Work, timestamps::Timestamps};
 use crate::renderer::{Scene, visibility::Frustum};
 use bytemuck::{Pod, Zeroable};
 use glam::Mat4;
@@ -75,7 +76,7 @@ fn shader(samples: u32) -> std::borrow::Cow<'static, str> {
 impl Inputs {
     pub fn new(device: &Device, size: [u32; 2], samples: u32, upscale: bool) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("FidelityFX motion fields"),
+            label: Some("temporal motion fields"),
             source: wgpu::ShaderSource::Wgsl(shader(samples)),
         });
         let camera = device.create_buffer(&wgpu::BufferDescriptor {
@@ -280,4 +281,24 @@ impl Inputs {
         }
         work.draws
     }
+}
+
+fn halton(mut i: u32, base: u32) -> f32 {
+    let mut result = 0.;
+    let mut fraction = 1.;
+    while i > 0 {
+        fraction /= base as f32;
+        result += fraction * (i % base) as f32;
+        i /= base;
+    }
+    result - 0.5
+}
+
+pub(super) fn jitter(phase: u32) -> [f32; 2] {
+    [halton(phase + 1, 2), halton(phase + 1, 3)]
+}
+
+pub(super) fn jittered(vp: Mat4, [x, y]: [f32; 2], size: [u32; 2]) -> Mat4 {
+    let delta = glam::Vec3::new(2. * x / size[0] as f32, -2. * y / size[1] as f32, 0.);
+    Mat4::from_translation(delta) * vp
 }

@@ -8,8 +8,8 @@ const output = join(root, "target", "markbench-qa");
 const profile = process.env.WHATEVER_TEST_PROFILE ?? "release";
 const requested = process.argv.slice(2);
 const presets = requested.length ? requested : ["standard", "columns", "scripting"];
-if (process.platform !== "win32" || process.arch !== "x64")
-  throw Error("The JavaScriptCore comparison needs a Windows x64 player.");
+if (process.platform !== "darwin" && (process.platform !== "win32" || process.arch !== "x64"))
+  throw Error("The JavaScriptCore comparison needs a macOS or Windows x64 player.");
 if (presets.some((name) => !["standard", "columns", "scripting"].includes(name)))
   throw Error("Use standard, columns or scripting.");
 
@@ -57,7 +57,7 @@ const fmt = (n: number) => n.toFixed(2);
 const lines = [
   "# Whatever desktop VM comparison",
   "",
-  `Windows x64, ${profile}, headless. One run per VM per preset. Times in milliseconds.`,
+  `${process.platform === "darwin" ? "macOS" : "Windows"} ${process.arch}, ${profile}, headless. One run per VM per preset. Times in milliseconds.`,
   "Script time is the mean over measured ticks. Tick p95 includes all simulation work.",
   "TPS uses measured intervals and is capped by the simulation clock.",
   "",

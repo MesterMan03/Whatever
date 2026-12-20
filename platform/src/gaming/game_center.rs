@@ -1,4 +1,4 @@
-//! The simulation never calls UIKit or waits for GameKit. Swift owns authentication,
+//! The simulation never calls AppKit or UIKit or waits for GameKit. Swift owns authentication,
 //! drains commands at display boundaries and filters callbacks by account generation.
 use super::{Op, Provider, Reply};
 use std::{
@@ -8,6 +8,55 @@ use std::{
 };
 
 pub struct GameCenter;
+
+#[cfg(target_os = "macos")]
+impl GameCenter {
+    /// Only Xcode exports with Game Center enabled embed this signed host.
+    /// Keep it resident for the lifetime of the main run loop and its callbacks.
+    pub fn from_bundle() -> anyhow::Result<Option<Self>> {
+        use anyhow::Context;
+        use libloading::Library;
+        use std::sync::OnceLock;
+        type Start = unsafe extern "C" fn(
+            extern "C" fn(bool),
+            extern "C" fn(bool),
+            unsafe extern "C" fn(*const c_char, bool, bool),
+            unsafe extern "C" fn(*mut u8, usize, *mut i32) -> u8,
+        );
+        static HOST: OnceLock<Result<Library, String>> = OnceLock::new();
+        let executable = std::env::current_exe()?;
+        let Some(mac) = executable
+            .parent()
+            .filter(|p| p.ends_with("Contents/MacOS"))
+        else {
+            return Ok(None);
+        };
+        let path = mac
+            .parent()
+            .context("missing app contents")?
+            .join("Frameworks/libWhateverGameCenter.dylib");
+        HOST.get_or_init(|| {
+            // SAFETY: only load the fixed host inside the player's signed bundle.
+            // Its Swift entry point receives these four process-lifetime C functions.
+            unsafe {
+                let library = Library::new(path).map_err(|e| e.to_string())?;
+                let start = library
+                    .get::<Start>(b"whatever_gc_start")
+                    .map_err(|e| e.to_string())?;
+                start(
+                    whatever_gc_auth,
+                    whatever_gc_loaded,
+                    whatever_gc_result,
+                    whatever_gc_next,
+                );
+                Ok(library)
+            }
+        })
+        .as_ref()
+        .map_err(|error| anyhow::anyhow!("{error}"))?;
+        Ok(Some(Self))
+    }
+}
 
 struct State {
     status: Reply,

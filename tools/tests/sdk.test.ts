@@ -177,10 +177,11 @@ test("presentation reports the requested method and validates options before IPC
   };
   try {
     const path = "../../runtime/dist/index.js?presentation";
-    const { Window } = await import(path) as typeof import("../../runtime/dist/index.js");
+    const { Window, RenderScale } = await import(path) as typeof import("../../runtime/dist/index.js");
+    expect(RenderScale).toEqual({ Native: 1, UltraQuality: 0.77, Quality: 0.67, Balanced: 0.59, Performance: 0.5 });
     Window.setPresentation();
-    for (const upscaler of ["nis", "fsr1", "fsr3", "catmullRom"] as const) {
-      Window.setPresentation({ upscaler, renderScale: 0.67, sharpness: 0.7, frameGeneration: true });
+    for (const upscaler of ["nis", "fsr1", "fsr3", "metalFxSpatial", "metalFxTemporal", "bilinear"] as const) {
+      Window.setPresentation({ upscaler, renderScale: RenderScale.Quality, sharpness: 0.7, frameGeneration: true });
     }
     for (const upscaler of ["vendor", null, 2, ["nis"]])
       expect(() => Window.setPresentation({ upscaler: upscaler as never })).toThrow("Unknown upscaler");
@@ -189,7 +190,7 @@ test("presentation reports the requested method and validates options before IPC
     Window.resetPresentation();
     expect(messages).toEqual([
       { type: "SetPresentation", upscaler: "auto", render_scale: 1, sharpness: 0.35, frame_generation: false },
-      ...["nis", "fsr1", "fsr3", "catmullRom"].map((upscaler) => ({
+      ...["nis", "fsr1", "fsr3", "metalFxSpatial", "metalFxTemporal", "bilinear"].map((upscaler) => ({
         type: "SetPresentation", upscaler, render_scale: 0.67, sharpness: 0.7, frame_generation: true,
       })),
       { type: "ResetPresentation" },

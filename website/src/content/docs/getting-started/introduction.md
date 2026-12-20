@@ -16,7 +16,7 @@ The native engine owns the window, GPU rendering, input, virtual file system, en
 | Scene | A versioned `.wscene` JSON document containing entities and their components |
 | Entity | An identity with a hierarchy, tags, enabled state, and components |
 | Component | Native data such as a Transform, or an exported custom class with fields and lifecycle hooks |
-| Script VM | QuickJS Wasm by default, with optional JavaScriptCore for trusted Windows x64 and Xbox games |
+| Script VM | QuickJS Wasm by default, with optional JavaScriptCore for trusted macOS, iOS, Windows x64, Xbox and Android games |
 
 ## Choose your path
 

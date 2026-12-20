@@ -112,57 +112,41 @@ fn store_entries(
     match (steam, boards) {
         (true, false) => &mut settings.steam.achievements,
         (true, true) => &mut settings.steam.leaderboards,
-        (false, false) => &mut settings.ios.achievements,
-        (false, true) => &mut settings.ios.leaderboards,
+        (false, false) => &mut settings.apple.achievements,
+        (false, true) => &mut settings.apple.leaderboards,
     }
 }
 
-fn game_services(ui: &mut egui::Ui, project: &mut engine::project::Project, steam: bool) -> bool {
+fn apple_app(
+    ui: &mut egui::Ui,
+    project: &mut engine::project::Project,
+    target: BuildTarget,
+    distribution: Distribution,
+) -> bool {
     let settings = &mut project.platform;
     let mut changed = false;
-    ui.strong(if steam { "Steamworks" } else { "iPhone app" });
-    let id = ui.make_persistent_id(("store_settings", &project.path, steam));
-    let mut identity = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_else(|| {
-        if steam {
-            settings
-                .steam
-                .app_id
-                .map(|n| n.to_string())
-                .unwrap_or_default()
-        } else {
-            settings.ios.bundle_id.clone()
-        }
-    });
+    ui.strong("Apple app");
+    ui.weak("The bundle ID is shared by iOS and macOS. Each platform keeps its own build number.");
+    let id = ui.make_persistent_id(("apple_app", &project.path));
+    let mut identity = ui
+        .data(|d| d.get_temp::<String>(id))
+        .unwrap_or_else(|| settings.apple.bundle_id.clone());
     egui::Grid::new(id.with("apps"))
         .min_col_width(144.)
         .show(ui, |ui| {
-            if steam {
-                ui.label("Steam App ID");
-                ui.horizontal(|ui| {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut identity)
-                            .min_size(egui::vec2(155., 22.))
-                            .desired_width(155.)
-                            .hint_text("Empty disables Steam"),
-                    );
-                    if ui.small_button("Use Spacewar (480)").clicked() {
-                        identity = "480".into();
-                    }
-                });
-                ui.end_row();
-            } else {
-                ui.label("Bundle ID");
-                ui.add(
-                    egui::TextEdit::singleline(&mut identity)
-                        .desired_width(283.)
-                        .hint_text("Use automatic ID")
-                        .min_size(egui::vec2(283., 22.)),
-                );
-                ui.end_row();
+            ui.label("Bundle ID");
+            ui.add(
+                egui::TextEdit::singleline(&mut identity)
+                    .desired_width(283.)
+                    .hint_text("Use automatic ID")
+                    .min_size(egui::vec2(283., 22.)),
+            );
+            ui.end_row();
+            if target == BuildTarget::Ios {
                 ui.label("Home screen name");
                 changed |= ui
                     .add(
-                        egui::TextEdit::singleline(&mut settings.ios.label)
+                        egui::TextEdit::singleline(&mut settings.apple.label)
                             .desired_width(283.)
                             .hint_text(&project.name)
                             .min_size(egui::vec2(283., 22.)),
@@ -171,33 +155,9 @@ fn game_services(ui: &mut egui::Ui, project: &mut engine::project::Project, stea
                 ui.end_row();
             }
         });
-    if !steam {
-        changed |= ui
-            .checkbox(
-                &mut settings.ios.game_center,
-                "Enable Game Center on iPhone",
-            )
-            .changed();
-        ui.collapsing("iOS encryption declaration", |ui| {
-            ui.weak("Does the complete app, including third-party libraries, use non-exempt encryption? Review this before submission.");
-            for (value, label) in [
-                (None, "Leave for App Store Connect"),
-                (Some(false), "No, only exempt encryption or none"),
-                (Some(true), "Yes, uses non-exempt encryption"),
-            ] {
-                changed |= ui.radio_value(&mut settings.ios.uses_non_exempt_encryption, value, label).changed();
-            }
-        });
-    }
-    let app_id = (steam && !identity.is_empty()).then(|| identity.parse().unwrap_or_default());
-    if (steam && app_id != settings.steam.app_id) || (!steam && identity != settings.ios.bundle_id)
-    {
+    if identity != settings.apple.bundle_id {
         let mut next = settings.clone();
-        if steam {
-            next.steam.app_id = app_id;
-        } else {
-            next.ios.bundle_id.clone_from(&identity);
-        }
+        next.apple.bundle_id.clone_from(&identity);
         if let Err(error) = next.validate() {
             ui.colored_label(egui::Color32::LIGHT_RED, error.to_string());
         } else {
@@ -206,18 +166,123 @@ fn game_services(ui: &mut egui::Ui, project: &mut engine::project::Project, stea
         }
     }
     ui.data_mut(|d| d.insert_temp(id, identity));
-    if steam && settings.steam.app_id == Some(480) {
+    if target.concrete() == BuildTarget::Macos {
+        if !settings.macos.bundle_id.is_empty() {
+            ui.weak("This project has a separate Mac bundle ID. Clear it to use the shared ID.");
+            ui.horizontal(|ui| {
+                ui.label("Mac bundle ID override");
+                let id = ui.make_persistent_id(("mac_bundle", &project.path));
+                let mut bundle = ui
+                    .data(|d| d.get_temp::<String>(id))
+                    .unwrap_or_else(|| settings.macos.bundle_id.clone());
+                if ui
+                    .add(
+                        egui::TextEdit::singleline(&mut bundle)
+                            .desired_width(283.)
+                            .hint_text("Use shared ID"),
+                    )
+                    .changed()
+                {
+                    ui.data_mut(|d| d.insert_temp(id, bundle.clone()));
+                }
+                let mut next = settings.clone();
+                next.macos.bundle_id = bundle;
+                if let Err(e) = next.validate() {
+                    ui.colored_label(egui::Color32::LIGHT_RED, e.to_string());
+                } else if next.macos.bundle_id != settings.macos.bundle_id {
+                    *settings = next;
+                    changed = true;
+                }
+            });
+        }
+        ui.weak("Open Game.xcodeproj on a Mac. Choose your signing team for distribution.");
+        if distribution != Distribution::AppStore {
+            return changed;
+        }
+    }
+    ui.weak(
+        "Game Center and the encryption declaration are shared by iOS and Mac App Store exports.",
+    );
+    changed |= ui
+        .checkbox(&mut settings.apple.game_center, "Enable Game Center")
+        .changed();
+    ui.collapsing("Apple encryption declaration", |ui| {
+            ui.weak("Does the complete app, including third-party libraries, use non-exempt encryption? Review this before submission.");
+            for (value, label) in [
+                (None, "Leave for App Store Connect"),
+                (Some(false), "No, only exempt encryption or none"),
+                (Some(true), "Yes, uses non-exempt encryption"),
+            ] {
+                changed |= ui.radio_value(&mut settings.apple.uses_non_exempt_encryption, value, label).changed();
+            }
+        });
+    if settings.apple.game_center {
+        changed |= service_mappings(ui, settings, id, false);
+    }
+    changed
+}
+
+fn steamworks(ui: &mut egui::Ui, project: &mut engine::project::Project) -> bool {
+    let settings = &mut project.platform;
+    let mut changed = false;
+    ui.strong("Steamworks");
+    let id = ui.make_persistent_id(("steamworks", &project.path));
+    let mut identity = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_else(|| {
+        settings
+            .steam
+            .app_id
+            .map(|n| n.to_string())
+            .unwrap_or_default()
+    });
+    egui::Grid::new(id.with("apps"))
+        .min_col_width(144.)
+        .show(ui, |ui| {
+            ui.label("Steam App ID");
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut identity)
+                        .min_size(egui::vec2(155., 22.))
+                        .desired_width(155.)
+                        .hint_text("Empty disables Steam"),
+                );
+                if ui.small_button("Use Spacewar (480)").clicked() {
+                    identity = "480".into();
+                }
+            });
+            ui.end_row();
+        });
+    let app_id = (!identity.is_empty()).then(|| identity.parse().unwrap_or_default());
+    if app_id != settings.steam.app_id {
+        let mut next = settings.clone();
+        next.steam.app_id = app_id;
+        if let Err(error) = next.validate() {
+            ui.colored_label(egui::Color32::LIGHT_RED, error.to_string());
+        } else {
+            *settings = next;
+            changed = true;
+        }
+    }
+    ui.data_mut(|d| d.insert_temp(id, identity));
+    if settings.steam.app_id == Some(480) {
         ui.colored_label(
             egui::Color32::YELLOW,
             "Spacewar is for testing. Use your own App ID and API names before release.",
         );
     }
-    if steam && settings.steam.app_id.is_some() {
+    if settings.steam.app_id.is_some() {
         ui.weak("Play uses the active Steam account. Achievements and scores can persist.");
     }
-    if !steam && !settings.ios.game_center {
-        return changed;
-    }
+    changed |= service_mappings(ui, settings, id, true);
+    changed
+}
+
+fn service_mappings(
+    ui: &mut egui::Ui,
+    settings: &mut engine::project::PlatformSettings,
+    id: egui::Id,
+    steam: bool,
+) -> bool {
+    let mut changed = false;
     for (title, boards) in [("Achievements", false), ("Leaderboards", true)] {
         ui.collapsing(title, |ui| {
             let draft = id.with(title);
@@ -814,7 +879,7 @@ impl Editor {
         if !target.supports_jsc() && target != BuildTarget::Web {
             ui.weak("This build uses QuickJS (Wasm).");
         }
-        if (!target.supports_password() || self.distribution == Distribution::Xcode)
+        if (!target.supports_password() || self.distribution == Distribution::AppStore)
             && project.build.encrypt_packs
         {
             ui.colored_label(
@@ -822,7 +887,7 @@ impl Editor {
                 "This platform exports unencrypted game files.",
             );
         }
-        if target.supports_password() && self.distribution != Distribution::Xcode {
+        if target.supports_password() && self.distribution != Distribution::AppStore {
             changed |= ui
                 .checkbox(
                     &mut project.build.encrypt_packs,
@@ -833,47 +898,19 @@ impl Editor {
                 ui.weak("Build Game will ask for a password. All mod content is packed, including files marked loose. Bootstrap manifests and branding remain public.");
             }
         }
+        if matches!(target.concrete(), BuildTarget::Ios | BuildTarget::Macos) {
+            ui.separator();
+            changed |= apple_app(ui, project, target, self.distribution);
+        }
         if self.distribution == Distribution::Steam && target.desktop() {
             ui.separator();
-            changed |= game_services(ui, project, true);
+            changed |= steamworks(ui, project);
             self.steam_sdk_picker(ui);
         } else if self.distribution == Distribution::MicrosoftStore {
             ui.separator();
             changed |= microsoft_store(ui, project);
-        } else if target == BuildTarget::Ios {
-            ui.separator();
-            changed |= game_services(ui, project, false);
-        } else if self.distribution == Distribution::Xcode {
-            ui.separator();
-            ui.strong("Mac app");
-            ui.horizontal(|ui| {
-                ui.label("Bundle ID");
-                let id = ui.make_persistent_id(("mac_bundle", &project.path));
-                let mut bundle = ui
-                    .data(|d| d.get_temp::<String>(id))
-                    .unwrap_or_else(|| project.platform.macos.bundle_id.clone());
-                if ui
-                    .add(
-                        egui::TextEdit::singleline(&mut bundle)
-                            .desired_width(283.)
-                            .hint_text("Automatic"),
-                    )
-                    .changed()
-                {
-                    ui.data_mut(|d| d.insert_temp(id, bundle.clone()));
-                }
-                let mut settings = project.platform.clone();
-                settings.macos.bundle_id = bundle;
-                if let Err(e) = settings.validate() {
-                    ui.colored_label(egui::Color32::LIGHT_RED, e.to_string());
-                } else if settings.macos.bundle_id != project.platform.macos.bundle_id {
-                    project.platform = settings;
-                    changed = true;
-                }
-            });
-            ui.weak("Open Game.xcodeproj on a Mac. Choose your signing team for distribution.");
         }
-        if target.desktop() && self.distribution != Distribution::Xcode {
+        if target.desktop() && self.distribution != Distribution::AppStore {
             ui.separator();
             ui.collapsing("Discord Rich Presence",|ui|{
 

@@ -91,3 +91,10 @@ js-sys = "0.3"
 web-sys = { version = "0.3", features = ["console", "HtmlCanvasElement"] }
 getrandom = { version = "0.3", features = ["wasm_js"] }
 ring = { version = "0.17.14", features = ["wasm32_unknown_unknown_js"] }
+
+# Use the same Metal handles as wgpu-hal and compile the Apple SDK bridge.
+[target.'cfg(target_vendor = "apple")'.dependencies]
+metal = "0.31"
+
+[target.'cfg(target_vendor = "apple")'.build-dependencies]
+cc = "1"

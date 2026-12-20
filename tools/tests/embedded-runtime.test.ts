@@ -19,7 +19,7 @@ beforeAll(() => {
   player = join(directory, "Whatever" + suffix);
   copyFileSync(built, player);
   collectNativeLibraries(dirname(built), directory, [basename(built)]);
-  if (jsc) cpSync(join(dirname(built), "jsc"), join(directory, "jsc"), { recursive: true });
+  if (jsc && process.platform === "win32") cpSync(join(dirname(built), "jsc"), join(directory, "jsc"), { recursive: true });
   // A leftover old host must never be launched, even when placed beside the player.
   writeFileSync(join(directory, "runtime" + suffix), "not an executable");
 });
@@ -51,6 +51,7 @@ ${discordApplicationId ? `[platform.discord]\napplication_id="${discordApplicati
   const active = spawnCaptured([player, "--mode", "server", ...game], {
     cwd: directory,
     env: {
+      WHATEVER_BACKGROUND_TEST: "1", WHATEVER_TEST_STORAGE: join(project, "storage"),
       WHATEVER_SCRIPT_VM: jsc ? "jsc-trusted" : "wasm",
       PATH: "", RUST_LOG: "whatever_engine=info", NO_COLOR: "1",
       SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR,
@@ -312,14 +313,27 @@ test("modules share live exports, support dynamic imports and reject outside sou
     }, "MODULES_OK");
 });
 
-test("a runaway mod hits its execution limit while another mod keeps running", async () => {
+// Only the packaged Windows JSC has private watchdog and rejection hooks.
+// Never feed an infinite loop to the public Apple JavaScriptCore API.
+const systemJsc = jsc && process.platform === "darwin";
+test.skipIf(!systemJsc)("system JavaScriptCore reports the native backend without private heap counters", async () => {
+  await run(`import { Engine, Profiler } from "@whatever-engine/api";
+    Engine.on("init", () => {
+      const memory = Profiler.memory();
+      if (memory.backend !== "jsc" || memory.heapUsedBytes !== null || memory.heapCapacityBytes !== null)
+        throw Error("unexpected system JavaScriptCore profile");
+      Engine.log("info", "PORTABLE_OK");
+    });`);
+});
+
+test.skipIf(systemJsc)("a runaway mod hits its execution limit while another mod keeps running", async () => {
   const output = await run(`import {Engine} from '@whatever-engine/api';Engine.on('tick',()=>{while(true){}});`, {}, "mod execution failed");
   expect(output).toContain("mod execution failed");
   expect(output).toContain("HEALTHY_RUNNING");
   expect(output).toContain("simulation stopped");
 });
 
-test("an unhandled rejection faults only its owner", async () => {
+test.skipIf(systemJsc)("an unhandled rejection faults only its owner", async () => {
   const output = await run(`import {Engine} from "@whatever-engine/api";
     Engine.on("tick",()=> { Promise.reject(new Error("rejection sentinel")); });`,
     {}, "mod execution failed");
@@ -327,7 +341,7 @@ test("an unhandled rejection faults only its owner", async () => {
   expect(output).toContain("HEALTHY_RUNNING");
 });
 
-test("repeated microtasks cannot monopolize the simulation", async () => {
+test.skipIf(systemJsc)("repeated microtasks cannot monopolize the simulation", async () => {
   const output = await run(`import {Engine} from "@whatever-engine/api";
     function again(){queueMicrotask(again)}
     Engine.on("tick",again);`, {}, "mod execution failed");

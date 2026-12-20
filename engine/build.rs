@@ -21,6 +21,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ] {
         writeln!(cargo, "cargo:rerun-if-changed={path}")?;
     }
+    #[cfg(target_vendor = "apple")]
+    if std::env::var("CARGO_CFG_TARGET_VENDOR")? == "apple" {
+        let path = "src/renderer/reconstruction/metalfx.m";
+        writeln!(cargo, "cargo:rerun-if-changed={path}")?;
+        cc::Build::new()
+            .file(path)
+            .flag("-fobjc-arc")
+            .compile("whatever_metalfx");
+        writeln!(cargo, "cargo:rustc-link-lib=framework=Foundation")?;
+    }
     #[cfg(windows)]
     if std::env::var("CARGO_CFG_TARGET_OS")? == "windows"
         && std::env::var("CARGO_CFG_TARGET_VENDOR")? != "uwp"

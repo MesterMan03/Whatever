@@ -3,6 +3,18 @@
 //! world updates, transforms, camera effects or simulation.
 #[cfg(all(windows, not(target_vendor = "uwp")))]
 mod dx12;
+#[cfg(any(
+    target_vendor = "apple",
+    all(windows, not(target_vendor = "uwp"), target_arch = "x86_64")
+))]
+mod inputs;
+#[cfg(target_vendor = "apple")]
+mod metal;
+#[cfg(any(
+    target_vendor = "apple",
+    all(windows, not(target_vendor = "uwp"), target_arch = "x86_64")
+))]
+mod objects;
 
 use glam::{Mat4, Vec3};
 use web_time::{Duration, Instant};
@@ -19,7 +31,9 @@ pub enum Upscaler {
     Nis,
     Fsr1,
     Fsr3,
-    CatmullRom,
+    MetalFxSpatial,
+    MetalFxTemporal,
+    Bilinear,
 }
 
 impl Upscaler {
@@ -29,7 +43,9 @@ impl Upscaler {
             Self::Nis => "nis",
             Self::Fsr1 => "fsr1",
             Self::Fsr3 => "fsr3",
-            Self::CatmullRom => "catmullRom",
+            Self::MetalFxSpatial => "metalFxSpatial",
+            Self::MetalFxTemporal => "metalFxTemporal",
+            Self::Bilinear => "bilinear",
         }
     }
 }
@@ -121,7 +137,7 @@ struct Images {
 
 struct Color {
     view: TextureView,
-    #[cfg(all(windows, not(target_vendor = "uwp")))]
+    #[cfg(any(target_vendor = "apple", all(windows, not(target_vendor = "uwp"))))]
     texture: wgpu::Texture,
 }
 
@@ -157,7 +173,7 @@ impl Color {
                 format: Some(format),
                 ..Default::default()
             }),
-            #[cfg(all(windows, not(target_vendor = "uwp")))]
+            #[cfg(any(target_vendor = "apple", all(windows, not(target_vendor = "uwp"))))]
             texture,
         }
     }
@@ -172,11 +188,17 @@ struct Filters {
 
 #[derive(Default)]
 pub(super) struct Reconstruction {
+    #[cfg(target_vendor = "apple")]
+    metal: Option<Box<metal::Native>>,
+    format: Option<TextureFormat>,
     #[cfg(all(windows, not(target_vendor = "uwp")))]
     native: Option<Box<dx12::Native>>,
     #[cfg(all(windows, not(target_vendor = "uwp"), target_arch = "x86_64"))]
     fidelity: Option<Box<dx12::fidelity::Temporal>>,
-    #[cfg(all(windows, not(target_vendor = "uwp"), target_arch = "x86_64"))]
+    #[cfg(any(
+        target_vendor = "apple",
+        all(windows, not(target_vendor = "uwp"), target_arch = "x86_64")
+    ))]
     projection: [f32; 3],
     output: [u32; 2],
     filters: Option<Filters>,
@@ -185,6 +207,31 @@ pub(super) struct Reconstruction {
     pub settings: PresentationSettings,
     pub size: [u32; 2],
     pub pending: bool,
+}
+
+#[cfg(any(target_vendor = "apple", all(windows, not(target_vendor = "uwp"))))]
+fn native_image(
+    device: &Device,
+    name: &str,
+    [width, height]: [u32; 2],
+    format: TextureFormat,
+    usage: wgpu::TextureUsages,
+    view_formats: &[TextureFormat],
+) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(name),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage,
+        view_formats,
+    })
 }
 
 fn image(
@@ -263,6 +310,10 @@ impl Reconstruction {
     pub fn reset(&mut self) {
         self.last = None;
         self.pending = false;
+        #[cfg(target_vendor = "apple")]
+        if let Some(native) = &mut self.metal {
+            native.reset();
+        }
         #[cfg(all(windows, not(target_vendor = "uwp"), target_arch = "x86_64"))]
         if let Some(fidelity) = &mut self.fidelity {
             fidelity.reset();
@@ -273,9 +324,16 @@ impl Reconstruction {
     }
 
     pub fn set_camera(&mut self, camera: Option<&crate::ecs::CameraComponent>) {
-        #[cfg(all(windows, not(target_vendor = "uwp"), target_arch = "x86_64"))]
+        #[cfg(any(
+            target_vendor = "apple",
+            all(windows, not(target_vendor = "uwp"), target_arch = "x86_64")
+        ))]
         if let Some(c) = camera {
-            self.projection = [c.znear, c.zfar, c.fovy_degrees.to_radians()];
+            let projection = [c.znear, c.zfar, c.fovy_degrees.to_radians()];
+            if self.metal_temporal() && projection != self.projection {
+                self.reset();
+            }
+            self.projection = projection;
         }
         let _ = camera;
     }
@@ -291,7 +349,25 @@ impl Reconstruction {
         }
     }
 
+    pub fn metal_temporal(&self) -> bool {
+        self.temporal_output().is_some()
+    }
+
+    pub fn temporal_output(&self) -> Option<&TextureView> {
+        #[cfg(target_vendor = "apple")]
+        if let Some(native) = &self.metal
+            && native.provider() == Upscaler::MetalFxTemporal
+        {
+            return Some(&native.display);
+        }
+        None
+    }
+
     pub fn jitter(&self, vp: Mat4) -> Mat4 {
+        #[cfg(target_vendor = "apple")]
+        if let Some(native) = &self.metal {
+            return native.jittered(vp);
+        }
         #[cfg(all(windows, not(target_vendor = "uwp"), target_arch = "x86_64"))]
         if let Some(fidelity) = &self.fidelity {
             return fidelity.jittered(vp);
@@ -324,7 +400,11 @@ impl Reconstruction {
         if let Some(native) = &self.native {
             return native.provider().key();
         }
-        Upscaler::CatmullRom.key()
+        #[cfg(target_vendor = "apple")]
+        if let Some(native) = &self.metal {
+            return native.provider().key();
+        }
+        Upscaler::Bilinear.key()
     }
 
     pub fn configure(
@@ -340,7 +420,13 @@ impl Reconstruction {
         let size = settings.size(output);
         let wants_fsr3 = settings.upscaler == Upscaler::Fsr3;
         let scaled = size != output;
-        let changed = size != self.size
+        let format_changed = self.format != Some(format);
+        if format_changed {
+            self.format = Some(format);
+            self.filters = None;
+        }
+        let changed = format_changed
+            || size != self.size
             || output != self.output
             || self.settings.upscaler != settings.upscaler
             || settings.frame_generation != self.settings.frame_generation;
@@ -362,6 +448,12 @@ impl Reconstruction {
         let active = settings.frame_generation || scaled || (wants_fsr3 && vendor);
         let temporal = settings.frame_generation && !vendor;
         let realloc = changed || previous_vendor != vendor || active != self.active();
+        #[cfg(target_vendor = "apple")]
+        let realloc = realloc || self.metal.as_ref().is_some_and(|m| m.samples != samples);
+        #[cfg(target_vendor = "apple")]
+        if realloc {
+            self.metal = None;
+        }
         #[cfg(all(windows, not(target_vendor = "uwp")))]
         let native_change = realloc || settings.sharpness != self.settings.sharpness;
         self.output = output;
@@ -370,15 +462,20 @@ impl Reconstruction {
         #[cfg(all(windows, not(target_vendor = "uwp")))]
         if native_change {
             self.native = None;
-            if scaled && settings.upscaler != Upscaler::CatmullRom && !(wants_fsr3 && vendor) {
+            if scaled && settings.upscaler != Upscaler::Bilinear && !(wants_fsr3 && vendor) {
                 let mut settings = settings;
-                if wants_fsr3 {
+                if matches!(
+                    settings.upscaler,
+                    Upscaler::MetalFxSpatial | Upscaler::MetalFxTemporal
+                ) {
+                    settings.upscaler = Upscaler::Auto;
+                } else if wants_fsr3 {
                     settings.upscaler = Upscaler::Fsr1;
                 }
                 match dx12::Native::new(device, queue, format, size, output, settings) {
                     Ok(native) => self.native = Some(Box::new(native)),
                     Err(error) => {
-                        tracing::warn!("native upscaler unavailable, using Catmull-Rom: {error:#}")
+                        tracing::warn!("native upscaler unavailable, using bilinear: {error:#}")
                     }
                 }
             }
@@ -424,11 +521,27 @@ impl Reconstruction {
         if realloc {
             self.reset();
             self.images = None;
+            let current = Color::new(device, "current scene", format, size);
+            #[cfg(target_vendor = "apple")]
+            if scaled && settings.upscaler != Upscaler::Bilinear {
+                // A generated midpoint has no matching scene depth or geometry.
+                // Keep synthetic frames out of temporal history.
+                let prefer_temporal = !settings.frame_generation
+                    && matches!(
+                        settings.upscaler,
+                        Upscaler::Auto | Upscaler::MetalFxTemporal | Upscaler::Fsr3
+                    );
+                match metal::Native::new(device, &current, format, output, samples, prefer_temporal)
+                {
+                    Ok(native) => self.metal = Some(Box::new(native)),
+                    Err(error) => tracing::warn!("using bilinear scaling: {error:#}"),
+                }
+            }
             self.images = Some(Images {
-                current: Color::new(device, "current scene", format, size),
+                current,
                 history: temporal.then(|| History {
                     previous: Color::new(device, "previous scene", format, size),
-                    midpoint: (scaled && self.provider() != "catmullRom")
+                    midpoint: (scaled && self.provider() != Upscaler::Bilinear.key())
                         .then(|| Color::new(device, "interpolated scene", format, size)),
                     analysis: image(
                         device,
@@ -491,12 +604,31 @@ impl Reconstruction {
             match native.encode(device, queue, encoder, &source.texture, output, timer) {
                 Ok(()) => return,
                 Err(error) => {
-                    tracing::warn!("native upscale failed, using Catmull-Rom: {error:#}");
+                    tracing::warn!("native upscale failed, using bilinear: {error:#}");
                     self.native = None;
                 }
             }
         }
-        #[cfg(not(all(windows, not(target_vendor = "uwp"))))]
+        #[cfg(target_vendor = "apple")]
+        if let Some(native) = &mut self.metal {
+            match native.encode(
+                device,
+                queue,
+                encoder,
+                source,
+                Some(output),
+                timer,
+                [0.; 2],
+                true,
+            ) {
+                Ok(()) => return,
+                Err(error) => {
+                    tracing::warn!("MetalFX failed, using bilinear: {error:#}");
+                    self.metal = None;
+                }
+            }
+        }
+        #[cfg(not(any(target_vendor = "apple", all(windows, not(target_vendor = "uwp")))))]
         let _ = queue;
         let writes = timer.and_then(|t| {
             t.pass(
@@ -513,7 +645,6 @@ impl Reconstruction {
             [
                 (0, BindingResource::TextureView(&source.view)),
                 (1, BindingResource::Sampler(&filters.sampler)),
-                (2, filters.params.as_entire_binding()),
             ],
             writes,
         );
@@ -527,14 +658,12 @@ impl Reconstruction {
         encoder: &mut wgpu::CommandEncoder,
         depth: &TextureView,
         output: &TextureView,
+        post_after: bool,
         sample: Option<Sample>,
         scene: Option<&super::Scene>,
         timer: Option<&super::timestamps::Timestamps>,
     ) -> u32 {
         let timing = |stage| timer.and_then(|t| t.pass(stage, "", Default::default()));
-        let Some(filters) = &self.filters else {
-            return 0;
-        };
         if self.images.is_none() {
             return 0;
         }
@@ -546,15 +675,29 @@ impl Reconstruction {
         } else {
             None
         };
-        let mut constants = [0f32; 20];
-        constants[..16].copy_from_slice(&transform.unwrap_or(Mat4::IDENTITY).to_cols_array());
-        constants[16..].copy_from_slice(&[
-            1. / self.size[0] as f32,
-            1. / self.size[1] as f32,
-            self.settings.sharpness,
-            self.settings.render_scale,
-        ]);
-        queue.write_buffer(&filters.params, 0, bytemuck::cast_slice(&constants));
+        #[cfg(target_vendor = "apple")]
+        if self.metal_temporal()
+            && let (Some(native), Some(images)) = (&mut self.metal, &self.images)
+        {
+            match native.resolve(
+                device,
+                queue,
+                encoder,
+                &images.current,
+                depth,
+                scene,
+                sample,
+                previous,
+                (!post_after).then_some(output),
+                timer,
+            ) {
+                Ok(draws) => return draws,
+                Err(error) => {
+                    tracing::warn!("MetalFX failed, using bilinear: {error:#}");
+                    self.metal = None;
+                }
+            }
+        }
         #[cfg(all(windows, not(target_vendor = "uwp"), target_arch = "x86_64"))]
         if let (Some(fidelity), Some(sample)) = (&self.fidelity, sample) {
             let spatial = fidelity.spatial.as_ref().map(|s| s.view.clone());
@@ -590,15 +733,20 @@ impl Reconstruction {
                 }
             }
         }
-        let _ = scene;
+        let _ = (scene, post_after);
         let (Some(filters), Some(images)) = (&self.filters, &self.images) else {
             return 0;
         };
-        let (Some(_), Some(pipes), Some(history)) = (transform, &filters.temporal, &images.history)
+        let (Some(transform), Some(pipes), Some(history)) =
+            (transform, &filters.temporal, &images.history)
         else {
             self.spatial(device, queue, encoder, output, timer, false);
             return 1;
         };
+        let mut constants = [0f32; 20];
+        constants[..16].copy_from_slice(&transform.to_cols_array());
+        constants[16..18].copy_from_slice(&self.size.map(|n| 1. / n as f32));
+        queue.write_buffer(&filters.params, 0, bytemuck::cast_slice(&constants));
         use wgpu::BindingResource::TextureView as Texture;
         let sampler = || (1, BindingResource::Sampler(&filters.sampler));
         let params = || (2, filters.params.as_entire_binding());
@@ -654,6 +802,48 @@ impl Reconstruction {
 #[cfg(test)]
 mod tests {
     use super::*;
+    pub(super) fn read(
+        device: &Device,
+        queue: &wgpu::Queue,
+        t: &wgpu::Texture,
+    ) -> anyhow::Result<Vec<u8>> {
+        let len = t.width() * 4;
+        let stride = len.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+        let dst = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("native reconstruction readback"),
+            size: u64::from(stride * t.height()),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&Default::default());
+        encoder.copy_texture_to_buffer(
+            t.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &dst,
+                layout: wgpu::TexelCopyBufferLayout {
+                    bytes_per_row: Some(stride),
+                    ..Default::default()
+                },
+            },
+            t.size(),
+        );
+        queue.submit([encoder.finish()]);
+        let (send, receive) = std::sync::mpsc::channel();
+        dst.slice(..).map_async(wgpu::MapMode::Read, move |r| {
+            let _ = send.send(r);
+        });
+        device.poll(wgpu::PollType::Wait)?;
+        receive.recv()??;
+        let mapped = dst.slice(..).get_mapped_range();
+        let result = mapped
+            .chunks_exact(stride as usize)
+            .flat_map(|row| row[..len as usize].iter().copied())
+            .collect();
+        drop(mapped);
+        dst.unmap();
+        Ok(result)
+    }
+
     // Tests the real pipelines and readback. Run explicitly on a GPU host
     // because headless build agents need not provide an adapter.
     #[test]
@@ -692,37 +882,6 @@ mod tests {
             1,
         );
         let output = result.create_view(&Default::default());
-        let read = || -> anyhow::Result<Vec<u8>> {
-            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("reconstruction readback"),
-                size: (W * H * 4).into(),
-                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-                mapped_at_creation: false,
-            });
-            let mut encoder = device.create_command_encoder(&Default::default());
-            encoder.copy_texture_to_buffer(
-                result.as_image_copy(),
-                wgpu::TexelCopyBufferInfo {
-                    buffer: &buffer,
-                    layout: wgpu::TexelCopyBufferLayout {
-                        offset: 0,
-                        bytes_per_row: Some(4 * W),
-                        rows_per_image: None,
-                    },
-                },
-                size,
-            );
-            queue.submit([encoder.finish()]);
-            let (send, recv) = std::sync::mpsc::channel();
-            buffer.slice(..).map_async(wgpu::MapMode::Read, move |r| {
-                let _ = send.send(r);
-            });
-            device.poll(wgpu::PollType::Wait)?;
-            recv.recv()??;
-            let data = buffer.slice(..).get_mapped_range().to_vec();
-            buffer.unmap();
-            Ok(data)
-        };
         let mut r = Reconstruction::default();
         let now = Instant::now();
         for (samples, scale, pan) in [
@@ -786,7 +945,7 @@ mod tests {
                 );
                 r.images.as_mut().expect("scene target").current = Color {
                     view: texture.create_view(&Default::default()),
-                    #[cfg(all(windows, not(target_vendor = "uwp")))]
+                    #[cfg(any(target_vendor = "apple", all(windows, not(target_vendor = "uwp"))))]
                     texture,
                 };
                 let mut encoder = device.create_command_encoder(&Default::default());
@@ -807,6 +966,7 @@ mod tests {
                     &mut encoder,
                     &depth,
                     &output,
+                    false,
                     Some(sample),
                     None,
                     None,
@@ -814,7 +974,7 @@ mod tests {
                 queue.submit([encoder.finish()]);
                 assert_eq!(r.pending, i == 1);
                 let verify = |expected: f32| -> anyhow::Result<()> {
-                    let data = read()?;
+                    let data = read(&device, &queue, &result)?;
                     let mid = (W * 4 * (H / 2)) as usize;
                     let pixel = |x: usize| data[mid + 4 * x] as f32 / 255.;
                     let lo = (expected / scale).round() as usize;

@@ -67,6 +67,17 @@ pub(crate) fn installed_script_vm() -> anyhow::Result<Option<super::ScriptVm>> {
     Ok(Some(ANDROID_VM.get().copied().unwrap_or_default()))
 }
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+pub(super) fn player_manifest(directory: &Path) -> PathBuf {
+    #[cfg(target_os = "macos")]
+    if directory.ends_with("Contents/MacOS")
+        && let Some(contents) = directory.parent()
+    {
+        return contents.join("Resources/native-libraries.json");
+    }
+    directory.join("native-libraries.json")
+}
+
 /// Only an exported player's own binary manifest can pin the desktop VM.
 /// Neither the working directory nor an opened project is trusted for this.
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
@@ -75,10 +86,8 @@ pub(crate) fn installed_script_vm() -> anyhow::Result<Option<super::ScriptVm>> {
         return Ok(None); // The Xbox player pins its VM at compile time.
     }
     let exe = std::env::current_exe()?;
-    let manifest = exe
-        .parent()
-        .context("missing player directory")?
-        .join("native-libraries.json");
+    let directory = exe.parent().context("missing player directory")?;
+    let manifest = player_manifest(directory);
     let bytes = match std::fs::read(&manifest) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -180,7 +189,7 @@ pub(super) fn player_libraries(directory: &Path) -> anyhow::Result<Vec<PathBuf>>
 pub(super) fn write_library_manifest(
     directory: &Path,
     files: &[PathBuf],
-    vm: Option<super::ScriptVm>,
+    build: Option<(super::ScriptVm, super::BuildTarget)>,
 ) -> anyhow::Result<()> {
     let names = files
         .iter()
@@ -192,9 +201,9 @@ pub(super) fn write_library_manifest(
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
     let mut info = serde_json::json!({"format":1,"player":names});
-    if let Some(vm) = vm {
+    if let Some((vm, target)) = build {
         info["script_vm"] = serde_json::to_value(vm)?;
-        if vm == super::ScriptVm::JscTrusted {
+        if target.os() == "windows" && vm == super::ScriptVm::JscTrusted {
             info["jsc"] = serde_json::to_value(JSC_LIBRARIES)?;
         }
     } else if let Some((bridge, _, _)) =

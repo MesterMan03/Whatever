@@ -212,7 +212,7 @@ remain future work.
 
 **Project & build settings → Build** shows the selected OS and architecture under **Platform**.
 For desktop builds choose **Standalone** or **Steam** under **Sub-platform**.
-Windows x64 also offers [**Microsoft Store**](EXPORTS.md#microsoft-store-for-windows-pc) for PC packages through the GDK. macOS also offers **Xcode**. Each selection reveals its own settings.
+Windows x64 also offers [**Microsoft Store**](EXPORTS.md#microsoft-store-for-windows-pc) for PC packages through the GDK. macOS also offers **App Store**. All three [Mac exports](EXPORTS.md#macos-xcode) create `Game.xcodeproj` and use the Apple bundle ID. Select **App Store** to edit the encryption declaration and Game Center settings shared with iOS.
 The next build number is shared across sub-platforms for that platform.
 See [export settings and counters](EXPORTS.md). On Windows, **Xbox (UWP x64)** produces an unsigned Developer Mode MSIX, its loose layout and its Visual C++ dependency. The installed Windows editor includes the Xbox player and uses MakeAppx from the Windows SDK. To override the saved target for one export, use `wmod package <project> --target xbox --output <folder>`. See [Xbox export and deployment](XBOX_UWP.md).
 
@@ -221,10 +221,10 @@ See [export settings and counters](EXPORTS.md). On Windows, **Xbox (UWP x64)** p
 **Build → Discord** accepts a public Discord application ID for [Rich Presence](scripting/discord.md). The core mod controls the activity on desktop clients. Leave it empty to disable the connection.
 
 **Build → Script runtime** applies to Play and to desktop or Xbox exports.
-QuickJS (Wasm) is the default. Windows x64 developers can choose
-**JavaScriptCore (trusted mods only)** for desktop and Xbox builds. Every loaded
+QuickJS (Wasm) is the default. macOS and Windows x64 developers can choose
+**JavaScriptCore (trusted mods only)** for desktop games. Windows also supports Xbox builds. Every loaded
 mod then runs without the Wasm memory and instruction limits. Press **F1** in
-the player to check the active VM. See [runtime selection](EMBEDDED_SCRIPTING.md#trusted-windows-development).
+the player to check the active VM. See [runtime selection](EMBEDDED_SCRIPTING.md#trusted-desktop-development).
 
 Choose **Build Game** in the toolbar or Build menu, select an output folder, and
 wait for the build log to report completion. Studio remembers a separate output folder
@@ -255,7 +255,7 @@ bin/
   whatever_script_vm.dll       Embedded VM, SDK and compiler
   whatever_render_deps.dll     Graphics dependencies
   native-libraries.json        Required private libraries and selected script runtime
-  jsc/                         JavaScriptCore and dependencies for JSC exports only
+  jsc/                         Private libraries for Windows JSC exports only
   ...                          Matching Rust/MSVC support libraries
 branding/
   icon.png                     Icon used by the player window

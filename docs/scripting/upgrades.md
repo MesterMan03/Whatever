@@ -2,6 +2,14 @@
 
 Start with the version you are upgrading to. If you skipped releases, check the intervening versions for changes that affect your scripts.
 
+## Upgrading to 0.17.1
+
+Refresh your SDK binding and regenerate macOS Xcode exports with a matching 0.17.1 player kit. For scaled rendering use [Window.setPresentation](window.md#windowsetpresentationoptions-presentationoptions) with `upscaler: "auto"` to prefer MetalFX on Apple devices. Use `"bilinear"` for the portable filter.
+
+All macOS sub-platforms generate Xcode projects. Replace `--sub-platform xcode` with `--sub-platform app-store` in build scripts. Studio recognizes the previous selection and output folder.
+
+iOS and Mac App Store share `[platform.apple]` for the bundle ID, encryption declaration and [Game Center mappings](game-services.md). Existing `[platform.ios]` sections are accepted on load. Use a single section in new projects.
+
 ## Upgrading to 0.17.0
 
 Refresh the SDK binding with Studio or `wmod project bind-sdk .` and rebuild exports with matching libraries and the new script guest. [Graphics](graphics.md) adds retained rendering and compute on clients. Existing material, UI and camera scripts keep their APIs.
@@ -18,7 +26,7 @@ Refresh the SDK binding with Studio or `wmod project bind-sdk .` and rebuild exp
 
 Open the project in Studio or run `wmod project bind-sdk .` to refresh TypeScript bindings. Rebuild exports with the 0.14.0 player. For [web exports](../WEB.md), disable pack password protection and keep private data out of client scripts and assets.
 
-The first enabled camera without a texture target supplies the initial view. Keep one such camera when adding [live camera textures](cameras.md#live-camera-textures). Volumetric lighting stays off until you enable it. Games that lower the render scale now use automatic upscaler selection by default. Set `upscaler: "catmullRom"` in `Window.setPresentation()` to explicitly select the portable filter.
+The first enabled camera without a texture target supplies the initial view. Keep one such camera when adding [live camera textures](cameras.md#live-camera-textures). Volumetric lighting stays off until you enable it. Games that lower the render scale now use automatic upscaler selection by default.
 
 ## Upgrading to 0.13.2
 

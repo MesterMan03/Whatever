@@ -50,6 +50,8 @@ pub(super) fn load_distribution(p: &Project, target: BuildTarget) -> ui::Distrib
         } else {
             "Standalone"
         });
+    // Older Studio versions called the Mac App Store option “Xcode”.
+    let label = if label == "Xcode" { "App Store" } else { label };
     ui::Distribution::options(target)
         .iter()
         .copied()
@@ -176,9 +178,16 @@ impl Preferences {
         target: BuildTarget,
         distribution: ui::Distribution,
     ) -> Option<&Path> {
-        self.build_outputs
-            .get(&display_path(&project.path))?
+        let outputs = self.build_outputs.get(&display_path(&project.path))?;
+        outputs
             .get(&Self::output_key(target, distribution))
+            .or_else(|| {
+                if distribution == ui::Distribution::AppStore {
+                    outputs.get(&format!("{}/xcode", target.concrete().counter_key()))
+                } else {
+                    None
+                }
+            })
             .map(PathBuf::as_path)
             .filter(|path| path.is_absolute())
     }

@@ -19,7 +19,7 @@ Usage:\n\
   wmod project check <project-or-directory>\n\
   wmod project bind-sdk <project-or-directory>\n\
   wmod project add <project-or-directory> <mod-directory>\n\
-  wmod package <project-or-directory> --output <build-directory> [--target desktop|windows|linux|macos|android|ios|xbox|web] [--sub-platform standalone|steam|microsoft-store|xcode] [--script-vm wasm|jsc-trusted] [--runtime <kit>] [--encrypt] [--password-stdin]\n\
+  wmod package <project-or-directory> --output <build-directory> [--target desktop|windows|linux|macos|android|ios|xbox|web] [--sub-platform standalone|steam|microsoft-store|app-store] [--script-vm wasm|jsc-trusted] [--runtime <kit>] [--encrypt] [--password-stdin]\n\
   wmod pak --help                                 Plan, build, inspect, verify and unpack WPAK files\n\
   wmod library pack <folder> --output <file.wasset>\n\
   wmod library inspect <file.wasset>\n\
@@ -335,13 +335,19 @@ fn main() -> anyhow::Result<()> {
                     collection.build.target.os()
                 );
             }
-            if !collection.build.target.supports_password() {
+            if !collection.build.target.supports_password()
+                || collection.distribution() == project::Distribution::AppStore
+            {
                 anyhow::ensure!(
                     !collection.build.encrypt_packs
                         && !args.options.contains_key("encrypt")
                         && !args.options.contains_key("password-stdin"),
                     "password protection is unavailable for {} builds",
-                    collection.build.target.os()
+                    if collection.distribution() == project::Distribution::AppStore {
+                        "Mac App Store"
+                    } else {
+                        collection.build.target.os()
+                    }
                 );
             }
             build_password(&mut collection, &args)?;

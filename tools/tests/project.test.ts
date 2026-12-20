@@ -319,7 +319,7 @@ pack=false
   }
 }, 60000);
 
-test("macOS standalone, Steam and Xcode share one project counter", async () => {
+test("macOS standalone, Steam and App Store generate Xcode projects with one shared counter", async () => {
   const temp = mkdtempSync(join(tmpdir(), "whatever-mac-"));
   try {
     const project = join(temp, "project");
@@ -328,7 +328,7 @@ test("macOS standalone, Steam and Xcode share one project counter", async () => 
     const file = join(project, "whatever.wproject");
     // Keep this fixture in the legacy format to cover projects saved before 0.16.4.
     writeFileSync(file, "# Keep my notes\n" + readFileSync(file, "utf8") +
-      '\n[platform]\nsteam_app_id = 480\nmacos_bundle_id = "org.example.game"\n');
+      '\n[platform]\nsteam_app_id = 480\nmacos_bundle_id = "org.example.game"\ngame_center = true\nios_uses_non_exempt_encryption = false\n[platform.achievements.win]\ngame_center = "mac.win"\n');
     mkdirSync(join(kit, "bin"), { recursive: true });
     for (const name of ["bin/Whatever", "bin/whatever-launcher", "bin/libwhatever_steam.dylib", "LICENSE"]) {
       writeFileSync(join(kit, name), "fixture");
@@ -343,9 +343,10 @@ test("macOS standalone, Steam and Xcode share one project counter", async () => 
     mkdirSync(redist, { recursive: true });
     writeFileSync(join(redist, "libsteam_api.dylib"), "redistributable");
     let number = 0;
-    for (const sub of ["standalone", "steam", "xcode"]) {
+    for (const sub of ["standalone", "steam", "app-store"]) {
       const out = join(temp, sub);
-      const child = spawnCaptured([binary("wmod"), "package", project, "--target", "macos",
+      const vm = sub === "steam" ? "wasm" : "jsc-trusted";
+      const child = spawnCaptured([binary("wmod"), "package", project, "--target", "macos", "--script-vm", vm,
         "--sub-platform", sub, "--runtime", kit, "--output", out], {
         env: { ...process.env, WHATEVER_STEAM_SDK_ZIP: sdk },
       });
@@ -354,14 +355,49 @@ test("macOS standalone, Steam and Xcode share one project counter", async () => 
       const metadata = JSON.parse(readFileSync(join(out, "build.json"), "utf8"));
       expect(metadata.build_number).toBe(++number);
       expect(metadata.sub_platform).toBe(sub);
+      const game = readFileSync(join(out, "whatever.wproject"), "utf8");
+      const store = sub === "app-store";
+      const xcode = readFileSync(join(out, "Game.xcodeproj/project.pbxproj"), "utf8");
+      const entitlements = readFileSync(join(out, "Game.entitlements"), "utf8");
+      const plist = readFileSync(join(out, "Info.plist"), "utf8");
+      expect(xcode).toContain("org.example.game");
+      expect(xcode).toContain("ENABLE_HARDENED_RUNTIME = YES");
+      expect(xcode).not.toContain("--timestamp=none");
+      expect(xcode.includes("GameKit")).toBe(store);
+      expect(xcode.includes("libWhateverGameCenter")).toBe(store);
+      expect(entitlements.includes("com.apple.security.app-sandbox")).toBe(store);
+      for (const flag of ["disable-library-validation", "allow-dyld-environment-variables"]) {
+        const key = `com.apple.security.cs.${flag}`;
+        if (sub === "steam") expect(entitlements).toContain(`<key>${key}</key><true/>`);
+        else expect(entitlements).not.toContain(key);
+      }
+      expect(entitlements.includes("com.apple.developer.game-center")).toBe(store);
+      expect(plist).toContain(`<key>CFBundleVersion</key><string>${number}</string>`);
+      expect(plist.includes("ITSAppUsesNonExemptEncryption")).toBe(store);
+      expect(game.includes("[platform.apple]")).toBe(store);
+      expect(game.includes("game_center")).toBe(store);
+      expect(game.includes("mac.win")).toBe(store);
+      expect(game.includes("[platform.steam]")).toBe(sub === "steam");
+      expect(existsSync(join(out, "GameCenter.swift"))).toBe(store);
+      if (store) {
+        expect(plist).toContain("<key>ITSAppUsesNonExemptEncryption</key><false/>");
+        expect(readFileSync(join(out, "GameCenter.swift"), "utf8")).toContain("public func startGameCenter");
+      }
       expect(existsSync(join(out, "steam_appid.txt"))).toBe(sub === "steam");
+      const manifest = JSON.parse(readFileSync(join(out, "bin/native-libraries.json"), "utf8"));
+      expect(metadata.script_vm).toBe(vm);
+      expect(manifest.script_vm).toBe(vm);
+      expect(manifest.jsc).toBeUndefined();
+      expect(existsSync(join(out, "bin/jsc"))).toBe(false);
       expect(existsSync(join(out, "bin/libsteam_api.dylib"))).toBe(sub === "steam");
-      expect(existsSync(join(out, "Game.xcodeproj/project.pbxproj"))).toBe(sub === "xcode");
+      expect(existsSync(join(out, "bin/libwhatever_steam.dylib"))).toBe(sub === "steam");
     }
     expect(readFileSync(file, "utf8")).toContain("# Keep my notes");
     expect(readFileSync(file, "utf8")).toContain("macos-aarch64 = 3");
-    expect(readFileSync(join(temp, "xcode/Info.plist"), "utf8")).toContain("<key>CFBundleVersion</key><string>3</string>");
-    expect(readFileSync(join(temp, "xcode/Game.xcodeproj/project.pbxproj"), "utf8")).toContain("org.example.game");
+    const old = await wmod(["package", project, "--target", "macos", "--sub-platform", "xcode",
+      "--runtime", kit, "--output", join(temp, "obsolete")], false);
+    expect(old.code).not.toBe(0);
+    expect(old.stdout + old.stderr).toContain("Unsupported sub-platform");
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }
@@ -394,7 +430,7 @@ windows-x86_64 = 1
     const saved = Bun.TOML.parse(readFileSync(file, "utf8"));
     expect(saved.platform).toEqual({
       steam: { app_id: 480, achievements: { win: "ACH_WIN" } },
-      ios: {
+      apple: {
         bundle_id: "com.example.runner",
         uses_non_exempt_encryption: false,
         game_center: true,
@@ -507,7 +543,7 @@ win = "ACH_WIN"
     expect(swift).toContain("GKAchievement.report");
     expect(swift).toContain("GKLeaderboard.submitScore");
     const iosProject = readFileSync(join(output, "GameData/whatever.wproject"), "utf8");
-    expect(iosProject).toContain("[platform.ios.leaderboards]");
+    expect(iosProject).toContain("[platform.apple.leaderboards]");
     expect(iosProject).not.toContain("build_number");
     expect(Bun.TOML.parse(iosProject).build).toMatchObject({ number: 4 });
     expect(iosProject).toContain("runner.lap");

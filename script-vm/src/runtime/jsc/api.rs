@@ -1,4 +1,4 @@
-//! Windows and Android load the packaged runtime once. iPhone links the system framework.
+//! Windows and Android load the packaged runtime once. Apple platforms link the system framework.
 use super::*;
 #[cfg(target_os = "android")]
 use libloading::Library;
@@ -70,7 +70,7 @@ macro_rules! functions {
                 API.get_or_init(|| Self::open().map_err(|e|format!("{e:#}")))
                     .as_ref().map_err(|e|anyhow::anyhow!("{e}"))
             }
-            #[cfg(target_os = "ios")]
+            #[cfg(any(target_os = "ios", target_os = "macos"))]
             fn open() -> Result<Api> {
                 #[link(name = "JavaScriptCore", kind = "framework")]
                 unsafe extern "C" {
@@ -252,11 +252,11 @@ impl ContextRef {
             Ok(out)
         }
     }
-    #[cfg(any(target_os = "ios", target_os = "android"))]
+    #[cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))]
     pub fn memory(self) -> Result<Value> {
         // Use the portable API without private heap counters.
         Ok(
-            json!({"backend":"jsc","linearMemoryBytes":null,"heapUsedBytes":null,"heapCapacityBytes":null}),
+            json!({"backend":"jsc","linearMemoryBytes":null,"heapUsedBytes":null,"heapCapacityBytes":null,"heap_used":0,"rss":0}),
         )
     }
     #[cfg(windows)]

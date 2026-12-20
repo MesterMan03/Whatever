@@ -12,16 +12,32 @@ const _send = (message: unknown): void => {
 
 export type InputMode = "default" | "game" | "pointer" | "text";
 export type WindowMode = "windowed" | "borderless" | "fullscreen";
-export type Upscaler = "auto" | "nis" | "fsr1" | "fsr3" | "catmullRom";
+export type Upscaler =
+  | "auto"
+  | "nis"
+  | "fsr1"
+  | "fsr3"
+  | "metalFxSpatial"
+  | "metalFxTemporal"
+  | "bilinear";
+
+/** Scene dimensions as a fraction of the display dimensions. */
+export const RenderScale = Object.freeze({
+  Native: 1,
+  UltraQuality: 0.77,
+  Quality: 0.67,
+  Balanced: 0.59,
+  Performance: 0.5,
+});
 
 /** GPU presentation changes take effect at a real frame boundary.
  * Omitting a field restores its native default. */
 export type PresentationOptions = {
-  /** Auto prefers a spatial vendor shader on DX12. fsr3 also supports Native AA at renderScale 1. */
+  /** Auto prefers MetalFX on macOS and iOS, and a spatial vendor shader on DX12. fsr3 also supports Native AA at renderScale 1. */
   upscaler?: Upscaler;
   /** Fraction of output width and height rendered in 3D, from 0.5 to 1. */
   renderScale?: number;
-  /** Detail recovery when enlarging the scene, from 0 to 1. */
+  /** Detail recovery on NIS and FSR, from 0 to 1. */
   sharpness?: number;
   /** Add a midpoint between scene renders. Uses AMD FSR 3.1 on compatible Windows x64 DX12 systems, independently of upscaler. */
   frameGeneration?: boolean;
@@ -72,7 +88,11 @@ export const Window = {
       sharpness = 0.35,
       frameGeneration = false,
     } = options;
-    if (!["auto", "nis", "fsr1", "fsr3", "catmullRom"].includes(upscaler))
+    if (
+      !["auto", "nis", "fsr1", "fsr3", "metalFxSpatial", "metalFxTemporal", "bilinear"].includes(
+        upscaler,
+      )
+    )
       throw new TypeError("Unknown upscaler");
     if (!Number.isFinite(renderScale) || renderScale < 0.5 || renderScale > 1)
       throw new RangeError("renderScale must be between 0.5 and 1");

@@ -3,8 +3,7 @@
 mod abi;
 mod api;
 mod commands;
-mod inputs;
-mod objects;
+use super::super::inputs;
 #[cfg(test)]
 mod tests;
 
@@ -15,7 +14,7 @@ use abi::Size;
 use anyhow::{Result, ensure};
 use api::Effect;
 use commands::{Commands, Frame, Job};
-use glam::{Mat4, Vec3};
+use glam::Mat4;
 use inputs::Inputs;
 use wgpu::{
     BindingResource, CommandEncoder, Device, Queue, RenderPipeline, Texture,
@@ -104,17 +103,6 @@ pub(in crate::renderer::reconstruction) struct Temporal {
     last_projection: Option<[f32; 3]>,
 }
 
-fn halton(mut i: u32, base: u32) -> f32 {
-    let mut result = 0.;
-    let mut fraction = 1.;
-    while i > 0 {
-        fraction /= base as f32;
-        result += fraction * (i % base) as f32;
-        i /= base;
-    }
-    result - 0.5
-}
-
 impl Temporal {
     pub fn new(
         device: &Device,
@@ -134,7 +122,7 @@ impl Temporal {
         let commands = Commands::new(device, input, output, upscale, generate)?;
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("temporal output"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("composite.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(include_str!("../composite.wgsl").into()),
         });
         let generation = generate.then(|| Generation {
             present: Screen::new(device, "full real scene before UI", output, false, false),
@@ -171,18 +159,11 @@ impl Temporal {
         if self.temporal.is_none() {
             return [0.; 2];
         }
-        let n = self.phase % self.phases + 1;
-        [halton(n, 2), halton(n, 3)]
+        inputs::jitter(self.phase)
     }
 
     pub fn jittered(&self, vp: Mat4) -> Mat4 {
-        let [x, y] = self.jitter();
-        let delta = Vec3::new(
-            2. * x / self.input[0] as f32,
-            -2. * y / self.input[1] as f32,
-            0.,
-        );
-        Mat4::from_translation(delta) * vp
+        inputs::jittered(vp, self.jitter(), self.input)
     }
 
     pub fn endpoint(

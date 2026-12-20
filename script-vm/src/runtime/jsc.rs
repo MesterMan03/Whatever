@@ -1,4 +1,4 @@
-//! Trusted Windows, Xbox, Android and iOS backend. Each mod owns a separate JSC context
+//! Trusted macOS, iOS, Windows, Xbox and Android backend. Each mod owns a separate JSC context
 //! group. Only the simulation thread can enter a group or dispatch a host call.
 mod api;
 use super::{HOST, HostReply, HostRequest, HostResponse, MAX_BUFFER};

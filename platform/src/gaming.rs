@@ -2,9 +2,9 @@
 mod protocol;
 pub use protocol::{Op, Reply};
 
-#[cfg(any(test, target_os = "ios"))]
+#[cfg(any(test, target_os = "ios", target_os = "macos"))]
 mod game_center;
-#[cfg(target_os = "ios")]
+#[cfg(any(target_os = "ios", target_os = "macos"))]
 pub use game_center::GameCenter;
 
 #[cfg(any(

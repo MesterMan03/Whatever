@@ -45,6 +45,7 @@ fn desired_latency(mode: wgpu::PresentMode) -> u32 {
             Ok("4") => 4,
             _ if cfg!(any(
                 target_os = "windows",
+                target_os = "macos",
                 target_os = "ios",
                 target_os = "android"
             )) =>

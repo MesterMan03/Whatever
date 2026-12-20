@@ -31,29 +31,7 @@ pub(super) struct Native {
     initialized: bool,
 }
 
-fn image(
-    device: &Device,
-    name: &str,
-    [width, height]: [u32; 2],
-    format: TextureFormat,
-    usage: Usage,
-    view_formats: &[TextureFormat],
-) -> Texture {
-    device.create_texture(&wgpu::TextureDescriptor {
-        label: Some(name),
-        size: wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format,
-        usage,
-        view_formats,
-    })
-}
+use super::native_image as image;
 
 fn coefficients(device: &Device, queue: &Queue, table: &str) -> Result<Texture> {
     let values = shaders::coefficients(table)?;
@@ -141,7 +119,7 @@ impl Native {
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("native scale composite"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("dx12/composite.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(include_str!("composite.wgsl").into()),
         });
         let pipeline = super::pipeline(device, &shader, "present", format);
         Ok(Self {

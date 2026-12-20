@@ -2,17 +2,18 @@
 
 Choose **Project & build settings → Build → Platform**, a player kit and an output folder.
 Use a separate folder per platform. Desktop platforms offer **Standalone** and **Steam**.
-Windows x64 also offers **Microsoft Store** and macOS ARM64 offers **Xcode**. The sub-platform control disappears when only one format is available.
+Windows x64 also offers **Microsoft Store** and macOS ARM64 offers **App Store**. The sub-platform control disappears when only one format is available.
 Studio remembers the choice locally in `.whatever/`. It also remembers a separate output
 folder for each project, platform and sub-platform in your local editor settings.
 Use **Browse** to change the folder for the current selection. CLI builds can specify
-`--target windows --sub-platform steam` or `--target macos --sub-platform xcode`.
+`--target windows --sub-platform steam` or `--target macos --sub-platform app-store`.
 Use `--sub-platform standalone` to leave a configured Steam App ID out of the export.
 
-In `whatever.wproject`, Steam, iOS and macOS use `[platform.steam]`, `[platform.ios]`
-and `[platform.macos]`. Android, Microsoft Store and Discord keep their existing sections.
-Steam and iOS each have their own [achievement and leaderboard mappings](scripting/game-services.md).
-Studio reads older flat `[platform]` settings and splits them on the next project save.
+In `whatever.wproject`, iOS and Mac App Store share `[platform.apple]` for their bundle ID,
+encryption declaration, Game Center switch and [store mappings](scripting/game-services.md).
+Steam uses `[platform.steam]`. Mac Standalone and Steam use the bundle ID and omit the store settings.
+Older `[platform.ios]` settings migrate on save. A distinct `[platform.macos].bundle_id`
+is preserved as a Mac override. Clear it to use the shared ID.
 Exporting keeps all settings in the source project and includes only the selected platform's
 settings and supported services in the packaged project.
 
@@ -30,7 +31,7 @@ with an automatically derived code, seed the counter with the last shipped code 
 - **Automatic** uses the included player on the host. A source build prepares the host player locally. Other targets use the cached player or download `WhateverPlayer-<platform>-<architecture>.zip` from [Whatever releases](https://github.com/MesterMan03/Whatever/releases) at exactly `v<editor version>`. The downloader needs curl on PATH. It never falls back to another release.
 - **Import ZIP** and **Folder** use a trusted local kit for the selected target. A folder must have `distribution.json` at its root. The kit selection resets when you change platforms or restart Studio. CLI users can pass `--runtime <folder-or-zip>`.
 - The editor checks the declared engine version, OS and CPU. This is a compatibility check. Only import binaries and sources you trust. Downloads live under `Whatever/players/<version>` in the user's cache directory.
-- Windows x64 and Android kits can include JavaScriptCore. iPhone exports use the system framework when you select JavaScriptCore. Targets without it automatically use QuickJS while keeping your desktop preference. An explicit incompatible CLI runtime selection fails. Play always runs locally.
+- Windows x64 and Android kits can include JavaScriptCore. macOS and iPhone exports use the system framework when you select JavaScriptCore. Targets without it automatically use QuickJS while keeping your desktop preference. An explicit incompatible CLI runtime selection fails. Play always runs locally.
 - For a Linux or macOS build exported on Windows, transfer and unpack the ZIP inside the output folder. It preserves the launcher and player execute permissions. Cross-exporting to Windows sets the filename and game icon but embedding PE resources requires a Windows host. Apple desktop builds are ad hoc signed by their build host. Distribution signing and notarization are separate.
 
 ```sh
@@ -43,7 +44,7 @@ The output parent directory must exist. Web and Xbox use their own [Web](WEB.md)
 
 ## Steamworks and Game Center
 
-These are opt-in client services. In project settings, enter your Steam App ID or enable Game Center and set the iOS bundle ID. Give each achievement and leaderboard a stable game key and enter its published ID for each supported store. The [game services examples](scripting/game-services.md) show the equivalent `whatever.wproject` tables. A game can ship to both stores from one project. Leave the corresponding provider off for a standalone release.
+These are opt-in client services. In project settings, enter your Steam App ID or enable Game Center and set the Apple bundle ID. Give each achievement and leaderboard a stable game key and enter its published ID for each supported store. The [game services examples](scripting/game-services.md) show the equivalent `whatever.wproject` tables. A game can ship to both stores from one project. Leave the corresponding provider off for a standalone release.
 
 ### Steam on Windows x64, Linux x64 and macOS ARM64
 
@@ -64,13 +65,23 @@ For a read-only smoke test, choose **Use Spacewar (480)** in a test project. In 
 
 On your own app, verify a fresh unlock, restart and check that the store still reports it. Try a slower time after a personal best and check the ranking in the store. A submitted score may leave the ranking unchanged. See [Steamworks stats and achievements](https://partner.steamgames.com/doc/api/ISteamUserStats).
 
-### Game Center on iPhone
+### Game Center on iOS and Mac App Store
 
-In **Build → iOS ARM64**, set **Home screen name** (`platform.ios.label`) to a short title.
+Open **Build → iOS ARM64** or **Build → macOS ARM64 → App Store** to edit the same Apple settings.
+Use **Apple encryption declaration** to set `platform.apple.uses_non_exempt_encryption`.
+The exporter writes the Boolean to `ITSAppUsesNonExemptEncryption` in both plists.
+Leaving the choice unset omits the key. Review the complete app and its dependencies on both platforms before choosing a value.
+See [Apple’s export guidance](https://developer.apple.com/documentation/security/complying-with-encryption-export-regulations).
+This declaration is independent of pack password protection.
+
+When Game Center is enabled, both exports use the same Swift host. Xcode builds a signed
+GameKit library under `Contents/Frameworks` on macOS and links the host into the iPhone app.
+
+In **Build → iOS ARM64**, set **Home screen name** (`platform.apple.label`) to a short title.
 Leaving it empty uses the project name. The iOS counter supplies `CFBundleVersion` automatically
 and the game version supplies `CFBundleShortVersionString`.
 
-Enable the capability for the matching App ID and configure your achievements and leaderboards in App Store Connect. Sign with a team and provisioning profile that allow Game Center. The iPhone exporter adds GameKit, the Game Center entitlement and the authentication UI only when enabled. The native host handles sign-in. Test with a signed-in sandbox account, cancelled login, a change of account and a launch without connectivity. See [GameKit authentication](https://developer.apple.com/documentation/gamekit/authenticating-a-player).
+Enable the capability for the matching App ID and configure your achievements and leaderboards in App Store Connect. Sign with a team and provisioning profile that allow Game Center. Each Apple exporter adds GameKit, the Game Center entitlement and the authentication UI only when enabled. The native host handles sign-in. Test with a signed-in sandbox account, cancelled login, a change of account and a launch without connectivity. See [GameKit authentication](https://developer.apple.com/documentation/gamekit/authenticating-a-player).
 
 ## Microsoft Store for Windows PC
 
@@ -112,10 +123,35 @@ for device setup, installation and submission. For console Developer Mode, use [
 
 ## macOS Xcode
 
-Choose **macOS ARM64 → Xcode**, set the bundle ID and open `Game.xcodeproj`
+All three options under **macOS ARM64** generate `Game.xcodeproj`. Keep each export in its own folder.
+
+| Sub-platform | CLI `--sub-platform` | Mac app configuration |
+| --- | --- | --- |
+| Standalone | `standalone` | Hardened runtime for direct distribution |
+| Steam | `steam` | Hardened runtime, Steamworks libraries and Steam overlay entitlements |
+| App Store | `app-store` | App Sandbox, optional Game Center and the Apple encryption declaration |
+
+Only Steam enables `com.apple.security.cs.disable-library-validation` and
+`com.apple.security.cs.allow-dyld-environment-variables`. See [Valve’s platform guide](https://partner.steamgames.com/doc/store/application/platforms).
+For local Steam testing in Xcode, set `SteamAppId` and `SteamGameId` in the Game scheme’s Run environment.
+The exported development file `steam_appid.txt` stays outside the app.
+
+For builds with **only trusted mods**, choose
+**JavaScriptCore (trusted mods only)** or pass `--script-vm jsc-trusted`.
+macOS provides the framework. Keep the default QuickJS runtime for untrusted mods
+that need Wasm memory and instruction limits.
+
+Set the bundle ID and open `Game.xcodeproj`
 on a Mac. Choose your signing team for the Game target. The build phase packages
 the player and its libraries, game content, app icon and entitlements in the app.
+The Xcode project stages the manifest in `bin/native-libraries.json`. The built app reads
+its runtime selection from `Contents/Resources/native-libraries.json`. Only the player and
+its dynamic libraries go in `Contents/MacOS`. The app also needs `Contents/Resources/build.json`
+so the player writes logs outside the signed app. Regenerate older projects with the 0.17.1
+exporter and matching player kit to get both changes.
 The macOS build counter supplies the bundle version. Select the Game scheme to run or archive.
+For Standalone or Steam, archive in Xcode and follow [Apple’s notarization instructions](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)
+for Developer ID distribution. For App Store, distribute through App Store Connect. Exporting a project does not submit the app.
 
 ## Android
 
@@ -184,7 +220,7 @@ The iPhone host activates a playback audio session, mixes with other apps and fe
 
 The iPhone client uses Network.framework for QUIC and TLS 1.3, Security.framework for server validation and CryptoKit for SHA-256. It connects to the same Whatever servers using the same packet schema. Strict trust uses system roots. Explicit trust on first use remembers the authenticated server key for self-signed servers. An operator-supplied CA file and hosting a listener are unavailable on iPhone. Allow Local Network access when connecting to a LAN server. Test a reliable message, an unreliable datagram, reconnect and rejection of an unexpected key.
 
-The kit builder compiles the embedded QuickJS guest to Pulley bytecode on the build host. The iPhone runs the interpreter and accepts only plain WPAK files. The editor leaves the encryption declaration unset by default. After auditing the signed game's dependencies and any custom code, set **Build → iOS ARM64 → iOS encryption declaration**. The project field `platform.ios.uses_non_exempt_encryption` maps directly to the Boolean `ITSAppUsesNonExemptEncryption` in the generated plist. Apple describes operating-system encryption as typically exempt from documentation uploads in its [export guidance](https://developer.apple.com/documentation/security/complying-with-encryption-export-regulations).
+The kit builder compiles the embedded QuickJS guest to Pulley bytecode on the build host. The iPhone runs the interpreter and accepts only plain WPAK files.
 
 ## Preparing local kits from this checkout
 

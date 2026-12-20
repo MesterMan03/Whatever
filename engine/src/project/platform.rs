@@ -21,7 +21,7 @@ impl SteamSettings {
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
-pub struct IosSettings {
+pub struct AppleSettings {
     #[serde(skip_serializing_if = "String::is_empty")]
     pub bundle_id: String,
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -40,7 +40,26 @@ pub struct IosSettings {
     pub leaderboards: BTreeMap<String, String>,
 }
 
-impl IosSettings {
+impl AppleSettings {
+    pub const GAME_CENTER_SWIFT: &str = include_str!("../../resources/apple/GameCenter.swift");
+    pub const GAME_CENTER_ENTITLEMENT: &str = "<key>com.apple.developer.game-center</key><true/>";
+
+    pub fn encryption_plist(&self) -> &'static str {
+        match self.uses_non_exempt_encryption {
+            None => "",
+            Some(false) => "<key>ITSAppUsesNonExemptEncryption</key><false/>",
+            Some(true) => "<key>ITSAppUsesNonExemptEncryption</key><true/>",
+        }
+    }
+
+    pub fn identifier(&self, game_id: &str) -> String {
+        if self.bundle_id.is_empty() {
+            format!("engine.whatever.game.{}", game_id.replace('_', "-"))
+        } else {
+            self.bundle_id.clone()
+        }
+    }
+
     fn is_empty(&self) -> bool {
         self.bundle_id.is_empty()
             && self.label.is_empty()
@@ -96,8 +115,8 @@ impl MicrosoftStoreSettings {
 pub struct PlatformSettings {
     #[serde(skip_serializing_if = "SteamSettings::is_empty")]
     pub steam: SteamSettings,
-    #[serde(skip_serializing_if = "IosSettings::is_empty")]
-    pub ios: IosSettings,
+    #[serde(skip_serializing_if = "AppleSettings::is_empty")]
+    pub apple: AppleSettings,
     #[serde(skip_serializing_if = "MacosSettings::is_empty")]
     pub macos: MacosSettings,
     #[serde(skip_serializing_if = "MicrosoftStoreSettings::is_empty")]
@@ -114,7 +133,8 @@ pub struct PlatformSettings {
 #[serde(default, deny_unknown_fields)]
 struct PlatformInput {
     steam: Option<SteamSettings>,
-    ios: Option<IosSettings>,
+    #[serde(alias = "ios")]
+    apple: Option<AppleSettings>,
     macos: Option<MacosSettings>,
     microsoft_store: MicrosoftStoreSettings,
     android: AndroidSettings,
@@ -150,19 +170,19 @@ impl TryFrom<PlatformInput> for PlatformSettings {
             "Use either platform.macos.bundle_id or the old macos_bundle_id"
         );
         ensure!(
-            input.ios.is_none()
+            input.apple.is_none()
                 || (input.ios_bundle_id.is_none()
                     && input.ios_label.is_none()
                     && input.ios_build_number.is_none()
                     && input.ios_uses_non_exempt_encryption.is_none()
                     && input.game_center.is_none()),
-            "Move all legacy iOS settings to [platform.ios] before using that section"
+            "Move all legacy iOS settings to [platform.apple] before using that section"
         );
         let mut steam = input.steam.unwrap_or_else(|| SteamSettings {
             app_id: input.steam_app_id,
             ..Default::default()
         });
-        let mut ios = input.ios.unwrap_or_else(|| IosSettings {
+        let mut apple = input.apple.unwrap_or_else(|| AppleSettings {
             bundle_id: input.ios_bundle_id.unwrap_or_default(),
             label: input.ios_label.unwrap_or_default(),
             game_center: input.game_center.unwrap_or_default(),
@@ -171,19 +191,19 @@ impl TryFrom<PlatformInput> for PlatformSettings {
             ..Default::default()
         });
         ensure!(
-            ios.legacy_build_number != Some(0),
+            apple.legacy_build_number != Some(0),
             "iOS build number must be positive"
         );
-        for (old, steam_ids, ios_ids) in [
+        for (old, steam_ids, apple_ids) in [
             (
                 input.achievements,
                 &mut steam.achievements,
-                &mut ios.achievements,
+                &mut apple.achievements,
             ),
             (
                 input.leaderboards,
                 &mut steam.leaderboards,
-                &mut ios.leaderboards,
+                &mut apple.leaderboards,
             ),
         ] {
             for (key, ids) in old {
@@ -199,18 +219,24 @@ impl TryFrom<PlatformInput> for PlatformSettings {
                 }
                 if !ids.game_center.is_empty() {
                     ensure!(
-                        ios_ids.insert(key.clone(), ids.game_center).is_none(),
-                        "Duplicate iOS mapping for '{key}'"
+                        apple_ids.insert(key.clone(), ids.game_center).is_none(),
+                        "Duplicate Game Center mapping for '{key}'"
                     );
                 }
             }
         }
+        let mut macos = input.macos.unwrap_or_else(|| MacosSettings {
+            bundle_id: input.macos_bundle_id.unwrap_or_default(),
+        });
+        // Keep distinct app identities from existing projects. Equal IDs
+        // become one editable Apple ID instead of two independent copies.
+        if apple.bundle_id == macos.bundle_id {
+            macos.bundle_id.clear();
+        }
         Ok(Self {
             steam,
-            ios,
-            macos: input.macos.unwrap_or_else(|| MacosSettings {
-                bundle_id: input.macos_bundle_id.unwrap_or_default(),
-            }),
+            apple,
+            macos,
             microsoft_store: input.microsoft_store,
             android: input.android,
             discord: input.discord,
@@ -224,8 +250,16 @@ impl PlatformSettings {
             && self.android.is_empty()
             && self.discord.is_empty()
             && self.steam.is_empty()
-            && self.ios.is_empty()
+            && self.apple.is_empty()
             && self.macos.is_empty()
+    }
+
+    fn mac_bundle_id(&self) -> &str {
+        if self.macos.bundle_id.is_empty() {
+            &self.apple.bundle_id
+        } else {
+            &self.macos.bundle_id
+        }
     }
 
     /// Keep a full authoring project but ship only the selected runtime's settings.
@@ -237,12 +271,18 @@ impl PlatformSettings {
         use super::{BuildTarget, Distribution};
         let mut selected = Self::default();
         match target.concrete() {
-            BuildTarget::Ios => selected.ios.clone_from(&self.ios),
+            BuildTarget::Ios => selected.apple.clone_from(&self.apple),
             BuildTarget::Android => selected.android.clone_from(&self.android),
-            BuildTarget::Macos if distribution == Distribution::Xcode => {
-                selected.macos.clone_from(&self.macos)
+            BuildTarget::Macos if distribution == Distribution::AppStore => {
+                selected.apple.clone_from(&self.apple);
+                selected.apple.label.clear();
+                selected.apple.bundle_id = self.mac_bundle_id().to_owned();
             }
             desktop if desktop.desktop() => {
+                if desktop == BuildTarget::Macos {
+                    // The bundle ID is also needed for Developer ID signing.
+                    selected.macos.bundle_id = self.mac_bundle_id().to_owned();
+                }
                 if distribution == Distribution::Steam {
                     selected.steam.clone_from(&self.steam);
                 }
@@ -260,7 +300,7 @@ impl PlatformSettings {
             self.steam.app_id != Some(0),
             "Steam App ID must be positive"
         );
-        for bundle in [&self.ios.bundle_id, &self.macos.bundle_id] {
+        for bundle in [&self.apple.bundle_id, &self.macos.bundle_id] {
             ensure!(
                 bundle.is_empty()
                     || (bundle.len() <= 255
@@ -273,8 +313,8 @@ impl PlatformSettings {
         for (provider, kind, entries) in [
             ("Steam", "achievement", &self.steam.achievements),
             ("Steam", "leaderboard", &self.steam.leaderboards),
-            ("Game Center", "achievement", &self.ios.achievements),
-            ("Game Center", "leaderboard", &self.ios.leaderboards),
+            ("Game Center", "achievement", &self.apple.achievements),
+            ("Game Center", "leaderboard", &self.apple.leaderboards),
         ] {
             let mut seen = BTreeSet::new();
             for (key, id) in entries {
@@ -423,8 +463,8 @@ mod tests {
         for section in [
             "[steam]",
             "[steam.achievements]",
-            "[ios]",
-            "[ios.achievements]",
+            "[apple]",
+            "[apple.achievements]",
             "[macos]",
         ] {
             assert!(saved.contains(section), "{saved}");
@@ -433,14 +473,14 @@ mod tests {
         let mut copy: PlatformSettings = toml::from_str(&saved)?;
         assert_eq!(copy.steam.app_id, Some(480));
         assert_eq!(copy.steam.leaderboards["race"], "Race Time");
-        assert!(copy.ios.leaderboards.is_empty());
-        assert_eq!(copy.ios.achievements["win"], "runner.win");
+        assert!(copy.apple.leaderboards.is_empty());
+        assert_eq!(copy.apple.achievements["win"], "runner.win");
         assert_eq!(copy.steam.achievements["win"], "ACH_WIN");
-        assert!(copy.ios.game_center);
-        assert_eq!(copy.ios.label, "Run");
-        assert_eq!(platform.ios.legacy_build_number, Some(2));
+        assert!(copy.apple.game_center);
+        assert_eq!(copy.apple.label, "Run");
+        assert_eq!(platform.apple.legacy_build_number, Some(2));
         assert!(!saved.contains("build_number"));
-        assert_eq!(copy.ios.uses_non_exempt_encryption, Some(false));
+        assert_eq!(copy.apple.uses_non_exempt_encryption, Some(false));
         assert_eq!(copy.macos.bundle_id, "com.example.runner.mac");
         assert!(!copy.is_empty());
         copy.steam
@@ -464,6 +504,7 @@ mod tests {
         for bad in [
             "ios_build_number=0",
             "[ios]\nbuild_number=0",
+            "[ios]\ngame_center=true\n[apple]\ngame_center=false",
             "steam_sdk_path='evil'",
             "[steam]\nsdk_path='evil'",
             "steam_app_id=480\n[steam]\napp_id=1",
@@ -484,6 +525,7 @@ mod tests {
             [steam.achievements]
             win = "WIN"
             [ios]
+            bundle_id = "org.example.game"
             game_center = true
             [ios.achievements]
             win = "win"
@@ -496,11 +538,22 @@ mod tests {
         let steam = settings.for_export(BuildTarget::Windows, Distribution::Steam);
         assert_eq!(steam.steam.achievements["win"], "WIN");
         assert!(
-            steam.ios.is_empty() && steam.android.is_empty() && steam.microsoft_store.is_empty()
+            steam.apple.is_empty() && steam.android.is_empty() && steam.microsoft_store.is_empty()
         );
         let ios = settings.for_export(BuildTarget::Ios, Distribution::Steam);
-        assert_eq!(ios.ios.achievements["win"], "win");
+        assert_eq!(ios.apple.achievements["win"], "win");
         assert!(ios.steam.is_empty() && ios.android.is_empty());
+        let mac = settings.for_export(BuildTarget::Macos, Distribution::AppStore);
+        assert!(mac.apple.game_center && mac.steam.is_empty());
+        assert_eq!(mac.apple.achievements, ios.apple.achievements);
+        for dist in [Distribution::Standalone, Distribution::Steam] {
+            let other = settings.for_export(BuildTarget::Macos, dist);
+            assert!(other.apple.is_empty());
+            assert_eq!(other.macos.bundle_id, "org.example.game");
+            let deployed = other.for_export(BuildTarget::Macos, dist);
+            assert_eq!(deployed.macos.bundle_id, "org.example.game");
+            assert!(deployed.apple.is_empty());
+        }
         assert!(
             settings
                 .for_export(BuildTarget::Windows, Distribution::MicrosoftStore)

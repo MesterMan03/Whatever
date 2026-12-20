@@ -89,6 +89,7 @@ pub(super) struct CameraPass {
     pub msaa: Option<wgpu::TextureView>,
     size: [u32; 2],
     color: Option<(wgpu::TextureView, wgpu::BindGroup)>,
+    external: bool,
     pub(super) layout: wgpu::BindGroupLayout,
     uniform: wgpu::Buffer,
     sampler: wgpu::Sampler,
@@ -149,6 +150,7 @@ impl CameraPass {
             msaa: None,
             size: [ctx.config.width, ctx.config.height],
             color: None,
+            external: false,
             layout,
             uniform,
             sampler,
@@ -210,7 +212,13 @@ impl CameraPass {
                 .any(|s| s.trim() == "// whatever:cache-static"),
         })
     }
-    pub fn prepare(&mut self, ctx: &WgpuContext, vfs: &dyn Vfs, rect: Option<[u32; 4]>) {
+    pub fn prepare(
+        &mut self,
+        ctx: &WgpuContext,
+        vfs: &dyn Vfs,
+        rect: Option<[u32; 4]>,
+        temporal: Option<&wgpu::TextureView>,
+    ) {
         self.rect = None;
         let (Some(path), Some(rect)) = (self.current.as_deref(), rect) else {
             return;
@@ -229,8 +237,21 @@ impl CameraPass {
         if self.effects[path].is_none() {
             return;
         }
-        if self.color.is_none() {
-            let view = color_target(ctx, 1, self.size);
+        let size = if temporal.is_some() {
+            [ctx.config.width, ctx.config.height]
+        } else {
+            self.size
+        };
+        if self.external != temporal.is_some()
+            || self
+                .color
+                .as_ref()
+                .is_none_or(|(view, _)| temporal.is_some_and(|input| view != input))
+        {
+            self.external = temporal.is_some();
+            let view = temporal
+                .cloned()
+                .unwrap_or_else(|| color_target(ctx, 1, size));
             let group = ctx.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("camera_post_group"),
                 layout: &self.layout,
@@ -258,8 +279,8 @@ impl CameraPass {
             y,
             w,
             h,
-            1. / self.size[0] as f32,
-            1. / self.size[1] as f32,
+            1. / size[0] as f32,
+            1. / size[1] as f32,
             0.,
             0.,
         ]);

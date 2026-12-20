@@ -809,7 +809,8 @@ impl Editor {
         if self.build_target.desktop() {
             project.select_distribution(self.distribution.id())?;
         }
-        if !self.build_target.supports_password() || self.distribution == ui::Distribution::Xcode {
+        if !self.build_target.supports_password() || self.distribution == ui::Distribution::AppStore
+        {
             project.build.encrypt_packs = false;
         }
         let Some(destination) = self

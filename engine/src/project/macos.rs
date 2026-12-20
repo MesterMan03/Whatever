@@ -1,13 +1,13 @@
 //! Wrap the ARM64 player in an Xcode application target. Project-controlled
 //! strings go in the plist, never into the build script.
-use super::Project;
+use super::{AppleSettings, Distribution, Project};
 use anyhow::Result;
 use std::{fs, path::Path};
 
 pub(super) fn write_project(p: &Project, root: &Path) -> Result<()> {
     let version = semver::Version::parse(&p.build.version)?;
     let bundle = if p.platform.macos.bundle_id.is_empty() {
-        format!("engine.whatever.game.{}", p.game_id().replace('_', "-"))
+        p.platform.apple.identifier(&p.game_id())
     } else {
         p.platform.macos.bundle_id.clone()
     };
@@ -17,6 +17,47 @@ pub(super) fn write_project(p: &Project, root: &Path) -> Result<()> {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-')),
         "Invalid Mac bundle ID"
     );
+    let apple = &p.platform.apple;
+    let app_store = p.distribution() == Distribution::AppStore;
+    let encryption = if app_store {
+        apple.encryption_plist()
+    } else {
+        ""
+    };
+    let distribution_entitlements = match p.distribution() {
+        Distribution::AppStore => {
+            r#"<key>com.apple.security.app-sandbox</key><true/>
+  <key>com.apple.security.network.client</key><true/>
+  <key>com.apple.security.network.server</key><true/>"#
+        }
+        // Steam's overlay needs to load its own library into the game process.
+        Distribution::Steam => {
+            r#"<key>com.apple.security.cs.disable-library-validation</key><true/>
+  <key>com.apple.security.cs.allow-dyld-environment-variables</key><true/>"#
+        }
+        Distribution::Standalone => "",
+        Distribution::MicrosoftStore => anyhow::bail!("Microsoft Store requires a Windows export"),
+    };
+    let (capability, host, host_output) = if app_store && apple.game_center {
+        fs::write(
+            root.join("GameCenter.swift"),
+            AppleSettings::GAME_CENTER_SWIFT,
+        )?;
+        (
+            AppleSettings::GAME_CENTER_ENTITLEMENT,
+            r#"frameworks="$TARGET_BUILD_DIR/$FRAMEWORKS_FOLDER_PATH"
+mkdir -p "$frameworks"
+host="$frameworks/libWhateverGameCenter.dylib"
+xcrun --sdk macosx swiftc -emit-library -parse-as-library -swift-version 6 -O \
+    -target "arm64-apple-macos${MACOSX_DEPLOYMENT_TARGET}" -framework GameKit \
+    -Xlinker -install_name -Xlinker @rpath/libWhateverGameCenter.dylib GameCenter.swift -o "$host"
+sign_library "$host"
+"#,
+            r#", "$(TARGET_BUILD_DIR)/$(FRAMEWORKS_FOLDER_PATH)/libWhateverGameCenter.dylib""#,
+        )
+    } else {
+        ("", "", "")
+    };
     let name = p
         .name
         .replace('&', "&amp;")
@@ -50,6 +91,7 @@ pub(super) fn write_project(p: &Project, root: &Path) -> Result<()> {
   <key>CFBundleShortVersionString</key><string>{}.{}.{}</string>
   <key>CFBundleVersion</key><string>{}</string>
   <key>CFBundlePackageType</key><string>APPL</string>
+  {encryption}
   <key>CFBundleIconFile</key><string>Game.icns</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.games</string>
   <key>NSHighResolutionCapable</key><true/>
@@ -62,13 +104,14 @@ pub(super) fn write_project(p: &Project, root: &Path) -> Result<()> {
     )?;
     fs::write(
         root.join("Game.entitlements"),
-        r#"<?xml version="1.0" encoding="UTF-8"?>
+        format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
-  <key>com.apple.security.app-sandbox</key><true/>
-  <key>com.apple.security.network.client</key><true/>
-  <key>com.apple.security.network.server</key><true/>
+  {capability}
+  {distribution_entitlements}
   <key>com.apple.security.cs.allow-jit</key><true/>
-</dict></plist>"#,
+</dict></plist>"#
+        ),
     )?;
     let icons = root.join("Game.iconset");
     fs::create_dir(&icons)?;
@@ -83,16 +126,22 @@ pub(super) fn write_project(p: &Project, root: &Path) -> Result<()> {
     }
     let script = r#"set -eu
 cd "$PROJECT_DIR"
+sign_library() {
+    # Keep the default secure timestamp for Developer ID distribution.
+    codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" --options runtime "$1"
+}
 mac="$TARGET_BUILD_DIR/$EXECUTABLE_FOLDER_PATH"
 res="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH"
 mkdir -p "$mac" "$res"
 install -m 755 bin/Whatever "$mac/$EXECUTABLE_NAME"
-cp bin/native-libraries.json "$mac/"
+# Remove the old location from incremental builds before Xcode signs nested code.
+rm -f "$mac/native-libraries.json"
+cp bin/native-libraries.json "$res/"
 for lib in bin/*.dylib; do
     test -f "$lib" || continue
     output="$mac/${lib##*/}"
     install -m 755 "$lib" "$output"
-    codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" --timestamp=none "$output"
+    sign_library "$output"
 done
 for folder in mods packs branding; do
     if test -d "$folder"; then
@@ -100,16 +149,18 @@ for folder in mods packs branding; do
         rsync -a --delete "$folder/" "$res/$folder/"
     fi
 done
-cp whatever.wproject LICENSE RUNTIME-LICENSES.md "$res/"
+cp whatever.wproject build.json LICENSE RUNTIME-LICENSES.md "$res/"
 iconutil -c icns Game.iconset -o "$res/Game.icns"
-"#;
+@GAME_CENTER@"#
+        .replace("@GAME_CENTER@", host);
     let dir = root.join("Game.xcodeproj");
     fs::create_dir(&dir)?;
     fs::write(
         dir.join("project.pbxproj"),
         PROJECT
             .replace("@SETTINGS@", &settings)
-            .replace("@SCRIPT@", &serde_json::to_string(script)?),
+            .replace("@HOST_OUTPUT@", host_output)
+            .replace("@SCRIPT@", &serde_json::to_string(&script)?),
     )?;
     Ok(())
 }
@@ -125,7 +176,7 @@ const PROJECT: &str = r#"// !$*UTF8*$!
         A00000000000000000000003 = { isa = PBXGroup; children = (A00000000000000000000005); name = Products; sourceTree = "<group>"; };
         A00000000000000000000004 = { isa = PBXNativeTarget; buildConfigurationList = A00000000000000000000011; buildPhases = (A00000000000000000000006); buildRules = (); dependencies = (); name = Game; productName = Game; productReference = A00000000000000000000005; productType = "com.apple.product-type.application"; };
         A00000000000000000000005 = { isa = PBXFileReference; explicitFileType = wrapper.application; path = Game.app; sourceTree = BUILT_PRODUCTS_DIR; };
-        A00000000000000000000006 = { isa = PBXShellScriptBuildPhase; alwaysOutOfDate = 1; buildActionMask = 2147483647; files = (); name = "Embed game and player"; runOnlyForDeploymentPostprocessing = 0; shellPath = /bin/sh; shellScript = @SCRIPT@; };
+        A00000000000000000000006 = { isa = PBXShellScriptBuildPhase; alwaysOutOfDate = 1; buildActionMask = 2147483647; files = (); name = "Embed game and player"; outputPaths = ("$(TARGET_BUILD_DIR)/$(EXECUTABLE_PATH)", "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/native-libraries.json"@HOST_OUTPUT@); runOnlyForDeploymentPostprocessing = 0; shellPath = /bin/sh; shellScript = @SCRIPT@; };
         A00000000000000000000010 = { isa = XCConfigurationList; buildConfigurations = (A00000000000000000000012, A00000000000000000000013); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
         A00000000000000000000011 = { isa = XCConfigurationList; buildConfigurations = (A00000000000000000000014, A00000000000000000000015); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
         A00000000000000000000012 = { isa = XCBuildConfiguration; name = Debug; buildSettings = { SDKROOT = macosx; }; };

@@ -2,8 +2,6 @@
 struct View {
     previous_from_current: mat4x4f,
     pixel: vec2f,
-    sharpness: f32,
-    scale: f32,
 }
 @group(0) @binding(0) var current: texture_2d<f32>;
 @group(0) @binding(1) var linear_sampler: sampler;
@@ -33,35 +31,9 @@ fn luma(c: vec3f) -> f32 {
     return dot(c, vec3f(.2126, .7152, .0722));
 }
 
-// Collapse the two positive lobes of each Catmull-Rom axis into one
-// bilinear tap. Discard the four small corner products and renormalize.
 @fragment
 fn reconstruct(v: Vertex) -> @location(0) vec4f {
-    if (view.scale == 1.) {
-        return textureLoad(current, vec2i(v.clip.xy), 0);
-    }
-    let texel = v.uv / view.pixel;
-    let centre = floor(texel - .5) + .5;
-    let t = texel - centre;
-    let left = -.5 * t * (1.-t) * (1.-t);
-    let right = -.5 * t * t * (1.-t);
-    let span = 1. - left - right;
-    let pivot = (centre + (.5*t + 2.*t*t - 1.5*t*t*t)/span) * view.pixel;
-    let base = read_now(pivot);
-    let west = read_now(vec2f((centre.x-1.)*view.pixel.x, pivot.y));
-    let east = read_now(vec2f((centre.x+2.)*view.pixel.x, pivot.y));
-    let north = read_now(vec2f(pivot.x, (centre.y-1.)*view.pixel.y));
-    let south = read_now(vec2f(pivot.x, (centre.y+2.)*view.pixel.y));
-    let negative = (west*left.x + east*right.x)*span.y
-                 + (north*left.y + south*right.y)*span.x;
-    let cubic = (base * span.x*span.y + negative) / (1. - (1.-span.x)*(1.-span.y));
-    // Guard both very dark detail and bright edges against coloured halos.
-    let low = min(base, min(min(west, east), min(north, south)));
-    let high = max(base, max(max(west, east), max(north, south)));
-    let detail = base - .25*(west+east+north+south);
-    let strength = .32*view.sharpness / (1. + 4.*luma(high-low));
-    let margin = min(.012*(high-low), vec3f(.002));
-    return vec4f(clamp(cubic + detail*strength, max(low-margin, vec3f(0.)), high+margin), 1.);
+    return textureSampleLevel(current, linear_sampler, v.uv, 0.);
 }
 
 // Prefilter to quarter resolution for matching. Camera motion comes from

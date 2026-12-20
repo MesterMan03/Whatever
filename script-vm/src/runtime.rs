@@ -14,6 +14,7 @@ use wasmtime::{
 
 #[cfg(any(
     target_os = "ios",
+    target_os = "macos",
     target_os = "android",
     all(
         windows,
@@ -106,6 +107,7 @@ enum Backend {
     Wasm(EmbeddedRuntime),
     #[cfg(any(
         target_os = "ios",
+        target_os = "macos",
         target_os = "android",
         all(
             windows,
@@ -125,6 +127,7 @@ impl SimulationRuntime {
             Backend::Wasm(vm) => Some((vm.engine.clone(), vm.module.clone())),
             #[cfg(any(
                 target_os = "ios",
+                target_os = "macos",
                 target_os = "android",
                 all(
                     windows,
@@ -171,6 +174,7 @@ impl SimulationRuntime {
             Some("wasm" | "") => Ok(Self(Backend::Wasm(EmbeddedRuntime::bundled()?))),
             #[cfg(any(
                 target_os = "ios",
+                target_os = "macos",
                 target_os = "android",
                 all(
                     windows,
@@ -198,6 +202,7 @@ impl SimulationRuntime {
             }
             #[cfg(any(
                 target_os = "ios",
+                target_os = "macos",
                 target_os = "android",
                 all(
                     windows,
@@ -247,6 +252,7 @@ impl SimulationRuntime {
             Backend::Wasm(vm) => vm.scoped_calls(mod_id, export, input, handler),
             #[cfg(any(
                 target_os = "ios",
+                target_os = "macos",
                 target_os = "android",
                 all(
                     windows,
@@ -274,6 +280,7 @@ impl SimulationRuntime {
             Backend::Wasm(vm) => vm.reset(mod_id),
             #[cfg(any(
                 target_os = "ios",
+                target_os = "macos",
                 target_os = "android",
                 all(
                     windows,

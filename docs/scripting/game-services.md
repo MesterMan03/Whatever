@@ -1,6 +1,6 @@
 # Game services
 
-Put store identifiers in `whatever.wproject` once. The client entry for `core` can then award an achievement or post a score with the same code on Steam and Game Center. This example uses a lower-is-better board measured in milliseconds. Configure both stores with that scoring rule.
+Put store identifiers in `whatever.wproject` once. iOS and Mac App Store share Game Center settings. Mac Standalone and Steam use the Apple bundle ID and omit Game Center. The client entry for `core` can then award an achievement or post a score with the same code on Steam and Game Center. This example uses a lower-is-better board measured in milliseconds. Configure both stores with that scoring rule.
 
 ```toml
 [platform.steam]
@@ -12,14 +12,14 @@ first_win = "ACH_WIN"
 [platform.steam.leaderboards]
 fastest = "FAST"
 
-[platform.ios]
+[platform.apple]
 bundle_id = "com.example.runner"
 game_center = true
 
-[platform.ios.achievements]
+[platform.apple.achievements]
 first_win = "runner.firstWin"
 
-[platform.ios.leaderboards]
+[platform.apple.leaderboards]
 fastest = "runner.fastest"
 ```
 

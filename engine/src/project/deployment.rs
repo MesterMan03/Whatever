@@ -140,7 +140,7 @@ pub fn export_files_with(
     let target = project.build.target;
     ensure!(
         project.build.script_vm == ScriptVm::Wasm || target.supports_jsc(),
-        "JavaScriptCore requires a Windows x64 player"
+        "This player does not support JavaScriptCore"
     );
     files.validate()?;
     let game_executable = launcher_for(&project.name, target)?;
@@ -229,7 +229,7 @@ pub fn export_files_with(
         std::fs::write(stage.join("steam_appid.txt"), format!("{app}\n"))?;
         dependencies.extend([bin.join(bridge), bin.join(sdk)]);
     }
-    if project.build.script_vm == ScriptVm::JscTrusted {
+    if target.os() == "windows" && project.build.script_vm == ScriptVm::JscTrusted {
         super::installation::stage_jsc(
             files.player.parent().context("missing player directory")?,
             &stage.join("bin"),
@@ -238,7 +238,7 @@ pub fn export_files_with(
     super::installation::write_library_manifest(
         &stage.join("bin"),
         &dependencies,
-        Some(project.build.script_vm),
+        Some((project.build.script_vm, target)),
     )?;
     copy_tree(&files.license, &stage.join("LICENSE"))?;
     std::fs::write(
@@ -277,13 +277,15 @@ pub fn export_files_with(
             "script_vm": project.build.script_vm
         }))?,
     )?;
-    if project.distribution() == Distribution::Xcode {
+    if project.distribution() == Distribution::AppStore {
         ensure!(
             target.os() == "macos"
                 && !project.build.encrypt_packs
                 && project.platform.steam.app_id.is_none(),
-            "Xcode requires an unencrypted macOS export without Steam"
+            "App Store requires an unencrypted macOS export without Steam"
         );
+    }
+    if target.os() == "macos" {
         super::macos::write_project(&project, &stage)?;
     }
     if target.suffix().is_empty() {
