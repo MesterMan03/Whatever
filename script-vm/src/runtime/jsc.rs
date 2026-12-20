@@ -22,6 +22,7 @@ const BOOTSTRAP: &str = concat!(
     "\nconst sdk=()=>{const module={exports:{}};\n",
     include_str!("../../../runtime/guest/generated/api-jsc.js"),
     "\nreturn module.exports;};\n",
+    include_str!("shared.js"),
     include_str!("jsc/bootstrap.js"),
     "\n})"
 );

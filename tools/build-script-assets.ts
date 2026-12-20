@@ -49,6 +49,7 @@ for (const [name, entry, compiler] of [
       const sdk=()=>{const module={exports:{}};
       ${source}
       return module.exports;};
+      ${read("script-vm/src/runtime/shared.js")}
       ${read("script-vm/src/runtime/jsc/bootstrap.js")}
     })`;
     const android = await transform(boot, { target: "es2019", minify: false });
