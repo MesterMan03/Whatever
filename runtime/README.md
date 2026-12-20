@@ -171,7 +171,7 @@ provides autocomplete for supported key names. Existing `.includes()` checks wor
 - `Profiler.measure(name, work)` → result of a synchronous region
 - `Profiler.latest()` → `DeepReadonly<TickTimings> | null` (frame counters include `drawCalls`, `unbatchedDrawCalls`, `lighting`, `reflections`, `gpuFrame` and `gpuMs`)
 - `Profiler.runtime()` → previous VM tick/script timings (scene-replication fields remain zero)
-- `Profiler.memory()` → `Readonly<MemoryUsage>` — backend, linear memory or heap size and capacity
+- `Profiler.memory()` → `Readonly<MemoryUsage>` — backend and available memory metrics. Browser heap sizes are unavailable.
 - `SceneSnapshot.revision`, `.has(id)`, `.get(id)`, `.entities()`
 
 ### `Window`

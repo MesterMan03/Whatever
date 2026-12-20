@@ -13,7 +13,7 @@ The embedded SDK receives native performance samples; there is no separate host 
 - `Profiler.latest()?.frame?.lighting` reports `active` local lights, `visible` candidates in the camera budget, `overflow` beyond that budget, `maxTileLights` before depth rejection, `uploadBytes` for the light buffers and `prepareMs` for CPU selection and mask construction.
 - The same object reports `shadowFaces` for selected light views, `shadowDraws` for actual caster draws after cache reuse and `shadowOverflow` for requests outside the eight-face budget.
 - `Profiler.runtime()` — this VM's previous tick number and synchronous script work in milliseconds; scene-replication metrics remain zero.
-- `Profiler.memory()` — backend-tagged memory measurements. `wasm` reports `linearMemoryBytes`. `jsc` reports `heapUsedBytes` and `heapCapacityBytes`. Other measurements are null. Legacy `heapUsed` and `rss` are deprecated estimates. Process RSS is unavailable.
+- `Profiler.memory()` — backend-tagged memory measurements. `wasm` reports `linearMemoryBytes`. `jsc` reports `heapUsedBytes` and `heapCapacityBytes`. `browser` reports null for all three sizes because the page heap is shared. Other unavailable measurements are null. Legacy `heapUsed` and `rss` are deprecated estimates. Process RSS is unavailable.
 
 `TickTimings` contains `profiling`, `tickNumber`, `tickRate`, `totalMs`, `scriptsMs`
 (time spent executing embedded mods and their synchronous engine calls),

@@ -94,7 +94,7 @@ export interface TickTimings {
   frame: FrameTimings | null;
 }
 export interface MemoryUsage {
-  backend: "wasm" | "jsc";
+  backend: "wasm" | "jsc" | "browser";
   linearMemoryBytes: number | null;
   heapUsedBytes: number | null;
   heapCapacityBytes: number | null;
