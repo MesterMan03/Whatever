@@ -115,7 +115,8 @@ if (platform === "ios") {
       "[workspace.package]", "version = " + JSON.stringify(version),
     ].join("\n"));
     for (const name of ["Cargo.lock", "LICENSE", "engine/build.rs", "engine/resources/JSC-LICENSES.txt",
-      "engine/resources/RUNTIME-LICENSES.md", "runtime/dist/whatever-script-guest.wasm",
+      "engine/resources/RUNTIME-LICENSES.md", "engine/resources/apple/GameCenter.swift",
+      "runtime/dist/whatever-script-guest.wasm",
       "runtime/dist/script-compiler.sha256", "runtime/guest/polyfills.js", "runtime/guest/generated/api-jsc.js",
       "tools/xbox-player/compile-vm.rs", "tools/compile-ios-vm.rs",
       ...crates.flatMap(c => [c + "/Cargo.toml", c + "/src"])]) {
