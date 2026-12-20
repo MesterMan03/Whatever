@@ -7,7 +7,7 @@ entitlements="$(dirname "$0")/Editor.entitlements"
 case "${2:-}" in
   # Ad hoc code has no Team ID for hardened runtime library validation.
   --local) signing=(--sign - --timestamp=none) ;;
-  --release) signing=(--sign "${3:?Missing signing identity}" --keychain "${4:?Missing keychain}" --timestamp --options runtime) ;;
+  --release) signing=(--sign "${3:?Missing signing identity}" --timestamp --options runtime) ;;
   *) echo "Choose --local or --release" >&2; exit 1 ;;
 esac
 sign() {
