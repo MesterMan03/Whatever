@@ -12,6 +12,7 @@ use wgpu::{
 };
 
 unsafe extern "C" {
+    fn whatever_metal_fx_supports_temporal(device: *mut c_void) -> bool;
     fn whatever_metal_fx_create(
         color: *mut c_void,
         output: *mut c_void,
@@ -28,6 +29,17 @@ unsafe extern "C" {
         reset: bool,
     ) -> bool;
     fn whatever_metal_fx_release(handle: *mut c_void);
+}
+
+fn supports_temporal(device: &Device) -> bool {
+    // SAFETY: the device stays borrowed for the synchronous capability query.
+    unsafe {
+        device.as_hal::<Metal, _, _>(|metal| {
+            metal.is_some_and(|gpu| {
+                whatever_metal_fx_supports_temporal(gpu.raw_device().lock().as_ptr().cast())
+            })
+        })
+    }
 }
 
 struct Scaler(NonNull<c_void>);
@@ -106,7 +118,7 @@ impl Native {
         };
         let mut temporal = None;
         let mut scaler = None;
-        if prefer_temporal {
+        if prefer_temporal && supports_temporal(device) {
             // The scene is already resolved. Only generate depth and normalized
             // velocity here, without the FSR color conversion or reactive mask.
             let fields = inputs::Inputs::new(device, size, samples, false);
@@ -294,6 +306,9 @@ fn metal_fx_srgb_history_and_fallback() -> Result<()> {
     let instance = wgpu::Instance::default();
     let adapter = rt.block_on(instance.request_adapter(&Default::default()))?;
     let (device, queue) = rt.block_on(adapter.request_device(&Default::default()))?;
+    // Virtualized Macs may offer Spatial without Temporal. Still verify the
+    // selected scaler, jitter, output pixels and reset on every frame.
+    let temporal = supports_temporal(&device);
     let size = [641, 361];
     let mut r = Reconstruction::new(size);
     for (method, samples, format) in [
@@ -308,10 +323,10 @@ fn metal_fx_srgb_history_and_fallback() -> Result<()> {
             ..Default::default()
         };
         r.configure(&device, &queue, format, size, samples, settings);
-        let expected = if method == Upscaler::Auto {
-            Upscaler::MetalFxTemporal
-        } else {
-            method
+        let expected = match method {
+            Upscaler::Auto | Upscaler::MetalFxTemporal if temporal => Upscaler::MetalFxTemporal,
+            Upscaler::Auto | Upscaler::MetalFxTemporal => Upscaler::MetalFxSpatial,
+            other => other,
         };
         assert_eq!(r.provider(), expected.key());
         let target = native_image(

@@ -8,6 +8,16 @@ static bool compatible(id<MTLTexture> texture, MTLTextureUsage usage) {
     return texture && (texture.usage & usage) == usage;
 }
 
+bool whatever_metal_fx_supports_temporal(id<MTLDevice> device) {
+    @autoreleasepool {
+        if (@available(macOS 13, iOS 16, *)) {
+            NSBundle *framework = [NSBundle bundleWithPath:@"/System/Library/Frameworks/MetalFX.framework"];
+            return [framework load] && [NSClassFromString(@"MTLFXTemporalScalerDescriptor") supportsDevice:device];
+        }
+        return false;
+    }
+}
+
 void *whatever_metal_fx_create(id<MTLTexture> color, id<MTLTexture> output,
                                id<MTLTexture> depth, id<MTLTexture> motion) {
     @autoreleasepool {
