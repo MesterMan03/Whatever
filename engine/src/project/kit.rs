@@ -111,6 +111,16 @@ pub fn create_runtime_kit(
     Ok(())
 }
 
+/// 0.17.2 ships only the Mac editor and player. Its other downloadable
+/// players are unchanged from 0.17.1. Never search for a nearby release.
+pub fn published_kit_version(target: super::BuildTarget) -> &'static str {
+    use super::BuildTarget::{Android, Ios, Linux, Windows};
+    match (env!("CARGO_PKG_VERSION"), target) {
+        ("0.17.2", Android | Ios | Linux | Windows) => "0.17.1",
+        (version, _) => version,
+    }
+}
+
 pub fn check_kit(root: &Path, target: super::BuildTarget) -> anyhow::Result<()> {
     let path = root.join("distribution.json");
     let info: serde_json::Value = serde_json::from_slice(
@@ -118,9 +128,9 @@ pub fn check_kit(root: &Path, target: super::BuildTarget) -> anyhow::Result<()> 
             .with_context(|| format!("missing kit metadata {}", path.display()))?,
     )
     .context("invalid distribution.json")?;
-    let version = env!("CARGO_PKG_VERSION");
+    let version = published_kit_version(target);
     ensure!(
-        info["version"] == version,
+        info["version"] == version || info["version"] == env!("CARGO_PKG_VERSION"),
         "player kit version mismatch (expected {version}, found {})",
         info["version"]
     );

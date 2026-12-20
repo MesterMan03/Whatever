@@ -98,10 +98,12 @@ builds from a Windows-mounted path such as `/mnt/c`.
 Development uses stock Bun for package installation, builds, tests and documentation.
 Bun is not part of the shipped mod runtime; mods execute in the embedded QuickJS Wasm VM.
 Windows/Linux distributions keep real executables and private libraries once in
-`bin/`, with data at the root. macOS uses `.app/Contents/MacOS`. Game exports keep
+`bin/`, with data at the root. macOS uses `.app/Contents/MacOS` for executables and libraries
+and `.app/Contents/Resources` for supporting files. Game exports keep
 their branded launcher at the root and player/libraries in `bin/`. Packaging records
-the player's dependency closure in `native-libraries.json`. Editor installers are
-MSI (Windows system PATH), DEB (Linux `/usr/bin` links) and PKG (macOS paths.d).
+the player's dependency closure in `native-libraries.json`. Windows and Linux editor
+installers use MSI (system PATH) and DEB (`/usr/bin` links). The Mac release ships
+a signed, notarized app in a ZIP and leaves PATH unchanged.
 
 The shipped core template is metadata only; project scaffolding adds its game entry script and initial scene. Object templates are data-driven `.wprefab` documents; `.wasset` ZIP libraries import editable content into a mod's `libraries/` mount. Never add engine-native Cube/Sphere/game object definitions. See `docs/ASSETS.md`. Put engine diagnostic/demo tools in `games/test/mods/debug`; keep protocols/examples in `games/test/mods/network_example`. Headless stdin uses the same command registry as the client console. Project autocomplete references the installed SDK through an ignored `.whatever/tsconfig.sdk.json`; never copy API declarations into new projects.
 

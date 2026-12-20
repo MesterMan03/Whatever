@@ -44,9 +44,9 @@ pub(crate) use installation::installed_script_vm;
 #[cfg(target_os = "android")]
 pub use installation::set_android_script_vm;
 pub use installation::{JSC_LIBRARIES, development_resource, distribution_root};
-pub use kit::check_kit;
 #[cfg(not(target_os = "ios"))]
 pub use kit::{archive_game, create_runtime_kit};
+pub use kit::{check_kit, published_kit_version};
 pub use manifest::{BuildSettings, BuildTarget, Distribution, Project, ScriptVm};
 pub use scaffold::{ModOptions, create_mod, create_project, default_core};
 pub use whatever_platform::paths::{display_path, portable_path};

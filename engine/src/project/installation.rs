@@ -4,6 +4,12 @@ use std::path::{Path, PathBuf};
 pub fn distribution_root() -> anyhow::Result<Option<PathBuf>> {
     let executable = std::env::current_exe()?;
     let directory = executable.parent().context("executable directory")?;
+    #[cfg(target_os = "macos")]
+    if let Some(resources) = app_resources(directory)
+        && resources.join("distribution.json").is_file()
+    {
+        return Ok(Some(resources));
+    }
     Ok([Some(directory), directory.parent()]
         .into_iter()
         .flatten()
@@ -67,13 +73,17 @@ pub(crate) fn installed_script_vm() -> anyhow::Result<Option<super::ScriptVm>> {
     Ok(Some(ANDROID_VM.get().copied().unwrap_or_default()))
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+#[cfg(target_os = "macos")]
+pub(super) fn app_resources(directory: &Path) -> Option<PathBuf> {
+    directory
+        .ends_with("Contents/MacOS")
+        .then(|| directory.with_file_name("Resources"))
+}
+
 pub(super) fn player_manifest(directory: &Path) -> PathBuf {
     #[cfg(target_os = "macos")]
-    if directory.ends_with("Contents/MacOS")
-        && let Some(contents) = directory.parent()
-    {
-        return contents.join("Resources/native-libraries.json");
+    if let Some(resources) = app_resources(directory) {
+        return resources.join("native-libraries.json");
     }
     directory.join("native-libraries.json")
 }
@@ -134,7 +144,7 @@ pub fn development_resource(relative: &str) -> Option<PathBuf> {
 
 /// The package collector records the player's complete private dependency closure.
 pub(super) fn player_libraries(directory: &Path) -> anyhow::Result<Vec<PathBuf>> {
-    let manifest = directory.join("native-libraries.json");
+    let manifest = player_manifest(directory);
     let names: Vec<String> = if manifest.is_file() {
         let info: serde_json::Value = serde_json::from_slice(&std::fs::read(&manifest)?)?;
         ensure!(info["format"] == 1, "unsupported native library manifest");

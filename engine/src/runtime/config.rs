@@ -23,7 +23,9 @@ pub fn installation_root() -> anyhow::Result<PathBuf> {
         && let Some(contents) = parent.parent()
     {
         let resources = contents.join("Resources");
-        if resources.join("whatever.wproject").is_file() {
+        if resources.join("whatever.wproject").is_file()
+            || resources.join("distribution.json").is_file()
+        {
             return Ok(resources);
         }
     }

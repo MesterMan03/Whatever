@@ -23,8 +23,18 @@ impl RuntimeFiles {
         super::kit::check_kit(root, target)?;
         let suffix = target.suffix();
         let binaries = super::installation::binary_directory(root);
+        // Only the running editor may use a sibling code directory. Imported
+        // player kits must still resolve every file inside their own root.
+        #[cfg(target_os = "macos")]
+        let binaries = if root.ends_with("Contents/Resources")
+            && super::distribution_root()?.as_deref() == Some(root)
+        {
+            root.with_file_name("MacOS")
+        } else {
+            binaries
+        };
         ensure!(
-            binaries.join("native-libraries.json").is_file(),
+            super::installation::player_manifest(&binaries).is_file(),
             "missing player library manifest"
         );
         let files = Self {

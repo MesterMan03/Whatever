@@ -389,7 +389,8 @@ tools/                  VM builds, generated assets and integration tests
   native-libraries.ts   Native dependency closure, deduplication and relative loader paths
   check-versions.ts     Shared release version and lockfile audit
   package-editor.ts     Portable editor assembly, dependency bundling and relocation smoke
-  package-installers.ts MSI, DEB and PKG assembly with editor command registration
+  package-installers.ts MSI and DEB assembly with editor command registration
+  macos/                Editor entitlements, signing, notarization and signed player smoke test
   test-msi.ps1          Disposable-runner install, repair, upgrade and uninstall checks
   process.ts            Native child-process capture for packaging and tests
   tests/native.ts       Shared debug/release binary selection for integration tests
@@ -634,16 +635,16 @@ Lines are written to `logs/latest.log` alongside normal output and appear in the
 | `vfs` | VFS reads, overrides, and cache misses |
 
 
-Portable editor CI runs on Windows 2025, Ubuntu 24.04 and macOS 15 (Apple Silicon). Each job
-builds and tests the workspace in the release profile, then assembles a release
-archive and platform installer and runs relocation and installation checks. Windows
-uses MSI, Ubuntu/Debian uses DEB, and macOS uses PKG. Installers register
-`whatever-editor` and `wmod` for terminal use. Version tags publish the
-exact distributions tested on the tagged commit on `main`. All three platforms
-must pass and their artifacts must still exist. The one exception is v0.14.0,
-which requires and ships only Windows and Linux. Run `bun run package:editor` after `bun run build:native -- --release`
-to reproduce packaging locally. See [EDITOR.md](docs/EDITOR.md) for distribution
-contents, platform requirements and live Scene/Play editing.
+Editor CI builds and tests the release profile on Windows, Ubuntu and Apple silicon macOS.
+Windows and Linux ship portable archives and installers (MSI and DEB). Mac users unzip
+`WhateverEditor-macos-arm64.zip` and drag **Whatever Editor.app** into Applications.
+The app includes the command-line tools and leaves PATH unchanged.
+
+Version tags publish the distributions tested on the matching `main` commit. The release
+workflow signs and notarizes the tested Mac app before publication. See
+[Mac signing setup](docs/EDITOR.md#mac-editor-signing-and-notarization) for the one-time
+GitHub configuration. All three platforms must pass and their artifacts must still exist.
+The historical v0.14.0 release includes only Windows and Linux.
 
 Rust components inherit `[workspace.package].version`. `bun run check:versions`
 checks them, their lockfile entries and the npm workspace/API versions together;

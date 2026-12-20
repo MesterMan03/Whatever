@@ -1,7 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
-  chmodSync,
   copyFileSync,
   cpSync,
   existsSync,
@@ -116,11 +115,13 @@ export function windowsInstallerSource(source: string, version: string): string 
 }
 
 export function packageInstaller(source: string, output?: string): string {
+  if (process.platform === "darwin")
+    throw Error("Use bun run package:editor on macOS to create the app and its ZIP.");
   const root = resolve(source);
   const info = JSON.parse(readFileSync(join(root, "distribution.json"), "utf8"));
   const version = checkVersions();
   const platform =
-    process.platform === "win32" ? "windows" : process.platform === "darwin" ? "macos" : "linux";
+    process.platform === "win32" ? "windows" : "linux";
   const architecture = process.arch === "x64" ? "x86_64" : process.arch;
   if (
     info.version !== version ||
@@ -130,7 +131,7 @@ export function packageInstaller(source: string, output?: string): string {
   )
     throw Error("Installer source must be the matching portable distribution");
   const extension =
-    process.platform === "win32" ? ".msi" : process.platform === "darwin" ? ".pkg" : ".deb";
+    process.platform === "win32" ? ".msi" : ".deb";
   const artifact = resolve(output ?? root + extension);
   if (existsSync(artifact)) throw Error("Installer destination already exists");
   mkdirSync(dirname(artifact), { recursive: true });
@@ -168,7 +169,7 @@ export function packageInstaller(source: string, output?: string): string {
       if (process.env.WIX_DLL)
         run(process.env.WIX_DOTNET ?? "dotnet", [process.env.WIX_DLL, ...args]);
       else run("wix", args);
-    } else if (process.platform === "linux") {
+    } else {
       const tree = join(staging, "root");
       const installed = join(tree, "opt/whatever-editor");
       cpSync(root, installed, { recursive: true });
@@ -192,38 +193,6 @@ export function packageInstaller(source: string, output?: string): string {
       );
       run("dpkg-deb", ["--build", "--root-owner-group", tree, artifact]);
       run("dpkg-deb", ["--info", artifact]);
-    } else {
-      const tree = join(staging, "root");
-      const app = join(root, "Whatever Editor.app");
-      cpSync(app, join(tree, "Applications/Whatever Editor.app"), { recursive: true });
-      const paths = join(tree, "etc/paths.d");
-      mkdirSync(paths, { recursive: true });
-      writeFileSync(
-        join(paths, "whatever-engine"),
-        "/Applications/Whatever Editor.app/Contents/MacOS\n",
-      );
-      chmodSync(join(paths, "whatever-engine"), 0o644);
-      const components = join(staging, "components.plist");
-      run("pkgbuild", ["--analyze", "--root", tree, components]);
-      run("plutil", ["-replace", "0.BundleIsRelocatable", "-bool", "NO", components]);
-      const args = [
-        "--root",
-        tree,
-        "--component-plist",
-        components,
-        "--identifier",
-        "engine.whatever.editor",
-        "--version",
-        version,
-        "--install-location",
-        "/",
-        "--ownership",
-        "recommended",
-      ];
-      if (process.env.WHATEVER_INSTALLER_IDENTITY)
-        args.push("--sign", process.env.WHATEVER_INSTALLER_IDENTITY);
-      run("pkgbuild", [...args, artifact]);
-      run("pkgutil", ["--payload-files", artifact]);
     }
     console.log("Created " + artifact);
     return artifact;

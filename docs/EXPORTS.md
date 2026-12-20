@@ -28,7 +28,7 @@ with an automatically derived code, seed the counter with the last shipped code 
 
 ## Player kits
 
-- **Automatic** uses the included player on the host. A source build prepares the host player locally. Other targets use the cached player or download `WhateverPlayer-<platform>-<architecture>.zip` from [Whatever releases](https://github.com/MesterMan03/Whatever/releases) at exactly `v<editor version>`. The downloader needs curl on PATH. It never falls back to another release.
+- **Automatic** uses the included player on the host. A source build prepares the host player locally. Other targets use the cached player or download `WhateverPlayer-<platform>-<architecture>.zip` from [Whatever releases](https://github.com/MesterMan03/Whatever/releases) at the pinned release version. The macOS-only 0.17.2 patch uses 0.17.1 for Windows, Linux, Android and iOS. Otherwise the kit version matches the editor. The downloader needs curl on PATH and never searches for another release.
 - **Import ZIP** and **Folder** use a trusted local kit for the selected target. A folder must have `distribution.json` at its root. The kit selection resets when you change platforms or restart Studio. CLI users can pass `--runtime <folder-or-zip>`.
 - The editor checks the declared engine version, OS and CPU. This is a compatibility check. Only import binaries and sources you trust. Downloads live under `Whatever/players/<version>` in the user's cache directory.
 - Windows x64 and Android kits can include JavaScriptCore. macOS and iPhone exports use the system framework when you select JavaScriptCore. Targets without it automatically use QuickJS while keeping your desktop preference. An explicit incompatible CLI runtime selection fails. Play always runs locally.

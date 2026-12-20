@@ -11,12 +11,18 @@ Get an installer or portable archive for your operating system from [GitHub Rele
 |---|---|---|
 | Windows | Run the `.msi`; the default location is `Program Files/Whatever Editor` | Adds its `bin` directory to system PATH and creates a Start menu shortcut. |
 | Ubuntu/Debian | Run `sudo apt install ./WhateverEditor-linux-x86_64.deb` | Installs `whatever-editor` and `wmod` links in `/usr/bin`. Requires Ubuntu 24.04 or a compatible glibc 2.39 system. |
-| macOS | Open the `.pkg` to install `/Applications/Whatever Editor.app` | Registers its command directory through `/etc/paths.d`. |
+| macOS (Apple silicon) | Unzip `WhateverEditor-macos-arm64.zip` and drag **Whatever Editor.app** into Applications. | The app leaves PATH unchanged. Run `"/Applications/Whatever Editor.app/Contents/MacOS/wmod"` from Terminal. |
 
-Open a new terminal after installing. To use a portable archive instead, extract the
-whole archive and keep its support files together. Windows/Linux start the actual
-editor at `bin/whatever-editor` (`.exe` on Windows); macOS opens `Whatever Editor.app`.
-The app's terminal tools live in `Contents/MacOS`. Portable archives leave PATH unchanged.
+On Mac, replace the previous app to update. To use the bundled commands from a terminal,
+add this line to `~/.zprofile` and open a new login shell.
+
+```sh
+export PATH="/Applications/Whatever Editor.app/Contents/MacOS:$PATH"
+```
+
+On Windows and Linux, open a new terminal after installing. For portable archives,
+extract the whole archive, keep its support files together and start
+`bin/whatever-editor` (`.exe` on Windows).
 
 The installed editor includes the tools to run and package games. Use the native welcome screen to create a project, or run the included CLI from a terminal.
 

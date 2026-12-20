@@ -135,17 +135,18 @@ pub(super) fn resolve(
         });
     }
     let name = asset(target);
+    let version = project::published_kit_version(target);
     let parent = NativePlatform::cache_dir()
         .context("missing user cache directory")?
         .join("Whatever/players")
-        .join(VERSION);
+        .join(version);
     let root = parent.join(&name);
     if !root.exists() {
         fs::create_dir_all(&parent)?;
         let stage = Stage::new(&parent)?;
         let archive = stage.0.join("download.zip");
         let url = format!(
-            "https://github.com/MesterMan03/Whatever/releases/download/v{VERSION}/{name}.zip"
+            "https://github.com/MesterMan03/Whatever/releases/download/v{version}/{name}.zip"
         );
         progress(format!("Downloading {url}"));
         let result = whatever_platform::tooling::background_command(&mut Command::new("curl"))
@@ -173,7 +174,7 @@ pub(super) fn resolve(
             )?;
         ensure!(
             result.status.success(),
-            "Cannot download {name} for v{VERSION}. Check that the release is published or choose a matching local kit. {}",
+            "Cannot download {name} for v{version}. Check that the release is published or choose a matching local kit. {}",
             String::from_utf8_lossy(&result.stderr).trim()
         );
         let extracted = stage.0.join("kit");
@@ -185,7 +186,7 @@ pub(super) fn resolve(
         }
     }
     validate(&root, target)?;
-    progress(format!("Using {name} v{VERSION}"));
+    progress(format!("Using {name} v{version}"));
     Ok(Kit {
         root: root.canonicalize()?,
         _stage: None,
@@ -244,6 +245,9 @@ mod tests {
         };
         metadata("0.0.0")?;
         assert!(validate(&root, BuildTarget::Linux).is_err());
+        metadata(project::published_kit_version(BuildTarget::Linux))?;
+        validate(&root, BuildTarget::Linux)?;
+        assert_eq!(project::published_kit_version(BuildTarget::Macos), VERSION);
         metadata(VERSION)?;
         assert!(validate(&root, BuildTarget::Macos).is_err());
         validate(&root, BuildTarget::Linux)?;

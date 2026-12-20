@@ -473,7 +473,7 @@ The probe opens Studio and the player, discards warm-up frames and reports 300 f
 ## Editor distributions and installers
 
 `.github/workflows/editor.yml` builds, tests and packages native editor
-archives and installers for Windows/Linux x86_64 and macOS arm64. It runs for pull requests, main pushes and
+archives for Windows/Linux x86_64 and macOS arm64, plus installers for Windows and Linux. It runs for pull requests, main pushes and
 manual dispatch. Version releases promote its exact artifacts only after all three
 platforms pass on the tagged commit on `main`. For v0.14.0 only, the release
 requires and ships the verified Windows and Linux builds. Missing or expired
@@ -489,34 +489,28 @@ The packaging job takes the two Xbox kits from that run with `--prebuilt-xbox`
 and tests both by exporting games from a relocated editor. Local packaging
 still builds the kits by default. All Windows jobs must pass for publication.
 
-Each editor distribution includes the following files.
+Each editor includes `whatever-editor`, `wmod`, `Whatever`, `whatever-launcher` and their
+native libraries. The support files include the `mods/core` template, `sdk/index.d.ts`,
+`resources/starter` assets, Web player, licenses and `native-libraries.json`.
 
-- `bin/whatever-editor`, `bin/wmod`, `bin/Whatever` and `bin/whatever-launcher`.
-- Shared engine, VM, graphics, Rust standard library and required native libraries in `bin/`.
-- `mods/core` stock template, `sdk/index.d.ts`, licenses and usage instructions.
-- `resources/starter` editor-owned assets imported into games on demand.
-
-Windows/Linux place data folders at the archive root. Start the actual editor in
-`bin/`; there are no root editor/CLI wrapper executables. macOS puts executables,
-libraries and support data in `Whatever Editor.app/Contents/MacOS`, with the
-editor as the app's direct executable. Archives preserve executable permissions.
+Windows and Linux place executables and libraries in `bin/` and data at the archive root.
+On Mac, `Whatever Editor.app/Contents/MacOS` holds the executables and libraries,
+and `Contents/Resources` holds the support files. The app launches `whatever-editor` directly.
 Linux bundles non-system linked libraries with relative loader paths and targets
-Ubuntu 24.04's glibc baseline; display/GPU drivers remain system components. The
-macOS app is ad hoc signed and is not notarized. Windows follows PE imports to
-include required MSVC redistributables. Every private library has one copy beside
+Ubuntu 24.04's glibc baseline. Display and GPU drivers remain system components.
+Windows follows PE imports to include required MSVC redistributables. Every private library has one copy beside
 the executables. The dependency collector rejects basename collisions and writes
 `native-libraries.json`; game exports copy only the player's required closure.
 The branded game launcher is self-contained and remains at each exported game's root.
 
 Packaging copies the distribution to a temporary directory, creates a project
-using its installed core and SDK, validates it through the installed editor, and
-builds a game and runs its branded launcher and player headlessly with an empty
-PATH before archiving.
+using its installed core and SDK, and validates it through the installed editor.
+The test also builds a game and runs its branded launcher and player headlessly with an empty PATH. On Mac the test runs on a freshly extracted copy of the ZIP.
 The result is a self-contained editor distribution.
 `bun run package:editor` packages a release build. For a local smoke test, run
 `bun run package:editor -- --profile debug --output ./dist/editor-smoke`.
 
-Build native binaries with `bun run build:native -- --release` before packaging.
+Build native binaries with `bun run build:native -- --release` and the matching [Web player](WEB.md) with `bun run build:web` before packaging.
 The helper configures the dynamic Rust library path for build tools and stages
 the standard library for direct executable launches. Linux/macOS source builds
 also embed library search paths. The branded launcher is built with static Rust
@@ -529,35 +523,77 @@ release build. Source executables in the checkout's Cargo output directory can u
 the checkout SDK/core/starter resources in either profile; relocated executables
 must use their installed payload.
 
-Generate an installer from that validated portable payload:
+On Windows and Linux, generate an installer from the validated portable build.
 
 ```sh
 bun run package:editor
 bun run package:installers -- --source dist/WhateverEditor-windows-x86_64
 ```
 
-Use the matching platform/architecture source directory on Linux or macOS. The
-installer command runs on the destination platform and requires its native tools:
-WiX 5.0.2 with `WixToolset.UI.wixext/5.0.2` on Windows, `dpkg-deb` on Linux, or
-`pkgbuild`/`pkgutil` on macOS. Windows CI installs WiX with the .NET tool CLI.
+Use the matching platform and architecture directory. Windows uses WiX 5.0.2 with
+`WixToolset.UI.wixext/5.0.2`. Linux uses `dpkg-deb`. On macOS, `bun run package:editor`
+creates the app and ZIP directly.
 
 | Platform | Package and install location | Terminal registration |
 |---|---|---|
 | Windows | `.msi`, per-machine under `Program Files/Whatever Editor` | Adds `bin/` to the system PATH, creates a Start menu shortcut and registers Whatever Editor for `.wproject` files. |
 | Ubuntu/Debian | `.deb`, `/opt/whatever-editor` | Package-owned `/usr/bin/whatever-editor` and `/usr/bin/wmod` symlinks; removal deletes them. |
-| macOS | `.pkg`, `/Applications/Whatever Editor.app` | `/etc/paths.d/whatever-engine` exposes the app's command directory to login shells. |
+| macOS | Unzip `WhateverEditor-macos-arm64.zip` and drag **Whatever Editor.app** into Applications. | Optional. Add `export PATH="/Applications/Whatever Editor.app/Contents/MacOS:$PATH"` to `~/.zprofile`. |
 
-Open a new terminal after installation, then run `whatever-editor` or `wmod`.
-Run the new platform installer to update an existing installation. The Windows MSI
-recovers the installed folder from Windows Installer, including custom locations
-chosen in 0.8.0. It supports repair and same-version rebuilds, and rejects downgrades.
-The DEB uses the existing package name and the PKG uses the existing application path and receipt.
-CI upgrades the previous published installer for each platform and opens an existing project with the new editor.
-The macOS package has no uninstaller;
-remove the app and `/etc/paths.d/whatever-engine`, then use
-`sudo pkgutil --forget engine.whatever.editor` to discard its receipt.
-MSI/PKG signing is not configured by default. macOS maintainers may set
-`WHATEVER_INSTALLER_IDENTITY` to sign the PKG with an installed installer certificate.
+On Mac, replace the app to update and move it to the Trash to uninstall.
+The app leaves the system PATH alone. An existing `/etc/paths.d/whatever-engine` entry
+from an older installer still works when the app is in the same location.
+Windows and Linux CI upgrade the previous installer and open an existing project.
+The Windows MSI supports repair and same-version rebuilds, preserves custom install
+folders and rejects downgrades.
+
+### Mac editor signing and notarization
+
+Local builds and pull requests use ad hoc signatures for testing. The **Release** workflow
+downloads the tested Mac ZIP for the tag's exact commit on `main`. It signs the nested
+libraries, helpers and app with Developer ID, hardened runtime and secure timestamps.
+The editor, CLI and player run JavaScriptCore and Wasmtime. They receive `allow-jit`
+and `allow-unsigned-executable-memory` because Wasmtime 50 publishes code using
+`mprotect` outside `MAP_JIT`. The launcher and libraries receive neither entitlement.
+Apple notarization runs via [Xcode's command-line tools](https://developer.apple.com/documentation/Security/customizing-the-notarization-workflow).
+The workflow staples the ticket to the app, creates a fresh ZIP, then extracts it for
+signature, ticket, Gatekeeper, project export and player checks before publication.
+
+#### One-time configuration
+
+1. Obtain a [Developer ID Application certificate](https://developer.apple.com/help/account/certificates/create-developer-id-certificates)
+   for the team. In Keychain Access → My Certificates, export the identity with its
+   private key to a password-protected `.p12`. Use a locally generated key you can export.
+2. In [App Store Connect](https://developer.apple.com/help/app-store-connect/get-started/app-store-connect-api),
+   open Users and Access → Integrations → App Store Connect API → Team Keys. Create a
+   dedicated team key for notarization, record its Key ID and Issuer ID and save the
+   `.p8` private key securely. Apple provides the download once.
+3. In [GitHub Settings → Environments](https://github.com/MesterMan03/Whatever/settings/environments),
+   create `macos-signing`. Under deployment branches and tags select **Selected branches
+   and tags** and allow release tags matching `v*.*.*`. Limit who may create those tags.
+   Add these five **environment secrets**. Keep signing keys out of the repo and chat.
+
+| Secret | Value |
+|---|---|
+| `MACOS_CERTIFICATE_P12_BASE64` | Base64 of the Developer ID Application .p12 with its private key |
+| `MACOS_CERTIFICATE_PASSWORD` | Password chosen during export |
+| `APPLE_API_KEY_P8_BASE64` | Base64 of the App Store Connect team .p8 file |
+| `APPLE_API_KEY_ID` | Key ID of that .p8 |
+| `APPLE_API_ISSUER_ID` | Team API issuer UUID |
+
+On a Mac, copy each file's encoded value directly to the clipboard. Paste it into the
+corresponding secret before running the next command. Clear the clipboard afterward.
+
+```sh
+base64 -i /path/to/DeveloperID.p12 | pbcopy
+base64 -i /path/to/AuthKey_KEYID.p8 | pbcopy
+```
+
+Only the signing step receives those secrets. It uses a temporary keychain and removes
+the credentials on exit. The separate player kit is unchanged. The Mac editor ZIP
+is hashed after stapling. Missing credentials or a failed notarization block publication.
+After fixing a configuration issue, retry the failed job on the original release tag.
+For manual dispatch, select that tag as the workflow ref and enter the same tag as input.
 
 Packaged applications write logs under the OS local-data directory in
 `Whatever/logs/<process-id>/`, so installed directories need no write access.

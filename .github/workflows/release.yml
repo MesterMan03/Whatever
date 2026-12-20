@@ -13,19 +13,28 @@ permissions:
 concurrency:
   group: release-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
 jobs:
-  release:
-    name: Publish editor distributions
+  verify:
+    name: Select tested release artifacts
     runs-on: ubuntu-24.04
-    env:
-      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
     permissions:
-      contents: write
-      actions: write
+      contents: read
+      actions: read
+    outputs:
+      sha: ${{ steps.editor.outputs.sha }}
+      run-id: ${{ steps.editor.outputs.run-id }}
+      artifact-ids: ${{ steps.editor.outputs.artifact-ids }}
+      mac-id: ${{ steps.editor.outputs.mac-id }}
+      files: ${{ steps.editor.outputs.files }}
+      title: ${{ steps.editor.outputs.title }}
+      uploads: ${{ steps.editor.outputs.uploads }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ env.RELEASE_TAG }}
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+          persist-credentials: false
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: '1.4.2'
@@ -41,11 +50,12 @@ jobs:
             const { readFileSync } = require('node:fs');
             const sha = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
             const windowsLinuxOnly = process.env.RELEASE_TAG === 'v0.14.0';
-            const platforms = [
+            const macosOnly = process.env.RELEASE_TAG === 'v0.17.2';
+            const platforms = macosOnly ? [] : [
               ['windows', 'x86_64', 'zip', 'msi'],
               ['linux', 'x86_64', 'tar.gz', 'deb'],
             ];
-            if (!windowsLinuxOnly) platforms.push(['macos', 'arm64', 'tar.gz', 'pkg']);
+            if (!windowsLinuxOnly) platforms.push(['macos', 'arm64', 'zip', null]);
             const { data } = await github.rest.actions.listWorkflowRuns({
               ...context.repo, workflow_id: 'editor.yml', head_sha: sha,
               event: 'push', status: 'completed', per_page: 100
@@ -59,6 +69,7 @@ jobs:
               ...context.repo, run_id: run.id, filter: 'latest', per_page: 100
             });
             if (jobs.some(job => job.conclusion !== 'success' &&
+                !(macosOnly && job.conclusion === 'skipped') &&
                 !(windowsLinuxOnly && job.name === 'Editor (macos)')))
               throw Error('A required editor job did not pass');
             const artifacts = await github.paginate(github.rest.actions.listWorkflowRunArtifacts, {
@@ -73,17 +84,21 @@ jobs:
               const name = `WhateverEditor-${platform}-${arch}`;
               const matches = artifacts.filter(artifact => artifact.name === name && !artifact.expired);
               if (matches.length !== 1) throw Error(`Missing or ambiguous CI artifact: ${name}`);
-              ids.push(matches[0].id);
-              files.push(`${name}.${archive}`, `${name}.${installer}`);
+              // The signing job returns both Mac files. Never publish its ad hoc input.
+              if (platform === 'macos') core.setOutput('mac-id', matches[0].id);
+              else ids.push(matches[0].id);
+              files.push(`${name}.${archive}`);
+              if (installer) files.push(`${name}.${installer}`);
               if (!windowsLinuxOnly) files.push(`WhateverPlayer-${platform}-${arch}.zip`);
             }
-            for (const suffix of windowsLinuxOnly ? [] : ['android-universal', 'ios-arm64']) {
+            for (const suffix of windowsLinuxOnly || macosOnly ? [] : ['android-universal', 'ios-arm64']) {
               const name = 'WhateverPlayer-' + suffix;
               const matches = artifacts.filter(a => a.name === name && !a.expired);
               if (matches.length !== 1) throw Error('Missing or ambiguous CI artifact: ' + name);
               ids.push(matches[0].id);
               files.push(name + '.zip');
             }
+            core.setOutput('sha', sha);
             core.setOutput('artifact-ids', ids.join(','));
             core.setOutput('files', files.join('\n'));
             core.setOutput('uploads', [...files, 'SHA256SUMS'].map(f => `release-assets/${f}`).join('\n'));
@@ -91,30 +106,109 @@ jobs:
             core.setOutput('title', readFileSync(`docs/releases/${process.env.RELEASE_TAG}.md`, 'utf8')
               .split('\n')[0].replace(/^#+\s*/, '').trim());
             core.info(`Promoting verified editor archives from ${run.html_url}`);
+
+  mac:
+    name: Sign and notarize the Mac editor
+    needs: verify
+    if: needs.verify.outputs.mac-id != ''
+    runs-on: macos-15
+    environment: macos-signing
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      artifact-id: ${{ steps.signed.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.verify.outputs.sha }}
+          persist-credentials: false
+          sparse-checkout: tools/macos
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: ${{ steps.editor.outputs.run-id }}
-          artifact-ids: ${{ steps.editor.outputs.artifact-ids }}
+          run-id: ${{ needs.verify.outputs.run-id }}
+          artifact-ids: ${{ needs.verify.outputs.mac-id }}
+          merge-multiple: true
+          path: tested
+      - name: Sign, notarize, staple and assess the editor
+        env:
+          MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_API_KEY_P8_BASE64: ${{ secrets.APPLE_API_KEY_P8_BASE64 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: bash tools/macos/notarize-editor.sh tested/WhateverEditor-macos-arm64.zip signed/WhateverEditor-macos-arm64.zip
+      - name: Run the signed tools without signing credentials
+        run: |
+          ditto -x -k signed/WhateverEditor-macos-arm64.zip "$RUNNER_TEMP/Applications"
+          bin="$RUNNER_TEMP/Applications/Whatever Editor.app/Contents/MacOS"
+          test "$("$bin/wmod" --version)" = "wmod ${RELEASE_TAG#v}"
+          "$bin/wmod" project create "$RUNNER_TEMP/game" --id signed_fixture
+          printf '%s\n' 'import {Engine} from "@whatever-engine/api"; Engine.on("init",()=>Engine.log("info","SIGNED_EDITOR_READY"));' > "$RUNNER_TEMP/game/mods/core/scripts/index.ts"
+          "$bin/whatever-editor" "$RUNNER_TEMP/game" --check
+          "$bin/wmod" package "$RUNNER_TEMP/game" --target macos --output "$RUNNER_TEMP/export"
+          test -f "$RUNNER_TEMP/export/Game.xcodeproj/project.pbxproj"
+          python3 tools/macos/check-player.py "$bin/Whatever" "$RUNNER_TEMP/game/whatever.wproject"
+          cp tested/WhateverPlayer-macos-arm64.zip signed/
+      - uses: actions/upload-artifact@v4
+        id: signed
+        with:
+          name: macos-release-${{ github.run_attempt }}
+          path: signed/*.zip
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    name: Publish editor distributions
+    needs: [verify, mac]
+    # The historical v0.14.0 release has no macOS artifacts.
+    if: >-
+      !cancelled() && needs.verify.result == 'success' &&
+      (needs.mac.result == 'success' && needs.mac.outputs.artifact-id != '' ||
+       (inputs.tag || github.ref_name) == 'v0.14.0' && needs.mac.result == 'skipped')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.verify.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        if: needs.verify.outputs.artifact-ids != ''
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.verify.outputs.run-id }}
+          artifact-ids: ${{ needs.verify.outputs.artifact-ids }}
+          merge-multiple: true
+          path: release-assets
+      - uses: actions/download-artifact@v4
+        if: needs.verify.outputs.mac-id != ''
+        with:
+          artifact-ids: ${{ needs.mac.outputs.artifact-id }}
           merge-multiple: true
           path: release-assets
       - name: Hash archives and installers
         working-directory: release-assets
         env:
-          FILES: ${{ steps.editor.outputs.files }}
+          FILES: ${{ needs.verify.outputs.files }}
         run: |
           mapfile -t files <<< "$FILES"
           sha256sum "${files[@]}" > SHA256SUMS
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
-          name: ${{ steps.editor.outputs.title }}
+          name: ${{ needs.verify.outputs.title }}
           body_path: docs/releases/${{ env.RELEASE_TAG }}.md
-          files: ${{ steps.editor.outputs.uploads }}
+          files: ${{ needs.verify.outputs.uploads }}
           fail_on_unmatched_files: true
       # Releases created by GITHUB_TOKEN do not emit another workflow run.
       # An explicit workflow dispatch does, and keeps npm on this exact tag.
       - name: Publish the matching scripting API
+        if: env.RELEASE_TAG != 'v0.17.2'
         uses: actions/github-script@v7
         with:
           script: |

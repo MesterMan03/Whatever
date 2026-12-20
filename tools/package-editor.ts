@@ -5,6 +5,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  renameSync,
   writeFileSync,
   mkdtempSync,
   rmSync,
@@ -59,9 +60,9 @@ function run([command, ...args]: string[], cwd = repository, env = process.env) 
   return result.stdout;
 }
 const wmod = join(binaries, "wmod" + extension);
-const payload =
-  process.platform === "darwin" ? join(output, "Whatever Editor.app/Contents/MacOS") : output;
-const packageBinaries = process.platform === "darwin" ? payload : join(payload, "bin");
+const macApp = process.platform === "darwin" ? join(output, "Whatever Editor.app") : undefined;
+const payload = macApp ? join(macApp, "Contents/Resources") : output;
+const packageBinaries = macApp ? join(macApp, "Contents/MacOS") : join(payload, "bin");
 for (const name of ["wmod", "Whatever", "whatever-launcher", "whatever-editor"]) {
   if (!existsSync(join(binaries, name + extension)))
     throw Error("Build the workspace first: missing " + name);
@@ -88,6 +89,7 @@ run([
   "--output",
   payload,
 ]);
+if (macApp) renameSync(join(payload, "bin"), packageBinaries);
 mkdirSync(join(payload, "web"), { recursive: true });
 for (const name of [...webRuntimeFiles, "version.txt"]) {
   copyFileSync(join(webPlayer, name), join(payload, "web", name));
@@ -105,15 +107,18 @@ collectNativeLibraries(
   packageBinaries,
   ["whatever-editor", "wmod", "Whatever", "whatever-launcher"].map((name) => name + extension),
 );
+const dependencies = JSON.parse(
+  readFileSync(join(packageBinaries, "native-libraries.json"), "utf8"),
+);
+if (macApp) {
+  renameSync(join(packageBinaries, "native-libraries.json"), join(payload, "native-libraries.json"));
+}
 // Reuse the relocated, signed player closure. runtime-kit ignores editor-only dependencies.
 if (process.argv.includes("--player-kit")) {
   run([wmod, "runtime-kit", "--player", join(packageBinaries, "Whatever" + extension),
     "--launcher", join(packageBinaries, "whatever-launcher" + extension), "--source", repository,
     "--output", join(repository, "dist", `WhateverPlayer-${platform}-${architecture}.zip`)]);
 }
-const dependencies = JSON.parse(
-  readFileSync(join(packageBinaries, "native-libraries.json"), "utf8"),
-);
 const launcherLibraries: string[] = dependencies.programs["whatever-launcher" + extension];
 if (
   launcherLibraries.some((name) =>
@@ -122,37 +127,46 @@ if (
 ) {
   throw Error("Build the self-contained game launcher with bun run build:native");
 }
-if (process.platform === "darwin") {
-  const app = join(output, "Whatever Editor.app");
+const archive = output + (platform === "linux" ? ".tar.gz" : ".zip");
+if (macApp) {
+  run(["sips", "-s", "format", "icns", "editor/windows/editor.ico", "--out", join(payload, "Editor.icns")]);
   writeFileSync(
-    join(app, "Contents/Info.plist"),
-    `<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>engine.whatever.editor</string><key>CFBundleName</key><string>Whatever Editor</string><key>CFBundleExecutable</key><string>whatever-editor</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleVersion</key><string>${releaseVersion}</string><key>CFBundleShortVersionString</key><string>${releaseVersion}</string><key>LSMinimumSystemVersion</key><string>13.0</string><key>NSHighResolutionCapable</key><true/></dict></plist>`,
+    join(macApp, "Contents/Info.plist"),
+    `<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>engine.whatever.editor</string><key>CFBundleIconFile</key><string>Editor.icns</string><key>CFBundleName</key><string>Whatever Editor</string><key>CFBundleExecutable</key><string>whatever-editor</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleVersion</key><string>${releaseVersion}</string><key>CFBundleShortVersionString</key><string>${releaseVersion}</string><key>LSMinimumSystemVersion</key><string>13.0</string><key>NSHighResolutionCapable</key><true/></dict></plist>`,
   );
-  run(["codesign", "--force", "--deep", "--sign", "-", "--preserve-metadata=entitlements", app]);
+  run(["bash", "tools/macos/sign-editor.sh", macApp, "--local"]);
+  // Test the actual Finder download, including executable permissions.
+  run(["ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", macApp, archive]);
+} else {
+  writeFileSync(
+    join(output, "README.txt"),
+    `Whatever Editor portable distribution\n\nRun bin/whatever-editor${extension}. Keep bin/, mods/, resources/, web/ and sdk/ together.\nThe editor supplies all player, launcher and runtime files when building a game.\nNo JavaScript toolchain, Rust toolchain or source checkout is needed.\nLinux targets the build runner's glibc and uses the system graphics/display drivers.\n`,
+  );
+  writeFileSync(
+    join(output, "distribution.json"),
+    JSON.stringify(
+      {
+        format: 2,
+        profile,
+        platform,
+        architecture,
+        version: releaseVersion,
+      },
+      null,
+      2,
+    ),
+  );
 }
-writeFileSync(
-  join(output, "README.txt"),
-  `Whatever Editor portable distribution\n\n${process.platform === "darwin" ? "Open Whatever Editor.app. CLI tools and support files are inside Contents/MacOS." : "Run bin/whatever-editor" + extension + ". Keep bin/, mods/, resources/, web/ and sdk/ together."}\nThe editor supplies all player, launcher and runtime files when building a game.\nNo JavaScript toolchain, Rust toolchain or source checkout is needed.\nLinux targets the build runner's glibc and uses the system graphics/display drivers.\nmacOS builds are ad hoc signed; these archives are not notarized.\n`,
-);
-writeFileSync(
-  join(output, "distribution.json"),
-  JSON.stringify(
-    {
-      format: 2,
-      profile,
-      platform,
-      architecture,
-      version: releaseVersion,
-    },
-    null,
-    2,
-  ),
-);
 // Relocate away from both the source checkout and the build directory, then use only installed files.
 const temporary = mkdtempSync(join(tmpdir(), "whatever-portable-"));
 try {
   const relocated = join(temporary, "editor");
-  cpSync(output, relocated, { recursive: true });
+  if (macApp) {
+    run(["ditto", "-x", "-k", archive, relocated]);
+    run(["codesign", "--verify", "--deep", "--strict", join(relocated, basename(macApp))]);
+  } else {
+    cpSync(output, relocated, { recursive: true });
+  }
   const installed =
     process.platform === "darwin"
       ? join(relocated, "Whatever Editor.app/Contents/MacOS")
@@ -241,6 +255,8 @@ try {
     temporary,
     installedEnvironment,
   );
+  if (macApp && !existsSync(join(game, "Game.xcodeproj/project.pbxproj")))
+    throw Error("The installed Mac editor failed to export an Xcode project");
   if (process.platform === "win32" && !existsSync(join(game, "bin/vcruntime140.dll")))
     throw Error("Player is missing its bundled MSVC runtime");
   if (existsSync(join(game, "bin/jsc")))
@@ -294,16 +310,17 @@ try {
     throw Error("Unexpected smoke directory");
   rmSync(temporary, { recursive: true, force: true, maxRetries: 30, retryDelay: 100 });
 }
-const archive = output + (process.platform === "win32" ? ".zip" : ".tar.gz");
-// Git Bash can put GNU tar ahead of Windows bsdtar. GNU tar interprets a drive
-// letter in an absolute archive path as a remote host.
-const tar =
-  process.platform === "win32"
-    ? join(process.env.SystemRoot || "C:/Windows", "System32/tar.exe")
-    : "tar";
-run(
-  process.platform === "win32"
-    ? [tar, "-a", "-c", "-f", archive, "-C", dirname(output), basename(output)]
-    : [tar, "-czf", archive, "-C", dirname(output), basename(output)],
-);
+if (!macApp) {
+  // Git Bash can put GNU tar ahead of Windows bsdtar. GNU tar interprets a drive
+  // letter in an absolute archive path as a remote host.
+  const tar =
+    process.platform === "win32"
+      ? join(process.env.SystemRoot || "C:/Windows", "System32/tar.exe")
+      : "tar";
+  run(
+    process.platform === "win32"
+      ? [tar, "-a", "-c", "-f", archive, "-C", dirname(output), basename(output)]
+      : [tar, "-czf", archive, "-C", dirname(output), basename(output)],
+  );
+}
 console.log("Packaged " + archive);

@@ -258,14 +258,22 @@ export function collectNativeLibraries(
   } else if (process.platform === "darwin") {
     for (const file of staged.values())
       run("install_name_tool", ["-id", "@rpath/" + file.name, join(output, file.name)]);
-    for (const file of files)
+    for (const file of files) {
+      // Cargo embeds paths to the build machine. Bundled libraries resolve
+      // beside each binary, including the optional Steam bridge.
+      const path = join(output, file);
+      const rpaths = run("otool", ["-l", path]).matchAll(/cmd LC_RPATH\s+cmdsize \d+\s+path (.+) \(offset /g);
+      for (const [, rpath] of rpaths) {
+        if (rpath !== "@loader_path") run("install_name_tool", ["-delete_rpath", rpath, path]);
+      }
       run("codesign", [
         "--force",
         "--sign",
         "-",
         "--preserve-metadata=entitlements",
-        join(output, file),
+        path,
       ]);
+    }
   }
   const suffix = process.platform === "win32" ? ".exe" : "";
   const player = [

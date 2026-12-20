@@ -17,6 +17,7 @@ env:
   WHATEVER_TEST_PROFILE: release
 jobs:
   mobile:
+    if: ${{ !(github.event_name == 'push' && contains(github.event.head_commit.message, '[macos-only]')) }}
     name: Player (${{ matrix.platform }})
     strategy:
       fail-fast: false
@@ -80,23 +81,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-24.04
-            platform: linux
-            architecture: x86_64
-            package: deb
-            previous_version: 0.12.0
-            previous_digest: fa2970f26e0c255ab0458680df430f036be387a9a095c4d04e597ba5e73a94bd
-          - os: macos-15
-            platform: macos
-            architecture: arm64
-            package: pkg
-            previous_version: 0.12.0
-            previous_digest: 6fa87a42bd0140f0842a3dc6738268d67a14a39b02246e88b8e3ac40ab453e12
-    runs-on: ${{ matrix.os }}
+        platform: ${{ fromJSON(github.event_name == 'push' && contains(github.event.head_commit.message, '[macos-only]') && '["macos"]' || '["linux","macos"]') }}
+    runs-on: ${{ matrix.platform == 'macos' && 'macos-15' || 'ubuntu-24.04' }}
     timeout-minutes: 180
     env:
-      PREVIOUS_VERSION: ${{ matrix.previous_version }}
+      ARCHITECTURE: ${{ matrix.platform == 'macos' && 'arm64' || 'x86_64' }}
+      PREVIOUS_VERSION: 0.12.0
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/build-editor
@@ -123,23 +113,21 @@ jobs:
       - name: Assemble, relocate, smoke-test and archive editor
         shell: bash
         run: bun run package:editor -- --player-kit
-      - name: Build the platform installer
+      - name: Build the Linux installer
+        if: runner.os == 'Linux'
         shell: bash
-        run: bun run package:installers -- --source "dist/WhateverEditor-${{ matrix.platform }}-${{ matrix.architecture }}"
+        run: bun run package:installers -- --source "dist/WhateverEditor-${{ matrix.platform }}-${{ env.ARCHITECTURE }}"
       - name: Fetch and verify the previous published installer
+        if: runner.os == 'Linux'
         shell: bash
         working-directory: ${{ runner.temp }}
         env:
-          ASSET: WhateverEditor-${{ matrix.platform }}-${{ matrix.architecture }}.${{ matrix.package }}
-          DIGEST: ${{ matrix.previous_digest }}
+          ASSET: WhateverEditor-${{ matrix.platform }}-${{ env.ARCHITECTURE }}.deb
+          DIGEST: fa2970f26e0c255ab0458680df430f036be387a9a095c4d04e597ba5e73a94bd
         run: |
           file=previous.${ASSET##*.}
           curl --retry 3 -fsSL "https://github.com/MesterMan03/Whatever/releases/download/v$PREVIOUS_VERSION/$ASSET" -o "$file"
-          if [[ "$RUNNER_OS" == macOS ]]; then
-            echo "$DIGEST  $file" | shasum -a 256 -c -
-          else
-            echo "$DIGEST  $file" | sha256sum -c -
-          fi
+          echo "$DIGEST  $file" | sha256sum -c -
       - name: Verify Linux package upgrade and command registration
         if: runner.os == 'Linux'
         shell: bash
@@ -158,29 +146,26 @@ jobs:
           test ! -L /usr/bin/wmod
           test ! -e /opt/whatever-editor/bin/wmod
           test -f "$RUNNER_TEMP/upgrade-project/whatever.wproject"
-      - name: Verify macOS package upgrade and command registration
+      - name: Verify the standalone Mac app and bundled commands
         if: runner.os == 'macOS'
         shell: bash
         run: |
           version=$(bun -p 'require("./package.json").version')
-          app='/Applications/Whatever Editor.app'
-          sudo installer -pkg "$RUNNER_TEMP/previous.pkg" -target /
-          test "$(env -u DYLD_LIBRARY_PATH "$app/Contents/MacOS/wmod" --version)" = "wmod $PREVIOUS_VERSION"
-          "$app/Contents/MacOS/wmod" project create "$RUNNER_TEMP/upgrade-project" --id upgrade_fixture
-          sudo installer -pkg dist/WhateverEditor-macos-arm64.pkg -target /
-          test "$(pkgutil --pkgs | grep -Fxc engine.whatever.editor)" = 1
-          test "$(pkgutil --pkg-info engine.whatever.editor | sed -n 's/^version: //p')" = "$version"
-          test "$(cat /etc/paths.d/whatever-engine)" = '/Applications/Whatever Editor.app/Contents/MacOS'
-          test "$(env -u DYLD_LIBRARY_PATH /bin/zsh -lc 'wmod --version')" = "wmod $version"
-          env -u DYLD_LIBRARY_PATH "$app/Contents/MacOS/whatever-editor" "$RUNNER_TEMP/upgrade-project" --check
+          ditto -x -k dist/WhateverEditor-macos-arm64.zip "$RUNNER_TEMP/Applications"
+          app="$RUNNER_TEMP/Applications/Whatever Editor.app"
+          codesign --verify --deep --strict "$app"
+          test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$version"
+          test -f "$app/Contents/Resources/native-libraries.json"
+          test ! -f "$app/Contents/MacOS/native-libraries.json"
+          test "$(env -u DYLD_LIBRARY_PATH "$app/Contents/MacOS/wmod" --version)" = "wmod $version"
+          test -f dist/WhateverPlayer-macos-arm64.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: WhateverEditor-${{ matrix.platform }}-${{ matrix.architecture }}
+          name: WhateverEditor-${{ matrix.platform }}-${{ env.ARCHITECTURE }}
           path: |
             dist/*.zip
             dist/*.tar.gz
             dist/*.deb
-            dist/*.pkg
           if-no-files-found: error
           compression-level: 0
       - name: Preserve failed player diagnostics
@@ -198,6 +183,7 @@ jobs:
           if-no-files-found: ignore
 
   windows-native:
+    if: ${{ !(github.event_name == 'push' && contains(github.event.head_commit.message, '[macos-only]')) }}
     name: Windows native build and project tests
     runs-on: windows-2025
     timeout-minutes: 90
@@ -302,6 +288,7 @@ jobs:
           if-no-files-found: ignore
 
   windows-xbox:
+    if: ${{ !(github.event_name == 'push' && contains(github.event.head_commit.message, '[macos-only]')) }}
     name: Windows Xbox players
     runs-on: windows-2025
     timeout-minutes: 150
@@ -381,6 +368,7 @@ jobs:
             target/xbox-jsc/kit/
 
   windows-web:
+    if: ${{ !(github.event_name == 'push' && contains(github.event.head_commit.message, '[macos-only]')) }}
     name: Windows WebGPU player
     runs-on: windows-2025
     timeout-minutes: 60
