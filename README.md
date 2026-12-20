@@ -67,7 +67,7 @@ It builds three user mods through editor controls and produces a local HTML repo
 
 ## Platform integrations
 
-[Web builds](docs/WEB.md) run a project's client mods in a WebGPU browser. Each export contains a static site and an upload ZIP for itch.io. [Discord Rich Presence](docs/scripting/discord.md) is an opt-in desktop feature configured per project.
+[Web builds](docs/WEB.md) run trusted client mods as JavaScript with access to the hosting page in a WebGPU browser. Each export contains a static site and an upload ZIP for itch.io. [Discord Rich Presence](docs/scripting/discord.md) is an opt-in desktop feature configured per project.
 
 ## Project Layout
 
@@ -220,7 +220,8 @@ orchestra/              Native job graphs, Conductor scheduling and Musician thr
 script-vm/              Shared script runtime and compiler with an embedded QuickJS Wasm guest
   src/runtime.rs        Wasmtime instances, execution budgets and synchronous turns
   src/runtime/request.rs  Shared capability request and response types
-  src/runtime/browser.rs  Browser-hosted QuickJS and typed host callbacks
+  src/runtime/browser.rs  Browser JavaScript and typed host callbacks
+  src/runtime/shared.js   Module linking and SDK bindings shared with JavaScriptCore
   src/runtime/typed.rs  Typed Wasm imports and bounded transfer buffers
   src/runtime/jsc.rs    Trusted JavaScriptCore runtime for Windows x64, Xbox, Android and iOS
   src/runtime/jsc/      JavaScriptCore C bindings and in-memory module loader

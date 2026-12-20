@@ -2,6 +2,8 @@
 
 The Web target creates a static HTML game. The player runs the Rust simulation, WebGPU renderer, UI, physics and client scripts in the browser. It works in a page or an iframe with no game server, extension or shared memory requirement. Use a WebGPU-capable browser with hardware acceleration enabled over HTTPS or loopback HTTP. This version has no WebGL fallback.
 
+**Only export trusted client mods and dependencies.** Their scripts run as ordinary JavaScript in the hosting page. They can use the DOM, origin storage, network APIs and other capabilities available to the page. A script can block the main thread. Each mod has its own SDK instance and module graph, but they share the page and its heap. Host the game on a dedicated origin if the main site has sensitive data.
+
 ## Export and test
 
 In the editor, open **Project & Build Settings → Build**, select **Web (WebGPU)**, turn off pack password protection, then use **Build Game**. The installed editor supplies a matching web player. To keep the default target for desktop, override it for one export with the CLI.
@@ -53,14 +55,15 @@ For edge-to-edge mobile play, open the export directly over HTTPS or set `viewpo
 | --- | --- |
 | `whatever_bg.wasm` | Web build of the Rust engine and player, including the renderer, UI and simulation. |
 | `whatever.js` | Generated wasm-bindgen bindings. |
-| `guest.wasm` | Engine-owned QuickJS runtime with the scripting API. Each client mod receives an isolated instance. |
+| `browser.js` | Scripting API and module loader. |
+| `scripts.js` | Client modules compiled to JavaScript functions at export time. |
 | `game.bundle` | A DEFLATE ZIP containing `web.json` and the read-only files under `assets/<mod-id>/`. |
-| `index.html`, `player.js`, `input.js`, `audio.js`, `guest.js` | Loading UI, frame loop, browser events, sound, storage and VM host adapters. |
+| `index.html`, `player.js`, `input.js`, `audio.js`, `guest.js` | Loading UI, frame loop, browser events, sound, storage and SDK host adapters. |
 | `LICENSE.txt` | Engine and bundled runtime notices. |
 
-The exporter resolves client mods and project build exclusions, applies script edits and links SDKs at build time. `web.json` contains game metadata, manifests and compiled scripts. For instance, `mods[0].script.modules["scripts/index.ts"]` contains JavaScript when the first mod has that source file. Module keys retain their source names. Treat all included assets, scripts and configuration as public, including shared code in client mods. Keep private data outside the export.
+The exporter resolves client mods and project build exclusions, applies script edits and links SDKs at build time. `web.json` contains game metadata, manifests, module names and component definitions. `scripts.js` contains the corresponding code. Deploy these files together. Treat all included assets, scripts and configuration as public, including shared code in client mods. Keep private data outside the export.
 
-The browser VM omits the TypeScript compiler. Desktop and Xbox runtime preferences are preserved. Web builds always select QuickJS, including for a project that normally runs JavaScriptCore. There is no native executable, launcher or loose-mod discovery in a web export. Protected packs, runtime mod installation, headless servers, native multiplayer transports, microphones and Discord desktop IPC are unavailable.
+The browser compiles the exported functions directly without a QuickJS guest, TypeScript compiler or JavaScript source evaluation. Script runtime preferences for other targets are preserved. There is no native executable, launcher or loose-mod discovery in a web export. Protected packs, runtime mod installation, headless servers, native multiplayer transports, microphones and Discord desktop IPC are unavailable.
 
 The browser downloads the bundle and expands assets into a read-only in-memory file system. The exporter and loader cap expanded content at 512 MiB. Allow additional memory for the download, decoded textures, audio, scripts and GPU buffers. Check the [host's current upload limits](https://itch.io/docs/creators/html5) before distributing a large game.
 
@@ -97,4 +100,4 @@ They rebuild missing or incomplete kits and refresh the runtime when the engine,
 or other Web build inputs change, including edits made within the same engine version.
 Installed and manually selected kits must already match the editor version.
 
-`build:web` rebuilds the API and browser guest, compiles the player for `wasm32-unknown-unknown`, generates bindings and stages the runtime at `target/web-player/`. It leaves the native script guest in place. After building, `bun run test:web` checks the staged QuickJS guest, its host call budget, keyboard shortcuts, focus and UI coordinates. Also exercise the exported site in a WebGPU browser to check graphics and host permissions. Pass `--runtime <web-player-directory>` to `wmod package` for a different matching kit. Host and kit versions must match.
+`build:web` rebuilds the API and browser loader, compiles the player for `wasm32-unknown-unknown`, generates bindings and stages the runtime at `target/web-player/`. It leaves the native script guest in place. After building, `bun run test:web` checks the staged browser SDK, static imports, promise continuations, host call budgets, keyboard shortcuts, focus and UI coordinates. Also exercise the exported site in a WebGPU browser to check graphics and host permissions. Pass `--runtime <web-player-directory>` to `wmod package` for a different matching kit. Host and kit versions must match.

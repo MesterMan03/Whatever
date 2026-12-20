@@ -8,6 +8,8 @@ backend lacks the Wasmtime memory and instruction limits.
 
 This policy describes the default QuickJS Wasm backend hosted by Wasmtime.
 
+**[Web builds](WEB.md) run trusted scripts as page JavaScript.** Client mods share the page's DOM, storage and browser permissions. They have no per-mod heap or instruction limits. Treat every included script as part of the site.
+
 **The optional JavaScriptCore runtime runs all loaded mods in native code.
 Use it only with trusted projects,
 including dependencies and user mods.** Separate context groups, the module

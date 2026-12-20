@@ -216,7 +216,7 @@ Windows x64 also offers [**Microsoft Store**](EXPORTS.md#microsoft-store-for-win
 The next build number is shared across sub-platforms for that platform.
 See [export settings and counters](EXPORTS.md). On Windows, **Xbox (UWP x64)** produces an unsigned Developer Mode MSIX, its loose layout and its Visual C++ dependency. The installed Windows editor includes the Xbox player and uses MakeAppx from the Windows SDK. To override the saved target for one export, use `wmod package <project> --target xbox --output <folder>`. See [Xbox export and deployment](XBOX_UWP.md).
 
-**Web WebAssembly** creates a static site and an itch.io ZIP. The browser runs QuickJS with a read-only asset bundle and browser-local saves. Password protection is unavailable. See [Web builds](WEB.md) for previewing, embedding and deployment.
+**Web WebAssembly** creates a static site and an itch.io ZIP. The browser runs client JavaScript with access to the page, a read-only asset bundle and browser-local saves. Include only trusted mods. Password protection is unavailable. See [Web builds](WEB.md) for previewing, embedding and deployment.
 
 **Build → Discord** accepts a public Discord application ID for [Rich Presence](scripting/discord.md). The core mod controls the activity on desktop clients. Leave it empty to disable the connection.
 
