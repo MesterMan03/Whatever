@@ -322,7 +322,9 @@ impl Upload {
                 let x = self.offset.unwrap_or_default();
                 let width = u32::try_from(len)?;
                 ensure!(
-                    x % 4 == 0 && width % 4 == 0 && width <= size.saturating_sub(x),
+                    x.is_multiple_of(4)
+                        && width.is_multiple_of(4)
+                        && width <= size.saturating_sub(x),
                     "unaligned or out-of-range buffer write"
                 );
                 (

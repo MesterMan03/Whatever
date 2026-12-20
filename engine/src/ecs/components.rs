@@ -186,12 +186,16 @@ impl MeshGeometry {
         }
         let mesh = Self {
             vertices: points
-                .chunks_exact(32)
-                .map(bytemuck::pod_read_unaligned)
+                .as_chunks::<32>()
+                .0
+                .iter()
+                .map(|point| bytemuck::pod_read_unaligned(point))
                 .collect(),
             indices: faces
-                .chunks_exact(4)
-                .map(bytemuck::pod_read_unaligned)
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|index| bytemuck::pod_read_unaligned(index))
                 .collect(),
             double_sided,
         };

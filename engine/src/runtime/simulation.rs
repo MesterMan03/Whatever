@@ -934,10 +934,10 @@ impl Simulation {
             anyhow::ensure!(available, "graphics requires a client");
             #[cfg(not(target_arch = "wasm32"))]
             if matches!(request["action"].as_str(), Some("exportPng" | "pngStatus")) {
-                let result =
-                    self.world
-                        .graphics
-                        .png_command(&self.meta.game.id, id, request)?;
+                let result = self
+                    .world
+                    .graphics
+                    .png_command(&self.meta.game.id, id, request)?;
                 if result.is_null() {
                     self.changed = true;
                 }
@@ -1002,9 +1002,7 @@ impl Simulation {
             let message: ScriptMessage = serde_json::from_value(request["message"].take())?;
             // Only removal calls need the exact set of affected lifecycle bindings.
             let removed = match &message {
-                ScriptMessage::EntityDestroy { entity_id }
-                    if request["track_removal"] == true =>
-                {
+                ScriptMessage::EntityDestroy { entity_id } if request["track_removal"] == true => {
                     EntityId::parse(entity_id).map(|root| {
                         self.world
                             .hierarchy([root])

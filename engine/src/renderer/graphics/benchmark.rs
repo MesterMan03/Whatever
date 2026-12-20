@@ -128,7 +128,7 @@ pub(crate) fn run(dir: &Path, mut tick: impl FnMut() -> Result<Graphics>) -> Res
         queue.submit([encoder.finish()]);
         let data = full.finish(&device)?;
         ensure!(
-            data.chunks_exact(4).any(|p| p != &data[..4]),
+            data.as_chunks::<4>().0.iter().any(|p| p != &data[..4]),
             "{name}: flat image"
         );
         image::save_buffer(

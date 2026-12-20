@@ -336,7 +336,8 @@ impl Engine {
                 }
             }
 
-            let mut paint_jobs = egui_ctx.tessellate(full_output.shapes, full_output.pixels_per_point);
+            let mut paint_jobs =
+                egui_ctx.tessellate(full_output.shapes, full_output.pixels_per_point);
             batch::batch(&mut paint_jobs, full_output.pixels_per_point);
 
             Some((
