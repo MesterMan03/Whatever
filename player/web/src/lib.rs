@@ -119,6 +119,17 @@ impl Player {
         self.simulation.start().map_err(error)
     }
 
+    #[wasm_bindgen(js_name = withScript)]
+    pub fn with_script(
+        &mut self,
+        id: &str,
+        run: &web_sys::js_sys::Function,
+    ) -> Result<JsValue, JsValue> {
+        self.simulation
+            .with_script(id, || run.call0(&JsValue::UNDEFINED))
+            .map_err(error)?
+    }
+
     pub fn focus(&mut self, focused: bool, suspended: bool) -> Result<(), JsError> {
         self.simulation.focus(focused, suspended).map_err(error)
     }
@@ -274,7 +285,7 @@ impl Player {
                             world.allocator.alive_entity_ids().count(),
                             self.console.fps_cap,
                             true,
-                            "QuickJS (Wasm)",
+                            "Browser JavaScript",
                         );
                     }
                 },

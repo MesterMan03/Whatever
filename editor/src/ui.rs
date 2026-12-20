@@ -767,7 +767,7 @@ impl Editor {
             ui.weak("Creates an iPhone project. Open Game.xcodeproj on a Mac to sign and run.");
         }
         if target == BuildTarget::Web {
-            ui.weak("Browser builds use QuickJS, WebGPU and public assets. Includes an upload ZIP for itch.io.");
+            ui.weak("Web builds run scripts with full page access. Only export trusted mods. Includes an itch.io ZIP.");
         }
         if target == BuildTarget::Xbox {
             ui.weak("Builds a Developer Mode MSIX and deployable layout. Requires Windows and the Windows SDK.");

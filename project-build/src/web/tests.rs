@@ -9,7 +9,7 @@ fn contents<R: Read + std::io::Seek>(zip: &mut ZipArchive<R>, name: &str) -> Res
 }
 
 #[test]
-fn web_export_is_an_isolated_client_site_and_a_matching_root_zip() -> Result<()> {
+fn web_export_is_a_browser_script_site_and_a_matching_root_zip() -> Result<()> {
     let dir = std::env::temp_dir().join(format!(
         "whatever-web-test-{}-{}",
         std::process::id(),
@@ -78,12 +78,12 @@ entry = "scripts/index.ts"
     export(&project, Some(kit_root), &output, |_| {})?;
     let metadata: serde_json::Value =
         serde_json::from_slice(&fs::read(output.join("build.json"))?)?;
-    assert_eq!(metadata["script_vm"], "wasm");
+    assert_eq!(metadata["script_vm"], "browser");
     assert_eq!(metadata["upload"], "web_test-web.zip");
     let upload = output.join("web_test-web.zip");
     let mut site = ZipArchive::new(Cursor::new(fs::read(&upload)?))?;
-    assert_eq!(site.len(), PLAYER.len() + 2);
-    for name in PLAYER.iter().copied().chain([GAME, "icon.png"]) {
+    assert_eq!(site.len(), PLAYER.len() + 3);
+    for name in PLAYER.iter().copied().chain([GAME, SCRIPTS, "icon.png"]) {
         assert_eq!(
             contents(&mut site, name)?,
             fs::read(output.join("site").join(name))?
@@ -93,11 +93,11 @@ entry = "scripts/index.ts"
     let mut game = ZipArchive::new(Cursor::new(contents(&mut site, GAME)?))?;
     assert_eq!(contents(&mut game, "assets/core/hello.txt")?, b"hello");
     let data: serde_json::Value = serde_json::from_slice(&contents(&mut game, "web.json")?)?;
-    assert!(
-        data["mods"][0]["script"]["modules"]["scripts/index.ts"]
-            .as_str()
-            .is_some_and(|s| s.contains("23") && !s.contains(": number"))
-    );
+    assert_eq!(data["mods"][0]["script"]["modules"]["scripts/index.ts"], "");
+    let scripts = String::from_utf8(contents(&mut site, SCRIPTS)?)?;
+    assert!(scripts.contains("System.register(") && scripts.contains("23"));
+    assert!(!scripts.contains(": number"));
+    assert!(site.by_name("guest.wasm").is_err());
     assert_eq!(fs::read(&project.path)?, before);
     let previous = fs::read(&upload)?;
     project.build.encrypt_packs = true;

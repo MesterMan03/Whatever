@@ -8,6 +8,6 @@ export const webRuntimeFiles = [
   "guest.js",
   "whatever.js",
   "whatever_bg.wasm",
-  "guest.wasm",
+  "browser.js",
   "LICENSE.txt",
 ] as const;

@@ -2,116 +2,116 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { controls } from "../../player/web/site/input.js";
-import { guestFactory } from "../../player/web/site/guest.js";
+import { pathToFileURL } from "node:url";
 
-// Test the exact JS bridge and compiler-free QuickJS guest staged by build:web.
 const target = resolve(import.meta.dir, "../..", process.env.CARGO_TARGET_DIR ?? "target");
-const guestModule = new WebAssembly.Module(readFileSync(resolve(target, "web-player/guest.wasm")));
+const site = resolve(target, "web-player");
+const { guestFactory } = await import(pathToFileURL(resolve(site, "guest.js")).href);
+const encode = value => new TextEncoder().encode(JSON.stringify({ value }));
+const decode = bytes => JSON.parse(new TextDecoder().decode(bytes));
+const entry = "scripts/index.ts";
+const load = JSON.stringify({ mode: "client", entry, definitions: [] });
+function moduleWith(run) {
+  return System => System.register(["@whatever-engine/api"], () => {
+    let api;
+    return { setters: [value => api = value], execute() { return run(api); } };
+  });
+}
+function guest(run, host = {}, resume) {
+  return guestFactory({ game: { [entry]: moduleWith(run) } }, host, resume)("game");
+}
 
-test("web mods have separate globals and no ambient browser or server APIs", () => {
-  const create = guestFactory(guestModule, {});
-  const first = create();
-  const second = create();
-  first("evaluate", "globalThis.privateValue = 7", 10);
-  const capabilities = second("evaluate", `[
-    typeof privateValue, typeof document, typeof localStorage, typeof navigator,
-    typeof fetch, typeof WebSocket, typeof process, typeof require
-  ]`, 10);
-  expect(JSON.parse(capabilities)).toEqual(Array(8).fill("undefined"));
-  expect(first("evaluate", "privateValue", 10)).toBe("7");
-  expect(() => first("compile", "", 10)).toThrow("Unknown VM command");
+test("browser modules use independent SDK instances, static imports and live bindings", () => {
+  const values = [];
+  const apis = [];
+  const scripts = {
+    [entry]: System => System.register(["./dep", "@whatever-engine/api"], () => {
+      let dep;
+      return {
+        setters: [value => dep = value, api => apis.push(api)],
+        execute() {
+          dep.bump();
+          values.push(dep.count);
+        },
+      };
+    }),
+    "scripts/dep.ts": System => System.register([], publish => {
+      let count = 0;
+      return { setters: [], execute() { publish("bump", () => publish("count", ++count)); } };
+    }),
+  };
+  const make = guestFactory({ a: scripts, b: scripts }, {});
+  for (const id of ["a", "b"]) make(id)("load_package", load, 5);
+  expect(values).toEqual([1, 1]);
+  expect(apis[0]).not.toBe(apis[1]);
+  expect(() => make("a")("evaluate", "arbitrary()", 10)).toThrow("Unknown browser");
+  expect(readFileSync(resolve(site, "player.js"), "utf8")).not.toContain("guest.wasm");
 });
 
-test("graphics sends only the selected bytes through the browser guest", () => {
+test("top-level await delays message delivery and preserves the mod's SDK", async () => {
+  const seen = [];
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const run = guest(async ({ Engine }) => {
+    await gate;
+    Engine.on("modMessage", msg => seen.push(msg.message));
+  }, {}, (_, call) => call());
+  run("load_package", load, 8);
+  const send = payload => run("deliver", JSON.stringify({
+    type: "ModMessageReceived", request_id: null, payload,
+  }), 8);
+  send(1);
+  expect(seen).toEqual([]);
+  release();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  send(2);
+  expect(seen).toEqual([1, 2]);
+});
+
+test("graphics sends only the selected typed array bytes", () => {
   const calls = [];
-  const guest = guestFactory(guestModule, {
-    webHostJson(bytes) {
-      calls.push(JSON.parse(new TextDecoder().decode(bytes)));
-      return new TextEncoder().encode('{"value":7}');
-    },
+  const run = guest(({ Graphics }) => {
+    const data = new Uint8Array([99, 10, 11, 12, 13, 99]);
+    Graphics.createBuffer({size: 8}).write(data.subarray(1, 5), 4);
+  }, {
+    webHostJson(bytes) { calls.push(decode(bytes)); return encode(7); },
     webHostData(kind, meta, bytes) {
-      calls.push([kind, JSON.parse(new TextDecoder().decode(meta)), [...bytes]]);
+      calls.push([kind, decode(meta), [...bytes]]);
       return new Uint8Array();
     },
-  })();
-  const entry = "scripts/index.js";
-  const source = `
-    import { Graphics } from "@whatever-engine/api";
-    const data = new Uint8Array([99, 10, 11, 12, 13, 99]);
-    Graphics.createBuffer({size: 8}).write(data.subarray(1, 5), 4);`;
-  guest("load_package", JSON.stringify({
-    mode: "client", entry, modules: { [entry]: source }, definitions: [],
-  }), 8);
+  });
+  run("load_package", load, 8);
   expect(calls).toEqual([
     { op: "graphics", action: "create", descriptor: { kind: "buffer", size: 8 } },
     [4, { id: 7, offset: 4 }, [10, 11, 12, 13]],
   ]);
 });
 
-test("the browser SDK can choose a local fallback without submitting worker jobs", () => {
-  const requests = [];
-  const guest = guestFactory(guestModule, {
+test("browser SDK routes deliveries, resets budgets and scopes promise continuations", async () => {
+  const calls = [];
+  const resumed = [];
+  const run = guest(({ Engine, Orchestra, Discord }) => {
+    expect(Orchestra.available).toBe(false);
+    Engine.on("modMessage", () => {
+      calls.push(Discord.available);
+      Promise.resolve().then(() => calls.push(Discord.connected));
+    });
+  }, {
     webHostJson(bytes) {
-      requests.push(JSON.parse(new TextDecoder().decode(bytes)));
-      return new TextEncoder().encode('{"value":{"available":false,"musicians":0}}');
+      const row = decode(bytes);
+      if (row.op === "orchestra") return encode({ available: false, musicians: 0 });
+      expect(row.op).toBe("discord");
+      return encode(false);
     },
-  })();
-  const entry = "scripts/index.js";
-  const source = `
-    import { Orchestra } from "@whatever-engine/api";
-    const local = x => x * x;
-    const job = Orchestra.composition("scripts/index.js", "local");
-    globalThis.plan = x => Orchestra.available ? job.play(x) : local(x);
-    globalThis.capacity = Orchestra.musicians;`;
-  guest("load_package", JSON.stringify({
-    mode: "client", entry, modules: { [entry]: source }, definitions: [],
-  }), 8);
-  expect(guest("evaluate", "plan(6)", 1)).toBe("36");
-  expect(guest("evaluate", "capacity", 1)).toBe("0");
-  expect(requests).toEqual(Array(2).fill({ op: "orchestra", action: "available" }));
-});
-
-test("the web SDK routes Discord through the host and enforces a fresh call budget per turn", () => {
-  const requests = [];
-  const create = guestFactory(guestModule, {
-    webHostJson(bytes) {
-      requests.push(JSON.parse(new TextDecoder().decode(bytes)));
-      return new TextEncoder().encode('{"value":false}');
-    },
-  });
-  const guest = create();
-  const entry = "scripts/index.js";
-  const source = `
-    import { Discord } from "@whatever-engine/api";
-    globalThis.invite = () => Discord.openInvite("sample");
-    globalThis.activity = () => [
-      Discord.available, Discord.connected,
-      Discord.setActivity({details:"Visiting", buttons:[
-        {label:"Game",url:"https://example.com/game"},
-        {label:"Community",url:"https://example.org/forum"}
-      ]}), Discord.clearActivity()
-    ];`;
-  guest("load_package", JSON.stringify({
-    mode: "client", entry, modules: { [entry]: source }, definitions: [],
-  }), 8);
-  expect(guest("evaluate", "globalThis.__ready", 1)).toBe("true");
-  expect(guest("evaluate", "invite()", 1)).toBe("false");
-  expect(requests.pop()).toEqual({ op: "discord", action: "invite", code: "sample" });
-  for (let turn = 0; turn < 2; turn++) {
-    requests.length = 0;
-    expect(JSON.parse(guest("evaluate", "activity()", 4))).toEqual([false, false, false, false]);
-    expect(requests).toEqual([
-      { op: "discord", action: "available" },
-      { op: "discord", action: "connected" },
-      { op: "discord", action: "set", activity: { details: "Visiting", buttons: [
-        {label:"Game",url:"https://example.com/game"},
-        {label:"Community",url:"https://example.org/forum"}
-      ] } },
-      { op: "discord", action: "clear" },
-    ]);
+  }, (id, op) => { resumed.push(id); return op(); });
+  run("load_package", load, 8);
+  for (let i = 0; i < 2; i++) {
+    run("deliver", JSON.stringify({type:"ModMessageReceived", request_id:null}), 2);
+    await Promise.resolve();
   }
-  expect(() => guest("evaluate", "activity()", 3)).toThrow("call budget exhausted");
-  expect(create()("evaluate", "2 + 2", 1)).toBe("4");
+  expect(calls).toEqual([false,false,false,false]);
+  expect(resumed).toEqual(["game","game"]);
+  expect(() => guest(({ Discord }) => Discord.available)("load_package", load, 0)).toThrow("budget");
 });
 
 test("pointer mode retains auxiliary drags without creating brush clicks", () => {

@@ -69,6 +69,19 @@ impl WebSimulation {
         Ok(())
     }
 
+    /// Run a synchronous SDK operation from a browser event or promise continuation.
+    pub fn with_script<R>(&mut self, id: &str, run: impl FnOnce() -> R) -> Result<R> {
+        let s = &mut self.simulation;
+        ensure!(
+            !s.stopped() && s.script_host.is_ready(id),
+            "inactive web script"
+        );
+        Ok(whatever_script_vm::SimulationRuntime::with_web_host(
+            &mut |op| s.script_operation(id, op),
+            run,
+        ))
+    }
+
     pub fn input(&mut self, update: impl FnOnce(&mut RuntimeInput)) -> Result<()> {
         let mut input = self
             .simulation

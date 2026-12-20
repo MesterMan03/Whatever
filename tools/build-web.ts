@@ -10,18 +10,18 @@ const output = join(target, "web-player");
 const environment = { ...process.env };
 const version = checkVersions();
 const siteFiles = ["index.html", "player.js", "input.js", "audio.js", "guest.js"];
-const kitFiles = [...siteFiles, "whatever.js", "whatever_bg.wasm", "guest.wasm", "LICENSE.txt"];
+const kitFiles = [...siteFiles, "whatever.js", "whatever_bg.wasm", "browser.js", "LICENSE.txt"];
 const stamp = join(output, "sources.sha256");
 
 function sourceFingerprint(): string {
   const files = [
     ".cargo/config.toml", "Cargo.toml", "Cargo.lock", "LICENSE", "package.json", "bun.lock", "tsconfig.json",
     "runtime/package.json", "runtime/tsconfig.dts.json", "runtime/tsconfig.json",
-    "runtime/guest/Cargo.toml", "runtime/guest/Cargo.lock", "runtime/guest/polyfills.js",
-    "tools/build-web.ts", "tools/build-script-assets.ts", "tools/build-script-guest.ts",
+    "runtime/guest/polyfills.js",
+    "tools/build-web.ts", "tools/build-script-assets.ts",
     "tools/check-versions.ts",
   ];
-  // Cover the browser SDK, guest and local Rust dependencies. Generated files are outputs.
+  // Cover the browser SDK, module loader and local Rust dependencies. Generated files are outputs.
   function addTree(directory: string) {
     for (const entry of readdirSync(join(root, directory), { withFileTypes: true })) {
       const path = directory + "/" + entry.name;
@@ -30,7 +30,7 @@ function sourceFingerprint(): string {
     }
   }
   for (const directory of [
-    "runtime/src", "runtime/compiler", "runtime/embedded", "runtime/guest/src",
+    "runtime/src", "runtime/compiler", "runtime/embedded",
     "player/web", "engine", "platform", "script-vm", "orchestra",
   ]) addTree(directory);
   const hash = createHash("sha256");
@@ -81,7 +81,7 @@ if (process.platform === "win32") {
 
 console.error(`Building Whatever Web ${version} runtime…`);
 run(process.execPath, ["run", "build:runtime"]);
-run(process.execPath, ["tools/build-script-guest.ts", "--browser"]);
+
 run("cargo", ["build", "--locked", "--release", "--target", "wasm32-unknown-unknown", "-p", "whatever-web-player"]);
 if (sourceFingerprint() !== fingerprint) throw Error("Web runtime sources changed during the build. Retry the export.");
 mkdirSync(output, { recursive: true });
@@ -93,7 +93,22 @@ run(bindgen, [
 for (const name of siteFiles) {
   copyFileSync(join(root, "player/web/site", name), join(output, name));
 }
-copyFileSync(join(root, "target/web-guest/guest.wasm"), join(output, "guest.wasm"));
+// Give each mod a private SDK closure. The browser compiles these functions
+// once, and the page's actual globals and built-in codecs stay untouched.
+const read = (file: string) => readFileSync(join(root, file), "utf8");
+writeFileSync(join(output, "browser.js"), `export function createRuntime(native) {
+  const globalThis = {};
+  ${read("runtime/guest/polyfills.js")}
+  const { Buffer, setTimeout, clearTimeout, setInterval, clearInterval } = globalThis;
+  const sdk = () => {
+    const module = { exports: {} };
+    ${read("runtime/guest/generated/api-jsc.js")}
+    return module.exports;
+  };
+  ${read("script-vm/src/runtime/shared.js")}
+  return { api, Buffer, createLoader };
+}
+`);
 writeFileSync(join(output, "LICENSE.txt"), [
   readFileSync(join(root, "LICENSE"), "utf8"),
   readFileSync(join(root, "engine/resources/RUNTIME-LICENSES.md"), "utf8"),

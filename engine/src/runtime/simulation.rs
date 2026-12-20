@@ -134,6 +134,9 @@ impl Simulation {
         } else {
             crate::project::ScriptVm::Wasm
         };
+        #[cfg(target_arch = "wasm32")]
+        tracing::info!("Script runtime: browser JavaScript");
+        #[cfg(not(target_arch = "wasm32"))]
         tracing::info!(
             script_vm = active.id(),
             "Script runtime: {}",
@@ -857,116 +860,7 @@ impl Simulation {
             .context("runtime already executing")?;
         let messages = self.script_host.take_messages(id);
         let mut sample = self.profile.start().map(|_| ScriptSample::new(id));
-        let mut dispatch = |operation| -> anyhow::Result<HostReply> {
-            let HostRequest::Json(mut request) = operation else {
-                return self.typed_call(id, operation).map(HostReply::Bytes);
-            };
-            if request["op"] == "graphics" {
-                let available = self.mode == RuntimeMode::Client;
-                if request["action"] == "available" {
-                    return Ok(HostReply::Json(available.into()));
-                }
-                anyhow::ensure!(available, "graphics requires a client");
-                #[cfg(not(target_arch = "wasm32"))]
-                if matches!(request["action"].as_str(), Some("exportPng" | "pngStatus")) {
-                    let result =
-                        self.world
-                            .graphics
-                            .png_command(&self.meta.game.id, id, request)?;
-                    if result.is_null() {
-                        self.changed = true;
-                    }
-                    return Ok(HostReply::Json(result));
-                }
-                let trusted = matches!(
-                    self.shared.script_vm.get(),
-                    Some(crate::project::ScriptVm::JscTrusted)
-                );
-                if request["action"] == "memoryUsage" {
-                    return Ok(HostReply::Json(
-                        self.world.graphics.memory_usage(id, trusted),
-                    ));
-                }
-                let result = self.world.graphics.command_with_manifest(
-                    id,
-                    self.registry.get(id),
-                    self.vfs.as_ref(),
-                    request,
-                    trusted,
-                )?;
-                self.changed = true;
-                return Ok(HostReply::Json(result));
-            }
-            if request["op"] == "orchestra" {
-                #[cfg(not(target_arch = "wasm32"))]
-                {
-                    let script = self.script_host.scripts.get(id).context("unknown script")?;
-                    return self
-                        .orchestra
-                        .call(id, &script.package, script.mode.to_string(), request)
-                        .map(HostReply::Json);
-                }
-                #[cfg(target_arch = "wasm32")]
-                return Ok(HostReply::Json(
-                    serde_json::json!({"available": false, "musicians": 0}),
-                ));
-            }
-            if request["op"] == "game_services" {
-                return Ok(HostReply::Json(self.services.call(
-                    id,
-                    &request,
-                    &mut self.link_gesture,
-                )));
-            }
-            if request["op"] == "discord" {
-                if request["action"] == "invite" {
-                    let sent = crate::discord::invite(
-                        id,
-                        request["code"].as_str().unwrap_or_default(),
-                        &mut self.link_gesture,
-                        NativePlatform::open_link,
-                    );
-                    return Ok(HostReply::Json(serde_json::Value::Bool(sent)));
-                }
-                return self.discord.call(id, &request).map(HostReply::Json);
-            }
-            if request["op"] == "microphone" {
-                return self.microphone.call(id, &request).map(HostReply::Json);
-            }
-            if request["op"] == "command" {
-                let message: ScriptMessage = serde_json::from_value(request["message"].take())?;
-                // Only removal calls need the exact set of affected lifecycle bindings.
-                let removed = match &message {
-                    ScriptMessage::EntityDestroy { entity_id }
-                        if request["track_removal"] == true =>
-                    {
-                        EntityId::parse(entity_id).map(|root| {
-                            self.world
-                                .hierarchy([root])
-                                .into_iter()
-                                .map(|e| e.to_string())
-                                .collect::<Vec<_>>()
-                        })
-                    }
-                    ScriptMessage::ComponentRemove { entity_id, .. }
-                        if request["track_removal"] == true =>
-                    {
-                        EntityId::parse(entity_id).map(|e| vec![e.to_string()])
-                    }
-                    _ => None,
-                };
-                self.command_count += 1;
-                self.message(id.into(), message);
-                let messages = self.script_host.take_messages(id);
-                let value = if let Some(removed) = removed {
-                    serde_json::json!({"removed":removed,"messages":messages})
-                } else {
-                    serde_json::to_value(messages)?
-                };
-                return Ok(HostReply::Json(value));
-            }
-            self.script_query(&request).map(HostReply::Json)
-        };
+        let mut dispatch = |operation| self.script_operation(id, operation);
         let mut handler = |operation| -> anyhow::Result<HostReply> {
             if let HostRequest::Json(ref request) = operation
                 && request["op"] == "profile_scope"
@@ -997,6 +891,7 @@ impl Simulation {
         let result = (|| -> anyhow::Result<()> {
             if let Some(package) = package {
                 runtime.scoped_calls(id, "load_package", &package, &mut handler)?;
+                #[cfg(not(target_arch = "wasm32"))]
                 runtime.scoped_calls(id,"evaluate","if(globalThis.__bootError)throw new Error(__bootError); if(!globalThis.__ready)throw new Error('Module initialization did not complete'); null",&mut handler)?;
             }
             for message in messages {
@@ -1025,6 +920,117 @@ impl Simulation {
             script.booted = true;
         }
         result
+    }
+
+    fn script_operation(&mut self, id: &str, operation: HostRequest) -> anyhow::Result<HostReply> {
+        let HostRequest::Json(mut request) = operation else {
+            return self.typed_call(id, operation).map(HostReply::Bytes);
+        };
+        if request["op"] == "graphics" {
+            let available = self.mode == RuntimeMode::Client;
+            if request["action"] == "available" {
+                return Ok(HostReply::Json(available.into()));
+            }
+            anyhow::ensure!(available, "graphics requires a client");
+            #[cfg(not(target_arch = "wasm32"))]
+            if matches!(request["action"].as_str(), Some("exportPng" | "pngStatus")) {
+                let result =
+                    self.world
+                        .graphics
+                        .png_command(&self.meta.game.id, id, request)?;
+                if result.is_null() {
+                    self.changed = true;
+                }
+                return Ok(HostReply::Json(result));
+            }
+            let trusted = matches!(
+                self.shared.script_vm.get(),
+                Some(crate::project::ScriptVm::JscTrusted)
+            );
+            if request["action"] == "memoryUsage" {
+                return Ok(HostReply::Json(
+                    self.world.graphics.memory_usage(id, trusted),
+                ));
+            }
+            let result = self.world.graphics.command_with_manifest(
+                id,
+                self.registry.get(id),
+                self.vfs.as_ref(),
+                request,
+                trusted,
+            )?;
+            self.changed = true;
+            return Ok(HostReply::Json(result));
+        }
+        if request["op"] == "orchestra" {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let script = self.script_host.scripts.get(id).context("unknown script")?;
+                return self
+                    .orchestra
+                    .call(id, &script.package, script.mode.to_string(), request)
+                    .map(HostReply::Json);
+            }
+            #[cfg(target_arch = "wasm32")]
+            return Ok(HostReply::Json(
+                serde_json::json!({"available": false, "musicians": 0}),
+            ));
+        }
+        if request["op"] == "game_services" {
+            return Ok(HostReply::Json(self.services.call(
+                id,
+                &request,
+                &mut self.link_gesture,
+            )));
+        }
+        if request["op"] == "discord" {
+            if request["action"] == "invite" {
+                let sent = crate::discord::invite(
+                    id,
+                    request["code"].as_str().unwrap_or_default(),
+                    &mut self.link_gesture,
+                    NativePlatform::open_link,
+                );
+                return Ok(HostReply::Json(serde_json::Value::Bool(sent)));
+            }
+            return self.discord.call(id, &request).map(HostReply::Json);
+        }
+        if request["op"] == "microphone" {
+            return self.microphone.call(id, &request).map(HostReply::Json);
+        }
+        if request["op"] == "command" {
+            let message: ScriptMessage = serde_json::from_value(request["message"].take())?;
+            // Only removal calls need the exact set of affected lifecycle bindings.
+            let removed = match &message {
+                ScriptMessage::EntityDestroy { entity_id }
+                    if request["track_removal"] == true =>
+                {
+                    EntityId::parse(entity_id).map(|root| {
+                        self.world
+                            .hierarchy([root])
+                            .into_iter()
+                            .map(|e| e.to_string())
+                            .collect::<Vec<_>>()
+                    })
+                }
+                ScriptMessage::ComponentRemove { entity_id, .. }
+                    if request["track_removal"] == true =>
+                {
+                    EntityId::parse(entity_id).map(|e| vec![e.to_string()])
+                }
+                _ => None,
+            };
+            self.command_count += 1;
+            self.message(id.into(), message);
+            let messages = self.script_host.take_messages(id);
+            let value = if let Some(removed) = removed {
+                serde_json::json!({"removed":removed,"messages":messages})
+            } else {
+                serde_json::to_value(messages)?
+            };
+            return Ok(HostReply::Json(value));
+        }
+        self.script_query(&request).map(HostReply::Json)
     }
 
     fn script_query(&mut self, request: &serde_json::Value) -> anyhow::Result<serde_json::Value> {

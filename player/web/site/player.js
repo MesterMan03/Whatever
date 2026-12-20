@@ -1,4 +1,5 @@
 import init, * as engine from "./whatever.js";
+import { scripts } from "./scripts.js";
 import { guestFactory } from "./guest.js";
 import { createAudio } from "./audio.js";
 import { controls, rumble } from "./input.js";
@@ -158,14 +159,12 @@ async function start() {
     return bytes;
   }
   stage("Downloading game content");
-  const [game, guest] = await Promise.all([
+  const [game] = await Promise.all([
     download(),
-    load("guest.wasm").then(async response => response.headers.get("content-type") === "application/wasm"
-      ? WebAssembly.compileStreaming(response) : WebAssembly.compile(await response.arrayBuffer())),
     load("whatever_bg.wasm").then(response => init({ module_or_path: response })),
   ]);
   globalThis.WhateverWeb = {
-    createGuest: guestFactory(guest, engine),
+    createGuest: guestFactory(scripts, engine, (id, run) => player.withScript(id, run)),
     decodeAudio: sound.decodeAudio,
     audio: sound.audio,
     storage: createStorage(),

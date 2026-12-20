@@ -1,6 +1,5 @@
-//! The browser instantiates the same engine-owned QuickJS module per mod.
-//! Guest memory never aliases the engine heap. The JS adapter checks the
-//! buffer ranges and accounts for typed calls before crossing this boundary.
+//! Each packaged mod gets a browser JS module graph and SDK instance.
+//! Only the engine and renderer run inside the WebAssembly module.
 use super::{
     EmbeddedLimits, EmbeddedRuntime, HOST, HostReply, HostRequest, HostResponse, MAX_BUFFER,
     valid_mod_id,
@@ -17,7 +16,7 @@ pub(super) struct Guest {
 #[wasm_bindgen]
 extern "C" {
     #[wasm_bindgen(catch, js_namespace = WhateverWeb, js_name = createGuest)]
-    fn create_guest() -> Result<js_sys::Function, JsValue>;
+    fn create_guest(id: &str) -> Result<js_sys::Function, JsValue>;
 }
 
 fn javascript_error(v: JsValue) -> anyhow::Error {
@@ -46,7 +45,7 @@ impl EmbeddedRuntime {
             "invalid script input"
         );
         if !self.guests.contains_key(id) {
-            let run = create_guest().map_err(javascript_error)?;
+            let run = create_guest(id).map_err(javascript_error)?;
             self.guests.insert(
                 id.to_owned(),
                 Guest {
@@ -66,11 +65,7 @@ impl EmbeddedRuntime {
                 &(self.limits.calls_per_turn as u32).into(),
             )
             .map_err(javascript_error)
-            .and_then(|v| {
-                Ok(serde_json::from_str(
-                    &v.as_string().context("missing VM response")?,
-                )?)
-            });
+            .map(|_| Value::Null);
         guest.faulted = result.is_err();
         result
     }
@@ -82,13 +77,13 @@ fn dispatch(request: HostRequest) -> Result<HostReply> {
 }
 
 #[wasm_bindgen(js_name = webHostJson)]
-pub fn web_host_json(bytes: &[u8], now: f64, size: u32) -> Result<Vec<u8>, JsError> {
+pub fn web_host_json(bytes: &[u8], now: f64) -> Result<Vec<u8>, JsError> {
     let op: Value = serde_json::from_slice(bytes)?;
     let result = match op["op"].as_str() {
         Some("clock") => Ok(HostReply::Json(json!(now))),
         Some("memory") => Ok(HostReply::Json(
-            json!({"backend":"wasm","linearMemoryBytes":size,
-            "heapUsedBytes":null,"heapCapacityBytes":null,"heap_used":size,"rss":size}),
+            json!({"backend":"browser","linearMemoryBytes":null,
+            "heapUsedBytes":null,"heapCapacityBytes":null,"heap_used":0,"rss":0}),
         )),
         _ => dispatch(HostRequest::Json(op)),
     };

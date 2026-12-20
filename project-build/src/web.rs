@@ -17,9 +17,10 @@ const PLAYER: &[&str] = &[
     "input.js",
     "whatever.js",
     "whatever_bg.wasm",
-    "guest.wasm",
+    "browser.js",
     "LICENSE.txt",
 ];
+const SCRIPTS: &str = "scripts.js";
 const GAME: &str = "game.bundle";
 
 fn runtime(
@@ -48,7 +49,7 @@ fn runtime(
         .map(PathBuf::from)
         .unwrap_or_else(|| source.join("target"));
     let target = std::path::absolute(target)?;
-    // The generated SDK and browser guest are shared across Cargo target directories.
+    // The generated SDK and browser modules are shared across Cargo target directories.
     // Hold the checkout lock until the export has copied the runtime kit.
     let shared_target = source.join("target");
     fs::create_dir_all(&shared_target)?;
@@ -167,8 +168,8 @@ pub(super) fn export(
     let stage = Stage(stage);
     let site = stage.0.join("site");
     fs::create_dir(&site)?;
-    progress("Compiling client scripts for QuickJS and packing mounted assets…".into());
-    project::write_web_bundle(project, &site.join(GAME))?;
+    progress("Compiling client scripts for the browser and packing mounted assets…".into());
+    project::write_web_bundle(project, &site.join(GAME), &site.join(SCRIPTS))?;
     for name in PLAYER {
         fs::copy(runtime.join(name), site.join(name))?;
     }
@@ -184,7 +185,7 @@ pub(super) fn export(
     let upload = format!("{id}-web.zip");
     let mut zip = ZipWriter::new(BufWriter::new(fs::File::create_new(stage.0.join(&upload))?));
     let mut size = 0;
-    for name in PLAYER.iter().copied().chain([GAME, "icon.png"]) {
+    for name in PLAYER.iter().copied().chain([GAME, SCRIPTS, "icon.png"]) {
         let mut file = fs::File::open(site.join(name))?;
         let length = file.metadata()?.len();
         size += length;
@@ -212,7 +213,7 @@ pub(super) fn export(
         stage.0.join("build.json"),
         serde_json::to_vec_pretty(&serde_json::json!({
             "target":"web","id":id,"build_number":project.build_number(),"version":project.build.version,"name":project.name,
-            "engine":env!("CARGO_PKG_VERSION"),"script_vm":"wasm","entry":"site/index.html","upload":upload
+            "engine":env!("CARGO_PKG_VERSION"),"script_vm":"browser","entry":"site/index.html","upload":upload
         }))?,
     )?;
     project::publish(&stage.0, &destination)?;

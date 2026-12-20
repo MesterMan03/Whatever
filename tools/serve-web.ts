@@ -8,7 +8,7 @@ const root = resolve(folder);
 const site = existsSync(join(root, "site/index.html")) ? join(root, "site") : root;
 const port = Number(portText);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error("Invalid port");
-const files = new Set<string>([...webRuntimeFiles,"game.bundle"]);
+const files = new Set<string>([...webRuntimeFiles,"game.bundle","scripts.js","icon.png"]);
 for (const name of files) {
   if (!existsSync(join(site, name))) throw Error("Missing web export file " + name);
 }

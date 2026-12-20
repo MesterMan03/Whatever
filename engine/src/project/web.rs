@@ -29,7 +29,11 @@ struct WebMod {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub fn write_web_bundle(project: &super::Project, output: &std::path::Path) -> Result<()> {
+pub fn write_web_bundle(
+    project: &super::Project,
+    output: &std::path::Path,
+    scripts: &std::path::Path,
+) -> Result<()> {
     use std::{
         fs,
         io::{BufWriter, Write},
@@ -50,6 +54,10 @@ pub fn write_web_bundle(project: &super::Project, output: &std::path::Path) -> R
         tick_rate: GameMeta::default().game.tick_rate,
         mods: Vec::new(),
     };
+    // Emit ordinary JS functions at export time. No source evaluation or
+    // runtime compiler is required, even under a restrictive script CSP.
+    let mut js = BufWriter::new(fs::File::create_new(scripts)?);
+    writeln!(js, "export const scripts = Object.create(null);")?;
     let mut remaining = MAX_EXPANDED;
     let mut zip = ZipWriter::new(BufWriter::new(fs::File::create_new(output)?));
     let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
@@ -61,7 +69,7 @@ pub fn write_web_bundle(project: &super::Project, output: &std::path::Path) -> R
                 .game
                 .tick_rate;
         }
-        let script = if loaded
+        let mut script = if loaded
             .manifest
             .script
             .as_ref()
@@ -69,12 +77,34 @@ pub fn write_web_bundle(project: &super::Project, output: &std::path::Path) -> R
             .is_some()
         {
             Some(
-                crate::script::compile_with_packs(&registry, owner, false, None)
+                crate::script::compile_with_packs(&registry, owner, true, None)
                     .with_context(|| format!("compiling {owner} for the web player"))?,
             )
         } else {
             None
         };
+        if let Some(package) = &mut script {
+            let id = serde_json::to_string(owner)?;
+            writeln!(js, "scripts[{id}] = Object.create(null);")?;
+            for (name, source) in &mut package.modules {
+                let key = serde_json::to_string(name)?;
+                remaining = remaining
+                    .checked_sub(source.len() as u64)
+                    .context("expanded web package exceeds 512 MiB")?;
+                writeln!(js, "scripts[{id}][{key}] = function(System, Buffer) {{")?;
+                // Remove only the compiler's trailing source label. A matching
+                // line inside a template literal is authored data.
+                let label = format!("\n//# sourceURL={owner}://{name}");
+                let code = source.strip_suffix(&label).unwrap_or(source);
+                let code = code
+                    .strip_prefix("#!")
+                    .and_then(|s| s.split_once('\n'))
+                    .map_or(code, |(_, rest)| rest);
+                writeln!(js, "{code}\n}};")?;
+                // Retain module names for entry and dependency validation.
+                source.clear();
+            }
+        }
         bundle.mods.push(WebMod {
             manifest: fs::read_to_string(loaded.root.join("mod.toml"))?,
             script,
@@ -102,6 +132,7 @@ pub fn write_web_bundle(project: &super::Project, output: &std::path::Path) -> R
             zip.write_all(&data)?;
         }
     }
+    js.flush()?;
     zip.start_file("web.json", options)?;
     let data = serde_json::to_vec(&bundle)?;
     ensure!(

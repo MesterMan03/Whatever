@@ -220,6 +220,15 @@ impl SimulationRuntime {
         None
     }
 
+    /// Browser promises and DOM callbacks may resume between simulation ticks.
+    #[cfg(target_arch = "wasm32")]
+    pub fn with_web_host<R>(
+        handler: &mut dyn FnMut(HostRequest) -> anyhow::Result<HostReply>,
+        run: impl FnOnce() -> R,
+    ) -> R {
+        HOST.set(handler, run)
+    }
+
     pub fn scoped_calls(
         &mut self,
         mod_id: &str,
@@ -228,6 +237,7 @@ impl SimulationRuntime {
         handler: &mut dyn FnMut(HostRequest) -> anyhow::Result<HostReply>,
     ) -> anyhow::Result<Value> {
         match &mut self.0 {
+            #[cfg(not(target_arch = "wasm32"))]
             Backend::Wasm(vm) if export == "deliver" => vm.scoped_calls(
                 mod_id,
                 "evaluate",
