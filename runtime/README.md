@@ -553,6 +553,7 @@ Tick failures and budget traps stop the affected VM. Healthy mods and engine shu
 ## Entity lifecycle and startup scenes
 
 - `Entity.clone(options?: CloneOptions): Entity`
+- `Entity.setInterpolation(enabled: boolean): this` controls presentation interpolation of the local transform. Defaults to true.
 - `Entity.setEnabled(enabled: boolean): this`
 - `Entity.getEnabled(): boolean`
 - `Scene.initialScene(): LoadedScene | null`

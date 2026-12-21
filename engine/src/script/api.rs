@@ -77,6 +77,7 @@ pub fn dispatch(mod_id: &str, msg: ScriptMessage, ctx: EngineContext) -> Dispatc
         } => entity_id == "default:physics_world" || uses_default(data),
         ScriptMessage::ComponentRemove { entity_id, .. }
         | ScriptMessage::EntityClone { entity_id, .. }
+        | ScriptMessage::EntitySetInterpolation { entity_id, .. }
         | ScriptMessage::EntitySetEnabled { entity_id, .. }
         | ScriptMessage::EntityTagAdd { entity_id, .. }
         | ScriptMessage::EntityTagRemove { entity_id, .. }
@@ -490,6 +491,17 @@ pub fn dispatch(mod_id: &str, msg: ScriptMessage, ctx: EngineContext) -> Dispatc
         }
 
         // --- Entity management -----------------------------------------------
+        ScriptMessage::EntitySetInterpolation { entity_id, enabled } => {
+            if let Some(id) = resolve_entity(&entity_id)
+                && world.allocator.live_id(id.index) == Some(id)
+            {
+                if enabled {
+                    world.latest_poses.remove(&id.index);
+                } else {
+                    world.latest_poses.insert(id.index);
+                }
+            }
+        }
         ScriptMessage::EntitySetEnabled { entity_id, enabled } => {
             if let Some(id) = resolve_entity(&entity_id) {
                 if world.enabled(&id) == enabled {

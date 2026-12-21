@@ -202,6 +202,11 @@ impl MotionHistory {
         let mut poses = Poses::new(world);
         let mut activity = Activity::new(world);
         for (&idx, t) in &world.transforms {
+            // Omit both endpoints, so a change of mode also breaks continuity
+            // when a late fixed update would otherwise reach into an older pair.
+            if !world.latest_poses.is_empty() && world.latest_poses.contains(&idx) {
+                continue;
+            }
             let Some(id) = world.allocator.live_id(idx) else {
                 continue;
             };
@@ -439,6 +444,45 @@ mod tests {
             history.sample(&world, at + Duration::from_secs(2))[&rig.index].position[0],
             10.0
         );
+    }
+    #[test]
+    fn latest_pose_tracks_custom_buffers_without_disabling_other_interpolation() {
+        let mut world = World::new();
+        let camera = world.create_entity();
+        let actor = world.create_entity();
+        let mut motion = MotionHistory::default();
+        let start = Instant::now();
+        for n in 0..=4 {
+            if n == 1 {
+                world.latest_poses.insert(camera.index);
+            }
+            if n == 3 {
+                world.latest_poses.remove(&camera.index);
+            }
+            for id in [camera, actor] {
+                world.transforms.insert(
+                    id.index,
+                    Transform {
+                        position: [n as f32, 0., 0.],
+                        ..Default::default()
+                    },
+                );
+            }
+            let now = start + Duration::from_millis(n * 20);
+            motion.capture(&world, Some(camera), now);
+            if n == 0 {
+                continue;
+            }
+            let sampled = motion.sample(&world, now + Duration::from_millis(10));
+            assert_eq!(sampled[&actor.index].position[0], n as f32 - 0.5);
+            assert_eq!(
+                sampled[&camera.index].position[0],
+                if n == 4 { 3.5 } else { n as f32 }
+            );
+        }
+        world.latest_poses.insert(camera.index);
+        world.destroy_entity(camera);
+        assert!(world.latest_poses.is_empty());
     }
     #[test]
     fn a_slow_renderer_still_receives_adjacent_tick_poses() {

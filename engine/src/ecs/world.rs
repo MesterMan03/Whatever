@@ -86,6 +86,9 @@ pub struct World {
     pub disabled: std::collections::HashSet<u32>,
     pub rigid_body_states: HashMap<u32, super::RigidBodyState>,
     pub allocator: EntityAllocator,
+    /// Local transforms synchronized with script-owned per-tick render buffers.
+    #[serde(skip)]
+    pub(crate) latest_poses: std::collections::HashSet<u32>,
     pub transforms: HashMap<u32, Transform>,
     pub sprite_renderers: HashMap<u32, SpriteRenderer>,
     pub text_renderers: HashMap<u32, TextRenderer>,
@@ -121,6 +124,7 @@ impl World {
             parents: self.parents.clone(),
             children: self.children.clone(),
             names: self.names.clone(),
+            latest_poses: self.latest_poses.clone(),
             transforms: self.transforms.clone(),
             sprite_renderers: self.sprite_renderers.clone(),
             text_renderers: self.text_renderers.clone(),
@@ -152,6 +156,7 @@ impl World {
             disabled: Default::default(),
             rigid_body_states: HashMap::new(),
             allocator: EntityAllocator::new(),
+            latest_poses: Default::default(),
             transforms: HashMap::new(),
             sprite_renderers: HashMap::new(),
             text_renderers: HashMap::new(),
@@ -363,6 +368,7 @@ impl World {
             }
             self.names.remove(&idx);
             self.tags.remove(&idx);
+            self.latest_poses.remove(&idx);
             self.transforms.remove(&idx);
             self.rigid_body_states.remove(&idx);
             self.sprite_renderers.remove(&idx);

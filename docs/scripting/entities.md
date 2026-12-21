@@ -136,6 +136,12 @@ metadata containing `enabled` and inherited `active` flags. Disabled ancestors m
 their descendants inactive: no rendering, lighting, camera or physics simulation.
 Mod tick callbacks are global; they continue running, so scripts can enable entities.
 
+Local transforms normally interpolate between simulation updates. Call
+`entity.setInterpolation(false)` for a camera or mesh that must match script
+graphics buffers written on the latest tick. Each ancestor keeps its own
+policy. The setting is transient, applies only to presentation and resets
+for new entities. Call `setInterpolation(true)` to resume smoothing.
+
 Component queries omit inactive entities. Direct component reads and scene-local lookups still access disabled templates.
 
 For bulk movement see [position batches](queries.md).

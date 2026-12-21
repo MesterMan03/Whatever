@@ -1210,6 +1210,11 @@ export class Entity {
     });
     return new Entity(response.entity_id);
   }
+  /** Use false to present the latest local transform alongside per-tick graphics buffers. */
+  setInterpolation(enabled: boolean): this {
+    _send({ type: "EntitySetInterpolation", entity_id: this._entityId, enabled });
+    return this;
+  }
   setEnabled(enabled: boolean): this {
     _send({ type: "EntitySetEnabled", entity_id: this._entityId, enabled });
     return this;

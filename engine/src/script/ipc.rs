@@ -426,6 +426,10 @@ pub enum ScriptMessage {
         recursive: bool,
         enabled: Option<bool>,
     },
+    EntitySetInterpolation {
+        entity_id: String,
+        enabled: bool,
+    },
     EntitySetEnabled {
         entity_id: String,
         enabled: bool,
