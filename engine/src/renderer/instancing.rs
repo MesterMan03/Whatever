@@ -32,6 +32,7 @@ pub(super) struct Instance {
     rotation: [f32; 4],
     position: [f32; 3],
     scale: [f32; 3],
+    data: [f32; 4],
 }
 
 impl From<&Transform> for Instance {
@@ -40,12 +41,13 @@ impl From<&Transform> for Instance {
             rotation: t.rotation,
             position: t.position,
             scale: t.scale,
+            data: [0.; 4],
         }
     }
 }
 impl Instance {
-    const ATTRIBUTES: [wgpu::VertexAttribute; 3] =
-        wgpu::vertex_attr_array![4=>Float32x4,5=>Float32x3,6=>Float32x3];
+    const ATTRIBUTES: [wgpu::VertexAttribute; 4] =
+        wgpu::vertex_attr_array![4=>Float32x4,5=>Float32x3,6=>Float32x3,7=>Float32x4];
     pub fn desc() -> wgpu::VertexBufferLayout<'static> {
         wgpu::VertexBufferLayout {
             array_stride: size_of::<Self>() as u64,
@@ -146,7 +148,10 @@ impl InstanceStream {
         for draw in &mut draws {
             if draw.mesh.mode != Mode::Cpu {
                 let first = u32::try_from(self.data.len())?;
-                self.data.push(Instance::from(&draw.mesh.transform));
+                self.data.push(Instance {
+                    data: draw.mesh.instance_data,
+                    ..Instance::from(&draw.mesh.transform)
+                });
                 draw.instances = first
                     ..first
                         .checked_add(1)
@@ -218,6 +223,9 @@ mod tests {
             Mode::from_source(b"@vertex\n// whatever:instanced"),
             Mode::Cpu
         );
-        assert_eq!(size_of::<Instance>(), 40);
+        assert_eq!(size_of::<Instance>(), 56);
+        assert_eq!(Instance::ATTRIBUTES[3].shader_location, 7);
+        assert_eq!(Instance::ATTRIBUTES[3].offset, 40);
+        assert_eq!(Instance::from(&Transform::default()).data, [0.; 4]);
     }
 }

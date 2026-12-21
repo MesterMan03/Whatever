@@ -83,6 +83,7 @@ fn caster_stamp(casts: bool) -> u64 {
 }
 
 pub struct MeshDrawable {
+    pub(super) instance_data: [f32; 4],
     pub(super) reflection: planar::Kind,
     pub(super) receiver: Option<Box<planar::Receiver>>,
     pub(super) revision: u64,
@@ -363,6 +364,7 @@ impl Scene {
                     self.pending_reflection_meshes.insert(entity_idx);
                 }
             }
+            drawable.instance_data = mesh_renderer.instance_data.unwrap_or_default();
             if drawable.feed != mesh_renderer.camera_feed {
                 drawable.feed.clone_from(&mesh_renderer.camera_feed);
                 drawable.feed_material = None;
@@ -546,6 +548,7 @@ impl Scene {
         self.entity_meshes.insert(
             entity_idx,
             MeshDrawable {
+                instance_data: mesh_renderer.instance_data.unwrap_or_default(),
                 reflection,
                 receiver,
                 geometry: cached.geometry.clone(),

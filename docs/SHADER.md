@@ -139,6 +139,12 @@ and no fragment depth changes. Keep foliage cutouts, contact shadows, alpha
 blending and other partial coverage on a separate material. Measure before
 and after since the extra vertex and index work can outweigh the saving.
 
+For per-instance values, optionally declare `@location(7) params: vec4f`
+inside `VertexInput`. The renderer supplies `MeshRenderer.instanceData` or
+zeroes. Geometry, material and pipeline batching are unaffected. This input
+requires the instanced path. A shader that must also support CPU mode can
+use a separate input struct without location 7 for its fallback.
+
 Keep `vs_main` as a fallback and move its body into `mesh_vertex`. Both paths
 hand that function world-space positions and normals. The following complete
 shader colors an opaque mesh by its world-space normal.

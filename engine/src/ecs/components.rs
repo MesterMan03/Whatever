@@ -239,6 +239,13 @@ pub struct MeshRenderer {
     pub mesh: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub geometry: Option<std::sync::Arc<MeshGeometry>>,
+    /// Four per-draw parameters at location 7 for opt-in instanced mesh shaders.
+    #[serde(
+        default,
+        rename = "instanceData",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub instance_data: Option<[f32; 4]>,
     /// Opt in immovable shadow casters for offline light volumes.
     #[serde(default, rename = "bakeOccluder")]
     pub bake_occluder: bool,

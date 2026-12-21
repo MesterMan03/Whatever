@@ -25,6 +25,12 @@ Sprites are rendered on the XZ plane; the Y axis is up. A sprite becomes visible
 
 ## `BuiltInComponents.MeshRenderer`
 
+For instanced shaders, pass `instanceData: [r, g, b, roughness]` or any four
+numbers to the component or `Scene.spawnMesh`. Read this optional data in
+`VertexInput` at `@location(7)` as `vec4f`. It defaults to four zeroes. A
+shader defines the meaning of the values. Updating them reuses GPU mesh
+buffers and materials. See [shader instancing](../SHADER.md).
+
 ### Procedural meshes
 
 Set `geometry` on a `BuiltInComponents.MeshRenderer` to supply local-space triangles. It takes precedence over `mesh` and `scene`. The existing entity transform, material shader, texture override, live lighting and visibility rules still apply. Replace the complete geometry in one edit when the shape changes. Use `entity.hasComponent("core:mesh_renderer")` to check presence without copying vertex data into the script. Clear it to return to a supplied file. Offline light baking uses file assets.

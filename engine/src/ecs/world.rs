@@ -766,6 +766,7 @@ mod presentation_tests {
         world.mesh_renderers.insert(
             id.index,
             MeshRenderer {
+                instance_data: None,
                 mesh: "demo://door.glb".into(),
                 geometry: None,
                 shader: "demo://door.wgsl".into(),

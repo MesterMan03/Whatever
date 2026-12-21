@@ -352,6 +352,8 @@ Prefer direct field access on built-in components. Individual scalar, text and a
 
 ### `BuiltInComponents.MeshRenderer`
 
+- `instanceData?: [number, number, number, number]` — optional instanced shader input at location 7
+
 - `entity.hasComponent("core:mesh_renderer")` checks presence without reading the mesh
 
 - `geometry?: BuiltInComponents.MeshGeometry` for [inline indexed triangles](../docs/scripting/renderers.md#procedural-meshes)

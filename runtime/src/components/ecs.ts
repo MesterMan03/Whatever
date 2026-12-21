@@ -360,6 +360,8 @@ export namespace BuiltInComponents {
     mesh: string;
     /** Local indexed triangles, for small procedural objects. */
     geometry?: MeshGeometry;
+    /** Optional vec4f at location 7 for instanced shaders. Defaults to zero. */
+    instanceData?: [number, number, number, number];
     /** VFS path to a WGSL shader that satisfies the engine shader contract. */
     shader: string;
     /** Optional name of a scene in a glTF asset. */
@@ -373,6 +375,7 @@ export namespace BuiltInComponents {
       init: ViewOptions & {
         mesh?: string;
         geometry?: MeshGeometry;
+        instanceData?: [number, number, number, number];
         bakeOccluder?: boolean;
         castShadows?: boolean;
         shader: string;
@@ -382,6 +385,7 @@ export namespace BuiltInComponents {
     ) {
       this.mesh = init.mesh ?? "";
       if (init.geometry) this.geometry = init.geometry;
+      if (init.instanceData) this.instanceData = init.instanceData;
       this.cameraFeed = init.cameraFeed ?? null;
       this.visibility = init.visibility ?? "both";
       this.bakeOccluder = init.bakeOccluder ?? false;
@@ -929,6 +933,7 @@ export interface ComponentSetRegistry {
   [BuiltInComponents.MESH_RENDERER_ID]: BuiltInComponents.ViewOptions & {
     mesh?: string;
     geometry?: BuiltInComponents.MeshGeometry;
+    instanceData?: [number, number, number, number];
     bakeOccluder?: boolean;
     castShadows?: boolean;
     shader: string;
@@ -1665,6 +1670,7 @@ export const Scene = {
     options: BuiltInComponents.ViewOptions & {
       bakeOccluder?: boolean;
       castShadows?: boolean;
+      instanceData?: [number, number, number, number];
       texture?: string | null;
       scene?: string | null;
       scale?: [number, number, number];
@@ -1683,6 +1689,7 @@ export const Scene = {
           mesh,
           shader,
           bakeOccluder: options.bakeOccluder,
+          instanceData: options.instanceData,
           castShadows: options.castShadows,
           cameraFeed: options.cameraFeed,
           visibility: options.visibility,
