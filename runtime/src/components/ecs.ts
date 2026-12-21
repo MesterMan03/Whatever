@@ -1518,7 +1518,31 @@ function query(input: readonly Selector[] | Record<string, Selector>): readonly 
   return Object.freeze(queryEntityIds(kinds).map(make));
 }
 
+/** Detached data in the selected scene's model space. Node transforms are already applied. */
+export interface MeshInfo {
+  min: [number, number, number];
+  max: [number, number, number];
+  vertexCount: number;
+  triangleCount: number;
+  materialCount: number;
+  /** Present for bounded, usable triangle sets when collision was requested. */
+  geometry?: {
+    vertices: [number, number, number][];
+    indices: [number, number, number][];
+  };
+  /** Optional non-coplanar convex support points for moving bodies. */
+  hull?: [number, number, number][];
+}
+
 export const Scene = {
+  /** Recursively list model candidates in the calling mod's VFS folder. */
+  listMeshes(prefix: string): string[] {
+    return _native("mesh_list", { prefix });
+  },
+  /** Import CPU mesh data once at setup. Cache the result for repeat spawns. */
+  inspectMesh(path: string, options: { scene?: string; collision?: boolean } = {}): MeshInfo {
+    return _native("mesh_info", { path, scene: options.scene, collision: options.collision });
+  },
   /** Compile a reusable numeric query. read() captures a detached batch, commit() writes it once. */
   createQuery,
   /** Reusable movement buffer. Initialize every row before the first commit. */

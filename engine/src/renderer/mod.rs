@@ -7,6 +7,7 @@ pub(crate) mod graphics;
 mod instancing;
 mod lighting;
 mod mesh;
+pub(crate) mod mesh_info;
 mod model;
 #[cfg(not(target_arch = "wasm32"))]
 mod opening;

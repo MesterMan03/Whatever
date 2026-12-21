@@ -165,6 +165,30 @@ const entity = Scene.spawnSprite(
 );
 ```
 
+## Model assets
+
+`Scene.listMeshes("demo://models")` recursively lists full, sorted VFS paths to
+`.glb`, `.gltf`, `.obj` and `.json` candidates under a folder of the calling mod.
+Listing checks extensions only. A single query is limited to 4,096 names and 512 KiB
+of path strings. Use narrower folders for larger libraries.
+
+`Scene.inspectMesh(path, { scene?, collision? }?)` imports the same selected scene as
+the renderer, without spawning anything. Cache the returned `MeshInfo` during setup.
+It includes indexed `min` and `max` triples in model space after node transforms,
+`vertexCount`, `triangleCount` and `materialCount`. Import errors throw, including a
+missing named scene. With `collision: true`, the result may also contain
+
+- `geometry.vertices` and `geometry.indices` as arrays of triples for
+  `Physics.Shape.triMesh`. Identical positions are welded and degenerate faces
+  skipped. Limited to 4,096 source triangles and 4,096 welded positions.
+- `hull` as points for `Physics.Shape.convexHull` if a solid hull can be built
+  from up to 1,024 positions with up to 256 hull points.
+
+Use a separate low-detail collision asset or a primitive when optional data
+is absent. Apply the same local offset and scale to the collision data as to
+the rendered mesh. Use triangle meshes for fixed scenery and solid shapes
+for moving bodies.
+
 ## `Scene.spawnMesh(mesh, shader, position, options?)` → `Entity`
 
 Convenience: create an entity with `core:transform` and `core:mesh_renderer` pre-attached.

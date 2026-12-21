@@ -59,6 +59,8 @@ const readOperations = new Set([
   "query_entities",
   "query_tags",
   "scene_info",
+  "mesh_list",
+  "mesh_info",
 ]);
 export function _beginTurn(): void {
   turn++;

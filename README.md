@@ -137,7 +137,7 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
       history.rs        Frame, tick and GPU correlation plus percentiles
       export.rs         CSV, JSON, HTML and Perfetto writers
       viewer.html       Offline timeline and material inspector
-    renderer/           wgpu, camera feeds, instancing, panel surfaces and GPU timestamp queries
+    renderer/           wgpu, mesh inspection, camera feeds, instancing, panel surfaces and GPU timestamp queries
       gpu.rs            Shared buffer, image, pipeline and render pass builders
       graphics.rs       Retained graphics API for mods
       graphics/         WGSL and draw validation, snapshot data, GPU residency and pass execution

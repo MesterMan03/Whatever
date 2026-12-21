@@ -989,6 +989,23 @@ impl Simulation {
                 serde_json::json!({"available": false, "musicians": 0}),
             ));
         }
+        if request["op"] == "mesh_list" {
+            let paths = crate::renderer::mesh_info::list(
+                self.vfs.as_ref(),
+                id,
+                request["prefix"].as_str().context("missing model folder")?,
+            )?;
+            return Ok(HostReply::Json(serde_json::to_value(paths)?));
+        }
+        if request["op"] == "mesh_info" {
+            let info = crate::renderer::mesh_info::inspect(
+                self.vfs.as_ref(),
+                request["path"].as_str().context("missing model path")?,
+                request["scene"].as_str(),
+                request["collision"] == true,
+            )?;
+            return Ok(HostReply::Json(serde_json::to_value(info)?));
+        }
         if request["op"] == "game_services" {
             return Ok(HostReply::Json(self.services.call(
                 id,

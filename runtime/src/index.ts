@@ -73,6 +73,7 @@ export { EntityRef } from "./references.ts";
 export { Physics } from "./components/physics.ts";
 export type {
   CloneOptions,
+  MeshInfo,
   TagQuery,
   ComponentRegistry,
   ComponentSetRegistry,
