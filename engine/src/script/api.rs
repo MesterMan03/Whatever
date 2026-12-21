@@ -177,6 +177,15 @@ pub fn dispatch(mod_id: &str, msg: ScriptMessage, ctx: EngineContext) -> Dispatc
             request,
         } => {
             let result = match serde_json::from_value::<crate::network::NetworkRequest>(request) {
+                Ok(crate::network::NetworkRequest::RegisterHost { .. })
+                    if !registry.get("core").is_some_and(|m| {
+                        m.permissions.listen_servers.iter().any(|id| id == mod_id)
+                    }) =>
+                {
+                    Some(Err(anyhow::anyhow!(
+                        "the core mod has not enabled a listen server for {mod_id}"
+                    )))
+                }
                 Ok(request) => network.dispatch(mod_id, mode, request, &request_id),
                 Err(error) => Some(Err(error.into())),
             };

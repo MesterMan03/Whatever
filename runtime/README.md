@@ -10,7 +10,7 @@
 - `Graphics.createRenderTarget({ width, height, format? })`
 - `Graphics.createSurface({ name, texture, sampler })`
 - `Graphics.createPipeline({ shader, vertex?, fragment?, buffers?, bindings?, topology?, cull?, blend?, depthWrite?, depthCompare? })`
-- `Graphics.createRenderPass({ draws, color?, depth?, clearColor?, clearDepth?, enabled?, update? })` → `setDraws(draws)`
+- `Graphics.createRenderPass({ draws, visibility?, color?, depth?, clearColor?, clearDepth?, enabled?, update? })` → `setDraws(draws)`
 - `Graphics.createComputePipeline({ shader, entry?, bindings })`
 - `Graphics.createComputePass({ pipeline, bindings, groups, enabled?, update? })`
 - `pass.setEnabled(enabled)`, `pass.invalidate()`, `resource.destroy()`
@@ -505,6 +505,7 @@ Unique commands use plain names. Collisions qualify all participants as `mod_id:
 - `Struct(fields)` / `Network.Packet(fields)` / `Network.Specification(id, states)` — immutable definitions
 - `Infer<typeof descriptor>` — inferred payload/client-data type
 - `Network.registerClient(spec)` / `Network.registerServer(spec, { clientData, initialClientData })` — await native validation/registration
+- `Network.registerHost(spec, { clientData, initialClientData })` — desktop client listen server with the server API. The core manifest must name the owning mod under `[permissions] listen_servers`. Only `listen()` opens a socket.
 - `registration.packets` / `id` / `specificationId` / `fingerprint` — engine-assigned metadata
 - `registration.encodePacket(name, payload)` / `decodePacket(bytes)` — native offline codecs; packet ID and payload, no stream length prefix
 - `registration.on(name, handler)` — typed receive subscription; returns unsubscribe
@@ -531,7 +532,7 @@ Browse the [full scripting API by subsystem](../docs/SCRIPTING.md).
 
 For cached 4× MSAA use `Graphics.createRenderPass({ color, samples: 4, draws })`.
 Desktop `Input.pointer` exposes `secondary`, `middle` and `pixelHeight`.
-Use `Graphics.exportPng(target, path)` and `Graphics.pngStatus()` for native RGBA8 exports.
+Use `Graphics.exportPng(target, path)`, `Graphics.capturePng(path)` and `Graphics.pngStatus()` for native PNG exports.
 
 The private Wasm boundary exposes checked engine operations. Mods receive no OS handles or process objects.
 

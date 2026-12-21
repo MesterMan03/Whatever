@@ -45,7 +45,7 @@ impl NetworkRegistry {
                     ensure!(
                         registration.owner == owner
                             && registration.side == RuntimeMode::Server
-                            && mode == RuntimeMode::Server,
+                            && mode == registration.runtime,
                         "listen requires an owned server registration"
                     );
                     ensure!(

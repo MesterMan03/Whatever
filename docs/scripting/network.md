@@ -76,6 +76,30 @@ Required client-data fields need initial values. Native connection allocation co
 
 `on(packet, handler)` returns unsubscribe; client handlers receive data, server handlers receive data and `Network.Client<D>`. `server.onConnect/onDisconnect` likewise return unsubscribe. `server.clients` and `getClient(id)` return typed handles. Server `send(client, packet, data)` requires a client belonging to that registration. `broadcast(packet, data)` is explicit. Callback failures and asynchronous data-update failures are logged. Server handlers additionally receive a `Network.PacketContext` as their third argument; client packet handlers receive it as their second argument. Its `transport` is `"stream"` or `"datagram"`.
 
+## Listen servers in a desktop client
+
+A player can host a session without starting a separate headless process. In the game's core `mod.toml`, list the mod IDs allowed to register a client-side listener. Declarations on other manifests have no effect.
+
+```toml
+[permissions]
+listen_servers = ["my_mod"]
+```
+
+In that mod's client entry use `Network.registerHost` with the same specification and client data as a dedicated server. The game decides when the player starts hosting. Registration alone opens no socket. Bind to loopback for same-machine play. Make binding LAN interfaces an explicit choice.
+
+```ts
+const host = await Network.registerHost(Game, {
+  clientData: ClientData,
+  initialClientData: {tags: []},
+});
+host.on("login.hello", async (packet, client) => {
+  await host.send(client, "login.welcome", {playerId: 1});
+});
+await host.listen({address: "127.0.0.1:4444", maxClients: 3});
+```
+
+`Engine.mode` remains `"client"`. The endpoint has the full server API, including per-peer ownership, connection callbacks, send, broadcast, stop and close. A second client joins using the existing `registerClient` and `connect` calls. Close the host registration before changing roles on the same specification. `registerServer` still requires server mode. Receiving a connection does not grant game privileges. Validate the player and their actions in the hosting script.
+
 ## QUIC connections and delivery
 
 Install handlers before starting transport:

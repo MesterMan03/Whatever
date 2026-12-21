@@ -29,6 +29,9 @@ pub struct ModManifest {
 pub struct Permissions {
     #[serde(default)]
     pub microphone: bool,
+    /// Only the game's core manifest can delegate a client-side listener.
+    #[serde(default)]
+    pub listen_servers: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]

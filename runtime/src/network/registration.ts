@@ -567,22 +567,36 @@ export async function registerClientEndpoint<S extends States>(
   });
   return new ClientEndpoint(specification, scriptFields(result) as RegistrationInfo);
 }
+type ServerOptions<C extends StructDefinition<Fields>> = {
+  clientData: C & import("../schema.ts").NetworkField;
+  initialClientData: NoInfer<SchemaValue<C>>;
+};
 export async function registerServerEndpoint<S extends States, C extends StructDefinition<Fields>>(
   specification: SpecificationDefinition<S>,
-  options: {
-    clientData: C & import("../schema.ts").NetworkField;
-    initialClientData: NoInfer<SchemaValue<C>>;
-  },
+  options: ServerOptions<C>,
 ): Promise<ServerEndpoint<S, SchemaValue<C>>> {
   if (_getMode() !== "server") throw new Error("registerServer requires server mode");
+  return registerListener(specification, options, false);
+}
+export async function registerHostEndpoint<S extends States, C extends StructDefinition<Fields>>(
+  specification: SpecificationDefinition<S>,
+  options: ServerOptions<C>,
+): Promise<ServerEndpoint<S, SchemaValue<C>>> {
+  if (_getMode() !== "client") throw new Error("registerHost requires client mode");
+  return registerListener(specification, options, true);
+}
+async function registerListener<S extends States, C extends StructDefinition<Fields>>(
+  specification: SpecificationDefinition<S>,
+  options: ServerOptions<C>,
+  host: boolean,
+): Promise<ServerEndpoint<S, SchemaValue<C>>> {
   if (
     !(specification instanceof SpecificationDefinition) ||
     !(options.clientData instanceof StructDefinition)
   )
     throw new Error("Expected specification and client-data struct");
   const result = await request({
-    op: "Register",
-    side: "server",
+    ...(host ? { op: "RegisterHost" } : { op: "Register", side: "server" }),
     specification: hostOptions(specification.manifest),
     client_data: {
       schema: hostOptions(options.clientData.schema),

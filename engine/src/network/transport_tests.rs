@@ -100,6 +100,30 @@ impl Node {
             pause_connect: false,
         }
     }
+    fn host(settings: NetworkSettings) -> Self {
+        let mut registry = NetworkRegistry::new(settings);
+        let info = registry
+            .request(
+                "fixture",
+                RuntimeMode::Client,
+                NetworkRequest::RegisterHost {
+                    specification: specification(),
+                    client_data: serde_json::from_value(
+                        json!({"schema":{"kind":"struct","fields":[]},"initial":{}}),
+                    )
+                    .expect("client data"),
+                },
+            )
+            .expect("register listen server");
+        Self {
+            registry,
+            id: info["registration_id"].as_str().expect("handle").into(),
+            side: RuntimeMode::Client,
+            events: vec![],
+            sequence: 0,
+            pause_connect: false,
+        }
+    }
     fn operation(&mut self, mut request: Value) -> String {
         self.sequence += 1;
         let token = format!("test:{}", self.sequence);
@@ -199,6 +223,37 @@ fn relisten(nodes: &mut [Node], address: &str) {
     }
 }
 
+#[test]
+fn listen_server_and_client_can_both_run_in_client_mode() {
+    let directory = Directory::new();
+    let mut nodes = vec![
+        Node::host(settings(&directory, "host")),
+        Node::new(settings(&directory, "guest"), RuntimeMode::Client),
+    ];
+    let address = listen(&mut nodes, "127.0.0.1:0");
+    let connect = nodes[1].operation(json!({"op":"Connect","address":address,"trust":"tofu"}));
+    wait(&mut nodes, |nodes| {
+        nodes[1].response(&connect).is_some() && nodes[0].connected().len() == 1
+    });
+    nodes[1]
+        .request(
+            json!({"op":"Send","client_id":null,"packet":"chat.message","data":{"body":"guest"}}),
+        )
+        .expect("client request");
+    wait(&mut nodes, |nodes| !nodes[0].packets().is_empty());
+    assert_eq!(nodes[0].packets()[0]["data"]["body"], "guest");
+    nodes[0]
+        .request(json!({"op":"Broadcast","packet":"chat.message","data":{"body":"host"}}))
+        .expect("host response");
+    wait(&mut nodes, |nodes| !nodes[1].packets().is_empty());
+    assert_eq!(nodes[1].packets()[0]["data"]["body"], "host");
+    nodes[0]
+        .request(json!({"op":"Stop"}))
+        .expect("stop listen server");
+    wait(&mut nodes, |nodes| {
+        nodes[1].events.iter().any(|e| e["event"] == "disconnected")
+    });
+}
 #[test]
 fn real_quic_multi_client_streams_datagrams_and_connection_initialization() {
     let directory = Directory::new();

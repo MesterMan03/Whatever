@@ -9,6 +9,8 @@ export namespace Network {
   export const Specification = schema.defineSpecification;
   export const registerClient = registration.registerClientEndpoint;
   export const registerServer = registration.registerServerEndpoint;
+  /** A game-authorized listen server hosted by a client. Call listen to accept connections. */
+  export const registerHost = registration.registerHostEndpoint;
   export type Infer<T> = schema.SchemaValue<T>;
   export type Client<D> = registration.ClientHandle<D>;
   export type PacketInfo = registration.RegisteredPacketInfo;

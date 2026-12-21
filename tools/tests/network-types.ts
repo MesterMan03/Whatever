@@ -20,6 +20,12 @@ async function check() {
   client.send("login.hello",{name:1});
   // @ts-expect-error: unknown packet
   client.on("login.unknown",()=>{});
+  const host = await Network.registerHost(game,{clientData:data,initialClientData:{tags:[]}});
+  host.on("login.hello",(payload,peer)=>{peer.data.tags.push(payload.name)});
+  // @ts-expect-error a listen server receives only serverbound messages
+  host.on("login.welcome",()=>{});
+  // @ts-expect-error a listen server requires the declared client defaults
+  Network.registerHost(game,{clientData:data,initialClientData:{tags:[1]}});
   const server = await Network.registerServer(game,{clientData:data,initialClientData:{tags:[]}});
   server.listen({address:"0.0.0.0:4444",maxClients:64});
   server.on("login.hello",(packet,peer,context)=>{

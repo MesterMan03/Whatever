@@ -30,6 +30,10 @@ pub enum NetworkRequest {
         side: RuntimeMode,
         client_data: Option<ClientDataDefinition>,
     },
+    RegisterHost {
+        specification: Specification,
+        client_data: ClientDataDefinition,
+    },
     Encode {
         registration_id: String,
         packet: String,
@@ -99,6 +103,7 @@ pub(super) fn default_max_clients() -> usize {
 pub(super) struct Registration {
     pub(super) owner: String,
     pub(super) side: RuntimeMode,
+    pub(super) runtime: RuntimeMode,
     pub(super) specification_id: String,
     pub(super) compiled: Arc<CompiledSpecification>,
     pub(super) client_data: Option<ClientDataDefinition>,
@@ -122,78 +127,107 @@ pub struct NetworkRegistry {
     pub(super) next: u64,
 }
 impl NetworkRegistry {
+    fn register(
+        &mut self,
+        owner: &str,
+        runtime: RuntimeMode,
+        side: RuntimeMode,
+        specification: Specification,
+        client_data: Option<ClientDataDefinition>,
+    ) -> Result<Value> {
+        ensure!(
+            side == RuntimeMode::Server || client_data.is_none(),
+            "client data belongs to server registrations"
+        );
+        let compiled = specification.compile(owner)?;
+        if let Some(data) = &client_data {
+            ensure!(
+                matches!(data.schema, super::schema::Schema::Struct { .. }),
+                "client data must be a struct"
+            );
+            let mut budget = MAX_NODES;
+            data.schema.validate_definition(0, &mut budget)?;
+            data.schema.validate_network()?;
+            data.schema.normalize(&data.initial)?;
+            ensure!(
+                serde_json::to_vec(&data.initial)?.len() <= MAX_BYTES,
+                "client defaults exceed size limit"
+            );
+        }
+        ensure!(
+            self.registrations.len() < 1024,
+            "too many network registrations"
+        );
+        for registration in self.registrations.values() {
+            if registration.specification_id == specification.id {
+                ensure!(
+                    registration.compiled.canonical == compiled.canonical,
+                    "conflicting specification definition"
+                );
+                bail!("specification is already registered by this mod");
+            }
+        }
+        self.next = self
+            .next
+            .checked_add(1)
+            .ok_or_else(|| anyhow::anyhow!("registration IDs exhausted"))?;
+        let id = format!("network:{}", self.next);
+        let packets: Vec<PacketInfo> = compiled.packets.iter().map(|p| p.info.clone()).collect();
+        let response = json!({"registration_id":id,"specification_id":specification.id,"fingerprint":compiled.fingerprint,"side":side,"packets":packets});
+        self.registrations.insert(
+            id,
+            Registration {
+                owner: owner.to_owned(),
+                side,
+                runtime,
+                specification_id: specification.id,
+                compiled: Arc::new(compiled),
+                token: None,
+                pending: None,
+                listening: false,
+                peers: HashMap::new(),
+                client_data,
+                clients: HashMap::new(),
+            },
+        );
+        Ok(response)
+    }
+
     pub fn request(
         &mut self,
         owner: &str,
         mode: RuntimeMode,
         request: NetworkRequest,
     ) -> Result<Value> {
-        if let NetworkRequest::Register {
-            specification,
-            side,
-            client_data,
-        } = request
-        {
-            ensure!(
-                side == mode,
-                "network registration side does not match Engine.mode"
-            );
-            ensure!(
-                side == RuntimeMode::Server || client_data.is_none(),
-                "client data belongs to server registrations"
-            );
-            let compiled = specification.compile(owner)?;
-            if let Some(data) = &client_data {
+        match request {
+            NetworkRequest::Register {
+                specification,
+                side,
+                client_data,
+            } => {
                 ensure!(
-                    matches!(data.schema, super::schema::Schema::Struct { .. }),
-                    "client data must be a struct"
+                    side == mode,
+                    "network registration side does not match Engine.mode"
                 );
-                let mut budget = MAX_NODES;
-                data.schema.validate_definition(0, &mut budget)?;
-                data.schema.validate_network()?;
-                data.schema.normalize(&data.initial)?;
+                return self.register(owner, mode, side, specification, client_data);
+            }
+            NetworkRequest::RegisterHost {
+                specification,
+                client_data,
+            } => {
                 ensure!(
-                    serde_json::to_vec(&data.initial)?.len() <= MAX_BYTES,
-                    "client defaults exceed size limit"
+                    mode == RuntimeMode::Client,
+                    "listen servers require client mode"
+                );
+                return self.register(
+                    owner,
+                    mode,
+                    RuntimeMode::Server,
+                    specification,
+                    Some(client_data),
                 );
             }
-            ensure!(
-                self.registrations.len() < 1024,
-                "too many network registrations"
-            );
-            for registration in self.registrations.values() {
-                if registration.specification_id == specification.id {
-                    ensure!(
-                        registration.compiled.canonical == compiled.canonical,
-                        "conflicting specification definition"
-                    );
-                    bail!("specification is already registered by this mod");
-                }
-            }
-            self.next = self
-                .next
-                .checked_add(1)
-                .ok_or_else(|| anyhow::anyhow!("registration IDs exhausted"))?;
-            let id = format!("network:{}", self.next);
-            let packets: Vec<PacketInfo> =
-                compiled.packets.iter().map(|p| p.info.clone()).collect();
-            let response = json!({"registration_id":id,"specification_id":specification.id,"fingerprint":compiled.fingerprint,"side":side,"packets":packets});
-            self.registrations.insert(
-                id,
-                Registration {
-                    owner: owner.to_owned(),
-                    side,
-                    specification_id: specification.id,
-                    compiled: Arc::new(compiled),
-                    token: None,
-                    pending: None,
-                    listening: false,
-                    peers: HashMap::new(),
-                    client_data,
-                    clients: HashMap::new(),
-                },
-            );
-            return Ok(response);
+            _ => {}
         }
         let id = match &request {
             NetworkRequest::Encode {
@@ -228,7 +262,9 @@ impl NetworkRegistry {
                 registration_id, ..
             }
             | NetworkRequest::Close { registration_id } => registration_id,
-            NetworkRequest::Register { .. } => bail!("unexpected registration"),
+            NetworkRequest::Register { .. } | NetworkRequest::RegisterHost { .. } => {
+                bail!("unexpected registration")
+            }
         };
         let registration = self
             .registrations
@@ -426,7 +462,9 @@ impl NetworkRegistry {
                 self.registrations.remove(&registration_id);
                 Ok(Value::Null)
             }
-            NetworkRequest::Register { .. } => bail!("unexpected registration"),
+            NetworkRequest::Register { .. } | NetworkRequest::RegisterHost { .. } => {
+                bail!("unexpected registration")
+            }
         }
     }
     pub fn attach_client(&mut self, registration_id: &str, client_id: &str) -> Result<Value> {
