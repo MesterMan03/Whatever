@@ -7,6 +7,7 @@ use super::{
     spec::*,
     state::{Owner, Resource},
 };
+use crate::ecs::ViewVisibility;
 use crate::renderer::{GpuStage, Work as Metrics, gpu, scene::Uploads, timestamps::Timestamps};
 use anyhow::{Context, Result};
 use std::{collections::BTreeMap, ops::Range, sync::Arc};
@@ -144,7 +145,11 @@ fn metrics(draws: &[Batch]) -> Metrics {
     }
 }
 enum Work {
-    Main(Vec<Batch>),
+    Scene {
+        visibility: ViewVisibility,
+        draws: Vec<Batch>,
+        feed_variant: Option<Vec<Batch>>,
+    },
     Offscreen {
         color: Option<(wgpu::TextureView, wgpu::Color)>,
         msaa: Option<wgpu::TextureView>,
@@ -292,7 +297,13 @@ impl Cache {
                     msaa = Some(c.clone());
                     depth = Some((z, d.clone()));
                 }
-                let target = if p.main() {
+                let visibility = p.visibility.unwrap_or(ViewVisibility::Main);
+                // Named feeds share the output format and have single-sample depth.
+                // Reuse screen draws when compatible, including their bind groups.
+                let feed = Target { samples: 1, ..main };
+                let target = if visibility == ViewVisibility::Camera {
+                    feed
+                } else if p.main() {
                     main
                 } else {
                     Target {
@@ -301,13 +312,21 @@ impl Cache {
                         samples: p.samples,
                     }
                 };
-                let draws = p
-                    .draws
-                    .iter()
-                    .map(|draw| self.batch(device, owner, draw, target))
-                    .collect::<Result<_>>()?;
+                let mut batches = |target| {
+                    p.draws
+                        .iter()
+                        .map(|draw| self.batch(device, owner, draw, target))
+                        .collect::<Result<Vec<_>>>()
+                };
+                let draws = batches(target)?;
                 let work = if p.main() {
-                    Work::Main(draws)
+                    Work::Scene {
+                        visibility,
+                        draws,
+                        feed_variant: (visibility == ViewVisibility::Both && main != feed)
+                            .then(|| batches(feed))
+                            .transpose()?,
+                    }
                 } else {
                     let [r, g, b, a] = p.clear_color.unwrap_or([0.; 4]).map(f64::from);
                     Work::Offscreen {
@@ -399,14 +418,26 @@ pub(crate) struct Backend {
 }
 impl Backend {
     #[cfg(not(target_arch = "wasm32"))]
-    pub(in crate::renderer) fn exports(&self, device: &wgpu::Device, queue: &wgpu::Queue) {
+    pub(in crate::renderer) fn exports(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        frame: Option<&wgpu::Texture>,
+    ) {
         for (name, owner) in self.source.0.iter() {
             if let Some(job) = &owner.export {
                 job.result.get_or_init(|| {
-                    let Some(Asset::Image(t, _)) =
-                        self.owners.get(name).and_then(|c| c.assets.get(&job.id))
-                    else {
-                        return Err("target no longer available".into());
+                    let t = if let Some(id) = job.id {
+                        let Some(Asset::Image(t, _)) =
+                            self.owners.get(name).and_then(|c| c.assets.get(&id))
+                        else {
+                            return Err("target no longer available".into());
+                        };
+                        t
+                    } else {
+                        frame.ok_or_else(|| {
+                            "frame capture requires a standalone player".to_owned()
+                        })?
                     };
                     job.save(device, queue, t, name).map_err(|e| e.to_string())
                 });
@@ -511,7 +542,7 @@ impl Backend {
                     continue;
                 }
                 match &task.work {
-                    Work::Main(_) => continue,
+                    Work::Scene { .. } => continue,
                     Work::Offscreen {
                         color,
                         msaa,
@@ -552,14 +583,30 @@ impl Backend {
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         camera: &wgpu::BindGroup,
+        secondary: bool,
         timer: Option<&Timestamps>,
     ) -> u32 {
         let mut count = 0;
         for (name, cache) in &self.owners {
             for (id, task) in &cache.tasks {
                 if task.enabled
-                    && let Work::Main(draws) = &task.work
+                    && let Work::Scene {
+                        visibility,
+                        draws,
+                        feed_variant,
+                    } = &task.work
+                    && *visibility
+                        != if secondary {
+                            ViewVisibility::Main
+                        } else {
+                            ViewVisibility::Camera
+                        }
                 {
+                    let draws = if secondary {
+                        feed_variant.as_ref().unwrap_or(draws)
+                    } else {
+                        draws
+                    };
                     let end = timer.and_then(|t| {
                         t.group(
                             pass,

@@ -192,6 +192,7 @@ impl Pipeline {
 pub struct RenderPass {
     pub color: Option<Id>,
     pub depth: Option<Id>,
+    pub visibility: Option<crate::ecs::ViewVisibility>,
     #[serde(default = "one")]
     pub samples: u32,
     pub clear_color: Option<[f32; 4]>,

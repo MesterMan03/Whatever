@@ -125,6 +125,22 @@ fn setup(g: &mut Graphics) -> Result<()> {
 #[test]
 fn rejects_stale_handles_feedback_bad_ranges_and_cross_mod_access() -> Result<()> {
     let mut g = Graphics::default();
+    let target = create(&mut g, json!({"kind":"target","width":4,"height":4}))?;
+    assert!(
+        create(
+            &mut g,
+            json!({"kind":"renderPass","visibility":"camera","color":target,"draws":[]})
+        )
+        .is_err()
+    );
+    assert!(
+        create(
+            &mut g,
+            json!({"kind":"renderPass","visibility":"invalid","draws":[]})
+        )
+        .is_err()
+    );
+    let mut g = Graphics::default();
     for samples in [0, 2, 4, 8] {
         assert!(
             create(
@@ -280,6 +296,15 @@ fn compute_to_instanced_shadow_to_color_to_scene() -> Result<()> {
     let read = gpu::buffer(&device, "readback", 256, wgpu::BufferUsages::MAP_READ);
     let mut backend = Backend::default();
     setup(&mut backend.source)?;
+    for visibility in ["camera", "both"] {
+        create(
+            &mut backend.source,
+            json!({
+                "kind":"renderPass","visibility":visibility,
+                "draws":[{"pipeline":10,"bindings":[6],"vertexCount":4}]
+            }),
+        )?;
+    }
     let material = gpu::texture_layout(&device);
     for (name, texture) in [("other:output", 6), ("test:depth", 5)] {
         assert!(
@@ -366,7 +391,16 @@ fn compute_to_instanced_shadow_to_color_to_scene() -> Result<()> {
                 ..Default::default()
             }
             .begin(&mut encoder, "test scene");
-            assert_eq!(backend.draw_scene(&mut pass, &camera, None), 1);
+            assert_eq!(backend.draw_scene(&mut pass, &camera, false, None), 2);
+        }
+        {
+            let mut pass = gpu::Pass {
+                color: Some((&view, wgpu::LoadOp::Clear(wgpu::Color::BLACK))),
+                depth: Some((&depth, 1.)),
+                ..Default::default()
+            }
+            .begin(&mut encoder, "single sample camera feed");
+            assert_eq!(backend.draw_scene(&mut pass, &camera, true, None), 2);
         }
         encoder.copy_texture_to_buffer(
             output.as_image_copy(),

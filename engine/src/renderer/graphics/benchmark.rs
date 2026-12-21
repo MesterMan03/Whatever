@@ -99,7 +99,7 @@ pub(crate) fn run(dir: &Path, mut tick: impl FnMut() -> Result<Graphics>) -> Res
                     ..Default::default()
                 }
                 .begin(&mut encoder, "benchmark scene");
-                backend.draw_scene(&mut pass, &camera, None)
+                backend.draw_scene(&mut pass, &camera, false, None)
             };
             ensure!(main > 0, "{name}: no main draws on frame {i}");
             pixel.copy(&mut encoder, &output);
@@ -107,7 +107,7 @@ pub(crate) fn run(dir: &Path, mut tick: impl FnMut() -> Result<Graphics>) -> Res
             queue.submit([encoder.finish()]);
             let submitted_ms = start.elapsed().as_secs_f64() * 1000.;
             timer.submit(pending, u64::from(i), Submission::World);
-            backend.exports(&device, &queue);
+            backend.exports(&device, &queue, None);
             pixel.finish(&device)?;
             let ms = start.elapsed().as_secs_f64() * 1000.;
             timer.collect(&queue, &mut gpu_samples);

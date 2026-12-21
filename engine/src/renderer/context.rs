@@ -132,6 +132,15 @@ impl WgpuContext {
 
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                | (if cfg!(any(
+                    target_os = "windows",
+                    target_os = "linux",
+                    target_os = "macos"
+                )) {
+                    caps.usages & wgpu::TextureUsages::COPY_SRC
+                } else {
+                    wgpu::TextureUsages::empty()
+                })
                 | (if cfg!(target_os = "windows")
                     && std::env::var_os("WHATEVER_DIRECT_PRESENT").is_none()
                 {

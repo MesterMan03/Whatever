@@ -369,6 +369,10 @@ impl Owner {
     }
 
     fn check_attachments(&self, id: Id, p: &RenderPass) -> Result<()> {
+        ensure!(
+            p.main() || p.visibility.is_none(),
+            "visibility is for scene passes only"
+        );
         if p.main() {
             ensure!(
                 p.update != Some(Update::Manual)

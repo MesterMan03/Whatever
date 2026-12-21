@@ -1331,7 +1331,17 @@ impl Renderer {
             .queue
             .submit(egui_staging.into_iter().chain(std::iter::once(main_cmd)));
         #[cfg(not(target_arch = "wasm32"))]
-        self.graphics.exports(&self.ctx.device, &self.ctx.queue);
+        self.graphics.exports(
+            &self.ctx.device,
+            &self.ctx.queue,
+            if viewport.is_some() {
+                None
+            } else if let Some(frame) = &frame {
+                Some(&frame.output.texture)
+            } else {
+                self.staged_color.as_ref()
+            },
+        );
         self.cpu.mark("Submit");
         if let (Some(tests), Some(buffer)) = (self.glass.tests.as_mut(), visibility) {
             tests.submit(buffer, frame_start);

@@ -9,13 +9,16 @@ use serde_json::{Value, json};
 use std::sync::{Arc, OnceLock};
 
 pub(super) struct Export {
-    pub id: Id,
+    pub id: Option<Id>,
     pub result: OnceLock<Result<(), String>>,
     game: String,
     path: String,
 }
 impl Graphics {
     pub(crate) fn png_command(&mut self, game: &str, owner: &str, request: Value) -> Result<Value> {
+        if !self.0.contains_key(owner) && request["action"] == "capturePng" {
+            Arc::make_mut(&mut self.0).entry(owner.into()).or_default();
+        }
         let rows = self.0.get(owner).context("no graphics resources")?;
         let status = rows.export.as_ref().and_then(|e| e.result.get());
         if request["action"] == "pngStatus" {
@@ -32,15 +35,20 @@ impl Graphics {
                 || rows
                     .export
                     .as_ref()
-                    .is_some_and(|job| !rows.rows.contains_key(&job.id)),
+                    .is_some_and(|job| job.id.is_some_and(|id| !rows.rows.contains_key(&id))),
             "PNG export pending"
         );
-        let id = Id::try_from(request["id"].as_u64().context("missing target")?)?;
-        let image = rows.rows.get(&id).context("unknown graphics target")?;
-        ensure!(
-            matches!(image.spec.as_ref(),Spec::Target(i) if matches!(i.format,Format::Rgba8Unorm|Format::Rgba8UnormSrgb)),
-            "export requires an RGBA8 target"
-        );
+        let id = if request["action"] == "capturePng" {
+            None
+        } else {
+            let id = Id::try_from(request["id"].as_u64().context("missing target")?)?;
+            let image = rows.rows.get(&id).context("unknown graphics target")?;
+            ensure!(
+                matches!(image.spec.as_ref(),Spec::Target(i) if matches!(i.format,Format::Rgba8Unorm|Format::Rgba8UnormSrgb)),
+                "export requires an RGBA8 target"
+            );
+            Some(id)
+        };
         let path = request["path"].as_str().context("expected PNG path")?;
         ensure!(
             path.len() <= 256 && path.ends_with(".png"),
@@ -69,11 +77,33 @@ impl Export {
         t: &wgpu::Texture,
         owner: &str,
     ) -> Result<()> {
+        use wgpu::TextureFormat::*;
+        ensure!(
+            t.usage().contains(wgpu::TextureUsages::COPY_SRC)
+                && matches!(
+                    t.format(),
+                    Rgba8Unorm | Rgba8UnormSrgb | Bgra8Unorm | Bgra8UnormSrgb
+                ),
+            "presentation surface does not support 8-bit capture"
+        );
+        ensure!(
+            u64::from(t.width()) * u64::from(t.height()) <= 4096 * 4096 * 2,
+            "frame too large for PNG export"
+        );
         let read = Readback::new(device, t.width(), t.height());
         let mut encoder = device.create_command_encoder(&Default::default());
         read.copy(&mut encoder, t);
         queue.submit([encoder.finish()]);
-        let bytes = read.finish(device)?;
+        let mut bytes = read.finish(device)?;
+        if self.id.is_none() {
+            let bgra = matches!(t.format(), Bgra8Unorm | Bgra8UnormSrgb);
+            for pixel in bytes.chunks_exact_mut(4) {
+                if bgra {
+                    pixel.swap(0, 2);
+                }
+                pixel[3] = 255;
+            }
+        }
         let mut png = Vec::new();
         use image::ImageEncoder;
         image::codecs::png::PngEncoder::new(&mut png).write_image(

@@ -431,10 +431,13 @@ impl View {
                     rpass.set_bind_group(2, &self.lighting_bind_group, &[]);
                 }
 
-                if !secondary {
+                // Reflection LOD selection has its own triangle and draw limits.
+                // Named camera targets can opt in to retained graphics directly.
+                if !planar {
                     draws += content.graphics.draw_scene(
                         &mut rpass,
                         &self.camera_bind_group,
+                        secondary,
                         content.timer,
                     );
                 }

@@ -154,9 +154,12 @@ export namespace Graphics {
   );
   export type PassOptions = { enabled?: boolean; update?: "always" | "manual" };
   export type RenderPassOptions = PassOptions & {
-    /** With both targets omitted, draw into the main scene with its camera and depth. */
+    /** With both targets omitted, draw into the scene with its camera and depth. */
     color?: RenderTarget;
     depth?: RenderTarget;
+    /** Scene passes only. Opt into named camera feeds (including mirror targets).
+     * Defaults to main. Budgeted planar glass never replays custom draws. */
+    visibility?: "main" | "camera" | "both";
     /** 4 resolves into color and allocates private multisampled depth. Omit depth. */
     samples?: 1 | 4;
     clearColor?: readonly [number, number, number, number];
@@ -181,6 +184,11 @@ export namespace Graphics {
   /** Queue a native RGBA8 target export to private mod storage. */
   export function exportPng(target: RenderTarget, path: string): void {
     call("exportPng", { id: id(target), path });
+  }
+  /** Queue the next complete player frame, including UI, to private mod storage.
+   * Requires a trusted native client and a copyable 8-bit presentation surface. */
+  export function capturePng(path: string): void {
+    call("capturePng", { path });
   }
   export function pngStatus(): "idle" | "pending" | "saved" {
     return call("pngStatus");

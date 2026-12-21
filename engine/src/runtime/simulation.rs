@@ -932,8 +932,19 @@ impl Simulation {
                 return Ok(HostReply::Json(available.into()));
             }
             anyhow::ensure!(available, "graphics requires a client");
+            let trusted = matches!(
+                self.shared.script_vm.get(),
+                Some(crate::project::ScriptVm::JscTrusted)
+            );
             #[cfg(not(target_arch = "wasm32"))]
-            if matches!(request["action"].as_str(), Some("exportPng" | "pngStatus")) {
+            if matches!(
+                request["action"].as_str(),
+                Some("exportPng" | "capturePng" | "pngStatus")
+            ) {
+                anyhow::ensure!(
+                    request["action"] != "capturePng" || trusted,
+                    "frame capture requires a trusted native client"
+                );
                 let result = self
                     .world
                     .graphics
@@ -943,10 +954,6 @@ impl Simulation {
                 }
                 return Ok(HostReply::Json(result));
             }
-            let trusted = matches!(
-                self.shared.script_vm.get(),
-                Some(crate::project::ScriptVm::JscTrusted)
-            );
             if request["action"] == "memoryUsage" {
                 return Ok(HostReply::Json(
                     self.world.graphics.memory_usage(id, trusted),
