@@ -7,7 +7,7 @@ use std::{
 };
 use steamworks::{CallbackResult, Client, Leaderboard, UploadScoreMethod};
 
-static SESSION: Mutex<Option<Session>> = Mutex::new(None);
+pub(crate) static SESSION: Mutex<Option<Session>> = Mutex::new(None);
 
 // SAFETY: the player passes a live NUL-terminated string for this call only.
 // A versioned symbol keeps the C ABI private and independent of Rust's layout.
@@ -62,8 +62,9 @@ struct Score {
     value: i32,
     start: Instant,
 }
-struct Session {
-    client: Client,
+pub(crate) struct Session {
+    pub(crate) network: crate::networking::Hub,
+    pub(crate) client: Client,
     app_id: u32,
     // SetAchievement changes the local cache immediately. Keep our own state
     // until UserStatsStored confirms this batch or reports an error.
@@ -82,6 +83,7 @@ impl Session {
     fn new(client: Client, app_id: u32) -> Self {
         let (tx, rx) = mpsc::channel();
         Self {
+            network: crate::networking::Hub::new(&client),
             client,
             app_id,
             tx,

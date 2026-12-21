@@ -1,5 +1,12 @@
 //! Native providers. The engine resolves project keys before crossing this boundary.
 mod protocol;
+pub mod socket_api;
+/// Optional store networking. Operations are synchronous, connection and
+/// matchmaking results arrive through the normal Steam callback pump.
+pub trait StoreSockets: Send + Sync {
+    fn call(&self, frame: &mut socket_api::Frame, data: &mut [u8]) -> i32;
+}
+pub type SocketPort = std::sync::Arc<dyn StoreSockets>;
 pub use protocol::{Op, Reply};
 
 #[cfg(any(test, target_os = "ios", target_os = "macos"))]
@@ -27,6 +34,9 @@ mod steam;
 pub use steam::Steam;
 
 pub trait Provider: Send {
+    fn network(&self) -> Option<SocketPort> {
+        None
+    }
     fn call(&mut self, op: Op, id: &str, value: i64) -> Reply;
 }
 
