@@ -450,6 +450,57 @@ fn private_spacewar_registry_roundtrip() -> anyhow::Result<()> {
         pair[1].packets()[0]["data"]["body"] == "ok",
         "reply mismatch"
     );
+    // Exercise repeated reliable transfers in both directions. Use synthetic
+    // ASCII with enough variety to exercise the actual Steam message buffer
+    // rather than a single highly compressible run. No game files are read.
+    const CHUNK: usize = 48 * 1024;
+    const COUNT: usize = 128;
+    const WINDOW: usize = 6;
+    let mut state = 0xffaa5111u32;
+    let mut block = || -> String {
+        (0..CHUNK)
+            .map(|_| {
+                state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+                (b'!' + ((state >> 24) % 93) as u8) as char
+            })
+            .collect()
+    };
+    for base in (0..COUNT).step_by(WINDOW) {
+        for node in &mut pair {
+            node.events.clear();
+        }
+        let count = WINDOW.min(COUNT - base);
+        let chunks: Vec<_> = (0..count).map(|_| block()).collect();
+        for body in &chunks {
+            pair[1].request(json!({"op":"Send","packet":"chat.message","data":{"body":body}}))?;
+        }
+        pump(&mut pair, "large upload", &|p| {
+            p[0].packets().len() >= count
+        })?;
+        ensure!(pair[0].packets().len() == count, "duplicate upload");
+        for (index, body) in chunks.iter().enumerate() {
+            ensure!(
+                pair[0].packets()[index]["data"]["body"] == *body,
+                "upload order or content mismatch"
+            );
+            pair[0]
+                .request(json!({"op":"Broadcast","packet":"chat.message","data":{"body":body}}))?;
+        }
+        pump(&mut pair, "large broadcast", &|p| {
+            p[1].packets().len() >= count
+        })?;
+        ensure!(pair[1].packets().len() == count, "duplicate broadcast");
+        for (packet, body) in pair[1].packets().into_iter().zip(&chunks) {
+            ensure!(
+                packet["data"]["body"] == *body,
+                "broadcast order or content mismatch"
+            );
+        }
+    }
+    println!(
+        "Verified {} bytes each way via Steam sockets",
+        COUNT * CHUNK
+    );
     pair[1].request(json!({"op":"Disconnect"}))?;
     pump(&mut pair, "guest departure", &|p| {
         p[0].events.iter().any(|e| e["event"] == "disconnected")
