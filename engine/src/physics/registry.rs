@@ -1390,7 +1390,7 @@ impl PhysicsRegistry {
                     collider.set_position(pose);
                 }
             }
-            let leaves = native
+            let mut leaves = native
                 .native
                 .colliders
                 .iter()
@@ -1411,7 +1411,20 @@ impl PhysicsRegistry {
                 .map(|(handle, collider)| {
                     (handle.into_raw_parts().0 as usize, collider.compute_aabb())
                 });
-            native.query_bvh = Bvh::from_iter(BvhBuildStrategy::default(), leaves);
+            // Parry 0.31's one- and two-leaf bulk builders assume IDs 0 and
+            // 1. Rapier handles stay sparse after removals and filtering.
+            // Insert small sets individually to keep the actual collider IDs.
+            let head = [leaves.next(), leaves.next(), leaves.next()];
+            native.query_bvh = if head[2].is_none() {
+                let mut tree = Bvh::new();
+                for (id, bounds) in head.into_iter().flatten() {
+                    tree.insert(bounds, id as u32);
+                }
+                tree
+            } else {
+                let all = head.into_iter().flatten().chain(leaves);
+                Bvh::from_iter(BvhBuildStrategy::default(), all)
+            };
             native.queries_dirty = false;
         }
         let filter = QueryFilter {

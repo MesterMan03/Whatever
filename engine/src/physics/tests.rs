@@ -1158,6 +1158,41 @@ fn unchanged_bodies_keep_fresh_states_and_rebase_under_a_teleported_parent() {
 }
 
 #[test]
+fn queries_keep_sparse_collider_handles_in_small_worlds() {
+    let mut world = World::new();
+    let mut physics = PhysicsRegistry::default();
+    let arena = physics.ensure_default(&mut world);
+    let ray = |physics: &mut PhysicsRegistry, world: &mut World, x: f32| {
+        physics
+            .request(
+                world,
+                json!({"op":"castRay","world":reference(arena),"origin":[x,4,0],
+                    "direction":[0,-1,0],"maxDistance":8}),
+            )
+            .expect("query after removal")
+    };
+    let ids = (0..5)
+        .map(|i| body(&mut physics, &mut world, [i as f32 * 2., 0., 0.], "fixed"))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        ray(&mut physics, &mut world, 0.)["collider"],
+        reference(ids[0])
+    );
+    for (n, &id) in ids.iter().enumerate() {
+        assert!(world.destroy_entity(id));
+        physics.invalidate();
+        for (i, &other) in ids.iter().enumerate() {
+            let hit = ray(&mut physics, &mut world, i as f32 * 2.);
+            if i <= n {
+                assert!(hit.is_null());
+            } else {
+                assert_eq!(hit["collider"], reference(other));
+            }
+        }
+    }
+}
+
+#[test]
 fn queries_follow_solver_movement_without_refreshing_static_geometry() {
     let mut world = World::new();
     let mut physics = PhysicsRegistry::default();
