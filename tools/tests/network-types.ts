@@ -5,6 +5,11 @@ const data = Network.Struct({id:Network.Type.Optional(Network.Type.I32),tags:Net
 async function check() {
   const client = await Network.registerClient(game);
   client.connect({address:"localhost:4444",trust:"tofu"});
+  const status:Network.SteamStatus=await Network.steamStatus();
+  if(status.invitation)await Network.dismissSteamInvite(status.invitation.lobbyId);
+  client.connectSteam({lobbyId:"109775241012345678"});
+  // @ts-expect-error Steam IDs must survive JavaScript without rounding
+  client.connectSteam({lobbyId:109775241012345678});
   client.onConnect(info=>{const address:string=info.address; const max:number|null=info.maxDatagramSize;});
   client.onDisconnect(reason=>{const text:string=reason;});
   client.send("login.hello",{name:"Alex"},{transport:"datagram"});
@@ -21,6 +26,12 @@ async function check() {
   // @ts-expect-error: unknown packet
   client.on("login.unknown",()=>{});
   const host = await Network.registerHost(game,{clientData:data,initialClientData:{tags:[]}});
+  const lobby:Network.SteamListenerInfo=await host.listenSteam({visibility:"friends",maxClients:3});
+  host.onConnect(peer=>{const uid:string|undefined=peer.connection?.steamId;});
+  host.onStopped(reason=>{const message:string=reason;});
+  await host.inviteSteam();
+  // @ts-expect-error no public matchmaking
+  host.listenSteam({visibility:"public"});
   host.on("login.hello",(payload,peer)=>{peer.data.tags.push(payload.name)});
   // @ts-expect-error a listen server receives only serverbound messages
   host.on("login.welcome",()=>{});

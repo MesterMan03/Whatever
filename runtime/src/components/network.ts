@@ -1,7 +1,7 @@
 import * as schema from "../network/schema.ts";
 import * as registration from "../network/registration.ts";
 
-/** Typed protocols, QUIC connections, native codecs and per-client server data. */
+/** Typed protocols, QUIC and Steam connections, native codecs and per-client server data. */
 export namespace Network {
   export const Type: schema.TypeNamespace = schema.Type;
   export const Struct = schema.defineStruct;
@@ -11,6 +11,12 @@ export namespace Network {
   export const registerServer = registration.registerServerEndpoint;
   /** A game-authorized listen server hosted by a client. Call listen to accept connections. */
   export const registerHost = registration.registerHostEndpoint;
+  export const steamStatus = registration.readSteamStatus;
+  export const dismissSteamInvite = registration.dismissSteamInvitation;
+  export type SteamStatus = registration.SteamNetworkStatus;
+  export type SteamListenOptions = registration.SteamHostOptions;
+  export type SteamListenerInfo = registration.SteamHostInfo;
+  export type SteamConnectOptions = registration.SteamJoinOptions;
   export type Infer<T> = schema.SchemaValue<T>;
   export type Client<D> = registration.ClientHandle<D>;
   export type PacketInfo = registration.RegisteredPacketInfo;

@@ -29,12 +29,42 @@ export interface ServerListenOptions {
   /** Concurrent connections, including pending handshakes. Default: 128. */
   maxClients?: number;
 }
+export interface SteamNetworkStatus {
+  readonly available: boolean;
+  readonly online: boolean;
+  readonly overlay: boolean;
+  /** A join request is never followed automatically. Keep 64-bit IDs as strings. */
+  readonly invitation: { readonly lobbyId: string; readonly accepted: boolean } | null;
+}
+export interface SteamHostOptions {
+  /** Invite-only by default. Friends-only also permits friends to join by ID. */
+  visibility?: "private" | "friends";
+  /** Guest slots, excluding the host. Range 1 to 249. */
+  maxClients?: number;
+  /** Steam P2P virtual port, from 0 to 999. Published with the lobby. */
+  virtualPort?: number;
+}
+export interface SteamHostInfo {
+  readonly address: string;
+  readonly transport: "steam";
+  readonly lobbyId: string;
+  readonly visibility: "private" | "friends";
+}
+export interface SteamJoinOptions {
+  lobbyId: string;
+}
 export interface PeerConnectionInfo {
+  readonly transport?: "steam" | "quic";
+  readonly steamId?: string;
+  readonly lobbyId?: string;
   readonly address: string;
   readonly maxDatagramSize: number | null;
 }
 export interface ServerListenerInfo {
   readonly address: string;
+  readonly transport?: "steam" | "quic";
+  readonly lobbyId?: string;
+  readonly visibility?: "private" | "friends";
 }
 export interface PacketSendOptions {
   /** Default: stream. Datagrams are unordered, may be lost, and must fit maxDatagramSize. */ transport?: DeliveryKind;
@@ -51,6 +81,7 @@ export interface RegisteredPacketInfo {
 export interface ClientHandle<D> {
   readonly id: string;
   readonly connected: boolean;
+  readonly connection?: PeerConnectionInfo;
   readonly data: D;
   flushData(): Promise<void>;
 }
@@ -75,6 +106,14 @@ function request(value: object): Promise<any> {
       reject(error);
     }
   });
+}
+export async function readSteamStatus(): Promise<SteamNetworkStatus> {
+  const status: SteamNetworkStatus = await request({ op: "SteamStatus" });
+  if (status.invitation) Object.freeze(status.invitation);
+  return Object.freeze(status);
+}
+export async function dismissSteamInvitation(lobbyId: string): Promise<void> {
+  await request({ op: "DismissSteamInvite", lobby_id: lobbyId });
 }
 export function handleResponse(message: {
   request_id: string;
@@ -117,6 +156,7 @@ class Peer<D> implements ClientHandle<D> {
     registration: string,
     data: unknown,
     schema: StructDefinition<Fields>,
+    readonly connection?: PeerConnectionInfo,
   ) {
     Object.defineProperty(this, "id", { value: id, writable: false, configurable: false });
     this.data = dataProxy<D>(schema.schema, fromWire(schema.schema, data), (wire) => {
@@ -208,7 +248,7 @@ class Endpoint<S extends States> {
     };
   }
   protected enqueue(
-    message: NetworkEvent,
+    message: Exclude<NetworkEvent, { event: "stopped" }>,
     operation: () => Promise<void>,
     queueKey = message.clientId,
   ): void {
@@ -268,17 +308,30 @@ export class ClientEndpoint<S extends States> extends Endpoint<S> {
     super(spec, info, "serverbound");
   }
   async connect(options: ClientConnectOptions): Promise<PeerConnectionInfo> {
-    this.check();
-    if (this.connected || this.connecting)
-      throw new Error("Client is already connected or connecting");
     const trust = options.trust ?? "strict";
     if (trust !== "strict" && trust !== "tofu")
       throw new Error("Expected strict or tofu trust policy");
+    return this.beginConnect({
+      op: "Connect",
+      registration_id: this.id,
+      address: options.address,
+      trust,
+    });
+  }
+  async connectSteam(options: SteamJoinOptions): Promise<PeerConnectionInfo> {
+    return this.beginConnect({
+      op: "ConnectSteam",
+      registration_id: this.id,
+      lobby_id: options.lobbyId,
+    });
+  }
+  private async beginConnect(operation: object): Promise<PeerConnectionInfo> {
+    this.check();
+    if (this.connected || this.connecting)
+      throw new Error("Client is already connected or connecting");
     this.connecting = true;
     try {
-      return Object.freeze(
-        await request({ op: "Connect", registration_id: this.id, address: options.address, trust }),
-      );
+      return Object.freeze(await request(operation));
     } finally {
       this.connecting = false;
     }
@@ -335,6 +388,7 @@ export class ClientEndpoint<S extends States> extends Endpoint<S> {
     return this.peerId === id;
   }
   protected override receive(message: NetworkEvent): void {
+    if (message.event === "stopped") return;
     if (message.event === "connected") {
       this.peerId = message.clientId;
       const info = (this.connectionState = Object.freeze(message.connection!));
@@ -375,6 +429,7 @@ export class ServerEndpoint<S extends States, D> extends Endpoint<S> {
   private connects = new Set<Handler>();
   private disconnects = new Set<Handler>();
   private listenerState: ServerListenerInfo | undefined;
+  private stops = new Set<Handler>();
   get listening(): boolean {
     return this.listenerState !== undefined;
   }
@@ -404,6 +459,36 @@ export class ServerEndpoint<S extends States, D> extends Endpoint<S> {
     });
     this.listenerState = Object.freeze(info);
     return this.listenerState!;
+  }
+  async listenSteam(options: SteamHostOptions = {}): Promise<SteamHostInfo> {
+    this.check();
+    const visibility = options.visibility ?? "private";
+    if (visibility !== "private" && visibility !== "friends")
+      throw new Error("Expected private or friends visibility");
+    const info: SteamHostInfo = Object.freeze(
+      await request({
+        op: "ListenSteam",
+        registration_id: this.id,
+        max_clients: options.maxClients ?? 128,
+        friends_only: visibility === "friends",
+        virtual_port: options.virtualPort ?? 0,
+      }),
+    );
+    this.listenerState = info;
+    return info;
+  }
+  /** Opens Steam's invite picker. Invoke directly on a pointer or controller press. */
+  async inviteSteam(): Promise<void> {
+    this.check();
+    await request({ op: "InviteSteam", registration_id: this.id });
+  }
+  /** Unexpected listener loss, such as a Steam account going offline. */
+  onStopped(handler: (reason: string) => void | Promise<void>): () => void {
+    this.check();
+    this.stops.add(handler);
+    return () => {
+      this.stops.delete(handler);
+    };
   }
   async stop(): Promise<void> {
     this.check();
@@ -495,15 +580,27 @@ export class ServerEndpoint<S extends States, D> extends Endpoint<S> {
   override async close(): Promise<void> {
     await super.close();
     this.listenerState = undefined;
+    this.stops.clear();
     for (const peer of this.peers.values()) peer.markDisconnected();
     this.peers.clear();
     this.connects.clear();
     this.disconnects.clear();
   }
   protected override receive(message: NetworkEvent): void {
+    if (message.event === "stopped") {
+      this.listenerState = undefined;
+      void invoke([...this.stops], message.reason).catch(logError);
+      return;
+    }
     if (message.event === "connected") {
       if (this.peers.has(message.clientId)) throw new Error("Duplicate client connection event");
-      const peer = new Peer<D>(message.clientId, this.id, message.data, this.dataDefinition);
+      const peer = new Peer<D>(
+        message.clientId,
+        this.id,
+        message.data,
+        this.dataDefinition,
+        message.connection && Object.freeze(message.connection),
+      );
       this.peers.set(peer.id, peer);
       const handlers = [...this.connects];
       this.enqueue(message, () => invoke(handlers, peer));
@@ -531,6 +628,7 @@ export class ServerEndpoint<S extends States, D> extends Endpoint<S> {
   }
 }
 export type NetworkEvent =
+  | { event: "stopped"; registrationId: string; reason: string }
   | {
       event: "connected";
       registrationId: string;
