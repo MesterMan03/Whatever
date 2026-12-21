@@ -516,6 +516,10 @@ Unique commands use plain names. Collisions qualify all participants as `mod_id:
 - `client.connect({address, trust?: "strict" | "tofu"})` / `disconnect()` / `connected` / `connection` — QUIC lifecycle; strict by default
 - `client.onConnect(handler)` / `onDisconnect(handler)` — lifecycle subscriptions
 - `server.listen({address, maxClients?})` / `stop()` / `listening` / `listener` — native QUIC listener
+- `Network.steamStatus()` / `Network.dismissSteamInvite(lobbyId)` — read availability and pending join requests
+- `host.listenSteam({ visibility?, maxClients?, virtualPort? })` / `host.inviteSteam()` / `host.onStopped(handler)` — private and friends-only [Steam lobbies](../docs/scripting/network.md#steam-lobbies-and-p2p)
+- `client.connectSteam({lobbyId})` / `client.connection?.steamId` — desktop Steam P2P with string IDs
+- `Network.SteamStatus` / `SteamListenOptions` / `SteamListenerInfo` / `SteamConnectOptions`
 - `server.disconnect(client, reason?)` — disconnect an owned peer
 - `Network.PacketContext` — receive transport metadata (client second argument, server third)
 - `Network.ConnectOptions` / `ListenOptions` / `SendOptions` / `TrustPolicy` — public option types

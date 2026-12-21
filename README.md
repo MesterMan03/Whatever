@@ -189,7 +189,7 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
       frame_clock.rs    Phase-preserving FPS cap and time-weighted frame counter
       motion.rs         Fixed tick presentation, pose history and camera cuts
     physics/            Native Rapier configuration, state and lifecycle
-    network/            QUIC, schemas/codecs, TLS and per-client data
+    network/            QUIC, Steam lobbies and P2P, schemas/codecs, TLS and per-client data
       apple.rs          iPhone QUIC events and stream adapter
       spki.rs           Certificate public key extraction for saved server pins
     packing/plain_only.rs  iPhone rejection of protected packs
@@ -236,7 +236,7 @@ script-vm/              Shared script runtime and compiler with an embedded Quic
 platform/               Native surfaces, storage paths, controllers, audio output and OS services
   src/gaming.rs         Provider interface for game services
   src/gaming/           Steam bridge loader, protocol and Game Center queue
-  steam/                Optional Steamworks Rust library for Windows and Linux x64
+  steam/                Optional Steamworks services and Networking Sockets bridge
   src/consent.rs        Desktop microphone permission prompts
   src/services.rs       Platform interface implemented by windows.rs, linux.rs, macos.rs and xbox.rs
   src/discord.rs        Native named pipe and Unix socket discovery
@@ -448,7 +448,7 @@ with **GitHub Actions** as its source.
 
 ## Editor and game builds
 
-Open **Project & build settings → Platforms** for Steamworks and Apple Game Center. Map one game key per achievement or leaderboard, then call `Achievements.unlock("first_win")` or `Leaderboards.submit("fastest", timeMs)` in the core client. See [API examples](docs/scripting/game-services.md) and [store setup](docs/EXPORTS.md#steamworks-and-game-center).
+Open **Project & build settings → Platforms** for Steamworks and Apple Game Center. Map one game key per achievement or leaderboard, then call `Achievements.unlock("first_win")` or `Leaderboards.submit("fastest", timeMs)` in the core client. For invite-only and friends-only multiplayer, see [Steam lobbies](docs/scripting/network.md#steam-lobbies-and-p2p). See [API examples](docs/scripting/game-services.md) and [store setup](docs/EXPORTS.md#steamworks-and-game-center).
 
 Run `bun run build:native`, then `cargo run -p whatever-editor -- games/test` to open the current mod collection. A project is a `whatever.wproject` manifest selecting ordinary mod directories. Scenes are versioned JSON `.wscene` files in each mod's `scenes/` folder; scripts instantiate them with `Scene.loadScene("my_mod://main")`.
 

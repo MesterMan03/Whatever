@@ -2,7 +2,7 @@
 
 Prefer the shared `Type`, `Struct` and `Infer` exports. The `Network` aliases remain supported. Unsupported nested types are checked for packets and client data. After a client-data write fails, `flushData()` continues to report that failure for that client.
 
-The engine owns QUIC transport, TLS, schema validation and binary codecs. Registration validates a specification without opening sockets; explicit `listen` or `connect` starts transport. Mod code uses the bundled API broker and receives no raw sockets or direct network globals.
+The engine owns QUIC and Steam transports, TLS, schema validation and binary codecs. Registration validates a specification without opening sockets. Choose a transport when starting the endpoint. Mod code uses the bundled API broker and receives no raw sockets or direct network globals.
 
 ```ts
 // protocol.ts
@@ -99,6 +99,41 @@ await host.listen({address: "127.0.0.1:4444", maxClients: 3});
 ```
 
 `Engine.mode` remains `"client"`. The endpoint has the full server API, including per-peer ownership, connection callbacks, send, broadcast, stop and close. A second client joins using the existing `registerClient` and `connect` calls. Close the host registration before changing roles on the same specification. `registerServer` still requires server mode. Receiving a connection does not grant game privileges. Validate the player and their actions in the hosting script.
+
+## Steam lobbies and P2P
+
+Use [Steam Networking Sockets](https://partner.steamgames.com/doc/api/ISteamNetworkingSockets) to host a desktop game that friends can join without entering an IP address. This is a player-hosted session. The host runs game logic, holds the lobby and decides which players can enter. QUIC endpoints remain available even with Steam offline.
+
+Configure your game's App ID in the [Steam build settings](../EXPORTS.md#steamworks-and-game-center). For a local [Spacewar test](https://partner.steamgames.com/doc/sdk/api/example), use App ID 480 and start Steam before the game. Keep development `steam_appid.txt` out of a production depot. Only the optional Steam build needs the SDK redistributable. Steam features are unavailable for a server process.
+
+The core manifest grants access to the trusted game's lobby code. Steam access and permission to host a listen server are separate. A guest needs only the Steam grant. Core can use the Steam API directly and needs its own listen grant to register a host.
+
+```toml
+[permissions]
+listen_servers = ["my_mod"]
+steam_network = ["my_mod"]
+```
+
+Register the host as in the previous example. Use the same specification, event handlers, client data and send functions. Choose one listener for this registration.
+
+```ts
+const status = await Network.steamStatus();
+if (status.online) {
+  const lobby = await host.listenSteam({visibility: "private", maxClients: 3});
+  host.onStopped(reason => showError(reason));
+  if (status.overlay) inviteButton.onPress(() => host.inviteSteam());
+}
+```
+
+- `Network.steamStatus()` returns `available`, `online`, `overlay` and `invitation`. A missing provider reports false for all three flags. An invitation is null or `{lobbyId, accepted}`. An accepted Steam join request supersedes a passive invitation. A `+connect_lobby <lobbyId>` launch argument also opens a pending invitation. Steam starts the app registered to that App ID, so open both test builds before accepting an invitation when using Spacewar. Ask the player before changing scenes or sending character data. `Network.dismissSteamInvite(lobbyId)` clears only the matching request.
+- `listenSteam(options?)` resolves after the listener opens and metadata is published. `visibility` defaults to `"private"`, where an invitation is required. With `"friends"`, friends can also enter by ID. Neither mode publishes a public lobby. [Valve's lobby types](https://partner.steamgames.com/doc/api/ISteamMatchmaking#ELobbyType) determine who can enter. Use `maxClients` from 1 to 249 guest slots (default 128), and a virtual port from 0 to 999 (default 0). The listener result contains `address`, `lobbyId`, `transport: "steam"` and `visibility`.
+- `host.inviteSteam()` opens the [Steam invite picker](https://partner.steamgames.com/doc/api/ISteamFriends#ActivateGameOverlayInviteDialog) on an actual pointer or controller press. Call it in that tick without awaiting anything first. The overlay may be unavailable on direct development launches. Support a friends-only session and let the joining player enter its lobby ID.
+- `client.connectSteam({lobbyId})` uses the Steam lobby ID, distinct from the host's Steam ID. Keep both as decimal strings throughout. The client joins only on this explicit call. The game ID, owner, protocol version and specification fingerprint must match. The host checks membership before accepting. A matching reliable handshake binds the socket to the lobby and schema. Read `connection.steamId` for the authenticated remote identity and `connection.lobbyId` for the session. Server-side client handles expose `client.connection` too.
+- Reliable packets retain the 1 MiB typed packet limit. They use ordered fragments up to 64 KiB with bounded decompression and backpressure. Datagram delivery is unordered and unreliable, with a 1,000-byte limit including the packet ID. Always check `maxDatagramSize`.
+- A game can have one Steam lobby endpoint at a time. Stop or close the host, or disconnect the guest, to leave. Closing the registration releases the specification. Loss of lobby ownership or prolonged logout ends the session. `host.onStopped` signals an unexpected listener loss. There is no host migration. Closing during setup rejects the pending operation and releases late lobby results.
+- The engine validates the wire protocol. Games still need to check content compatibility, ownership and actions. Never use received script text as code.
+
+To run the optional live smoke checks, build the platform test `steam_network` or the engine library test executable with Cargo's `--no-run`, stage the corresponding desktop dependencies and Steam redistributable beside it, and run from that directory with a development App ID of 480. Use `--ignored private_lobby_and_p2p` or `--ignored private_spacewar_registry_roundtrip` respectively. These private single-account checks exercise Steam's real API and loopback sockets. Test an internet path separately with two accounts.
 
 ## QUIC connections and delivery
 
