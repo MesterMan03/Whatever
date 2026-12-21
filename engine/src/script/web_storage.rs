@@ -30,6 +30,15 @@ pub(super) fn write(game: &str, owner: &str, path: &str, data: &str, _atomic: bo
     STANDARD.decode(data)?;
     call("write", game, owner, path, data).map(drop)
 }
+pub(super) fn write_bytes(
+    game: &str,
+    owner: &str,
+    path: &str,
+    data: &[u8],
+    _atomic: bool,
+) -> Result<()> {
+    call("write", game, owner, path, &STANDARD.encode(data)).map(drop)
+}
 pub(super) fn read(game: &str, owner: &str, path: &str) -> Result<String> {
     call("read", game, owner, path, "")
 }

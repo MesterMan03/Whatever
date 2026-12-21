@@ -7,7 +7,7 @@ mod-specific directory managed by the engine.
 
 ## `File.write(path, data)` → `Promise<void>`
 
-Write a UTF-8 string to a sandboxed file.
+Write a UTF-8 string to a sandboxed file. Both write methods send the text directly to the host. On desktop this avoids generating an intermediate Base64 copy of a large save in the script VM.
 
 ```ts
 await File.write("save.json", JSON.stringify(state));

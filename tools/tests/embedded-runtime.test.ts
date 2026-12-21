@@ -380,7 +380,9 @@ test("a caught host budget error still faults the offending mod", async () => {
 test("an embedded mod can atomically replace a save and read empty server input",async()=>{
   await run(`import {Engine,File,Input} from "@whatever-engine/api";
     Engine.on("init",async()=>{
-      await File.writeAtomic("checks/atomic.txt","one");
+      const text = JSON.stringify({value:"hé 🪁 水".repeat(4096)});
+      await File.write("checks/atomic.txt",text);
+      if(await File.read("checks/atomic.txt")!==text)throw Error("UTF-8 file round trip");
       await File.writeAtomic("checks/atomic.txt","two");
       if(await File.read("checks/atomic.txt")!=="two" || Input.gamepads.length)throw Error("save or input");
       await File.writeAtomic("checks/nested/other.txt","three");

@@ -5,11 +5,11 @@ function write(path: string, data: string, atomic: boolean): Promise<void> {
     const request_id = nextReqId();
     _fileCallbacks.set(request_id, { resolve: () => resolve(), reject });
     _send({
-      type: "FileWrite",
+      type: "FileWriteText",
       atomic,
       request_id,
       path,
-      data_base64: Buffer.from(data, "utf8").toString("base64"),
+      data,
     });
   });
 }

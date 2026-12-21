@@ -365,6 +365,12 @@ pub enum ScriptMessage {
         path: String,
         data_base64: String,
     },
+    FileWriteText {
+        atomic: bool,
+        request_id: String,
+        path: String,
+        data: String,
+    },
     FileRead {
         request_id: String,
         path: String,

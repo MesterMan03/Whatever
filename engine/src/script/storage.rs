@@ -51,15 +51,25 @@ pub(super) fn write(
     data_base64: &str,
     atomic: bool,
 ) -> anyhow::Result<()> {
-    let full_path = resolve_mod_data_path(game_id, mod_id, path)?;
     let bytes = base64::engine::general_purpose::STANDARD.decode(data_base64)?;
+    write_bytes(game_id, mod_id, path, &bytes, atomic)
+}
+
+pub(super) fn write_bytes(
+    game_id: &str,
+    mod_id: &str,
+    path: &str,
+    bytes: &[u8],
+    atomic: bool,
+) -> anyhow::Result<()> {
+    let full_path = resolve_mod_data_path(game_id, mod_id, path)?;
     if let Some(parent) = full_path.parent() {
         std::fs::create_dir_all(parent)?;
     }
     if atomic {
-        crate::sandbox::atomic_write(&full_path, &bytes)?;
+        crate::sandbox::atomic_write(&full_path, bytes)?;
     } else {
-        std::fs::write(&full_path, &bytes)?;
+        std::fs::write(&full_path, bytes)?;
     }
     Ok(())
 }

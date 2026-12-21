@@ -224,7 +224,7 @@ Declare `microphone = true` under `[permissions]` in the mod manifest. See the [
 
 Sandboxed per-mod file I/O. Paths must not contain `..`.
 
-- `File.write(path, data)` → `Promise<void>`
+- `File.write(path, data)` → `Promise<void>` sends UTF-8 text directly to the host, as does `writeAtomic`.
 - `File.writeAtomic(path, data)` → `Promise<void>`
 - `File.read(path)` → `Promise<string>`
 - `File.list(directory)` → `Promise<string[]>` returns sorted filenames directly inside a sandboxed directory. A missing directory gives an empty array.

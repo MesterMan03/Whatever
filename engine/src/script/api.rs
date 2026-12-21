@@ -320,6 +320,24 @@ pub fn dispatch(mod_id: &str, msg: ScriptMessage, ctx: EngineContext) -> Dispatc
                 debug,
             );
         }
+        ScriptMessage::FileWriteText {
+            atomic,
+            request_id,
+            path,
+            data,
+        } => {
+            let result =
+                super::storage::write_bytes(game_id, mod_id, &path, data.as_bytes(), atomic);
+            script_host.send(
+                mod_id,
+                &EngineMessage::FileResponse {
+                    request_id,
+                    data_base64: None,
+                    error: result.err().map(|e| e.to_string()),
+                },
+                debug,
+            );
+        }
         ScriptMessage::FileRead { request_id, path } => {
             let result = super::storage::read(game_id, mod_id, &path);
             script_host.send(
