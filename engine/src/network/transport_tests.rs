@@ -536,3 +536,6 @@ fn listener_can_stop_and_immediately_reopen_the_same_port() {
         });
     }
 }
+
+#[path = "steam_tests.rs"]
+mod steam_tests;
