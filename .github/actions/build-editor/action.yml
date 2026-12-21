@@ -62,4 +62,8 @@ runs:
         key: ${{ steps.release-cache.outputs.cache-primary-key }}
     - name: Run release Rust tests
       shell: bash
-      run: cargo test --workspace --release --locked -- --include-ignored
+      # The two live Spacewar probes need an interactive Steam account.
+      # Compile both and run every offline Steam test on the hosted runners.
+      run: >-
+        cargo test --workspace --release --locked -- --include-ignored
+        --skip private_lobby_and_p2p --skip private_spacewar_registry_roundtrip

@@ -178,8 +178,9 @@ impl Session {
             "Different packet definitions. Use matching game builds"
         );
         let owner = lookup.tag;
+        let expected_host = owner.to_string();
         ensure!(
-            owner != 0 && info["host"] == owner.to_string(),
+            owner != 0 && info["host"].as_str() == Some(expected_host.as_str()),
             "The original host left this Steam lobby"
         );
         let virtual_port = info["port"]

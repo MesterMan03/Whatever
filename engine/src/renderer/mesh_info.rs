@@ -128,8 +128,8 @@ fn extract(mesh: &CpuMesh, min: Vector, size: f32) -> Option<Geometry> {
     let mut ids = HashMap::new();
     let mut vertices = Vec::new();
     let mut indices = Vec::new();
-    for face in mesh.indices.chunks_exact(3) {
-        let xyz = [face[0], face[1], face[2]].map(|i| mesh.vertices[i as usize].position);
+    for face in mesh.indices.as_chunks::<3>().0 {
+        let xyz = face.map(|i| mesh.vertices[i as usize].position);
         let [a, b, c] = xyz.map(|p| (Vector::from_array(p) - min) / size);
         if (b - a).cross(c - a).length_squared() <= 1e-20 {
             continue;
