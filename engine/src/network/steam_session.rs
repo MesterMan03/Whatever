@@ -193,7 +193,12 @@ impl Session {
         };
         ensure!(
             self.port.call(&mut dial, &mut []) == OK && dial.handle != 0,
-            "Steam could not reach the lobby host"
+            "{}",
+            if owner == self.local {
+                "Both windows use one Steam account. Host and join under This PC / LAN, or use different Steam accounts"
+            } else {
+                "Steam could not reach the lobby host"
+            }
         );
         self.owner = owner;
         self.sockets.insert(

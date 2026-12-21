@@ -35,6 +35,19 @@ fn lobby_id(value: &str) -> Result<u64> {
 
 impl NetworkRegistry {
     pub(crate) fn with_store(mut self, port: Option<SocketPort>, game: &str) -> Self {
+        if port.is_some() {
+            let args = std::env::args_os().skip(1).collect::<Vec<_>>();
+            if let Some(id) = args
+                .windows(2)
+                .find(|a| a[0] == "+connect_lobby")
+                .and_then(|a| a[1].to_str())
+                .and_then(|value| lobby_id(value).ok())
+            {
+                // Launcher arguments are untrusted hints. Surface the same
+                // confirmation UI as a live GameLobbyJoinRequested callback.
+                self.steam.invitation = Some((id, true));
+            }
+        }
         self.steam.port = port;
         self.steam.game = game.into();
         self
