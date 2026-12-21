@@ -3,6 +3,7 @@ pub struct Windows;
 impl Platform for Windows {
     type Window = std::sync::Arc<winit::window::Window>;
     const NAME: &'static str = "windows";
+    const USE_BUNDLED_SCRIPT_CACHE: bool = true;
     const GRAPHICS: wgpu::Backends = wgpu::Backends::DX12;
     fn create_surface(window: Self::Window) -> anyhow::Result<PresentationSurface> {
         crate::surface::desktop(window, Self::GRAPHICS)

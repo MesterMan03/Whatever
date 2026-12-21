@@ -115,6 +115,36 @@ pub fn pack_game_content(project: &Project, out: &Path) -> Result<()> {
     pack_content(project, out, !project.build.encrypt_packs, true)
 }
 
+/// Compile the shipped sources with the same linked SDKs and edits as the
+/// player. Each mod has one cache slot. If a different side links distinct
+/// sources the loader detects the mismatch and compiles that variant normally.
+pub(crate) fn bake_script_cache(selected: &Project, out: &Path) -> Result<()> {
+    if selected.build.encrypt_packs {
+        return Ok(());
+    }
+    let mut done = std::collections::BTreeSet::new();
+    for mode in selected.modes()? {
+        let (registry, _) = selected.registry(mode)?;
+        for item in registry.iter() {
+            let owner = &item.manifest.meta.id;
+            if item.manifest.script.is_none() || !done.insert(owner.clone()) {
+                continue;
+            }
+            pack_name(owner)?;
+            crate::script::bake_sources(
+                &out.join("mods").join(owner),
+                owner,
+                &out.join("script-cache").join(format!("{owner}.wsc")),
+                selected.build.script_vm == crate::project::ScriptVm::JscTrusted,
+                selected.build.target == crate::project::BuildTarget::Android,
+                &registry,
+            )
+            .with_context(|| format!("baking scripts for '{owner}'"))?;
+        }
+    }
+    Ok(())
+}
+
 fn pack_content(project: &Project, out: &Path, script_cache: bool, brand: bool) -> Result<()> {
     let source = project.path.parent().context("project root")?;
     let selected = project.for_build()?;
@@ -132,29 +162,14 @@ fn pack_content(project: &Project, out: &Path, script_cache: bool, brand: bool) 
         let mut p = selected.clone();
         p.mods.clear();
         p.path = out.join("whatever.wproject");
-        let mut registries = std::collections::BTreeMap::new();
         for (root, m) in selected.manifests()? {
             pack_name(&m.meta.id)?;
             let rel = format!("mods/{}", m.meta.id);
             crate::project::copy_export_tree(&root, &out.join(&rel))?;
-            if script_cache
-                && m.script.is_some()
-                && let Some(&mode) = m.meta.sides.first()
-            {
-                let key = mode.to_string();
-                if !registries.contains_key(&key) {
-                    registries.insert(key.clone(), selected.registry(mode)?.0);
-                }
-                crate::script::bake_sources(
-                    &out.join(&rel),
-                    &m.meta.id,
-                    &out.join("script-cache").join(format!("{}.wsc", m.meta.id)),
-                    selected.build.script_vm == crate::project::ScriptVm::JscTrusted,
-                    selected.build.target == crate::project::BuildTarget::Android,
-                    &registries[&key],
-                )?;
-            }
             p.mods.push(rel);
+        }
+        if script_cache {
+            bake_script_cache(&selected, out)?;
         }
         if let Some(icon) = &selected.build.icon {
             super::paths::portable(icon)?;

@@ -132,6 +132,8 @@ V1BBSwIAAABTAAAAAAAAAMcAAAAAAAAAAAECAwQFBgcICQoLDA0ODwAAAAAAAAAAAAAAAAAAAAAAAAAA
 ```
 
 
-## Console script cache
+## Bundled script cache
 
-For an unencrypted development package, add `--script-cache` to `wmod pak pack`. The output includes `script-cache/<mod-id>.wsc` alongside the ordinary packs. The UWP player checks the compiler, SDK, guest, source and payload fingerprints before using the bundled JavaScript and component definitions. Missing or stale entries fall back to compilation. An encrypted build rejects this option because the cache contains readable code.
+Unencrypted desktop, mobile and Xbox game exports include `script-cache/<mod-id>.wsc` beside the ordinary packs. For a content-only development package, pass `--script-cache` to `wmod pak pack`. The player checks the compiler, module format, linked SDKs, edited sources and payload before using the bundled JavaScript and component definitions. A missing or stale entry triggers compilation for the affected mod. This allows a local extension to change a script or replace an SDK without repackaging the game.
+
+The cache contains readable code. Encrypted game exports skip it and `wmod pak pack` rejects combining encryption with `--script-cache`.

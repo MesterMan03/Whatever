@@ -143,7 +143,7 @@ for lib in bin/*.dylib; do
     install -m 755 "$lib" "$output"
     sign_library "$output"
 done
-for folder in mods packs branding; do
+for folder in mods packs branding script-cache; do
     if test -d "$folder"; then
         mkdir -p "$res/$folder"
         rsync -a --delete "$folder/" "$res/$folder/"

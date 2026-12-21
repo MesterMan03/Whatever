@@ -3,6 +3,7 @@ pub struct MacOs;
 impl Platform for MacOs {
     type Window = std::sync::Arc<winit::window::Window>;
     const NAME: &'static str = "macos";
+    const USE_BUNDLED_SCRIPT_CACHE: bool = true;
     const GRAPHICS: wgpu::Backends = wgpu::Backends::METAL;
     fn create_surface(window: Self::Window) -> anyhow::Result<PresentationSurface> {
         crate::surface::desktop(window, Self::GRAPHICS)

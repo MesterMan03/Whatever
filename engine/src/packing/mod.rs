@@ -17,6 +17,7 @@ pub(crate) use catalog::{Catalog, Files, pack_stage};
 pub use catalog::{Route, plan};
 pub(crate) use layer::PackedLayer;
 pub use routing::Packing;
+pub(crate) use unpack::bake_script_cache;
 pub use unpack::pack_game_content;
 pub use unpack::{extract, pack_project, pack_project_options, unpack};
 

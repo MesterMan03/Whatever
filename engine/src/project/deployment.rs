@@ -275,6 +275,7 @@ pub fn export_files_with(
     }
     write_game_meta(&project, &stage)?;
     deployed.mods.sort();
+    crate::packing::bake_script_cache(&project, &stage)?;
     crate::packing::pack_stage(&deployed)?;
     deployed.build.packed = true;
     deployed.save()?;

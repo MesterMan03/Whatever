@@ -7,6 +7,33 @@ use crate::{
 struct Fixture(std::path::PathBuf);
 
 #[test]
+fn desktop_script_cache_is_optional_and_respects_encryption() -> anyhow::Result<()> {
+    let fixture = Fixture::new();
+    let mut project = create_project(
+        &fixture.0.join("game"),
+        "cached_game",
+        "Script cache",
+        &crate::development_root().join("engine/resources/core"),
+    )?;
+    let destination = fixture.0.join("packed");
+    let cache = destination.join("script-cache/core.wsc");
+    project.build.encrypt_packs = true;
+    crate::packing::bake_script_cache(&project, &destination)?;
+    assert!(!cache.exists());
+    project.build.encrypt_packs = false;
+    crate::packing::pack_project_options(&project, &destination, true)?;
+    assert!(cache.is_file());
+    let packed = Project::open(&destination.join("whatever.wproject"))?;
+    let (registry, _) = packed.registry(RuntimeMode::Client)?;
+    let original = crate::script::compile_with_packs(&registry, "core", false, None)?;
+    assert!(!original.modules.is_empty());
+    std::fs::write(&cache, b"stale cache")?;
+    let fallback = crate::script::compile_with_packs(&registry, "core", false, None)?;
+    assert_eq!(original.modules, fallback.modules);
+    Ok(())
+}
+
+#[test]
 fn selected_mode_validates_only_its_own_mods_and_entry() -> anyhow::Result<()> {
     let fixture = Fixture::new();
     let project = create_project(
