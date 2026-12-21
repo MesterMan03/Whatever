@@ -58,6 +58,7 @@ impl GameServices {
         Self::default()
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn network(&self) -> Option<whatever_platform::gaming::SocketPort> {
         self.provider.as_ref()?.network()
     }

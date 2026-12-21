@@ -179,6 +179,9 @@ pub fn dispatch(mod_id: &str, msg: ScriptMessage, ctx: EngineContext) -> Dispatc
             request_id,
             request,
         } => {
+            #[cfg(target_arch = "wasm32")]
+            let result = network.dispatch(mod_id, mode, request, &request_id);
+            #[cfg(not(target_arch = "wasm32"))]
             let result = match serde_json::from_value::<crate::network::NetworkRequest>(request) {
                 Ok(crate::network::NetworkRequest::RegisterHost { .. })
                     if !registry.get("core").is_some_and(|m| {

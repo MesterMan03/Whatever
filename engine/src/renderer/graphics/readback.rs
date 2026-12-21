@@ -97,7 +97,7 @@ impl Export {
         let mut bytes = read.finish(device)?;
         if self.id.is_none() {
             let bgra = matches!(t.format(), Bgra8Unorm | Bgra8UnormSrgb);
-            for pixel in bytes.chunks_exact_mut(4) {
+            for pixel in bytes.as_chunks_mut::<4>().0 {
                 if bgra {
                     pixel.swap(0, 2);
                 }
