@@ -17,9 +17,7 @@ pub(super) mod apple;
 #[cfg(target_os = "ios")]
 use apple::{Connection, RecvStream, SendStream, connect};
 use serde::Deserialize;
-use serde_json::Value;
-#[cfg(not(target_os = "ios"))]
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     net::SocketAddr,
@@ -42,30 +40,80 @@ pub enum Delivery {
     Datagram,
 }
 pub struct Outgoing {
-    bytes: Arc<[u8]>,
-    delivery: Delivery,
+    pub(super) bytes: Arc<[u8]>,
+    pub(super) delivery: Delivery,
     _permit: OwnedSemaphorePermit,
+}
+enum Link {
+    Quic(Connection),
+    Steam {
+        identity: u64,
+        lobby: u64,
+        close: watch::Sender<bool>,
+    },
 }
 pub struct Peer {
     pub id: String,
-    pub connection: Connection,
+    connection: Link,
     sender: mpsc::Sender<Outgoing>,
     budget: Arc<Semaphore>,
 }
 impl Peer {
+    pub(super) fn steam(
+        id: String,
+        identity: u64,
+        lobby: u64,
+    ) -> (Self, mpsc::Receiver<Outgoing>, watch::Receiver<bool>) {
+        let (sender, rx) = mpsc::channel(64);
+        let (close, signal) = watch::channel(false);
+        (
+            Self {
+                id,
+                connection: Link::Steam {
+                    identity,
+                    lobby,
+                    close,
+                },
+                sender,
+                budget: Arc::new(Semaphore::new(4 * MAX_BYTES)),
+            },
+            rx,
+            signal,
+        )
+    }
+    fn max_datagram_size(&self) -> Option<usize> {
+        match &self.connection {
+            Link::Quic(q) => q.max_datagram_size(),
+            Link::Steam { .. } => Some(super::steam_frame::MAX_DATAGRAM),
+        }
+    }
+    pub(super) fn info(&self) -> Value {
+        match &self.connection {
+            Link::Quic(q) => {
+                json!({"address":q.remote_address().to_string(), "maxDatagramSize":self.max_datagram_size()})
+            }
+            Link::Steam {
+                identity, lobby, ..
+            } => {
+                json!({"address":format!("steam://{identity}"), "steamId":identity.to_string(), "lobbyId":lobby.to_string(), "transport":"steam", "maxDatagramSize":self.max_datagram_size()})
+            }
+        }
+    }
     pub fn reserve(
         &self,
         bytes: Arc<[u8]>,
         delivery: Delivery,
     ) -> Result<(mpsc::OwnedPermit<Outgoing>, Outgoing)> {
         ensure!(
-            self.connection.close_reason().is_none(),
+            match &self.connection {
+                Link::Quic(q) => q.close_reason().is_none(),
+                Link::Steam { close, .. } => !close.is_closed() && !*close.borrow(),
+            },
             "client is disconnected"
         );
         if matches!(delivery, Delivery::Datagram) {
             ensure!(
-                self.connection
-                    .max_datagram_size()
+                self.max_datagram_size()
                     .is_some_and(|max| bytes.len() <= max),
                 "datagram exceeds the connection's current size limit or datagrams are unavailable"
             );
@@ -88,11 +136,20 @@ impl Peer {
         ))
     }
     pub fn close(&self, reason: &str) {
-        self.connection
-            .close(0u8.into(), truncate(reason).as_bytes());
+        match &self.connection {
+            Link::Quic(q) => q.close(0u8.into(), truncate(reason).as_bytes()),
+            Link::Steam { close, .. } => {
+                let _ = close.send(true);
+            }
+        }
     }
 }
 pub enum Event {
+    Stopped {
+        registration: String,
+        token: String,
+        reason: String,
+    },
     Response {
         registration: String,
         token: String,
@@ -137,6 +194,28 @@ pub enum Command {
         trust: Trust,
     },
     Stop(String),
+}
+pub(super) fn decode_incoming(
+    specification: &CompiledSpecification,
+    client: bool,
+    bytes: &[u8],
+) -> Result<Value> {
+    ensure!(bytes.len() >= 2, "truncated packet ID");
+    let packet_id = usize::from(u16::from_be_bytes([bytes[0], bytes[1]]));
+    let definition = specification
+        .packets
+        .get(packet_id)
+        .context("unknown packet ID")?;
+    let direction = if client {
+        Direction::Clientbound
+    } else {
+        Direction::Serverbound
+    };
+    ensure!(
+        definition.info.direction == direction,
+        "wrong packet direction"
+    );
+    codec::decode(&specification.packets, bytes)
 }
 pub struct Transport {
     runtime: Option<Runtime>,
@@ -591,7 +670,7 @@ async fn session_run(
     let (sender, mut outgoing) = mpsc::channel::<Outgoing>(64);
     let peer = Peer {
         id: id.clone(),
-        connection: connection.clone(),
+        connection: Link::Quic(connection.clone()),
         sender,
         budget: Arc::new(Semaphore::new(4 * MAX_BYTES)),
     };
@@ -634,23 +713,7 @@ async fn session_run(
                         frame = &mut frame => (frame?.context("peer closed the packet stream")?, Delivery::Stream, true),
                         datagram = connection.read_datagram() => (datagram?.to_vec(), Delivery::Datagram, false),
                     };
-                    ensure!(bytes.len() >= 2, "truncated packet ID");
-                    let packet_id = usize::from(u16::from_be_bytes([bytes[0], bytes[1]]));
-                    let definition = state
-                        .specification
-                        .packets
-                        .get(packet_id)
-                        .context("unknown packet ID")?;
-                    let direction = if state.client {
-                        Direction::Clientbound
-                    } else {
-                        Direction::Serverbound
-                    };
-                    ensure!(
-                        definition.info.direction == direction,
-                        "wrong packet direction"
-                    );
-                    let packet = codec::decode(&state.specification.packets, &bytes)?;
+                    let packet = decode_incoming(&state.specification, state.client, &bytes)?;
                     let (ack, handled) = oneshot::channel();
                     state
                         .events

@@ -7,6 +7,10 @@ mod security;
 mod settings;
 #[cfg(any(test, target_os = "ios"))]
 mod spki;
+mod steam;
+mod steam_frame;
+mod steam_peer;
+mod steam_session;
 mod transport;
 
 pub use registry::{NetworkRegistry, NetworkRequest};

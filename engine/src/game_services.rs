@@ -58,6 +58,9 @@ impl GameServices {
         Self::default()
     }
 
+    pub fn network(&self) -> Option<whatever_platform::gaming::SocketPort> {
+        self.provider.as_ref()?.network()
+    }
     pub fn pump(&mut self) {
         if self.steam
             && let Some(provider) = &mut self.provider

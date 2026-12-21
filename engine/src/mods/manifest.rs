@@ -32,6 +32,9 @@ pub struct Permissions {
     /// Only the game's core manifest can delegate a client-side listener.
     #[serde(default)]
     pub listen_servers: Vec<String>,
+    /// Trusted game code allowed to manage Steam lobbies and receive join requests.
+    #[serde(default)]
+    pub steam_network: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]

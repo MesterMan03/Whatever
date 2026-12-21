@@ -224,6 +224,9 @@ impl Simulation {
         let main_camera = world.opening_camera();
         let mut physics = crate::physics::PhysicsRegistry::default();
         physics.invalidate();
+        let network = crate::network::NetworkRegistry::new(network);
+        #[cfg(not(target_arch = "wasm32"))]
+        let network = network.with_store(services.network(), &meta.game.id);
         Ok(Self {
             mode,
             meta,
@@ -236,7 +239,7 @@ impl Simulation {
             ),
             script_host,
             microphone,
-            network: crate::network::NetworkRegistry::new(network),
+            network,
             discord: crate::discord::Discord::new(mode, &platform.discord),
             services,
             link_gesture: false,
@@ -568,6 +571,7 @@ impl Simulation {
             message,
             EngineContext {
                 mode: self.mode,
+                link_gesture: &mut self.link_gesture,
                 network: &mut self.network,
                 script_host: &mut self.script_host,
                 registry: &self.registry,
@@ -699,6 +703,8 @@ impl Simulation {
             self.orchestra.remove(&id);
             if id == "core" {
                 self.discord.shutdown();
+                #[cfg(not(target_arch = "wasm32"))]
+                self.network.detach_store();
                 self.services = Default::default();
             }
             self.microphone.remove(&id);

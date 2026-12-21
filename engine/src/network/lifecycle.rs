@@ -16,6 +16,7 @@ impl NetworkRegistry {
             self.stop_endpoint(&id);
         }
         self.transport.take();
+        self.steam = Default::default();
     }
     pub fn new(settings: NetworkSettings) -> Self {
         Self {
@@ -31,6 +32,9 @@ impl NetworkRegistry {
         request: NetworkRequest,
         token: &str,
     ) -> Option<Result<Value>> {
+        if request.uses_steam() {
+            return self.dispatch_steam(owner, mode, request, token);
+        }
         match request {
             NetworkRequest::Listen {
                 registration_id,
@@ -134,6 +138,7 @@ impl NetworkRegistry {
         self.outbox.push_back((owner, EngineMessage::NetworkEvent { payload: json!({"event":"disconnected", "registration_id":id,"client_id":peer_id,"reason":reason}) }));
     }
     pub(super) fn stop_endpoint(&mut self, id: &str) {
+        self.steam.stop(id);
         let peers = self
             .registrations
             .get(id)
@@ -163,11 +168,39 @@ impl NetworkRegistry {
         }
     }
     pub fn poll(&mut self) -> Vec<(String, EngineMessage)> {
-        for _ in 0..64 {
-            let Some(event) = self.transport.as_mut().and_then(Transport::poll) else {
+        self.steam.pump();
+        for index in 0..64 {
+            let event = if index % 2 == 0 {
+                self.steam
+                    .events
+                    .pop_front()
+                    .or_else(|| self.transport.as_mut().and_then(Transport::poll))
+            } else {
+                self.transport
+                    .as_mut()
+                    .and_then(Transport::poll)
+                    .or_else(|| self.steam.events.pop_front())
+            };
+            let Some(event) = event else {
                 break;
             };
             match event {
+                Event::Stopped {
+                    registration: id,
+                    token,
+                    reason,
+                } => {
+                    let Some(registration) = self
+                        .registrations
+                        .get(&id)
+                        .filter(|r| r.token.as_ref() == Some(&token))
+                    else {
+                        continue;
+                    };
+                    let owner = registration.owner.clone();
+                    self.stop_endpoint(&id);
+                    self.outbox.push_back((owner,EngineMessage::NetworkEvent{payload:json!({"event":"stopped","registration_id":id,"reason":reason})}));
+                }
                 Event::Response {
                     registration: id,
                     token,
@@ -228,7 +261,7 @@ impl NetworkRegistry {
                     };
                     self.event_counter = next;
                     let event_id = format!("event:{next}");
-                    let info = json!({"address":peer.connection.remote_address().to_string(),"maxDatagramSize":peer.connection.max_datagram_size()});
+                    let info = peer.info();
                     self.outbox.push_back((owner.clone(), EngineMessage::NetworkEvent { payload: json!({"event":"connected","registration_id":id,"client_id":peer.id,"data":data,"event_id":event_id,"connection":info}) }));
                     let registration = self
                         .registrations

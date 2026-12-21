@@ -72,6 +72,26 @@ pub enum NetworkRequest {
         #[serde(default)]
         trust: Trust,
     },
+    SteamStatus {},
+    DismissSteamInvite {
+        lobby_id: String,
+    },
+    ListenSteam {
+        registration_id: String,
+        #[serde(default = "default_max_clients")]
+        max_clients: usize,
+        #[serde(default)]
+        friends_only: bool,
+        #[serde(default)]
+        virtual_port: u32,
+    },
+    ConnectSteam {
+        registration_id: String,
+        lobby_id: String,
+    },
+    InviteSteam {
+        registration_id: String,
+    },
     Stop {
         registration_id: String,
     },
@@ -97,6 +117,18 @@ pub enum NetworkRequest {
         registration_id: String,
     },
 }
+impl NetworkRequest {
+    pub(crate) fn uses_steam(&self) -> bool {
+        matches!(
+            self,
+            Self::SteamStatus { .. }
+                | Self::DismissSteamInvite { .. }
+                | Self::InviteSteam { .. }
+                | Self::ListenSteam { .. }
+                | Self::ConnectSteam { .. }
+        )
+    }
+}
 pub(super) fn default_max_clients() -> usize {
     128
 }
@@ -119,6 +151,7 @@ pub(super) struct LivePeer {
 }
 #[derive(Default)]
 pub struct NetworkRegistry {
+    pub(super) steam: super::steam::Driver,
     pub(super) settings: NetworkSettings,
     pub(super) transport: Option<Transport>,
     pub(super) outbox: VecDeque<(String, EngineMessage)>,
@@ -230,6 +263,13 @@ impl NetworkRegistry {
             _ => {}
         }
         let id = match &request {
+            NetworkRequest::SteamStatus { .. }
+            | NetworkRequest::DismissSteamInvite { .. }
+            | NetworkRequest::InviteSteam { .. }
+            | NetworkRequest::ListenSteam { .. }
+            | NetworkRequest::ConnectSteam { .. } => {
+                bail!("Steam requests require asynchronous dispatch")
+            }
             NetworkRequest::Encode {
                 registration_id, ..
             }
@@ -454,7 +494,13 @@ impl NetworkRegistry {
                 self.stop_endpoint(&registration_id);
                 Ok(Value::Null)
             }
-            NetworkRequest::Listen { .. } | NetworkRequest::Connect { .. } => {
+            NetworkRequest::SteamStatus { .. }
+            | NetworkRequest::DismissSteamInvite { .. }
+            | NetworkRequest::InviteSteam { .. }
+            | NetworkRequest::ListenSteam { .. }
+            | NetworkRequest::ConnectSteam { .. }
+            | NetworkRequest::Listen { .. }
+            | NetworkRequest::Connect { .. } => {
                 bail!("transport setup requires asynchronous dispatch")
             }
             NetworkRequest::Close { registration_id } => {

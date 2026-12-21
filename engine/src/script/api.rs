@@ -29,6 +29,7 @@ pub struct DispatchResult {
 
 pub struct EngineContext<'a> {
     pub mode: crate::runtime::RuntimeMode,
+    pub link_gesture: &'a mut bool,
     pub network: &'a mut crate::network::NetworkRegistry,
     pub script_host: &'a mut ScriptHost,
     pub registry: &'a ModRegistry,
@@ -43,6 +44,7 @@ pub struct EngineContext<'a> {
 pub fn dispatch(mod_id: &str, msg: ScriptMessage, ctx: EngineContext) -> DispatchResult {
     let EngineContext {
         mode,
+        link_gesture,
         network,
         script_host,
         registry,
@@ -184,6 +186,24 @@ pub fn dispatch(mod_id: &str, msg: ScriptMessage, ctx: EngineContext) -> Dispatc
                 {
                     Some(Err(anyhow::anyhow!(
                         "the core mod has not enabled a listen server for {mod_id}"
+                    )))
+                }
+                Ok(ref request)
+                    if request.uses_steam()
+                        && mod_id != "core"
+                        && !registry.get("core").is_some_and(|m| {
+                            m.permissions.steam_network.iter().any(|id| id == mod_id)
+                        }) =>
+                {
+                    Some(Err(anyhow::anyhow!(
+                        "the core mod has not enabled Steam networking for {mod_id}"
+                    )))
+                }
+                Ok(crate::network::NetworkRequest::InviteSteam { .. })
+                    if !std::mem::take(link_gesture) =>
+                {
+                    Some(Err(anyhow::anyhow!(
+                        "opening Steam invitations requires a pointer or controller press"
                     )))
                 }
                 Ok(request) => network.dispatch(mod_id, mode, request, &request_id),
@@ -550,6 +570,7 @@ pub fn dispatch(mod_id: &str, msg: ScriptMessage, ctx: EngineContext) -> Dispatc
                     },
                     EngineContext {
                         mode,
+                        link_gesture,
                         network,
                         script_host,
                         registry,
@@ -671,6 +692,7 @@ pub fn dispatch(mod_id: &str, msg: ScriptMessage, ctx: EngineContext) -> Dispatc
                 },
                 EngineContext {
                     mode,
+                    link_gesture,
                     network,
                     script_host,
                     registry,
