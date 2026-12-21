@@ -49,9 +49,11 @@ enum Transform {
 
 // Module compilation parses declarations and emits every source in one
 // compiler call. Give large source trees bounded extra work for emit only.
-// This never applies to mod loading, eval, or a simulation turn.
+// The compiler also processes imported SDK modules. Keep scaling the
+// source budget up to 2 MiB for large desktop tools. This never applies
+// to mod loading, eval, or a simulation turn.
 fn compiler_fuel(script_bytes: usize) -> u64 {
-    let extra_kib = (script_bytes / 1024).saturating_sub(256).min(400);
+    let extra_kib = (script_bytes / 1024).min(2048).saturating_sub(256);
     100_000_000_000 + extra_kib as u64 * 250_000_000
 }
 
@@ -759,5 +761,8 @@ impl EmbeddedRuntime {
 fn compiler_budget_is_bounded_for_large_source_trees() {
     assert_eq!(compiler_fuel(256 * 1024), 100_000_000_000);
     assert_eq!(compiler_fuel(456 * 1024), 150_000_000_000);
-    assert_eq!(compiler_fuel(usize::MAX), 200_000_000_000);
+    assert_eq!(compiler_fuel(656 * 1024), 200_000_000_000);
+    assert_eq!(compiler_fuel(1024 * 1024), 292_000_000_000);
+    assert_eq!(compiler_fuel(2048 * 1024), 548_000_000_000);
+    assert_eq!(compiler_fuel(usize::MAX), 548_000_000_000);
 }
