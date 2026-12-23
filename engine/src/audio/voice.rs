@@ -7,6 +7,13 @@ use std::{
     time::Duration,
 };
 
+pub(crate) fn pcm_samples(pcm: &[u8]) -> impl Iterator<Item = f32> {
+    pcm.as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&bytes| i16::from_le_bytes(bytes) as f32 / 32768.)
+}
+
 #[derive(Default)]
 struct Queue {
     pcm: VecDeque<f32>,
@@ -18,10 +25,7 @@ impl Queue {
         if self.pcm.is_empty() {
             self.pcm.resize(rate * 60 / 1000, 0.);
         }
-        self.pcm.extend(
-            pcm.chunks_exact(2)
-                .map(|p| i16::from_le_bytes([p[0], p[1]]) as f32 / 32768.),
-        );
+        self.pcm.extend(pcm_samples(pcm));
         // Catch up after a stall without replaying old conversations.
         let skip = self.pcm.len().saturating_sub(rate / 4);
         self.pcm.drain(..skip);
@@ -46,7 +50,7 @@ impl Iterator for Stream {
                 } else {
                     1.
                 };
-                for pair in self.block.chunks_exact_mut(2) {
+                for pair in self.block.as_chunks_mut::<2>().0 {
                     self.low += alpha * (q.pcm.pop_front().unwrap_or_default() - self.low);
                     pair[0] = self.low * q.gains[0];
                     pair[1] = self.low * q.gains[1];

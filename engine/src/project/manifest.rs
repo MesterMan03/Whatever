@@ -214,7 +214,7 @@ impl std::str::FromStr for ScriptVm {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct BuildSettings {
     /// An export request. Accept the old manifest field but never write it back.
@@ -241,23 +241,6 @@ pub struct BuildSettings {
     pub number: Option<u32>,
     pub exclude_mods: Vec<String>,
     pub icon: Option<String>,
-}
-impl Default for BuildSettings {
-    fn default() -> Self {
-        Self {
-            target: Default::default(),
-            script_vm: Default::default(),
-            packed: false,
-            encrypt_packs: false,
-            password: None,
-            steam_sdk: None,
-            distribution: None,
-            numbers: Default::default(),
-            number: None,
-            exclude_mods: Vec::new(),
-            icon: None,
-        }
-    }
 }
 
 impl Project {

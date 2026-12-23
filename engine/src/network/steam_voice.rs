@@ -5,7 +5,10 @@ use super::{
     steam_peer::Socket,
     voice_wire::{self, Header},
 };
-use crate::audio::{AudioManager, voice::Speaker};
+use crate::audio::{
+    AudioManager,
+    voice::{Speaker, pcm_samples},
+};
 use anyhow::{Context, Result, ensure};
 use glam::Vec3;
 use serde::Deserialize;
@@ -260,10 +263,7 @@ impl Voice {
         if pcm.len() < 2 || pcm.len() > rate as usize / 2 || pcm.len() % 2 != 0 {
             return false;
         }
-        let energy = pcm
-            .chunks_exact(2)
-            .map(|p| (i16::from_le_bytes([p[0], p[1]]) as f32 / 32768.).powi(2))
-            .sum::<f32>();
+        let energy = pcm_samples(pcm).map(|sample| sample.powi(2)).sum::<f32>();
         stream.level = ((energy / (pcm.len() / 2) as f32).sqrt() * 8.)
             .min(1.)
             .max(stream.level * 0.6);
