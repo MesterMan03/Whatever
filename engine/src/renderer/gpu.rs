@@ -59,6 +59,7 @@ pub(super) struct Image {
     pub size: [u32; 2],
     pub format: TextureFormat,
     pub layers: u32,
+    pub mip_levels: u32,
     pub samples: u32,
     pub usage: TextureUsages,
 }
@@ -73,6 +74,7 @@ impl Image {
             format,
             samples,
             layers: 1,
+            mip_levels: 1,
             usage,
         }
     }
@@ -82,6 +84,7 @@ impl Image {
             format,
             samples: 1,
             layers: 1,
+            mip_levels: 1,
             usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
         }
     }
@@ -99,7 +102,7 @@ impl Image {
                 height,
                 depth_or_array_layers: self.layers,
             },
-            mip_level_count: 1,
+            mip_level_count: self.mip_levels,
             sample_count: self.samples,
             dimension: wgpu::TextureDimension::D2,
             format: self.format,

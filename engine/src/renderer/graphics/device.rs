@@ -32,7 +32,10 @@ impl Asset {
             Spec::Texture(i) | Spec::Target(i) => {
                 let size = [i.width, i.height];
                 let desc = if matches!(spec, Spec::Texture(_)) {
-                    gpu::Image::writable(size, i.format.into())
+                    let mut image = gpu::Image::writable(size, i.format.into());
+                    image.layers = i.layers;
+                    image.mip_levels = i.mip_levels;
+                    image
                 } else {
                     let mut image = gpu::Image::target(size, i.format.into(), 1, true);
                     if matches!(i.format, Format::Rgba8Unorm | Format::Rgba8UnormSrgb) {
@@ -44,7 +47,11 @@ impl Asset {
                 let view = texture.create_view(&Default::default());
                 Self::Image(texture, view)
             }
-            Spec::Sampler { filter, address } => {
+            Spec::Sampler {
+                filter,
+                address,
+                anisotropy,
+            } => {
                 let mode = address.unwrap_or(Address::ClampToEdge).into();
                 let filter = filter.unwrap_or(Filter::Nearest).into();
                 Self::Sampler(device.create_sampler(&wgpu::SamplerDescriptor {
@@ -52,6 +59,8 @@ impl Asset {
                     address_mode_v: mode,
                     min_filter: filter,
                     mag_filter: filter,
+                    mipmap_filter: filter,
+                    anisotropy_clamp: anisotropy.unwrap_or(1),
                     ..Default::default()
                 }))
             }
@@ -75,6 +84,38 @@ impl Asset {
         let mut send = |area: Option<Region>, bytes: &[u8]| {
             match self {
                 Self::Buffer(b) => queue.write_buffer(b, u64::from(area.map_or(0, |r| r.x)), bytes),
+                Self::Image(t, _) if t.mip_level_count() > 1 || t.depth_or_array_layers() > 1 => {
+                    // The validation path accepts complete, tightly packed images only.
+                    // Within each mip, concatenate all layers in array-index order.
+                    let layers = t.depth_or_array_layers();
+                    let bpp = t.format().block_copy_size(None).unwrap_or(4);
+                    let mut offset = 0;
+                    for mip_level in 0..t.mip_level_count() {
+                        let width = (t.width() >> mip_level).max(1);
+                        let height = (t.height() >> mip_level).max(1);
+                        let end = offset + (bpp * width * height * layers) as usize;
+                        queue.write_texture(
+                            wgpu::TexelCopyTextureInfo {
+                                texture: t,
+                                mip_level,
+                                origin: wgpu::Origin3d::ZERO,
+                                aspect: wgpu::TextureAspect::All,
+                            },
+                            &bytes[offset..end],
+                            wgpu::TexelCopyBufferLayout {
+                                offset: 0,
+                                bytes_per_row: Some(bpp * width),
+                                rows_per_image: Some(height),
+                            },
+                            wgpu::Extent3d {
+                                width,
+                                height,
+                                depth_or_array_layers: layers,
+                            },
+                        );
+                        offset = end;
+                    }
+                }
                 Self::Image(t, _) => {
                     let (origin, size) = area.map_or(([0, 0], [t.width(), t.height()]), |r| {
                         ([r.x, r.y], [r.width, r.height])

@@ -3,6 +3,7 @@ import {
   _pose,
   _submitPositions,
   _setMeshGeometry,
+  _setColliderGeometry,
   _native,
   _readComponentRow,
   _requestNow,
@@ -1240,6 +1241,12 @@ export class Entity {
    * Supply position XYZ, UV and normal XYZ per vertex, followed by triangle indices. */
   setMeshGeometry(vertices: Float32Array, indices: Uint32Array, doubleSided = false): this {
     _setMeshGeometry(this._entityId, vertices, indices, doubleSided);
+    return this;
+  }
+
+  /** Replace the live shape on a standalone physics collider using a packed XYZ triangle mesh. */
+  setColliderGeometry(vertices: Float32Array, indices: Uint32Array, flags = 0): this {
+    _setColliderGeometry(this._entityId, vertices, indices, flags);
     return this;
   }
 

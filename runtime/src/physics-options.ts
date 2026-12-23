@@ -257,6 +257,28 @@ export interface PhysicsRayOptions extends PhysicsQueryFilter {
 export interface PhysicsShapeQueryOptions extends PhysicsQueryFilter {
   rotation?: PhysicsQuat;
 }
+export interface PhysicsCastOptions extends PhysicsShapeQueryOptions {
+  targetDistance?: number;
+  stopAtPenetration?: boolean;
+}
+export interface PhysicsCastHit extends PhysicsRayHit {
+  fraction: number;
+}
+export interface PhysicsCharacterOptions extends PhysicsShapeQueryOptions {
+  up?: PhysicsVec3;
+  offset?: number;
+  slide?: boolean;
+  maxSlopeClimbAngle?: number;
+  minSlopeSlideAngle?: number;
+  snapToGround?: number;
+  autostep?: { maxHeight: number; minWidth: number; includeDynamicBodies?: boolean };
+}
+export interface PhysicsCharacterMovement {
+  translation: PhysicsVec3;
+  grounded: boolean;
+  sliding: boolean;
+  normals: PhysicsVec3[];
+}
 export interface PhysicsShapeHit {
   collider: Entity;
   body: Entity | null;

@@ -10,6 +10,7 @@ pub enum Binding {
     Storage,
     WriteStorage,
     Texture,
+    TextureArray,
     Depth,
     Sampler,
 }
@@ -122,6 +123,12 @@ pub struct Image {
     pub height: u32,
     #[serde(default = "rgba")]
     pub format: Format,
+    #[serde(default = "one", rename = "mipLevels")]
+    pub mip_levels: u32,
+    #[serde(default = "one")]
+    pub layers: u32,
+    #[serde(default)]
+    pub history: bool,
 }
 impl Image {
     pub fn bpp(&self) -> u32 {
@@ -137,7 +144,19 @@ impl Image {
             (1..=4096).contains(&self.width) && (1..=4096).contains(&self.height),
             "invalid graphics image dimensions"
         );
-        Ok((self.width * self.height * self.bpp()) as usize)
+        ensure!(
+            (1..=self.width.max(self.height).ilog2() + 1).contains(&self.mip_levels)
+                && (1..=256).contains(&self.layers),
+            "invalid image layers or mip level count"
+        );
+        let bytes: u64 = (0..self.mip_levels)
+            .map(|m| {
+                u64::from((self.width >> m).max(1) * (self.height >> m).max(1) * self.bpp())
+                    * u64::from(self.layers)
+            })
+            .sum();
+        ensure!(bytes <= 192 << 20, "image exceeds 192 MiB");
+        Ok(bytes as usize)
     }
 }
 #[derive(Clone, Debug, Deserialize)]
@@ -233,6 +252,7 @@ pub enum Spec {
     Sampler {
         filter: Option<Filter>,
         address: Option<Address>,
+        anisotropy: Option<u16>,
     },
     Pipeline(Pipeline),
     ComputePipeline {
@@ -280,13 +300,31 @@ impl Spec {
                 Ok(*size as usize)
             }
             Self::Texture(image) => {
+                ensure!(!image.history, "only render targets can hold history");
                 ensure!(
                     image.format != Format::Depth32Float,
                     "depth requires a render target"
                 );
                 image.bytes()
             }
-            Self::Target(image) => image.bytes(),
+            Self::Target(image) => {
+                ensure!(
+                    image.layers == 1 && image.mip_levels == 1,
+                    "render target must be single-layer, single-level"
+                );
+                image.bytes()
+            }
+            Self::Sampler {
+                filter,
+                anisotropy: Some(n),
+                ..
+            } => {
+                ensure!(
+                    (1..=16).contains(n) && (*n == 1 || *filter == Some(Filter::Linear)),
+                    "anisotropy requires linear filtering and a value from 1 to 16"
+                );
+                Ok(0)
+            }
             _ => Ok(0),
         }
     }
@@ -350,7 +388,15 @@ impl Upload {
                         && r.height <= image.height.saturating_sub(r.y),
                     "texture region is out of bounds"
                 );
-                (r, r.width * r.height * image.bpp())
+                if self.region.is_some() {
+                    ensure!(
+                        image.mip_levels == 1 && image.layers == 1,
+                        "array and mipmapped images require a complete upload"
+                    );
+                    (r, r.width * r.height * image.bpp())
+                } else {
+                    (r, u32::try_from(image.bytes()?)?)
+                }
             }
             _ => anyhow::bail!("resource is not writable with these parameters"),
         };

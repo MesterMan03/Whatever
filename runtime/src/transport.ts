@@ -110,6 +110,30 @@ export function _commitScalarRow(id: string, kind: string, row: ComponentRow): v
   if (aliasedKinds.has(kind)) componentRows.delete(kind);
   _rememberComponentRow(id, kind, row);
 }
+export function _setColliderGeometry(
+  id: string,
+  vertices: Float32Array,
+  indices: Uint32Array,
+  flags: number,
+): void {
+  if (
+    !(vertices instanceof Float32Array) ||
+    vertices.length < 9 ||
+    vertices.length % 3 ||
+    vertices.length > 65536 * 3 ||
+    !(indices instanceof Uint32Array) ||
+    !indices.length ||
+    indices.length % 3 ||
+    indices.length > 393216
+  )
+    throw Error("Invalid indexed collider geometry");
+  uploadIndexedGeometry(
+    { action: "setColliderGeometry", entity: id, vertices: vertices.length / 3, flags },
+    vertices,
+    indices,
+  );
+  invalidateWrite("component_patch", { id, kind: "core:collider" }, "");
+}
 export function _setMeshGeometry(
   id: string,
   vertices: Float32Array,
@@ -127,22 +151,25 @@ export function _setMeshGeometry(
     indices.length > 393216
   )
     throw Error("Invalid indexed mesh geometry");
+  uploadIndexedGeometry(
+    { action: "setMeshGeometry", entity: id, vertices: vertices.length / 8, doubleSided },
+    vertices,
+    indices,
+  );
+  invalidateWrite("component_patch", { id, kind: "core:mesh_renderer" }, "");
+}
+function uploadIndexedGeometry(
+  metadata: object,
+  vertices: Float32Array,
+  indices: Uint32Array,
+): void {
   const bytes = new Uint8Array(vertices.byteLength + indices.byteLength);
   bytes.set(new Uint8Array(vertices.buffer, vertices.byteOffset, vertices.byteLength));
   bytes.set(
     new Uint8Array(indices.buffer, indices.byteOffset, indices.byteLength),
     vertices.byteLength,
   );
-  graphicsWrite(
-    JSON.stringify({
-      action: "setMeshGeometry",
-      entity: id,
-      vertices: vertices.length / 8,
-      doubleSided,
-    }),
-    bytes,
-  );
-  invalidateWrite("component_patch", { id, kind: "core:mesh_renderer" }, "");
+  graphicsWrite(JSON.stringify(metadata), bytes);
 }
 function invalidateWrite(op: string, args: object, payload: string): void {
   reads.clear();

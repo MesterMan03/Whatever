@@ -1656,6 +1656,43 @@ mod tests {
     }
 
     #[test]
+    fn typed_collider_sweeps_and_character_motion() -> anyhow::Result<()> {
+        let (mut sim, _tx, directory) = empty_client();
+        std::fs::write(
+            directory.join("core/index.ts"),
+            r#"
+          import { BuiltInComponents as B, Scene, Physics as P } from "@whatever-engine/api";
+          const floor=Scene.createEntity().setComponent(new B.Transform())
+            .setComponent(new P.Collider({body:null,shape:P.Shape.sphere(0.1)}));
+          const v=new Float32Array([0,-4,0,-4, 4,0,-4, -4,0,4, 4,0,4, 0]).subarray(1,13);
+          const t=new Uint32Array([0,2,1,1,2,3]);
+          floor.setColliderGeometry(v,t);
+          const world=P.world(), ball=P.Shape.sphere(0.5);
+          const sweep=()=>world.castShape([1,2,0],ball,[0,-3,0]);
+          const hit=sweep();
+          if(!hit || Math.abs(hit.fraction-0.5)>0.01 || hit.normal[1]<0.99 || Math.abs(hit.point[1])>0.01)
+            throw Error("bad sweep "+JSON.stringify(hit));
+          if(world.castShape([1,2,0],ball,[0,-3,0],{excludeCollider:floor})) throw Error("bad filter");
+          const m=world.moveCharacter([1,2,0],ball,[0,-3,0],1/60);
+          if(!m.grounded || Math.abs(m.translation[1]+1.49)>0.02 || !m.normals.length) throw Error("bad motion "+JSON.stringify(m));
+          let errors=0;
+          t[0]=4;
+          try {floor.setColliderGeometry(v,t)} catch {errors++}
+          t[0]=0;
+          try {world.moveCharacter([1,2,0],ball,[0,-3,0],0)} catch {errors++}
+          if(errors!==2 || !sweep()) throw Error("invalid update");
+          for(let i=1;i<v.length;i+=3) v[i]=-5;
+          floor.setColliderGeometry(v,t);
+          if(sweep()) throw Error("stale query");
+        "#,
+        )?;
+        boot_graphics_fixture(&mut sim)?;
+        drop(sim);
+        std::fs::remove_dir_all(directory)?;
+        Ok(())
+    }
+
+    #[test]
     fn typed_geometry_is_atomic_and_preserves_live_materials() -> anyhow::Result<()> {
         let (mut sim, _tx, directory) = empty_client();
         std::fs::write(

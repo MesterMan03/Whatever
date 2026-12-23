@@ -1,7 +1,11 @@
 use super::config::*;
 use crate::ecs::{EntityId, RigidBodyState, World, referenced_entity};
 use anyhow::{Context, bail, ensure};
-use rapier3d::parry::partitioning::{Bvh, BvhBuildStrategy};
+use rapier3d::control::{CharacterAutostep, CharacterLength, KinematicCharacterController};
+use rapier3d::parry::{
+    partitioning::{Bvh, BvhBuildStrategy},
+    query::ShapeCastOptions,
+};
 use rapier3d::prelude::*;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -1133,6 +1137,71 @@ impl PhysicsRegistry {
         }
         Ok(changed)
     }
+    /// Replace the live shape in one operation. This is a transient override of
+    /// a standalone collider. Scene serialization keeps the authored fallback.
+    pub fn set_collider_geometry(
+        &mut self,
+        world: &mut World,
+        id: EntityId,
+        vertex_count: usize,
+        flags: u16,
+        bytes: &[u8],
+    ) -> anyhow::Result<()> {
+        ensure!(
+            (3..=65536).contains(&vertex_count) && bytes.len().is_multiple_of(12),
+            "invalid mesh packet"
+        );
+        let triangle_count = (bytes.len() / 12).saturating_sub(vertex_count);
+        ensure!(
+            (1..=131072).contains(&triangle_count),
+            "invalid triangle count"
+        );
+        self.synchronize(world)?;
+        let entry = self
+            .colliders
+            .get(&id)
+            .context("expected active collider")?;
+        ensure!(
+            entry.body.is_none(),
+            "binary geometry requires a standalone collider"
+        );
+        let flags = TriMeshFlags::from_bits(flags).context("invalid triangle mesh flags")?;
+        let (positions, indices) = bytes.split_at(vertex_count * 12);
+        let mut vertices = Vec::with_capacity(vertex_count);
+        for triple in positions.chunks_exact(12) {
+            let mut xyz = [0.; 3];
+            for (dst, src) in xyz.iter_mut().zip(triple.chunks_exact(4)) {
+                *dst = f32::from_le_bytes(src.try_into()?);
+            }
+            vertices.push(vec3(xyz)?);
+        }
+        let mut faces = Vec::with_capacity(triangle_count);
+        for triple in indices.chunks_exact(12) {
+            let mut face = [0; 3];
+            for (dst, src) in face.iter_mut().zip(triple.chunks_exact(4)) {
+                *dst = u32::from_le_bytes(src.try_into()?);
+                ensure!(
+                    (*dst as usize) < vertex_count,
+                    "triangle index out of range"
+                );
+            }
+            faces.push(face);
+        }
+        let shape = SharedShape::trimesh_with_flags(vertices, faces, flags)?;
+        let native = self
+            .worlds
+            .get_mut(&entry.world)
+            .context("inactive collider world")?;
+        native
+            .native
+            .colliders
+            .get_mut(entry.handle)
+            .context("inactive collider")?
+            .set_shape(shape);
+        native.queries_dirty = true;
+        Ok(())
+    }
+
     pub fn request(&mut self, world: &mut World, data: Value) -> anyhow::Result<Value> {
         let request: Request = serde_json::from_value(data)?;
         self.synchronize(world)?;
@@ -1305,6 +1374,88 @@ impl PhysicsRegistry {
                     },
                 )
             }
+            Request::CastShape {
+                world,
+                position,
+                rotation,
+                shape,
+                translation,
+                target_distance,
+                stop_at_penetration,
+                groups,
+                flags,
+                exclude_body,
+                exclude_collider,
+            } => {
+                let position = pose(position, rotation.unwrap_or([0., 0., 0., 1.]))?;
+                let shape = shape.native()?;
+                let translation = vec3(translation)?;
+                ensure!(
+                    translation.length_squared().is_finite()
+                        && translation.length_squared() > 1.0e-12,
+                    "translation must be nonzero"
+                );
+                ensure!(
+                    target_distance.is_finite() && target_distance >= 0.,
+                    "targetDistance must be nonnegative and finite"
+                );
+                let options = ShapeCastOptions {
+                    max_time_of_impact: 1.,
+                    target_distance,
+                    stop_at_penetration,
+                    compute_impact_geometry_on_penetration: true,
+                };
+                self.spatial_query(
+                    entity(&world)?,
+                    groups,
+                    flags,
+                    exclude_body,
+                    exclude_collider,
+                    SpatialQuery::Sweep {
+                        position,
+                        shape,
+                        translation,
+                        options,
+                    },
+                )
+            }
+            Request::MoveCharacter {
+                world,
+                position,
+                rotation,
+                shape,
+                translation,
+                dt,
+                controller,
+                groups,
+                flags,
+                exclude_body,
+                exclude_collider,
+            } => {
+                let position = pose(position, rotation.unwrap_or([0., 0., 0., 1.]))?;
+                let shape = shape.native()?;
+                let translation = vec3(translation)?;
+                ensure!(dt.is_finite() && dt > 0., "dt must be positive and finite");
+                ensure!(
+                    translation.length_squared().is_finite(),
+                    "translation must be finite"
+                );
+                let controller = controller.native()?;
+                self.spatial_query(
+                    entity(&world)?,
+                    groups,
+                    flags,
+                    exclude_body,
+                    exclude_collider,
+                    SpatialQuery::Character {
+                        position,
+                        shape,
+                        translation,
+                        controller,
+                        dt,
+                    },
+                )
+            }
             Request::IntersectShape {
                 world: target,
                 position,
@@ -1458,6 +1609,47 @@ impl PhysicsRegistry {
                         }),
                     )
                 }),
+            SpatialQuery::Sweep {
+                position,
+                shape,
+                translation,
+                options,
+            } => pipeline
+                .cast_shape(&position, translation, shape.as_ref(), options)
+                .map(|(handle, hit)| {
+                    (
+                        handle,
+                        json!({
+                            "fraction": hit.time_of_impact,
+                            "distance": hit.time_of_impact * translation.length(),
+                            "point": hit.witness1.to_array(),
+                            "normal": hit.normal1.to_array()
+                        }),
+                    )
+                }),
+            SpatialQuery::Character {
+                position,
+                shape,
+                translation,
+                controller,
+                dt,
+            } => {
+                let mut normals = Vec::new();
+                let motion = controller.move_shape(
+                    dt,
+                    &pipeline,
+                    shape.as_ref(),
+                    &position,
+                    translation,
+                    |collision| {
+                        normals.push(collision.hit.normal1.to_array());
+                    },
+                );
+                return Ok(json!({
+                    "translation": motion.translation.to_array(), "grounded": motion.grounded,
+                    "sliding": motion.is_sliding_down_slope, "normals": normals
+                }));
+            }
             SpatialQuery::Overlap { position, shape } => pipeline
                 .intersect_shape(position, shape.as_ref())
                 .next()
@@ -1481,7 +1673,86 @@ impl PhysicsRegistry {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct StepOptions {
+    max_height: f32,
+    min_width: f32,
+    #[serde(default)]
+    include_dynamic_bodies: bool,
+}
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct CharacterOptions {
+    up: Option<[f32; 3]>,
+    offset: Option<f32>,
+    slide: Option<bool>,
+    max_slope_climb_angle: Option<f32>,
+    min_slope_slide_angle: Option<f32>,
+    snap_to_ground: Option<f32>,
+    autostep: Option<StepOptions>,
+}
+impl CharacterOptions {
+    fn native(self) -> anyhow::Result<KinematicCharacterController> {
+        fn length(x: f32) -> anyhow::Result<CharacterLength> {
+            ensure!(
+                x.is_finite() && x > 0.,
+                "character lengths must be positive and finite"
+            );
+            Ok(CharacterLength::Absolute(x))
+        }
+        let up = vec3(self.up.unwrap_or([0., 1., 0.]))?;
+        ensure!(
+            up.length_squared().is_finite() && up.length_squared() > 1.0e-12,
+            "up must be nonzero"
+        );
+        let max_slope_climb_angle = self
+            .max_slope_climb_angle
+            .unwrap_or(std::f32::consts::FRAC_PI_4);
+        let min_slope_slide_angle = self
+            .min_slope_slide_angle
+            .unwrap_or(std::f32::consts::FRAC_PI_4);
+        for angle in [max_slope_climb_angle, min_slope_slide_angle] {
+            ensure!(
+                (0.0..=std::f32::consts::FRAC_PI_2).contains(&angle),
+                "slope angle must be between 0 and pi/2"
+            );
+        }
+        let autostep = match self.autostep {
+            Some(step) => Some(CharacterAutostep {
+                max_height: length(step.max_height)?,
+                min_width: length(step.min_width)?,
+                include_dynamic_bodies: step.include_dynamic_bodies,
+            }),
+            None => None,
+        };
+        Ok(KinematicCharacterController {
+            up: up.normalize(),
+            offset: length(self.offset.unwrap_or(0.01))?,
+            slide: self.slide.unwrap_or(true),
+            autostep,
+            max_slope_climb_angle,
+            min_slope_slide_angle,
+            snap_to_ground: self.snap_to_ground.map(length).transpose()?,
+            ..Default::default()
+        })
+    }
+}
+
 enum SpatialQuery {
+    Sweep {
+        position: Pose,
+        shape: SharedShape,
+        translation: Vector,
+        options: ShapeCastOptions,
+    },
+    Character {
+        position: Pose,
+        shape: SharedShape,
+        translation: Vector,
+        controller: KinematicCharacterController,
+        dt: f32,
+    },
     Ray {
         ray: Ray,
         max_distance: f32,
@@ -1518,6 +1789,41 @@ enum Request {
         wake: bool,
         #[serde(default)]
         axes: Option<Vec<String>>,
+    },
+    CastShape {
+        world: Value,
+        position: [f32; 3],
+        rotation: Option<[f32; 4]>,
+        shape: super::config::Shape,
+        translation: [f32; 3],
+        #[serde(default, rename = "targetDistance")]
+        target_distance: f32,
+        #[serde(default = "yes", rename = "stopAtPenetration")]
+        stop_at_penetration: bool,
+        groups: Option<Groups>,
+        #[serde(default)]
+        flags: u32,
+        #[serde(rename = "excludeBody")]
+        exclude_body: Option<Value>,
+        #[serde(rename = "excludeCollider")]
+        exclude_collider: Option<Value>,
+    },
+    MoveCharacter {
+        world: Value,
+        position: [f32; 3],
+        rotation: Option<[f32; 4]>,
+        shape: super::config::Shape,
+        translation: [f32; 3],
+        dt: f32,
+        #[serde(default)]
+        controller: CharacterOptions,
+        groups: Option<Groups>,
+        #[serde(default)]
+        flags: u32,
+        #[serde(rename = "excludeBody")]
+        exclude_body: Option<Value>,
+        #[serde(rename = "excludeCollider")]
+        exclude_collider: Option<Value>,
     },
     IntersectShape {
         world: Value,

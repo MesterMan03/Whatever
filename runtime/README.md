@@ -5,9 +5,9 @@
 - `Graphics.available()`
 - `Graphics.memoryUsage()` → `{ bytes, limit, resources }`
 - `Graphics.createBuffer({ size, data? })` → `write(data, byteOffset?)`, `loadAsset(path)`
-- `Graphics.createTexture({ width, height, format?, data? })` → `write(data)`, `writeRegion(region, data)`
-- `Graphics.createSampler({ filter?, address? }?)`
-- `Graphics.createRenderTarget({ width, height, format? })`
+- `Graphics.createTexture({ width, height, format?, mipLevels?, layers?, data? })` → `loadAsset(path)`, `write(data)`, `writeRegion(region, data)`
+- `Graphics.createSampler({ filter?, address?, anisotropy? }?)`
+- `Graphics.createRenderTarget({ width, height, format?, history? })`
 - `Graphics.createSurface({ name, texture, sampler })`
 - `Graphics.createPipeline({ shader, vertex?, fragment?, buffers?, bindings?, topology?, cull?, blend?, depthWrite?, depthCompare? })`
 - `Graphics.createRenderPass({ draws, visibility?, color?, depth?, clearColor?, clearDepth?, enabled?, update? })` → `setDraws(draws)`
@@ -273,6 +273,7 @@ A live entity in the scene. Returned by `Scene.createEntity`, `Scene.listEntitie
 - `entity.destroy()` — destroy the hierarchy immediately
 - `entity.setComponent(component)` → `this` — registered native/custom class instances only
 - `entity.setMeshGeometry(vertices, indices, doubleSided?)` → `this` — client mesh renderer
+- `entity.setColliderGeometry(vertices, indices, flags?)` → `this` — live standalone physics collider
 - `entity.removeComponent(componentIdOrClass)` → `this`
 - `entity.getComponent(componentIdOrClass)` → `T | null` — live handle for editable components
 - `entity.move(position)` → `this` — update `core:transform` position, preserve rotation/scale
@@ -452,6 +453,8 @@ Native Rapier 3D; see the [full physics reference](../docs/PHYSICS.md).
 - `Physics.world(entityOrId?)` → `WorldHandle`; `world.castRay(origin, direction, options)` → `Physics.RayHit | null`
 - `world.nonFixedBodies()` → `readonly Entity[]`
 - `world.intersectShape(position, shape, options?)` → `Physics.ShapeHit | null`
+- `world.castShape(position, shape, translation, options?)` → `Physics.CastHit | null`
+- `world.moveCharacter(position, shape, translation, dt, options?)` → `Physics.CharacterMovement`
 - `Physics.onEvent(handler)`; `Physics.QueryFilterFlag`, `Physics.CollisionType`, `Physics.TriMeshFlag`
 - Read-only ECS views: `core:rigid_body_state` / `Physics.BodyState`, `core:physics_status` / `Physics.Status`
 - Typed expert settings: `Physics.IntegrationOptions`, `BodyRapierOptions`, `ColliderRapierOptions`, `JointRapierOptions`

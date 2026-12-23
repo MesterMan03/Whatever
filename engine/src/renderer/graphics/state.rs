@@ -165,16 +165,19 @@ impl Graphics {
                 return Ok(json!(id));
             }
             Action::LoadAsset { id, path } => {
-                let Spec::Buffer { size } = rows.spec(id)? else {
-                    anyhow::bail!("expected buffer");
-                };
+                let resource = rows.spec(id)?;
+                ensure!(
+                    matches!(resource, Spec::Buffer { .. } | Spec::Texture(_)),
+                    "expected buffer or texture"
+                );
+                let size = resource.size()?;
                 let path = crate::vfs::VfsPath::parse(&path).context("expected mod://path.bin")?;
                 ensure!(
                     path.mod_id == owner && path.path.ends_with(".bin"),
-                    "buffer assets must be .bin files in the calling mod"
+                    "graphics assets must be .bin files in the calling mod"
                 );
                 let bytes = vfs.read(&path)?;
-                ensure!(bytes.len() == *size as usize, "buffer asset size mismatch");
+                ensure!(bytes.len() == size, "graphics asset size mismatch");
                 self.upload(owner, json!({"id":id}), bytes)?;
             }
             Action::Destroy { id } => {
@@ -283,8 +286,9 @@ impl Owner {
                     *size >= program.minimum[n] && (kind != Binding::Uniform || *size <= 65536)
                 }
                 (Spec::Texture(image) | Spec::Target(image), Binding::Texture) => {
-                    image.format != Format::Depth32Float
+                    image.format != Format::Depth32Float && image.layers == 1
                 }
+                (Spec::Texture(image), Binding::TextureArray) => image.layers > 1,
                 (Spec::Target(image), Binding::Depth) => image.format == Format::Depth32Float,
                 (Spec::Sampler { .. }, Binding::Sampler) => true,
                 _ => false,
@@ -340,7 +344,7 @@ impl Owner {
             "duplicate surface name"
         );
         ensure!(
-            matches!(self.spec(texture)?,Spec::Texture(image)|Spec::Target(image) if image.format!=Format::Depth32Float),
+            matches!(self.spec(texture)?,Spec::Texture(image)|Spec::Target(image) if image.format!=Format::Depth32Float && image.layers==1),
             "surface requires a color image"
         );
         ensure!(
@@ -398,6 +402,7 @@ impl Owner {
             "mismatched render target sizes"
         );
         for target in [p.color, p.depth].into_iter().flatten() {
+            let history = matches!(self.spec(target)?,Spec::Target(image) if image.history);
             for (&other, r) in &self.rows {
                 if id == other || matches!(&*r.spec, Spec::Surface { .. }) {
                     continue;
@@ -412,7 +417,7 @@ impl Owner {
                     }
                 }
                 ensure!(
-                    other > id || !r.spec.references(target),
+                    history || other > id || !r.spec.references(target),
                     "create the producer before its consumer"
                 );
             }
@@ -438,7 +443,7 @@ impl Owner {
                 Some(input) != p.color && Some(input) != p.depth,
                 "render pass cannot sample its own attachment"
             );
-            if !p.main() && matches!(self.spec(input)?, Spec::Target(_)) {
+            if !p.main() && matches!(self.spec(input)?, Spec::Target(image) if !image.history) {
                 let later = self
                     .rows
                     .range((std::ops::Bound::Excluded(id), std::ops::Bound::Unbounded));

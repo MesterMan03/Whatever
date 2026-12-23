@@ -88,6 +88,7 @@ export namespace Graphics {
   };
   export type Region = { x: number; y: number; width: number; height: number };
   export type Texture = Resource<"texture"> & {
+    loadAsset(path: string): void;
     readonly width: number;
     readonly height: number;
     write(data: Data): void;
@@ -102,7 +103,13 @@ export namespace Graphics {
   export type Pipeline = Resource<"pipeline">;
   export type ComputePipeline = Resource<"computePipeline">;
   export type Binding = Buffer | Texture | RenderTarget | Sampler;
-  export type BindingType = "uniform" | "storage" | "texture" | "depth" | "sampler";
+  export type BindingType =
+    | "uniform"
+    | "storage"
+    | "texture"
+    | "textureArray"
+    | "depth"
+    | "sampler";
   export type Attribute = {
     location: number;
     offset: number;
@@ -212,18 +219,25 @@ export namespace Graphics {
     width,
     height,
     format,
+    mipLevels,
+    layers,
     data,
   }: {
     width: number;
     height: number;
     format?: ColorFormat;
+    mipLevels?: number;
+    layers?: number;
     data?: Data;
   }): Texture {
-    const handle = create("texture", { width, height, format });
+    const handle = create("texture", { width, height, format, mipLevels, layers });
     return initialize(
       Object.assign(handle, {
         width,
         height,
+        loadAsset(path: string) {
+          call("loadAsset", { id: id(handle), path });
+        },
         write(data: Data) {
           write(handle, data, {});
         },
@@ -238,12 +252,18 @@ export namespace Graphics {
     width: number;
     height: number;
     format?: ColorFormat | "depth32float";
+    /** Earlier passes may sample the last completed contents before a later writer. */
+    history?: boolean;
   }): RenderTarget {
     const { width, height } = options;
     return Object.assign(create("target", options), { width, height });
   }
   export function createSampler(
-    options: { filter?: "nearest" | "linear"; address?: "clamp" | "repeat" | "mirror" } = {},
+    options: {
+      filter?: "nearest" | "linear";
+      address?: "clamp" | "repeat" | "mirror";
+      anisotropy?: number;
+    } = {},
   ): Sampler {
     return create("sampler", options);
   }

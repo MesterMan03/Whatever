@@ -44,6 +44,10 @@ export namespace Physics {
   export type RayHit = Options.PhysicsRayHit;
   export type RayOptions = Options.PhysicsRayOptions;
   export type ShapeHit = Options.PhysicsShapeHit;
+  export type CastOptions = Options.PhysicsCastOptions;
+  export type CastHit = Options.PhysicsCastHit;
+  export type CharacterOptions = Options.PhysicsCharacterOptions;
+  export type CharacterMovement = Options.PhysicsCharacterMovement;
   export type ShapeQueryOptions = Options.PhysicsShapeQueryOptions;
   export type QueryFilter = Options.PhysicsQueryFilter;
   export type Groups = Options.PhysicsGroups;
@@ -327,6 +331,53 @@ export namespace Physics {
         direction,
         maxDistance: options.maxDistance,
         solid: options.solid,
+        ...this.filter(options),
+      });
+    }
+    /** Sweep a shape along a world-space displacement, returning the first hit. */
+    castShape(
+      position: Vec3,
+      shape: ShapeData,
+      translation: Vec3,
+      options: CastOptions = {},
+    ): CastHit | null {
+      return query({
+        op: "castShape",
+        position,
+        shape,
+        translation,
+        rotation: options.rotation,
+        targetDistance: options.targetDistance,
+        stopAtPenetration: options.stopAtPenetration,
+        ...this.filter(options),
+      });
+    }
+    /** Compute a collision-corrected displacement. Applies no forces or pose changes. */
+    moveCharacter(
+      position: Vec3,
+      shape: ShapeData,
+      translation: Vec3,
+      dt: number,
+      options: CharacterOptions = {},
+    ): CharacterMovement {
+      const { up, offset, slide, maxSlopeClimbAngle, minSlopeSlideAngle, snapToGround, autostep } =
+        options;
+      return query({
+        op: "moveCharacter",
+        position,
+        shape,
+        translation,
+        dt,
+        rotation: options.rotation,
+        controller: {
+          up,
+          offset,
+          slide,
+          maxSlopeClimbAngle,
+          minSlopeSlideAngle,
+          snapToGround,
+          autostep,
+        },
         ...this.filter(options),
       });
     }

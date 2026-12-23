@@ -480,6 +480,72 @@ fn sdk_shaders_and_baked_buffers_respect_ownership() -> Result<()> {
 }
 
 #[test]
+fn array_mips_validate_complete_layers_sampler_and_texture_assets() -> Result<()> {
+    let mut g = Graphics::default();
+    let id = create(
+        &mut g,
+        json!({"kind":"texture","width":4,"height":2,"layers":2,"mipLevels":3,"format":"rg8unorm"}),
+    )?;
+    // 4x2, 2x1, 1x1 with two layers, two channels each.
+    g.upload("test", json!({"id":id}), vec![1; 44])?;
+    assert!(g.upload("test", json!({"id":id}), vec![0; 32]).is_err());
+    assert!(
+        g.upload(
+            "test",
+            json!({"id":id,"region":{"x":0,"y":0,"width":1,"height":1}}),
+            vec![0; 2]
+        )
+        .is_err()
+    );
+    for d in [
+        json!({"kind":"target","width":4,"height":4,"layers":2}),
+        json!({"kind":"texture","width":4,"height":4,"mipLevels":4}),
+        json!({"kind":"sampler","filter":"nearest","anisotropy":2}),
+        json!({"kind":"sampler","filter":"linear","anisotropy":17}),
+        json!({"kind":"texture","width":2,"height":2,"history":true}),
+    ] {
+        assert!(create(&mut g, d).is_err());
+    }
+    create(
+        &mut g,
+        json!({"kind":"sampler","filter":"linear","anisotropy":8}),
+    )?;
+    let stream = create(
+        &mut g,
+        json!({"kind":"texture","width":2,"height":1,"layers":2}),
+    )?;
+    g.command(
+        "test",
+        &Shaders,
+        json!({"action":"loadAsset","id":stream,"path":"test://stream.bin"}),
+    )?;
+    assert_eq!(g.test_bytes("test", stream), Some([7; 16].as_slice()));
+    Ok(())
+}
+
+#[test]
+fn history_allows_prior_frame_reads_but_still_has_one_writer_and_no_feedback() -> Result<()> {
+    for history in [false, true] {
+        let mut g = Graphics::default();
+        let old = create(
+            &mut g,
+            json!({"kind":"target","width":2,"height":2,"history":history}),
+        )?;
+        let out = create(&mut g, json!({"kind":"target","width":2,"height":2}))?;
+        let pipeline = create(
+            &mut g,
+            json!({"kind":"pipeline","shader":"test://screen.wgsl","bindings":["texture"]}),
+        )?;
+        let pass = |input: u32, color: u32| json!({"kind":"renderPass","color":color,"draws":[{"pipeline":pipeline,"bindings":[input],"vertexCount":3}]});
+        assert!(create(&mut g, pass(old, old)).is_err());
+        create(&mut g, pass(old, out))?;
+        assert_eq!(create(&mut g, pass(out, old)).is_ok(), history);
+        assert!(create(&mut g, pass(out, old)).is_err());
+    }
+    Ok(())
+}
+
+#[test]
 fn graphics_budget_is_host_selected_and_tracks_destroyed_targets() -> Result<()> {
     let mut g = Graphics::default();
     let image =

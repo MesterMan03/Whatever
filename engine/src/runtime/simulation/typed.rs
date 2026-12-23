@@ -50,6 +50,30 @@ impl Simulation {
         match request {
             HostRequest::Json(_) => anyhow::bail!("unexpected generic operation"),
             HostRequest::GraphicsWrite(request, bytes) => {
+                if request["action"] == "setColliderGeometry" {
+                    let id = request["entity"]
+                        .as_str()
+                        .and_then(EntityId::parse)
+                        .filter(|id| self.world.is_alive(id))
+                        .context("invalid collider entity")?;
+                    let vertices = request["vertices"]
+                        .as_u64()
+                        .and_then(|n| usize::try_from(n).ok())
+                        .context("missing vertex count")?;
+                    let flags = request["flags"]
+                        .as_u64()
+                        .and_then(|n| u16::try_from(n).ok())
+                        .context("invalid triangle mesh flags")?;
+                    self.physics.set_collider_geometry(
+                        &mut self.world,
+                        id,
+                        vertices,
+                        flags,
+                        &bytes,
+                    )?;
+                    self.changed = true;
+                    return Ok(Vec::new());
+                }
                 ensure!(
                     self.mode == RuntimeMode::Client,
                     "graphics requires a client"

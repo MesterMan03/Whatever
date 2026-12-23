@@ -73,15 +73,21 @@ impl Compiled {
                         }
                     }
                     Binding::Sampler => BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    Binding::Texture | Binding::Depth => BindingType::Texture {
-                        sample_type: if kind == Binding::Depth {
-                            TextureSampleType::Depth
-                        } else {
-                            TextureSampleType::Float { filterable: true }
-                        },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
+                    Binding::Texture | Binding::TextureArray | Binding::Depth => {
+                        BindingType::Texture {
+                            sample_type: if kind == Binding::Depth {
+                                TextureSampleType::Depth
+                            } else {
+                                TextureSampleType::Float { filterable: true }
+                            },
+                            view_dimension: if kind == Binding::TextureArray {
+                                wgpu::TextureViewDimension::D2Array
+                            } else {
+                                wgpu::TextureViewDimension::D2
+                            },
+                            multisampled: false,
+                        }
+                    }
                 };
                 wgpu::BindGroupLayoutEntry {
                     binding: i as u32,

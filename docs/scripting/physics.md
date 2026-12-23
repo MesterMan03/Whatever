@@ -34,6 +34,14 @@ Mutations execute immediately.
 `body.state(): BodyState` selects state. Force/impulse options include world-space
 `point` and `wake`. `setLinearVelocity` accepts selected axes to preserve the others.
 
+For runtime collision meshes, call `entity.setColliderGeometry(vertices, indices, flags?)`
+on an active standalone collider (`body: null`). Supply a packed XYZ `Float32Array`
+of up to 65,536 vertices and a `Uint32Array` of up to 131,072 triangles. Native
+Rapier triangle mesh flags default to zero. The new shape is visible to the next
+query and both arrays may be reused. Invalid input leaves the last mesh intact.
+The live override lasts until the collider is reconfigured or deactivated.
+Component reads and scene saves retain the authored fallback shape.
+
 `Physics.world(reference?)` returns a `WorldHandle` with
 `castRay(origin, direction, RayOptions): RayHit | null`. Directions normalize;
 options include distance, solidity, groups, native filter flags and body/collider exclusions.
@@ -47,6 +55,23 @@ shape at a world-space position and returns a single overlapping collider
 and its body (or null for a standalone collider). A clear shape returns null.
 `ShapeQueryOptions` supports an optional quaternion `rotation` and the same
 query filters as a ray. See [physics queries](../PHYSICS.md).
+
+`world.castShape(position, shape, translation, options?)` sweeps along a nonzero
+displacement. A `CastHit` gives the collider and body, the fraction traversed,
+distance, world-space point and surface normal. A miss returns null.
+`CastOptions` adds `targetDistance` (0) and `stopAtPenetration` (true) to shape filters.
+
+`world.moveCharacter(position, shape, translation, dt, options?)` queries Rapier's
+kinematic controller. Use a capsule or other convex shape. Supply the intended
+displacement including gravity, the timestep in seconds and shape query filters.
+`CharacterOptions` supports `up` (+Y), `offset` (0.01 world units), `slide` (true),
+`maxSlopeClimbAngle` and `minSlopeSlideAngle` (both π/4 radians), optional
+`snapToGround` distance and optional `autostep` with `maxHeight`, `minWidth`
+and `includeDynamicBodies` (false). Distances are positive absolute units.
+The returned `CharacterMovement` contains the corrected `translation`, `grounded`,
+`sliding` and collision `normals`. The caller applies motion and excludes its own
+body or collider if present. Neither query advances simulation or pushes bodies.
+
 Torque, reset and angular velocity commands accept `{ wake: false }` as well as a legacy boolean. Joints require `connectedBody`. Old `bodyB` inputs remain accepted.
 
 `Physics.onEvent(handler)` returns an unsubscribe function and observes collision/force events after physics. The same events

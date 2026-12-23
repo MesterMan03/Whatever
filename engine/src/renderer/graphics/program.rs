@@ -161,13 +161,19 @@ impl Program {
                         } => Binding::Depth,
                         TypeInner::Image {
                             dim: naga::ImageDimension::D2,
-                            arrayed: false,
+                            arrayed,
                             class:
                                 naga::ImageClass::Sampled {
                                     kind: naga::ScalarKind::Float,
                                     multi: false,
                                 },
-                        } => Binding::Texture,
+                        } => {
+                            if arrayed {
+                                Binding::TextureArray
+                            } else {
+                                Binding::Texture
+                            }
+                        }
                         _ => anyhow::bail!("unsupported graphics image or sampler"),
                     },
                     _ => anyhow::bail!("unsupported graphics binding"),
