@@ -1,4 +1,17 @@
 use super::*;
+fn input(
+    owner: &str,
+    name: &str,
+    source: std::path::PathBuf,
+    compress: bool,
+) -> archive::InputFile {
+    archive::InputFile {
+        owner: owner.into(),
+        name: name.into(),
+        source,
+        compress,
+    }
+}
 use anyhow::Result;
 use std::{
     fs,
@@ -30,12 +43,41 @@ pack=false
 [[rules]]
 include=["assets/textures/**"]
 pack="vehicles"
+compress=false
+[[rules]]
+include=["assets/**"]
+pack="other"
 "#,
     )?;
     let r = Router::new(&rules)?;
     assert_eq!(r.route("car", "assets/textures/live/a/b.png"), None);
-    assert_eq!(r.route("car", "assets/textures/a/b.png"), Some("vehicles"));
-    assert_eq!(r.route("car", "scripts/main.ts"), Some("remaining"));
+    assert_eq!(
+        r.route("car", "assets/textures/a/b.png"),
+        Some(routing::Target {
+            name: "vehicles",
+            compress: false
+        })
+    );
+    assert_eq!(
+        r.route("car", "assets/other.bin"),
+        Some(routing::Target {
+            name: "other",
+            compress: true
+        })
+    );
+    assert_eq!(
+        r.route("car", "scripts/main.ts"),
+        Some(routing::Target {
+            name: "remaining",
+            compress: true
+        })
+    );
+    assert!(
+        Router::new(&toml::from_str(
+            "[[rules]]\ninclude=['**']\npack=false\ncompress=false"
+        )?)
+        .is_err()
+    );
     assert_eq!(r.route("car", "mod.toml"), None);
     assert_eq!(r.route("core", "meta.toml"), None);
     assert_eq!(
@@ -46,14 +88,42 @@ pack="vehicles"
     Ok(())
 }
 #[test]
+fn stored_and_compressed_entries_can_share_an_archive() -> Result<()> {
+    let dir = test_dir()?;
+    let data = vec![42u8; 800_000];
+    let source = dir.join("sample");
+    fs::write(&source, &data)?;
+    let inputs = [
+        input("car", "baked.bin", source.clone(), false),
+        input("car", "source.txt", source, true),
+    ];
+    let password = PackPassword::new("an example password".into())?;
+    for (name, key) in [("plain.wpak", None), ("protected.wpak", Some(&password))] {
+        let path = dir.join(name);
+        archive::write(&path, &inputs, key)?;
+        let a = Archive::unlock(&path, key)?;
+        assert_eq!(a.entries[0].deflated_chunks(), 0);
+        assert_eq!(a.entries[1].deflated_chunks(), 4);
+        for i in 0..2 {
+            let mut out = vec![];
+            a.copy_entry(i, &mut out)?;
+            assert_eq!(out.len(), data.len());
+            assert!(out == data);
+        }
+        a.verify()?;
+    }
+    fs::remove_dir_all(dir)?;
+    Ok(())
+}
+#[test]
 fn archive_is_deterministic_seekable_and_detects_corruption() -> Result<()> {
     let dir = test_dir()?;
     let data = vec![42u8; 800_000];
     fs::write(dir.join("a"), &data)?;
     fs::write(dir.join("b"), b"")?;
     let inputs = vec![
-        ("car".into(), "data/a".into(), dir.join("a")),
-        ("core".into(), "empty".into(), dir.join("b")),
+        input("car", "data/a", dir.join("a"), true),
+        input("core", "empty", dir.join("b"), true),
     ];
     let a = dir.join("a.wpak");
     let b = dir.join("b.wpak");
@@ -129,7 +199,7 @@ fn worked_format_example_matches_the_writer() -> Result<()> {
     let file = dir.join("source");
     fs::write(&file, b"abc")?;
     let path = dir.join("misc.wpak");
-    let hash = archive::write(&path, &[("core".into(), "hello.txt".into(), file)], None)?;
+    let hash = archive::write(&path, &[input("core", "hello.txt", file, true)], None)?;
     assert_eq!(
         hash,
         "1016916c661889a011b74972248ad35c511e9a790cfc79db7d5ff033ab8c429d"
@@ -153,7 +223,7 @@ fn encrypted_archives_hide_and_authenticate_index_and_payload() -> Result<()> {
     let source = dir.join("source");
     let data = b"secret test marker".repeat(30000);
     fs::write(&source, &data)?;
-    let inputs = [("core".into(), "private-name.txt".into(), source)];
+    let inputs = [input("core", "private-name.txt", source, true)];
     let a = dir.join("a.wpak");
     let b = dir.join("b.wpak");
     let password = PackPassword::new("an example password".into())?;

@@ -176,6 +176,16 @@ pub fn build_mod(root: &Path, output: &Path) -> Result<()> {
         }
     }
     let _stage = Stage(tmp.clone());
+    let router = super::routing::Router::new(&manifest.packing)?;
+    // A standalone WMOD has a single destination for all included files.
+    let input = |directory: &Path, name: String| archive::InputFile {
+        owner: id.clone(),
+        compress: router
+            .route(&id, &name)
+            .is_none_or(|target| target.compress),
+        source: directory.join(&name),
+        name,
+    };
     let mut inputs = Vec::new();
     for name in names {
         if name.starts_with("changes/")
@@ -191,10 +201,10 @@ pub fn build_mod(root: &Path, output: &Path) -> Result<()> {
         {
             continue;
         }
-        inputs.push((id.clone(), name.clone(), root.join(name)));
+        inputs.push(input(&root, name));
     }
     for name in crate::mods::compile_changes(&root, &tmp)? {
-        inputs.push((id.clone(), name.clone(), tmp.join(name)))
+        inputs.push(input(&tmp, name))
     }
     inputs.sort();
     let path = tmp.join("mod.wmod");

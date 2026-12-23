@@ -23,6 +23,7 @@ pub enum Mode {
 pub struct Rule {
     include: Vec<String>,
     pack: Destination,
+    compress: Option<bool>,
 }
 #[derive(Debug, Deserialize)]
 #[serde(untagged)]
@@ -56,9 +57,14 @@ pub fn default_pack(path: &str) -> &'static str {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) struct Target<'a> {
+    pub name: &'a str,
+    pub compress: bool,
+}
 pub struct Router<'a> {
     packing: &'a Packing,
-    rules: Vec<(Vec<Pattern>, Option<&'a str>)>,
+    rules: Vec<(Vec<Pattern>, Option<Target<'a>>)>,
 }
 impl<'a> Router<'a> {
     pub fn new(p: &'a Packing) -> Result<Self> {
@@ -74,9 +80,15 @@ impl<'a> Router<'a> {
             let target = match &r.pack {
                 Destination::Name(name) => {
                     super::paths::pack_name(name)?;
-                    Some(name.as_str())
+                    Some(Target {
+                        name,
+                        compress: r.compress.unwrap_or(true),
+                    })
                 }
-                Destination::Loose(false) => None,
+                Destination::Loose(false) => {
+                    ensure!(r.compress.is_none(), "compress requires a named pack");
+                    None
+                }
                 Destination::Loose(true) => anyhow::bail!("pack must be a name or false"),
             };
             ensure!(
@@ -102,7 +114,7 @@ impl<'a> Router<'a> {
         }
         Ok(Self { packing: p, rules })
     }
-    pub fn route(&self, owner: &str, path: &str) -> Option<&str> {
+    pub(super) fn route(&self, owner: &str, path: &str) -> Option<Target<'a>> {
         if bootstrap(owner, path) || self.packing.mode == Mode::None {
             return None;
         }
@@ -116,11 +128,13 @@ impl<'a> Router<'a> {
                 return *dst;
             }
         }
-        Some(
-            self.packing
+        Some(Target {
+            name: self
+                .packing
                 .default_pack
                 .as_deref()
                 .unwrap_or_else(|| default_pack(path)),
-        )
+            compress: true,
+        })
     }
 }

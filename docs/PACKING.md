@@ -33,11 +33,20 @@ include = ["assets/textures/editable/**"]
 pack = false
 
 [[packing.rules]]
+include = ["assets/textures/baked/**/*.bin"]
+pack = "vehicles"
+compress = false
+
+[[packing.rules]]
 include = ["assets/textures/**", "assets/models/**/*.bin"]
 pack = "vehicles"
 ```
 
 Omitting `default_pack` keeps the built-in extension rules for everything unmatched. Setting `default_pack = "vehicles"` under `[packing]` sends all unmatched files to that pack. `mode = "none"` leaves the whole mod loose and cannot be combined with routing rules or a default pack. Bootstrap manifests always stay loose. Mod routing cannot bring an excluded mod back into a build.
+
+Set `compress = false` on a named rule to store matching files verbatim in that archive. The default `true` tries DEFLATE independently for each chunk and keeps the smaller representation. The example stores baked texture buffers uncompressed alongside other vehicle assets in the same WPAK. Check the first matching rule with `wmod pak plan`. Forced storage appears as a trailing `stored` column. A loose rule (`pack = false`) cannot specify `compress`.
+
+Checksums, encryption settings and virtual paths are independent of compression. Both existing archive versions support stored chunks. A standalone WMOD applies the compression choice while keeping all its content in one file.
 
 ## wmod commands
 

@@ -41,8 +41,14 @@ pub fn run(args: &[String]) -> Result<()> {
                     "{}/{}\t{}",
                     r.owner,
                     r.path,
-                    r.pack
-                        .map_or_else(|| "loose".into(), |s| format!("{s}.wpak"))
+                    r.pack.map_or_else(
+                        || "loose".into(),
+                        |s| if r.compress {
+                            format!("{s}.wpak")
+                        } else {
+                            format!("{s}.wpak\tstored")
+                        }
+                    )
                 )?;
             }
         }

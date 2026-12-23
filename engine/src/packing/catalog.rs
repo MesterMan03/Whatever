@@ -48,6 +48,8 @@ impl Files {
     pub fn read(&self, path: &str) -> Result<Vec<u8>> {
         let (a, i) = self.0.get(path).context("packed file missing")?;
         let mut data = Vec::new();
+        // Keep the reservation bounded even for untrusted archive metadata.
+        data.try_reserve_exact(a.entries[*i].size.min(64 * 1024 * 1024) as usize)?;
         a.copy_entry(*i, &mut data)?;
         Ok(data)
     }
@@ -104,6 +106,7 @@ pub struct Route {
     pub owner: String,
     pub path: String,
     pub pack: Option<String>,
+    pub compress: bool,
 }
 pub fn plan(project: &Project) -> Result<Vec<Route>> {
     let mut result = Vec::new();
@@ -116,15 +119,18 @@ pub fn plan(project: &Project) -> Result<Vec<Route>> {
         walk(&root, &root, &mut files)?;
         for path in files {
             names.add(&format!("{id}/{path}"))?;
+            let target = router.route(&id, &path).or_else(|| {
+                (project.build.encrypt_packs && !super::routing::bootstrap(&id, &path)).then(|| {
+                    super::routing::Target {
+                        name: super::routing::default_pack(&path),
+                        compress: true,
+                    }
+                })
+            });
             result.push(Route {
                 owner: id.clone(),
-                pack: router
-                    .route(&id, &path)
-                    .or_else(|| {
-                        (project.build.encrypt_packs && !super::routing::bootstrap(&id, &path))
-                            .then(|| super::routing::default_pack(&path))
-                    })
-                    .map(str::to_owned),
+                pack: target.map(|p| p.name.to_owned()),
+                compress: target.is_some_and(|p| p.compress),
                 path,
             });
         }
@@ -166,10 +172,12 @@ pub(crate) fn pack_stage(project: &Project) -> Result<()> {
     for r in plan(project)? {
         if let Some(pack) = r.pack {
             let source = root.join("mods").join(&r.owner).join(&r.path);
-            groups
-                .entry(pack)
-                .or_default()
-                .push((r.owner, r.path, source));
+            groups.entry(pack).or_default().push(InputFile {
+                owner: r.owner,
+                name: r.path,
+                source,
+                compress: r.compress,
+            });
         }
     }
     let password = if project.build.encrypt_packs {
@@ -188,8 +196,8 @@ pub(crate) fn pack_stage(project: &Project) -> Result<()> {
     for (name, group) in groups {
         let hash = super::archive::write(&dir.join(format!("{name}.wpak")), &group, password)?;
         packs.insert(name, hash);
-        for (_, _, path) in group {
-            fs::remove_file(path)?;
+        for file in group {
+            fs::remove_file(file.source)?;
         }
     }
     prune_empty_children(&root.join("mods"))?;

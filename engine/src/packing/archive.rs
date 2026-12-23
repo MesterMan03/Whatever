@@ -39,7 +39,18 @@ pub struct Archive {
     pub entries: Vec<Entry>,
     pub index_digest: String,
 }
-pub type InputFile = (String, String, PathBuf);
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct InputFile {
+    pub owner: String,
+    pub name: String,
+    pub source: PathBuf,
+    pub compress: bool,
+}
+impl Entry {
+    pub fn deflated_chunks(&self) -> usize {
+        self.chunks.iter().filter(|c| c.deflated).count()
+    }
+}
 fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
@@ -54,7 +65,13 @@ pub(super) fn write(
     output.write_all(&[0; HEADER])?;
     let mut entries = Vec::new();
     let mut raw = vec![0; CHUNK];
-    for (owner, name, source) in files {
+    for InputFile {
+        owner,
+        name,
+        source,
+        compress,
+    } in files
+    {
         let mut input = File::open(source)?;
         let mut size = input.metadata()?.len();
         let mut entry = Entry {
@@ -67,15 +84,16 @@ pub(super) fn write(
             let count = size.min(CHUNK as u64) as usize;
             let data = &mut raw[..count];
             input.read_exact(data)?;
-            let mut enc = DeflateEncoder::new(Vec::new(), Compression::fast());
-            enc.write_all(data)?;
-            let compressed = enc.finish()?;
-            let deflated = compressed.len() < count;
-            let stored: &[u8] = if deflated {
-                compressed.as_slice()
+            let compressed = if *compress {
+                let mut enc = DeflateEncoder::new(Vec::new(), Compression::fast());
+                enc.write_all(data)?;
+                let encoded = enc.finish()?;
+                (encoded.len() < count).then_some(encoded)
             } else {
-                data
+                None
             };
+            let deflated = compressed.is_some();
+            let stored = compressed.as_deref().unwrap_or(data);
             entry.chunks.push(Chunk {
                 offset: output.stream_position()?,
                 raw: count as u32,
