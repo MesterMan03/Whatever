@@ -19,6 +19,18 @@ impl Vfs for Shaders {
     fn read(&self, p: &VfsPath) -> Result<Vec<u8>, VfsError> {
         let text = match p.path.as_str() {
             "stream.bin" => return Ok(vec![7; 16]),
+            "parts/main.wgsl" => return Ok(b"// whatever:include \"a.wgsl\"\n// whatever:include \"b.wgsl\"\n@compute @workgroup_size(1) fn cs_main(){let n=f()+g();}".to_vec()),
+            "parts/a.wgsl" => return Ok(b" // whatever:include \"lib/base.wgsl\"\r\nfn f()->i32{return k;}".to_vec()),
+            "parts/b.wgsl" => return Ok(b"// whatever:include \"lib/base.wgsl\"\nfn g()->i32{return k;}".to_vec()),
+            "parts/lib/base.wgsl" => return Ok(b"const k=1;".to_vec()),
+            "loop.wgsl" => return Ok(b"// whatever:include \"other.wgsl\"".to_vec()),
+            "other.wgsl" => return Ok(b"// whatever:include \"loop.wgsl\"".to_vec()),
+            "escape.wgsl" => return Ok(b"// whatever:include \"../scene.wgsl\"".to_vec()),
+            "cross.wgsl" => return Ok(b"// whatever:include \"owner://scene.wgsl\"".to_vec()),
+            "broken.wgsl" => return Ok(b"// header\n// whatever:include \"typo.wgsl\"".to_vec()),
+            "typo.wgsl" => return Ok(b"// first line\n\nfn whoops() { let x = ; }".to_vec()),
+            "big.wgsl" => return Ok(b"// whatever:include \"huge.wgsl\"".to_vec()),
+            "huge.wgsl" => return Ok(vec![b' ';256*1024]),
             "scene.wgsl" => {
                 r#"
                 @group(2) @binding(0) var<uniform> light:vec4f;
@@ -71,6 +83,23 @@ impl Vfs for Shaders {
 fn create(g: &mut Graphics, d: Value) -> Result<u32> {
     let id = g.command("test", &Shaders, json!({"action":"create","descriptor":d}))?;
     Ok(u32::try_from(id.as_u64().context("missing graphics ID")?)?)
+}
+#[test]
+fn pipeline_includes_resolve_relative_paths_once_and_report_original_lines() -> Result<()> {
+    let descriptor = |path: &str| json!({"kind":"computePipeline","bindings":[],"shader":format!("test://{path}.wgsl")});
+    let mut g = Graphics::default();
+    create(&mut g, descriptor("parts/main"))?;
+    for (name, reason) in [
+        ("loop", "cyclic shader"),
+        ("escape", "relative WGSL"),
+        ("cross", "relative WGSL"),
+        ("big", "256 KiB"),
+        ("broken", "test://typo.wgsl:3:"),
+    ] {
+        let err = create(&mut g, descriptor(name)).expect_err("invalid includes must be rejected");
+        assert!(format!("{err:#}").contains(reason), "{name} -> {err:#}");
+    }
+    Ok(())
 }
 fn setup(g: &mut Graphics) -> Result<()> {
     let resources = [

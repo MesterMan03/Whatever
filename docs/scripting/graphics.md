@@ -112,6 +112,17 @@ Each pipeline's `bindings` array assigns slots in order starting at zero. Pass a
 
 To sample [scene lights and live shadows](../LIGHTING.md#live-shadows) in a main-pass fragment shader, put `// whatever:clustered` on its own line within the first eight lines of the WGSL file. The engine supplies the clustered lighting helpers and reserves group 2 bindings 1–6 for them.
 
+### Sharing WGSL between graphics pipelines
+
+In a render or compute shader loaded by `Graphics`, put each include on its own line. Keep any engine opt-ins before the first include.
+
+```wgsl
+// whatever:include "common/frame.wgsl"
+// whatever:include "lighting.wgsl"
+```
+
+The player reads these assets directly from the virtual file system in source and packaged games. Paths are relative to the file containing the directive. Use ASCII letters, digits, underscores, dots, hyphens and forward slashes. Files must end in `.wgsl` and stay in the same mod and folder or a subfolder. Absolute paths, other mod IDs and parent paths are rejected. Each file contributes its contents once per pipeline, in depth-first order. Cycles are errors. The combined source budget is 256 KiB, with up to 64 distinct files and 16 levels including the root. Shader diagnostics report the original file and line when a source location is available. These directives apply to `Graphics.createPipeline` and `Graphics.createComputePipeline`.
+
 | Render option | Values, default first |
 |---|---|
 | `topology` | `triangle-list`, `triangle-strip`, `line-list`, `line-strip`, `point-list` |

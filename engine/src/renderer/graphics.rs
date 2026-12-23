@@ -3,6 +3,7 @@
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) mod benchmark;
 mod device;
+mod includes;
 mod memory;
 mod pipeline;
 mod program;

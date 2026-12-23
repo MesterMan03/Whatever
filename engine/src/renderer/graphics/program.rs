@@ -46,17 +46,26 @@ impl Program {
                 && path.path.ends_with(".wgsl"),
             "graphics shaders must belong to the calling mod or a direct dependency"
         );
-        let bytes = vfs.read(&path)?;
-        ensure!(bytes.len() <= 256 * 1024, "graphics shader exceeds 256 KiB");
-        let original = String::from_utf8(bytes)?;
-        let code = crate::renderer::expand_shader(&original).into_owned();
-        let module = naga::front::wgsl::parse_str(&code)
-            .map_err(|e| anyhow::anyhow!("{}", e.emit_to_string(&code)))?;
+        let source = super::includes::Source::read(vfs, &path)?;
+        let original = &source.text;
+        let code = crate::renderer::expand_shader(original).into_owned();
+        let module = naga::front::wgsl::parse_str(&code).map_err(|e| {
+            source.diagnostic(
+                e.location(&code).map(|p| (p.line_number, p.line_position)),
+                e.emit_to_string(&code),
+            )
+        })?;
         let info = naga::valid::Validator::new(
             naga::valid::ValidationFlags::all(),
             naga::valid::Capabilities::default(),
         )
-        .validate(&module)?;
+        .validate(&module)
+        .map_err(|e| {
+            source.diagnostic(
+                e.location(&code).map(|p| (p.line_number, p.line_position)),
+                e.emit_to_string(&code),
+            )
+        })?;
         let mut sizes = naga::proc::Layouter::default();
         sizes.update(module.to_ctx())?;
         let bindings = spec.bindings();
