@@ -17,6 +17,11 @@ id = "core"
 name = "Hello Game"
 version = "0.1.0"
 
+[game]
+id = "hello_mod"
+default_mode = "client"
+tick_rate = 60
+
 [script]
 entry = "scripts/index.ts"
 
@@ -24,7 +29,7 @@ entry = "scripts/index.ts"
 root = "assets"
 ```
 
-The project manifest initially selects only `mods/core`. Other mods are optional. Scenes may reference their own mod's assets and assets from directly declared dependencies.
+The game takes its name and version from `[mod]` and its stable ID from `[game]`. Keep the mod ID `core` so references like `core://main` continue to work. The optional project manifest initially selects only `mods/core`. Other mods are optional. Scenes may reference their own mod's assets and assets from directly declared dependencies.
 
 ## 2. Load the scene and add a cube
 

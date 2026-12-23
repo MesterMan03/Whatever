@@ -523,11 +523,16 @@ fn studio_first_time_modder() -> Result<()> {
     // Install only in a separate disposable copy, as another author would.
     let installed = out.join("sdk-game");
     copy_game(&game, &installed)?;
-    fs::create_dir(installed.join("mods_user"))?;
-    fs::copy(
-        out.join("beacon.wmod"),
-        installed.join("mods_user/beacon.wmod"),
-    )?;
+    let storage = out.parent().context("missing test root")?.join("profile");
+    anyhow::ensure!(
+        std::env::var_os("WHATEVER_BACKGROUND_TEST").as_deref() == Some(std::ffi::OsStr::new("1"))
+            && std::env::var_os("WHATEVER_TEST_STORAGE").as_deref() == Some(storage.as_os_str()),
+        "use the private walkthrough profile"
+    );
+    let mods = engine::project::Project::open(&installed)?
+        .game
+        .user_mods_dir()?;
+    fs::copy(out.join("beacon.wmod"), mods.join("beacon.wmod"))?;
     let mut consumer = Walk::new(out.canonicalize()?);
     consumer.trace = sdk.trace;
     consumer

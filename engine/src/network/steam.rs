@@ -17,7 +17,7 @@ use whatever_platform::gaming::{SocketPort, socket_api::*};
 pub(super) struct Driver {
     port: Option<SocketPort>,
     game: String,
-    session: Option<Session>,
+    pub(super) session: Option<Session>,
     generation: u64,
     invitation: Option<(u64, bool)>,
     pub events: VecDeque<Event>,

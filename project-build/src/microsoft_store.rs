@@ -110,7 +110,7 @@ fn manifest(project: &Project, launcher: &str, version: &str) -> String {
     let settings = &project.platform.microsoft_store;
     let (name, publisher, company, mut ids) = if settings.is_empty() {
         let hash = format!("{:x}", Sha256::digest(project.game_id().as_bytes()));
-        let company = project.build.company.trim();
+        let company = project.game.company.trim();
         (
             format!("Whatever.Local.{}", &hash[..20]),
             "CN=Whatever Local".to_owned(),
@@ -154,7 +154,7 @@ fn manifest(project: &Project, launcher: &str, version: &str) -> String {
 </Game>
 "##,
         launcher = xml(launcher),
-        title = xml(&project.name),
+        title = xml(&project.game.name),
         company = xml(company)
     )
 }
@@ -205,7 +205,7 @@ impl<'a> Package<'a> {
         validate_identity(&project.platform.microsoft_store)?;
         Ok(Self {
             project,
-            version: package_version(&project.build.version, project.build_number())?,
+            version: package_version(&project.game.version, project.build_number())?,
             tool: makepkg()?,
         })
     }

@@ -97,7 +97,8 @@ boundary against vulnerabilities in Wasmtime or engine capability implementation
 ## Files and assets
 
 `File` uses the Rust broker under the OS local-data directory
-`Whatever/<game_id>/<mod_id>/`. Storage IDs allow only lowercase ASCII letters,
+`<company>/<game_id>/files/<mod_id>/`. Installed user mods live separately in
+`<company>/<game_id>/mods/`. Storage IDs allow only lowercase ASCII letters,
 digits, underscores and hyphens. Relative paths reject traversal, absolute paths,
 drive prefixes, backslashes and alternate-stream syntax. Existing ancestors are
 canonicalized to reject symlink escapes, including dangling links. VFS reads apply

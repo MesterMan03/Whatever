@@ -12,7 +12,7 @@ mkdirSync(base, { recursive: true });
 const run = mkdtempSync(join(base, "client-"));
 console.log("Replays", run);
 const output = [];
-const meta = Bun.TOML.parse(readFileSync("games/riverkin/mods/core/meta.toml", "utf8")) as {
+const meta = Bun.TOML.parse(readFileSync("games/riverkin/mods/core/mod.toml", "utf8")) as {
   game: { tick_rate: number };
 };
 const hz = meta.game.tick_rate;

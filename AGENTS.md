@@ -41,7 +41,7 @@ Every `mod.rs` is a thin re-export file only. Logic lives in named sibling files
 
 ## Mod System
 
-Each game owns its `mods/` and optional `mods_user/` (git-ignored). The source checkout defaults to `games/test`; new projects own their game scripts, scenes and assets in `mods/core`. The editor ships a minimal core template from `engine/resources/core` and an on-demand asset library from `engine/resources/starter`. Each mod directory must contain `mod.toml`. Mods are loaded in toposorted dependency order with core preferred first. Scene references to another mod's assets or custom components require a direct dependency in `mod.toml`.
+Each game ships its own `mods/`. Core defines the game in `mods/core/mod.toml`. User packages live under the local data directory in `<company>/<game-id>/mods/` and File API data in `<company>/<game-id>/files/<mod-id>/`. The source checkout defaults to `games/test`; new projects own their game scripts, scenes and assets in `mods/core`. The editor ships a minimal core template from `engine/resources/core` and an on-demand asset library from `engine/resources/starter`. Each mod directory must contain `mod.toml`. Mods are loaded in toposorted dependency order with core preferred first. Scene references to another mod's assets or custom components require a direct dependency in `mod.toml`.
 
 ## Embedded Scripting
 
@@ -120,8 +120,8 @@ versions remain independent. `bun run check:versions` enforces the release rule.
 
 ## Adding a New Mod
 
-1. Create `games/test/mods_user/<mod_id>/mod.toml` (copy from `engine/resources/core/mod.toml` and edit)
-2. Add assets to `games/test/mods_user/<mod_id>/assets/`
+1. Create `games/test/mods/<mod_id>/mod.toml` (set a unique mod ID and omit core’s `[game]` table)
+2. Add assets to `games/test/mods/<mod_id>/assets/`
 3. Optionally add `scripts/index.ts` and set `[script]` in `mod.toml`
 4. Add the mod to `games/test/whatever.wproject` through the editor, then `cargo run`.
 

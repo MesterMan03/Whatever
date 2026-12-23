@@ -45,6 +45,14 @@ impl AudioManager {
         })
     }
 
+    pub(crate) fn voice_sink(&self) -> Option<Sink> {
+        let output = self.stream_handle.as_ref()?;
+        #[cfg(target_os = "ios")]
+        return Some(output.sink());
+        #[cfg(not(target_os = "ios"))]
+        Sink::try_new(output).ok()
+    }
+
     pub fn headless() -> Self {
         Self {
             #[cfg(not(target_os = "ios"))]

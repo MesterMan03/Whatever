@@ -191,8 +191,8 @@ impl NewWorkspace {
                 BLUE,
                 format!(
                     "{}  ·  {}  ·  {}",
-                    game.name,
-                    game.build.version,
+                    game.game.name,
+                    game.game.version,
                     if game.build.packed {
                         "Packed game"
                     } else {
@@ -307,9 +307,9 @@ impl Export {
             ui.label(&full);
             ui.separator();
             ui.strong("Install and test");
-            ui.label("Place the .wmod file in the game's mods_user folder, then restart the game. Keep your workspace for future edits.");
-            if let Some(folder) = editor.studio.target.as_ref().and_then(|p| p.path.parent()) {
-                hint(ui, display_path(&folder.join("mods_user")));
+            ui.label("Place the .wmod file in the game's user mods folder, then restart the game. Keep your workspace for future edits.");
+            if let Some(project) = &editor.studio.target {
+                hint(ui, display_path(&project.game.user_mods_dir()?));
             }
             return Ok(ui
                 .horizontal(|ui| {
@@ -331,7 +331,7 @@ impl Export {
             .target
             .as_ref()
             .filter(|_| !editor.studio.info_universal)
-            .map(|g| format!("{} {}", g.name, g.build.version))
+            .map(|g| format!("{} {}", g.game.name, g.game.version))
             .unwrap_or_else(|| "Universal".into());
         ui.colored_label(BLUE, format!("{}    /    {game}", editor.studio.name));
         let changes = editor.studio.changes();

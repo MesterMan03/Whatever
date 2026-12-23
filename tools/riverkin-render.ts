@@ -12,7 +12,7 @@ const run = mkdtempSync(join(base, "render-"));
 console.log("Captures", run);
 const baseline = process.env.WHATEVER_RIVERKIN_BASELINE;
 const sourceGame = resolve(process.env.WHATEVER_RIVERKIN_PROJECT ?? "games/riverkin");
-const meta = Bun.TOML.parse(readFileSync(join(sourceGame, "mods/core/meta.toml"), "utf8")) as {
+const meta = Bun.TOML.parse(readFileSync(join(sourceGame, "mods/core/mod.toml"), "utf8")) as {
   game: { tick_rate: number };
 };
 const hz = meta.game.tick_rate;

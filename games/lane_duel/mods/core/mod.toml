@@ -11,3 +11,8 @@ root = "assets"
 [script]
 client = "scripts/client.ts"
 server = "scripts/server.ts"
+
+[game]
+id = "lane_duel"
+default_mode = "client"
+tick_rate = 60

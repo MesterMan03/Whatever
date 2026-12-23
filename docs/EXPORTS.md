@@ -17,6 +17,7 @@ is preserved as a Mac override. Clear it to use the shared ID.
 Exporting keeps all settings in the source project and includes only the selected platform's
 settings and supported services in the packaged project.
 
+The release version comes from `[mod].version` in `mods/core/mod.toml`.
 Each successful export updates one counter under `[build.numbers]` in `whatever.wproject`.
 Commit these counters with the project. Each OS and architecture has its own sequence,
 starting at 1. Sub-platforms share the same sequence. Play and failed exports consume no number.
@@ -155,7 +156,7 @@ for Developer ID distribution. For App Store, distribute through App Store Conne
 
 ## Android
 
-In **Build → Android Universal**, set the package name and launcher label. These overrides also apply to CLI builds. The project version supplies the visible version name, and the project icon supplies the launcher icon. To keep existing installations updatable, keep the same package name and signing key. Changing the package name creates a separate app with separate saves.
+In **Build → Android Universal**, set the package name and launcher label. These overrides also apply to CLI builds. Core’s `[mod].version` supplies the visible version name, and the project icon supplies the launcher icon. To keep existing installations updatable, keep the same package name and signing key. Changing the package name creates a separate app with separate saves.
 
 ```toml
 [platform.android]

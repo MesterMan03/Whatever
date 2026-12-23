@@ -734,7 +734,7 @@ impl Editor {
                 .info
                 .as_ref()
                 .context("missing metadata")?
-                .matches(&game.game_id(), &game.build.version)?,
+                .matches(&game.game_id(), &game.game.version)?,
             "Game version changed. Check changes and update compatibility first."
         );
         Ok(game)
@@ -1714,7 +1714,7 @@ impl Editor {
             });
             if self.studio.info_universal {
                 if let Some(game) = &self.studio.target {
-                    ui.weak(format!("Test game  ·  {}", game.name));
+                    ui.weak(format!("Test game  ·  {}", game.game.name));
                 }
                 if ui.button("Choose test game…").clicked() {
                     let r = self.choose_test_game();
@@ -1751,14 +1751,14 @@ impl Editor {
                 }
             }
         }
-        info.game_version = Some(format!("={}", game.build.version));
+        info.game_version = Some(format!("={}", game.game.version));
         if rfd::MessageDialog::new()
             .set_title("Update compatibility?")
             .set_description(format!(
                 "{} changes checked against {} {}. Update mod.wproject?",
                 report.len(),
-                game.name,
-                game.build.version
+                game.game.name,
+                game.game.version
             ))
             .set_buttons(rfd::MessageButtons::OkCancel)
             .show()
@@ -1996,7 +1996,7 @@ impl Editor {
                     .project
                     .as_ref()
                     .or(self.studio.target.as_ref())
-                    .map(|g| g.name.clone())
+                    .map(|g| g.game.name.clone())
                     .unwrap_or("Universal".into());
                 let sub = if is_mod {
                     self.studio.name.clone()

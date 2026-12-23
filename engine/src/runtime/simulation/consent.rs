@@ -142,9 +142,9 @@ mod tests {
         fs::create_dir_all(owner.join("assets"))?;
         fs::write(
             root.join("whatever.wproject"),
-            "version = 1\nname = 'Example'\nid = 'example'\nmods = ['mods/core']\n",
+            "schema_version = 2\nmods = ['mods/core']\n",
         )?;
-        let metadata = "[mod]\nid='core'\nname='Test'\nversion='1.0.0'\n";
+        let metadata = "[game]\nid='example'\n[mod]\nid='core'\nname='Example'\nversion='1.0.0'\n";
         assert!(
             !toml::from_str::<crate::mods::ModManifest>(metadata)?
                 .permissions

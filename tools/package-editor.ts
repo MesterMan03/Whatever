@@ -218,7 +218,7 @@ try {
     const original = readFileSync(projectFile, "utf8");
     const exported = join(xbox, "Layout/Game");
     if (original.includes('target = "xbox"') ||
-        !readFileSync(join(exported, "mods/core/meta.toml"), "utf8").includes('id = "portable_smoke"') ||
+        !readFileSync(join(exported, "mods/core/mod.toml"), "utf8").includes('id = "portable_smoke"') ||
         !existsSync(join(exported, "script-cache/core.wsc")) ||
         !existsSync(join(xbox, "Dependencies/Microsoft.VCLibs.x64.14.00.appx")))
       throw Error("Xbox export lost its project metadata, script cache or framework.");

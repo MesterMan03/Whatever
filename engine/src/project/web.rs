@@ -1,7 +1,6 @@
 //! Browser packages are snapshots of the resolved client VFS, in dependency
 //! order. No project paths, installed user mods, or native executables.
 use crate::{
-    mods::GameMeta,
     runtime::RuntimeMode,
     script::ScriptPackage,
     vfs::{Vfs, VfsPath},
@@ -48,10 +47,10 @@ pub fn write_web_bundle(
     let mut bundle = Bundle {
         engine: env!("CARGO_PKG_VERSION").into(),
         id: project.game_id(),
-        name: project.name.clone(),
-        version: project.build.version.clone(),
+        name: project.game.name.clone(),
+        version: project.game.version.clone(),
         build_number: project.build_number(),
-        tick_rate: GameMeta::default().game.tick_rate,
+        tick_rate: project.game.tick_rate,
         mods: Vec::new(),
     };
     // Emit ordinary JS functions at export time. No source evaluation or
@@ -63,12 +62,6 @@ pub fn write_web_bundle(
     let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
     for loaded in registry.iter() {
         let owner = &loaded.manifest.meta.id;
-        let meta = loaded.root.join("meta.toml");
-        if owner == "core" && meta.is_file() {
-            bundle.tick_rate = toml::from_str::<GameMeta>(&fs::read_to_string(meta)?)?
-                .game
-                .tick_rate;
-        }
         let mut script = if loaded
             .manifest
             .script

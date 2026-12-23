@@ -22,7 +22,7 @@ pub(super) struct Binding {
 }
 
 fn hello(binding: &Binding, lobby: u64, sender_is_client: bool) -> Vec<u8> {
-    let mut msg = b"WHSTEAM\x01".to_vec();
+    let mut msg = b"WHSTEAM\x02".to_vec();
     msg.extend(lobby.to_be_bytes());
     msg.push(u8::from(sender_is_client));
     msg.extend(binding.specification.fingerprint.as_bytes());
@@ -40,6 +40,7 @@ pub(super) struct Socket {
     established: Option<Channel>,
     receiving: Receiving,
     pending: Option<Sending>,
+    pub voice: super::voice_wire::Inbox,
 }
 struct Channel {
     id: String,
@@ -61,7 +62,20 @@ impl Socket {
             established: None,
             receiving: Receiving::default(),
             pending: None,
+            voice: Default::default(),
         }
+    }
+    pub fn peer(&self) -> Option<&str> {
+        self.established.as_ref().map(|ch| ch.id.as_str())
+    }
+    pub fn send_voice(&self, data: &mut [u8]) -> bool {
+        let mut f = Frame {
+            handle: self.handle,
+            len: data.len() as u32,
+            value: 2,
+            ..Frame::new(SEND)
+        };
+        self.port.call(&mut f, data) == OK
     }
     pub fn accept(&mut self) -> Result<()> {
         let mut f = Frame {
@@ -207,6 +221,10 @@ impl Socket {
                     client: b.client,
                 });
                 break;
+            }
+            if f.value != 0 && bytes.starts_with(&super::voice_wire::PREFIX) {
+                self.voice.receive(bytes);
+                continue;
             }
             if let Some((packet, delivery)) = self.receiving.push(bytes, f.value != 0)? {
                 let packet = decode_incoming(&b.specification, b.client, &packet)?;

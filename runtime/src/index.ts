@@ -60,6 +60,7 @@ export type {
   SubmissionStatus,
 } from "./components/game-services.ts";
 export type { DiscordActivity, DiscordButton } from "./components/discord.ts";
+export { Voice } from "./components/voice.ts";
 export { Microphone, type MicrophoneChunk } from "./components/microphone.ts";
 export {
   BuiltInComponents,

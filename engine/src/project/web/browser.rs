@@ -2,7 +2,7 @@ use super::*;
 use crate::{
     audio::AudioManager,
     debug::{DebugConfig, DebugLogger},
-    mods::{LoadedMod, ModManifest, ModRegistry},
+    mods::{GameMeta, LoadedMod, ModManifest, ModRegistry},
     runtime::LoadedGame,
     vfs::VfsError,
 };
@@ -119,6 +119,7 @@ pub(crate) async fn load_web_bundle(
     let mut meta = GameMeta::default();
     meta.game.id = bundle.id.clone();
     meta.game.name = bundle.name;
+    meta.game.version = bundle.version.clone();
     meta.game.tick_rate = bundle.tick_rate;
     let mut registry = ModRegistry::new();
     registry.build_number = Some(bundle.build_number);

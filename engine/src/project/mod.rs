@@ -1,7 +1,7 @@
 mod bake;
 mod branding;
 mod deployment;
-pub(crate) use deployment::{copy_tree as copy_export_tree, write_game_meta};
+pub(crate) use deployment::copy_tree as copy_export_tree;
 mod files;
 mod installation;
 pub use files::resource_uri;

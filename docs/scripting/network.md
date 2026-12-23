@@ -104,6 +104,8 @@ await host.listen({address: "127.0.0.1:4444", maxClients: 3});
 
 Use [Steam Networking Sockets](https://partner.steamgames.com/doc/api/ISteamNetworkingSockets) to host a desktop game that friends can join without entering an IP address. This is a player-hosted session. The host runs game logic, holds the lobby and decides which players can enter. QUIC endpoints remain available even with Steam offline.
 
+Steam lobby protocol 2 supports [proximity voice](voice.md). The owning mod may submit an admitted speaker list each tick. The Steam transport reserves packet ID 65535 for unreliable voice fragments.
+
 Configure your game's App ID in the [Steam build settings](../EXPORTS.md#steamworks-and-game-center). For a local [Spacewar test](https://partner.steamgames.com/doc/sdk/api/example), use App ID 480 and start Steam before the game. Keep development `steam_appid.txt` out of a production depot. Only the optional Steam build needs the SDK redistributable. Steam features are unavailable for a server process.
 
 The core manifest grants access to the trusted game's lobby code. Steam access and permission to host a listen server are separate. A guest needs only the Steam grant. Core can use the Steam API directly and needs its own listen grant to register a host.

@@ -74,7 +74,7 @@ pub(super) fn package(
             .replace(
                 "@NAME@",
                 &xml(if p.platform.apple.label.trim().is_empty() {
-                    &p.name
+                    &p.game.name
                 } else {
                     p.platform.apple.label.trim()
                 }),

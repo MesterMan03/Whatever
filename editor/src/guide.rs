@@ -322,7 +322,7 @@ impl Editor {
         step(
             ui,
             "Use a dependency",
-            "Put the provider's .wmod in the game's mods_user folder. Open Dependencies \
+            "Put the provider's .wmod in the game's user mods folder. Open Dependencies \
              and select the provider. Save settings and import from @mods/ followed by \
              the provider ID. Your TypeScript editor picks up the types.",
         );

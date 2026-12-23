@@ -1,10 +1,6 @@
-version = 1
-name = "Coinwatch"
-id = "coinwatch"
+schema_version = 2
 mods = ["mods/core"]
 
 [build]
 script_vm = "jsc-trusted"
 exclude_mods = []
-company = "Gedanken Versichert"
-version = "0.1.0"

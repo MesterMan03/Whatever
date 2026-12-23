@@ -13,3 +13,9 @@ version = "0.1.0"
 
 [script]
 entry = "scripts/index.ts"
+
+[game]
+company = "Gedanken Versichert"
+default_mode = "client"
+id = "coinwatch"
+tick_rate = 60

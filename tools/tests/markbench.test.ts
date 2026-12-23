@@ -10,10 +10,10 @@ const binary = nativeBinary("Whatever");
 test("Markbench runs every headless workload, produces native timings and a complete score", async () => {
   const directory = mkdtempSync(join(tmpdir(), "whatever-markbench-"));
   mkdirSync(join(directory, "mods/core"), { recursive: true });
-  writeFileSync(join(directory, "mods/core/mod.toml"), '[mod]\nid="core"\nname="Core"\nversion="1.0.0"\n');
+  writeFileSync(join(directory, "mods/core/mod.toml"), '[game]\nid="markbench"\n[mod]\nid="core"\nname="Core"\nversion="1.0.0"\n');
   cpSync(join(repository, "games/test/mods/markbench"), join(directory, "mods/markbench"), { recursive: true });
   const preset = process.env.WHATEVER_MARKBENCH_PRESET ?? "quick";
-  const child = spawnCaptured([binary, "--mode", "server", "--mods", join(directory, "mods")], { cwd: directory, env: { ...process.env, RUST_LOG: "whatever_engine=info", PATH: "" }, timeout: 180_000 });
+  const child = spawnCaptured([binary, "--mode", "server", "--mods", join(directory, "mods")], { cwd: directory, env: { ...process.env, WHATEVER_BACKGROUND_TEST: "1", WHATEVER_TEST_STORAGE: join(directory, "profile"), RUST_LOG: "whatever_engine=info", PATH: "" }, timeout: 180_000 });
   let stdout = "", started = false, stopped = false;
   const read = (async () => {
     for await (const bytes of child.stdout) {

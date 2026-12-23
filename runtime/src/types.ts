@@ -46,7 +46,7 @@ export type EventPayloads = {
   init: {
     modId: string;
     engineVersion: string;
-    /** Project build version. Absent for loose mods launched without a game project. */
+    /** Core mod version, also available with --mods. Absent without a game. */
     gameVersion?: string;
     /** Platform build number, absent in loose mod runs. */
     buildNumber?: number;

@@ -62,7 +62,7 @@ impl ModProject {
             version: 1,
             universal: game.is_none(),
             game: game.map(Project::game_id),
-            game_version: game.map(|p| format!("={}", p.build.version)),
+            game_version: game.map(|p| format!("={}", p.game.version)),
         };
         let text = toml::to_string(&info)?;
         Self::parse(text.as_bytes())?;
@@ -71,10 +71,18 @@ impl ModProject {
             root.read_dir()?.next().is_none(),
             "choose an empty mod folder"
         );
-        let after = if game.is_some() {
-            "\n[dependencies]\ncore = \"*\"\n"
+        // A wildcard does not match a prerelease. A new workspace must work
+        // with the exact core it was created against, including preview builds.
+        let after = if let Some(game) = game {
+            let version = semver::Version::parse(&game.game.version)?;
+            let requirement = if version.pre.is_empty() {
+                "*".into()
+            } else {
+                format!("={version}")
+            };
+            format!("\n[dependencies]\ncore = \"{requirement}\"\n")
         } else {
-            ""
+            String::new()
         };
         write!(
             fs::File::create_new(root.join("mod.toml"))?,

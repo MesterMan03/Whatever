@@ -651,9 +651,12 @@ mod layout_tests {
     fn browser_splitter_resizes_in_the_full_workspace_for_both_tabs() {
         let mut editor = Editor::new(None, None);
         editor.project = Some(Project {
-            version: 1,
-            name: "Layout test".into(),
-            id: "layout_test".into(),
+            schema_version: 2,
+            game: engine::mods::GameInfo {
+                name: "Layout test".into(),
+                id: "layout_test".into(),
+                ..Default::default()
+            },
             mods: vec![],
             build: Default::default(),
             platform: Default::default(),

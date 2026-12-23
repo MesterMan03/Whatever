@@ -33,7 +33,7 @@ pub struct EngineContext<'a> {
     pub network: &'a mut crate::network::NetworkRegistry,
     pub script_host: &'a mut ScriptHost,
     pub registry: &'a ModRegistry,
-    pub game_id: &'a str,
+    pub game: &'a crate::mods::GameInfo,
     pub debug: &'a mut DebugLogger,
     pub world: &'a mut World,
     pub physics: &'a mut crate::physics::PhysicsRegistry,
@@ -48,7 +48,7 @@ pub fn dispatch(mod_id: &str, msg: ScriptMessage, ctx: EngineContext) -> Dispatc
         network,
         script_host,
         registry,
-        game_id,
+        game,
         debug,
         world,
         physics,
@@ -313,7 +313,7 @@ pub fn dispatch(mod_id: &str, msg: ScriptMessage, ctx: EngineContext) -> Dispatc
             path,
             data_base64,
         } => {
-            let result = super::storage::write(game_id, mod_id, &path, &data_base64, atomic);
+            let result = super::storage::write(game, mod_id, &path, &data_base64, atomic);
             script_host.send(
                 mod_id,
                 &EngineMessage::FileResponse {
@@ -330,8 +330,7 @@ pub fn dispatch(mod_id: &str, msg: ScriptMessage, ctx: EngineContext) -> Dispatc
             path,
             data,
         } => {
-            let result =
-                super::storage::write_bytes(game_id, mod_id, &path, data.as_bytes(), atomic);
+            let result = super::storage::write_bytes(game, mod_id, &path, data.as_bytes(), atomic);
             script_host.send(
                 mod_id,
                 &EngineMessage::FileResponse {
@@ -343,7 +342,7 @@ pub fn dispatch(mod_id: &str, msg: ScriptMessage, ctx: EngineContext) -> Dispatc
             );
         }
         ScriptMessage::FileRead { request_id, path } => {
-            let result = super::storage::read(game_id, mod_id, &path);
+            let result = super::storage::read(game, mod_id, &path);
             script_host.send(
                 mod_id,
                 &EngineMessage::FileResponse {
@@ -355,7 +354,7 @@ pub fn dispatch(mod_id: &str, msg: ScriptMessage, ctx: EngineContext) -> Dispatc
             );
         }
         ScriptMessage::FileList { request_id, path } => {
-            let result = super::storage::list(game_id, mod_id, &path);
+            let result = super::storage::list(game, mod_id, &path);
             script_host.send(
                 mod_id,
                 &EngineMessage::FileResponse {
@@ -367,7 +366,7 @@ pub fn dispatch(mod_id: &str, msg: ScriptMessage, ctx: EngineContext) -> Dispatc
             );
         }
         ScriptMessage::FileDelete { request_id, path } => {
-            let result = super::storage::delete(game_id, mod_id, &path);
+            let result = super::storage::delete(game, mod_id, &path);
             script_host.send(
                 mod_id,
                 &EngineMessage::FileResponse {
@@ -607,7 +606,7 @@ pub fn dispatch(mod_id: &str, msg: ScriptMessage, ctx: EngineContext) -> Dispatc
                         network,
                         script_host,
                         registry,
-                        game_id,
+                        game,
                         debug,
                         world,
                         physics,
@@ -729,7 +728,7 @@ pub fn dispatch(mod_id: &str, msg: ScriptMessage, ctx: EngineContext) -> Dispatc
                     network,
                     script_host,
                     registry,
-                    game_id,
+                    game,
                     debug,
                     world,
                     physics,

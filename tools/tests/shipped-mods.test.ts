@@ -10,7 +10,7 @@ const repository=resolve(dirname(fileURLToPath(import.meta.url)),"../..");
 test("shipped server suite registers the shared protocol and runs consolidated diagnostics",async()=>{
   const directory=mkdtempSync(join(tmpdir(),"whatever-shipped-"));
   const child=spawnCaptured([nativeBinary("Whatever"),"--mods",join(repository,"games/test/mods"),"--mode","server"],{
-    cwd:directory,env:{...process.env,RUST_LOG:"whatever_engine=info",PATH:"",DISPLAY:"",WAYLAND_DISPLAY:""},timeout:20_000,
+    cwd:directory,env:{...process.env,WHATEVER_BACKGROUND_TEST:"1",WHATEVER_TEST_STORAGE:join(directory,"profile"),RUST_LOG:"whatever_engine=info",PATH:"",DISPLAY:"",WAYLAND_DISPLAY:""},timeout:20_000,
   });
   let stdout="",stage=0;
   const read=(async()=>{for await(const bytes of child.stdout){

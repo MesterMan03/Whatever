@@ -189,6 +189,7 @@ pub fn build_game(
     let number = source.next_number(target)?;
     progress(format!("{} · build {number}", target.concrete().label()));
     let mut request = project.clone();
+    request.game = source.game.clone();
     request.build.numbers.clear();
     request.build.number = Some(number);
     if target == BuildTarget::Android {

@@ -153,7 +153,7 @@ pub fn export_files_with(
         "This player does not support JavaScriptCore"
     );
     files.validate()?;
-    let game_executable = launcher_for(&project.name, target)?;
+    let game_executable = launcher_for(&project.game.name, target)?;
     let destination = std::path::absolute(destination)?;
     let parent = destination
         .parent()
@@ -257,9 +257,8 @@ pub fn export_files_with(
     )?;
     super::branding::brand(&project, &stage.join(&game_executable), &stage)?;
     let mut deployed = Project {
-        version: 1,
-        id: project.game_id(),
-        name: project.name.clone(),
+        schema_version: project.schema_version,
+        game: project.game.clone(),
         mods: Vec::new(),
         build: project.build.clone(),
         platform: project.platform.for_export(target, project.distribution()),
@@ -273,7 +272,6 @@ pub fn export_files_with(
         deployed.mods.push(relative);
         versions.insert(manifest.meta.id, manifest.meta.version);
     }
-    write_game_meta(&project, &stage)?;
     deployed.mods.sort();
     crate::packing::bake_script_cache(&project, &stage)?;
     crate::packing::pack_stage(&deployed)?;
@@ -283,7 +281,7 @@ pub fn export_files_with(
     std::fs::write(
         stage.join("build.json"),
         serde_json::to_vec_pretty(&serde_json::json!({
-            "game": {"id":project.game_id(),"name":project.name}, "version": 1, "engine_version": env!("CARGO_PKG_VERSION"),
+            "game": {"id":project.game_id(),"name":project.game.name}, "version": 1, "engine_version": env!("CARGO_PKG_VERSION"),
             "sub_platform": project.distribution().id(), "build_number": project.build_number(), "os": target.os(), "arch": target.arch(), "mods": versions,
             "script_vm": project.build.script_vm
         }))?,
@@ -318,22 +316,6 @@ pub fn export_files_with(
     finish(&stage, &game_executable)?;
     publish(&stage, &destination)?;
     Ok(destination)
-}
-
-pub(crate) fn write_game_meta(project: &Project, stage: &Path) -> anyhow::Result<()> {
-    let meta_path = stage.join("mods/core/meta.toml");
-    let mut meta: toml::Value = if meta_path.is_file() {
-        toml::from_str(&std::fs::read_to_string(&meta_path)?)?
-    } else {
-        toml::Value::Table(Default::default())
-    };
-    if meta.get("game").is_none() {
-        meta["game"] = toml::Value::Table(Default::default());
-    }
-    meta["game"]["id"] = toml::Value::String(project.game_id());
-    meta["game"]["name"] = toml::Value::String(project.name.clone());
-    std::fs::write(meta_path, toml::to_string_pretty(&meta)?)?;
-    Ok(())
 }
 
 pub fn publish(stage: &Path, destination: &Path) -> anyhow::Result<()> {

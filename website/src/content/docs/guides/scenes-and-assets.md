@@ -53,8 +53,11 @@ initial_scene = "core://main"
 
 [mod]
 id = "core"
-name = "Core"
+name = "Hello Game"
 version = "0.1.0"
+
+[game]
+id = "hello_mod"
 
 [assets]
 root = "assets"

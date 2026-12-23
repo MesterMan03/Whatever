@@ -3,6 +3,7 @@ use std::collections::HashMap;
 
 #[derive(Debug, Deserialize)]
 pub struct ModManifest {
+    pub game: Option<super::meta::GameSettings>,
     #[serde(default)]
     pub permissions: Permissions,
     #[serde(default)]

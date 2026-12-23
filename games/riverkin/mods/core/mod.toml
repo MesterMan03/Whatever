@@ -11,3 +11,8 @@ root = "assets"
 [script]
 client = "scripts/client.ts"
 server = "scripts/benchmark.ts"
+
+[game]
+id = "riverkin"
+default_mode = "client"
+tick_rate = 30

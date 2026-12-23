@@ -77,7 +77,7 @@ pub(super) struct Metadata {
 impl Metadata {
     pub fn new(p: &Project, version: &semver::Version) -> Result<Self> {
         let settings = &p.platform.android;
-        let label = settings.launcher_label(&p.name);
+        let label = settings.launcher_label(&p.game.name);
         ensure!(
             !label.trim().is_empty() && !label.chars().any(char::is_control),
             "Android launcher label must be a non-empty line of text"

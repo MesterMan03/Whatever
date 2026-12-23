@@ -1,4 +1,2 @@
-version = 1
-name = "Lane Duel"
-id = "lane_duel"
+schema_version = 2
 mods = ["mods/core"]

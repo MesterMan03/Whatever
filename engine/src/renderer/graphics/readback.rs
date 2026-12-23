@@ -11,11 +11,16 @@ use std::sync::{Arc, OnceLock};
 pub(super) struct Export {
     pub id: Option<Id>,
     pub result: OnceLock<Result<(), String>>,
-    game: String,
+    game: crate::mods::GameInfo,
     path: String,
 }
 impl Graphics {
-    pub(crate) fn png_command(&mut self, game: &str, owner: &str, request: Value) -> Result<Value> {
+    pub(crate) fn png_command(
+        &mut self,
+        game: &crate::mods::GameInfo,
+        owner: &str,
+        request: Value,
+    ) -> Result<Value> {
         if !self.0.contains_key(owner) && request["action"] == "capturePng" {
             Arc::make_mut(&mut self.0).entry(owner.into()).or_default();
         }
@@ -62,7 +67,7 @@ impl Graphics {
         );
         rows.export = Some(Arc::new(Export {
             id,
-            game: game.into(),
+            game: game.clone(),
             path: path.into(),
             result: OnceLock::new(),
         }));

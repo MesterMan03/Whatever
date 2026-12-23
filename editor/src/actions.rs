@@ -426,7 +426,7 @@ impl Editor {
                 "{} — Whatever Editor",
                 self.project
                     .as_ref()
-                    .map(|p| p.name.as_str())
+                    .map(|p| p.game.name.as_str())
                     .unwrap_or("Untitled")
             ));
         }

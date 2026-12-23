@@ -232,7 +232,7 @@ impl Editor {
                 self.project = Some(next);
                 self.vfs = vfs;
                 if let (Some(p), Some(w)) = (&self.project, &self.window) {
-                    w.set_title(&format!("{} — Whatever Editor", p.name));
+                    w.set_title(&format!("{} — Whatever Editor", p.game.name));
                 }
             } else if self
                 .mod_roots

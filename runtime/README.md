@@ -90,7 +90,7 @@ Prefab JSON and library imports: [`docs/ASSETS.md`](../docs/ASSETS.md).
 
 - `Engine.mode` — read-only `"client" | "server"`, available before top-level evaluation
 - `Engine.on(event, handler)` → `() => void` — subscribe to an engine event (`init`, `exit`, `suspending`, `resumed`, `tick`, `modMessage`, `physics`)
-- `Engine.on("init", ({ modId, mode, engineVersion, gameVersion, buildNumber }) => { ... })` — `gameVersion` and `buildNumber` are optional for loose mods
+- `Engine.on("init", ({ modId, mode, engineVersion, gameVersion, buildNumber }) => { ... })` — `gameVersion` comes from core, including with `--mods`. Only project launches supply `buildNumber`.
 - `Engine.log(level, message)` — log through the engine logger (`"info"`, `"warn"`, `"error"`)
 - `Engine.setTickRate(ticksPerSecond)` — override the game tick rate at runtime
 - `Engine.setFpsCap(fps | null)` — set FPS cap; `null` = uncapped
@@ -209,6 +209,13 @@ Community invites and desktop Rich Presence for the core mod. [Configure a publi
 - `Discord.setActivity(activity: DiscordActivity)` → `boolean`
 - `DiscordActivity.buttons?: readonly DiscordButton[]` · up to two `{ label, url }` links
 - `Discord.clearActivity()` → `boolean`
+
+### `Voice`
+
+- `Voice.requestMicrophone()` → `void`
+- `Voice.update(scene: Voice.Scene)` → `Voice.Status`
+
+See [Steam proximity voice](../docs/scripting/voice.md).
 
 ### `Microphone`
 

@@ -1,8 +1,14 @@
 [mod]
-id          = "core"
-name        = "Core"
-version     = "0.1.0"
+id = "core"
+name = "Big Bullshit"
+version = "0.1.0"
 description = "Engine-provided core mod"
 
 [assets]
 root = "assets"
+
+[game]
+company = "Gedanken Gespielt"
+default_mode = "client"
+id = "bigbullshit"
+tick_rate = 60

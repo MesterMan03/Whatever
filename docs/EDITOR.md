@@ -19,24 +19,42 @@ library. These Rust libraries must ship with executables from the same build.
 
 ## Projects are mod collections
 
-`whatever.wproject` is a versioned TOML manifest:
+A game's identity and launch settings live in `mods/core/mod.toml`. A minimal game can run directly with `Whatever --mods ./mods` or from the `mods/` directory beside the player.
 
 ```toml
-version = 1
+[mod]
+id = "core"
 name = "My Game"
+version = "1.0.0"
+
+[game]
+id = "my_game"
+company = "My Studio"
+default_mode = "client"
+tick_rate = 60
+```
+
+The company and game ID identify the local profile. Keep both stable across releases.
+The ID also identifies game-specific mod targets. Keep the mod ID
+`core` for dependencies and `core://` paths. Core's version is also the game's
+release version. Omitting `default_mode` and `tick_rate` selects client mode and
+60 Hz. The display name determines the window title and launcher name.
+
+The optional `whatever.wproject` selects mod directories and stores build and
+platform settings. Paths are relative to the project file. External directories
+are supported.
+
+```toml
+schema_version = 2
 mods = ["mods/core", "mods/my_game", "../shared_mod"]
 
 [build]
-icon = "branding/game-icon.png" # Optional PNG or ICO, relative to the project
-company = "My Studio"
-version = "1.0.0"
+icon = "branding/game-icon.png"
 ```
 
-Each mod directory contains an ordinary `mod.toml`. Paths are relative to the
-manifest. External directories are supported. A preview needs the dependencies
-of mods active in the selected mode. A build checks all modes declared by core. Build
-settings are optional; older projects use the default Whatever icon, an empty
-company and version `0.1.0`. The display name also determines the launcher name.
+A preview needs the dependencies of mods active in the selected mode. A build
+checks all modes declared by core. With no custom branding, builds use the
+Whatever icon and an empty company name.
 
 Use **Open a project…** to edit a game or an existing `mod.wproject`. Use **Create a mod…**
 to work on a separate [mod workspace](MODDING.md) targeting an installed game.
@@ -231,8 +249,8 @@ wait for the build log to report completion. Studio remembers a separate output 
 for each project, platform and sub-platform across sessions. Use **Browse** to change it.
 The editor packages the player with
 its embedded VM, native libraries and selected mods, then generates
-the named launcher with its icon and Windows product/version metadata. Project
-Settings controls the name, company, version and optional custom icon. A default
+the named launcher with its icon and Windows product/version metadata. Core supplies the
+name, version and company. Project Settings controls the custom icon. A default
 Whatever icon is supplied automatically. Builds run in the background.
 On Windows the launcher delegates foreground activation to its player. The player
 shows and focuses its standalone window after GPU initialization.
@@ -276,7 +294,7 @@ loads distributed JS/TS/JSON sources without external build tools.
 
 The launcher filename sanitizes invalid filename characters and Windows reserved
 device names. Game window titles, modes and tick rates remain ordinary
-`core/meta.toml` metadata. Game-specific installers and code signing remain the
+`core/mod.toml` metadata. Game-specific installers and code signing remain the
 game publisher's responsibility; the installers below distribute the editor.
 
 Packaging remaps external mods to `mods/<id>`, preserves their sources, scenes,
@@ -325,11 +343,19 @@ through the same scene API tested on the headless server.
 
 ## Project identity, startup and build selection
 
-The project owns `id` and `name`. Play uses them for game identity and window title;
-packaging writes the same identity into the exported core/meta.toml and project
-manifest. The game mod ID remains `core`; custom `core:ClassName` components are supported while exact native IDs such as `core:transform` remain reserved.
-Older manifests derive an ID from the project name when opened. New projects use
-the ID entered at creation. Project Settings exposes a stable editable Game ID.
+Open **Project & build settings → Project → Edit game details in core…** to
+edit the game ID, company, display name and version. The editor saves them in the core
+mod's `mod.toml`. Core can still define custom components such as `core:ClassName`.
+Exact native IDs such as `core:transform` remain reserved.
+
+For an older project, copy its intended name and release into core's `[mod]`.
+Move `id`, `company`, `default_mode` and `tick_rate` into `[game]` in the same file.
+Use a single portable folder name for the company.
+Keep the game ID used for existing saves. Remove `core/meta.toml` after the move.
+Replace the project header with `schema_version = 2` and remove its old `name`,
+`id`, `[build].company` and `[build].version`. Keep the mod list, counters and platform identifiers.
+The loader accepts version 1 project files but ignores their identity fields.
+Only older cores missing `[game]` read launch settings from `meta.toml`.
 
 `[build] exclude_mods = ["debug", "network_example"]` removes development mods only
 from exports. The editor and Play retain them. Core cannot be excluded; missing

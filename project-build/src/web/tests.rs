@@ -33,9 +33,7 @@ fn web_export_is_a_browser_script_site_and_a_matching_root_zip() -> Result<()> {
     fs::write(
         source.join("whatever.wproject"),
         r#"# Hand-written project
-version = 1
-name = "Web Test"
-id = "web_test"
+schema_version = 2
 mods = ["mods/core"]
 [build]
 script_vm = "jsc-trusted"
@@ -44,9 +42,12 @@ script_vm = "jsc-trusted"
     fs::write(
         core.join("mod.toml"),
         r#"[mod]
-name = "Core"
+name = "Web Test"
 id = "core"
 version = "1.0.0"
+[game]
+id = "web_test"
+tick_rate = 30
 [assets]
 root = "assets"
 [script]
@@ -93,6 +94,10 @@ entry = "scripts/index.ts"
     let mut game = ZipArchive::new(Cursor::new(contents(&mut site, GAME)?))?;
     assert_eq!(contents(&mut game, "assets/core/hello.txt")?, b"hello");
     let data: serde_json::Value = serde_json::from_slice(&contents(&mut game, "web.json")?)?;
+    assert_eq!(data["name"], "Web Test");
+    assert_eq!(data["id"], "web_test");
+    assert_eq!(data["version"], "1.0.0");
+    assert_eq!(data["tick_rate"], 30.0);
     assert_eq!(data["mods"][0]["script"]["modules"]["scripts/index.ts"], "");
     let scripts = String::from_utf8(contents(&mut site, SCRIPTS)?)?;
     assert!(scripts.contains("System.register(") && scripts.contains("23"));

@@ -109,7 +109,7 @@ fn packed_stage_prunes_only_empty_mod_branches() -> Result<()> {
     fs::create_dir_all(core.join("scripts"))?;
     fs::create_dir_all(guest.join("assets/textures"))?;
     fs::create_dir_all(guest.join("assets/user"))?;
-    fs::create_dir(dir.join("mods_user"))?;
+    fs::create_dir(dir.join("branding"))?;
     fs::write(core.join("mod.toml"), b"keep")?;
     fs::write(guest.join("assets/user/config.json"), b"{}")?;
     super::catalog::prune_empty_children(&root)?;
@@ -118,7 +118,7 @@ fn packed_stage_prunes_only_empty_mod_branches() -> Result<()> {
     assert!(!guest.join("assets/textures").exists());
     assert_eq!(fs::read(core.join("mod.toml"))?, b"keep");
     assert_eq!(fs::read(guest.join("assets/user/config.json"))?, b"{}");
-    assert!(dir.join("mods_user").is_dir());
+    assert!(dir.join("branding").is_dir());
     fs::remove_dir_all(dir)?;
     Ok(())
 }

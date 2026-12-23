@@ -11,7 +11,9 @@ mod steam;
 mod steam_frame;
 mod steam_peer;
 mod steam_session;
+mod steam_voice;
 mod transport;
+mod voice_wire;
 
 pub use registry::{NetworkRegistry, NetworkRequest};
 #[cfg(test)]

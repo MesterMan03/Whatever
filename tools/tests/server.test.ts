@@ -15,13 +15,14 @@ async function runServer(source:string, options:{shutdownCommand?:string;expecte
   let child: ReturnType<typeof spawnCaptured> | undefined;
   try {
     const put=(name:string,value:string)=>{const path=join(directory,name);mkdirSync(dirname(path),{recursive:true});writeFileSync(path,value);};
-    put("mods/core/meta.toml",'[game]\nid="separation_fixture"\nname="Server Fixture"\ntick_rate=100\ndefault_mode="'+(options.defaultMode??"client")+'"\n');
-    put("mods/core/mod.toml",(options.initialScene ? `initial_scene = "${options.initialScene}"\n` : "")+'[mod]\nid="core"\nname="Core"\nversion="1.0.0"\n');
+    const core = (options.initialScene ? 'initial_scene = "' + options.initialScene + '"\n' : "") +
+      '[game]\nid="separation_fixture"\ntick_rate=100\ndefault_mode="' + (options.defaultMode ?? "client") +
+      '"\n[mod]\nid="core"\nname="Server Fixture"\nversion="1.0.0"\n';
+    put("mods/core/mod.toml",core + (options.coreScript ? '[script]\nserver="server.ts"\n' : ""));
     put("mods/fixture/mod.toml",'[mod]\nid="fixture"\nname="Fixture"\nversion="1.0.0"\n[dependencies]\ncore="*"\n[script]\nentry="wrong.ts"\nclient="wrong.ts"\nserver="server.ts"\n');
     put("mods/fixture/wrong.ts",'throw new Error("wrong entry selected");');
     put("mods/fixture/server.ts",source);
     if(options.coreScript) {
-      put("mods/core/mod.toml",'[mod]\nid="core"\nname="Core"\nversion="1.0.0"\n[script]\nserver="server.ts"\n');
       put("mods/core/server.ts",source);
       put("mods/fixture/server.ts",'');
     }
@@ -32,7 +33,7 @@ async function runServer(source:string, options:{shutdownCommand?:string;expecte
     put("mods/server_only/mod.toml",'[mod]\nid="server_only"\nname="Server"\nversion="1.0.0"\nsides=["server"]\n[script]\nentry="server.ts"\n');
     put("mods/server_only/server.ts", options.serverSource ?? 'import { Engine } from "@whatever-engine/api"; Engine.on("init",()=>Engine.log("info","SERVER_ONLY_READY"));');
     const args=[binary,"--debug=ipc","--mods",join(directory,"mods"),...(options.mode?["--mode",options.mode]:[])];
-    child=spawnCaptured(args,{cwd:directory,env:{...process.env,RUST_LOG:"whatever_engine=info",PATH:"",DISPLAY:"",WAYLAND_DISPLAY:"",ALSA_CONFIG_PATH:join(directory,"no-audio.conf")},timeout:15_000});
+    child=spawnCaptured(args,{cwd:directory,env:{...process.env,WHATEVER_BACKGROUND_TEST:"1",WHATEVER_TEST_STORAGE:join(directory,"profile"),RUST_LOG:"whatever_engine=info",PATH:"",DISPLAY:"",WAYLAND_DISPLAY:"",ALSA_CONFIG_PATH:join(directory,"no-audio.conf")},timeout:15_000});
     const active=child;
     let stdout="";
     let stopped=false;

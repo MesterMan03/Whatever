@@ -16,3 +16,4 @@ mod protocol;
 #[path = "../../src/gaming/socket_api.rs"]
 mod socket_api;
 mod sockets;
+mod voice;

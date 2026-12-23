@@ -34,6 +34,61 @@ fn desktop_script_cache_is_optional_and_respects_encryption() -> anyhow::Result<
 }
 
 #[test]
+fn packed_core_launches_without_the_optional_project() -> anyhow::Result<()> {
+    let dir = Fixture::new();
+    let source = create_project(
+        &dir.0.join("game"),
+        "packed_game",
+        "Packed Game",
+        &crate::development_root().join("engine/resources/core"),
+    )?;
+    let out = dir.0.join("packed");
+    crate::packing::pack_project(&source, &out)?;
+    std::fs::remove_file(out.join("whatever.wproject"))?;
+    for mods in [None, Some(out.join("mods"))] {
+        let options = crate::runtime::LaunchOptions {
+            mods,
+            ..Default::default()
+        };
+        let log = std::fs::File::create(dir.0.join("packed.log"))?;
+        let game = crate::runtime::LoadedGame::load(
+            &options,
+            &crate::debug::DebugConfig::from_args(&[]),
+            &out,
+            std::sync::Arc::new(std::sync::Mutex::new(std::io::BufWriter::new(log))),
+        )?;
+        assert_eq!(game.meta.game, source.game);
+        assert!(
+            game.vfs
+                .exists(&VfsPath::parse("core://scenes/main.wscene").expect("scene URI"))
+        );
+        assert_eq!(game.registry.build_number, None);
+    }
+    Ok(())
+}
+
+#[test]
+fn prerelease_game_creates_a_compatible_mod_workspace() -> anyhow::Result<()> {
+    let dir = Fixture::new();
+    let mut game = create_project(
+        &dir.0.join("source"),
+        "preview",
+        "Preview",
+        &crate::development_root().join("engine/resources/core"),
+    )?;
+    let manifest = dir.0.join("source/mods/core/mod.toml");
+    let mut core: toml::Value = toml::from_str(&std::fs::read_to_string(&manifest)?)?;
+    core["mod"]["version"] = toml::Value::String("1.0.0-rc.2".into());
+    std::fs::write(&manifest, toml::to_string(&core)?)?;
+    game.refresh_game()?;
+    let addon = dir.0.join("addon");
+    crate::packing::ModProject::create(&addon, "addon", "Addon", Some(&game))?;
+    let (registry, _) = game.registry_with_mod(RuntimeMode::Client, Some(&addon))?;
+    assert!(registry.get("addon").is_some());
+    Ok(())
+}
+
+#[test]
 fn selected_mode_validates_only_its_own_mods_and_entry() -> anyhow::Result<()> {
     let fixture = Fixture::new();
     let project = create_project(
@@ -48,7 +103,7 @@ fn selected_mode_validates_only_its_own_mods_and_entry() -> anyhow::Result<()> {
         (RuntimeMode::Server, RuntimeMode::Client),
     ] {
         let manifest = format!(
-            "[mod]\nid='core'\nname='Core'\nversion='0.1.0'\nsides=['{enabled}']\n[assets]\nroot='assets'\n[script]\n{disabled}='scripts/missing.ts'\n"
+            "[game]\nid='sample_game'\n[mod]\nid='core'\nname='Mode selection'\nversion='0.1.0'\nsides=['{enabled}']\n[assets]\nroot='assets'\n[script]\n{disabled}='scripts/missing.ts'\n"
         );
         std::fs::write(&path, &manifest)?;
         assert_eq!(project.modes()?, [enabled]);
@@ -155,7 +210,10 @@ fn project_roundtrips_mod_roots_and_keeps_invalid_additions_off_disk() {
     .expect("mod");
     project.add_mod(&external).expect("add external");
     let reopened = Project::open(&project.path).expect("open");
-    assert_eq!(reopened.name, "A \"quoted\" game");
+    assert!(!fixture.0.join("game/mods/core/meta.toml").exists());
+    assert_eq!(reopened.game.id, "sample_game");
+    assert_eq!(reopened.game.version, "0.1.0");
+    assert_eq!(reopened.game.name, "A \"quoted\" game");
     assert!(reopened.roots().expect("roots").contains(&external));
     let saved = std::fs::read_to_string(&project.path).expect("saved");
     assert!(project.add_mod(&external).is_err());

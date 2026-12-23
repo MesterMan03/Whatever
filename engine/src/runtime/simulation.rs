@@ -302,10 +302,16 @@ impl Simulation {
         while let Ok(command) = self.commands.try_recv() {
             match command {
                 RuntimeCommand::Focused(focused) => {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if !focused {
+                        self.network.silence_voice();
+                    }
                     self.microphone.focus(focused && !self.suspended)
                 }
                 RuntimeCommand::Suspended(value, ack) => {
                     if value {
+                        #[cfg(not(target_arch = "wasm32"))]
+                        self.network.silence_voice();
                         self.microphone.focus(false);
                     }
                     if self.suspended == value {
@@ -575,7 +581,7 @@ impl Simulation {
                 network: &mut self.network,
                 script_host: &mut self.script_host,
                 registry: &self.registry,
-                game_id: &self.meta.game.id,
+                game: &self.meta.game,
                 debug: &mut self.debug,
                 world: &mut self.world,
                 physics: &mut self.physics,
@@ -954,7 +960,7 @@ impl Simulation {
                 let result = self
                     .world
                     .graphics
-                    .png_command(&self.meta.game.id, id, request)?;
+                    .png_command(&self.meta.game, id, request)?;
                 if result.is_null() {
                     self.changed = true;
                 }
@@ -1024,6 +1030,19 @@ impl Simulation {
                 return Ok(HostReply::Json(serde_json::Value::Bool(sent)));
             }
             return self.discord.call(id, &request).map(HostReply::Json);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if request["op"] == "steam_voice" {
+            return self
+                .network
+                .voice(
+                    id,
+                    request,
+                    &self.audio,
+                    self.microphone.focused && !self.suspended,
+                    &mut self.link_gesture,
+                )
+                .map(HostReply::Json);
         }
         if request["op"] == "microphone" {
             return self.microphone.call(id, &request).map(HostReply::Json);
@@ -1535,14 +1554,9 @@ mod tests {
         std::fs::create_dir_all(directory.join("core")).expect("fixture");
         std::fs::write(
             directory.join("core/mod.toml"),
-            "[mod]\nid='core'\nname='Core'\nversion='1.0.0'\n[assets]\nroot='.'\n",
+            "[game]\nid='editor_tick_fixture'\ntick_rate=60\n[mod]\nid='core'\nname='Editor Fixture'\nversion='1.0.0'\n[assets]\nroot='.'\n",
         )
         .expect("manifest");
-        std::fs::write(
-            directory.join("core/meta.toml"),
-            "[game]\nid='editor_tick_fixture'\nname='Editor Fixture'\ntick_rate=60\n",
-        )
-        .expect("meta");
         let log = std::fs::File::create(directory.join("fixture.log")).expect("log");
         let game = LoadedGame::load(
             &LaunchOptions {
@@ -1841,13 +1855,8 @@ mod tests {
         std::fs::write(directory.join("core/assets/unused.png"), b"fixture").expect("texture");
         std::fs::write(directory.join("core/assets/unused.wgsl"), b"// fixture").expect("shader");
         std::fs::write(
-            directory.join("core/meta.toml"),
-            "[game]\nid='client_worker_fixture'\nname='Fixture'\ntick_rate=100\n",
-        )
-        .expect("metadata");
-        std::fs::write(
             directory.join("core/mod.toml"),
-            "[mod]\nid='core'\nname='Core'\nversion='1.0.0'\n[script]\nentry='index.ts'\n",
+            "[game]\nid='client_worker_fixture'\ntick_rate=100\n[mod]\nid='core'\nname='Fixture'\nversion='1.0.0'\n[script]\nentry='index.ts'\n",
         )
         .expect("manifest");
         std::fs::write(directory.join("core/index.ts"),r#"

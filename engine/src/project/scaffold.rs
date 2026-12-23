@@ -127,6 +127,10 @@ pub fn create_project(
         toml::from_str(&std::fs::read_to_string(core_root.join("mod.toml"))?)?;
     let generated: toml::Value = toml::from_str(&generated)?;
     template["mod"]["name"] = toml::Value::String(name.into());
+    if template.get("game").is_none() {
+        template["game"] = toml::Value::Table(Default::default());
+    }
+    template["game"]["id"] = toml::Value::String(id.into());
     let table = template.as_table_mut().context("core template manifest")?;
     if !table.contains_key("script") {
         table.insert("script".into(), generated["script"].clone());
@@ -141,22 +145,8 @@ pub fn create_project(
         core_root.join("mod.toml"),
         toml::to_string_pretty(&template)?,
     )?;
-    let metadata =
-        serde_json::json!({"game":{"id":id,"name":name,"default_mode":"client","tick_rate":60}});
-    std::fs::write(
-        directory.join("mods/core/meta.toml"),
-        toml::to_string_pretty(&metadata)?,
-    )?;
     super::configure_types(directory)?;
-    let project = Project {
-        version: 1,
-        id: id.into(),
-        name: name.into(),
-        mods: vec!["mods/core".into()],
-        build: super::BuildSettings::default(),
-        platform: Default::default(),
-        path: directory.canonicalize()?.join("whatever.wproject"),
-    };
+    let project = Project::open(directory)?;
     project.validate()?;
     project.save()?;
     Ok(project)

@@ -212,7 +212,7 @@ pub(super) fn export(
     fs::write(
         stage.0.join("build.json"),
         serde_json::to_vec_pretty(&serde_json::json!({
-            "target":"web","id":id,"build_number":project.build_number(),"version":project.build.version,"name":project.name,
+            "target":"web","id":id,"build_number":project.build_number(),"version":project.game.version,"name":project.game.name,
             "engine":env!("CARGO_PKG_VERSION"),"script_vm":"browser","entry":"site/index.html","upload":upload
         }))?,
     )?;

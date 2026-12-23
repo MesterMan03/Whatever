@@ -22,6 +22,9 @@ struct State {
     left: Vec<u64>,
     closed: Vec<u32>,
     guest_member: bool,
+    recording: [bool; 2],
+    blocked: bool,
+    decodes: [usize; 2],
 }
 struct Side(usize, Arc<Mutex<State>>);
 impl StoreSockets for Side {
@@ -118,6 +121,25 @@ impl StoreSockets for Side {
                 bus.closed.push(f.handle);
             }
             LEAVE => bus.left.push(f.id),
+            VOICE_RATE => f.value = 16000,
+            VOICE_ALLOWED if !bus.blocked => {}
+            VOICE_START => bus.recording[me] = true,
+            VOICE_STOP => bus.recording[me] = false,
+            VOICE_READ => {
+                if !bus.recording[me] {
+                    return EMPTY;
+                }
+                f.len = 1400;
+                bytes[..1400].fill(42);
+            }
+            VOICE_DECODE => {
+                assert_eq!(f.value, 16000);
+                let n = f.len as usize;
+                assert_eq!(&bytes[..n], &[42; 1400]);
+                bytes[n..n + 640].fill(32);
+                f.len = 640;
+                bus.decodes[me] += 1;
+            }
             STOP | INVITE => {}
             _ => return ERROR,
         }
@@ -172,6 +194,178 @@ fn connected(pair: &mut [Node; 2]) {
         pair[1].connected()[0]["connection"]["steamId"],
         HOST.to_string()
     );
+}
+
+#[test]
+fn voice_consent_loopback_distance_and_authenticated_seats() -> anyhow::Result<()> {
+    use crate::audio::AudioManager;
+    let audio = AudioManager::headless();
+    let (mut pair, bus) = test_pair();
+    let mut scene = json!({"action":"update","scene":{
+        "seats":[{"seat":1,"position":[0,0,0],"volume":1,"muffled":false},
+            {"seat":2,"position":[16,0,0],"volume":1,"muffled":false}],
+        "local":1,"volume":1,"right":[1,0,0],"near":2,"range":15,"maxRange":35,
+        "transmit":true,"monitor":false
+    }});
+    let update = |node: &mut Node, req: &Value| {
+        node.registry
+            .voice("fixture", req.clone(), &audio, true, &mut false)
+    };
+    assert!(update(&mut pair[0], &scene).is_err());
+    connected(&mut pair);
+    scene["scene"]["seats"][1]["peer"] = pair[0].connected()[0]["client_id"].clone();
+    assert!(
+        pair[0]
+            .registry
+            .voice("other", scene.clone(), &audio, true, &mut true)
+            .is_err()
+    );
+    assert!(
+        pair[0]
+            .registry
+            .voice(
+                "fixture",
+                json!({"action":"request"}),
+                &audio,
+                true,
+                &mut false
+            )
+            .is_err()
+    );
+    assert_eq!(update(&mut pair[0], &scene)?["transmitting"], false);
+    assert!(!bus.lock().expect("lock").recording[0]);
+    for node in &mut pair {
+        node.registry
+            .steam
+            .session
+            .as_mut()
+            .expect("session")
+            .voice
+            .simulate_consent();
+    }
+    assert_eq!(update(&mut pair[0], &scene)?["transmitting"], true);
+    assert!(
+        bus.lock().expect("lock").packets[1].is_empty(),
+        "outside 15 m"
+    );
+    scene["scene"]["seats"][1]["position"][0] = json!(2);
+    update(&mut pair[0], &scene)?;
+    assert_eq!(bus.lock().expect("lock").packets[1].len(), 2);
+    pair[1].pump();
+    let mut guest = scene.clone();
+    guest["scene"]["local"] = json!(2);
+    guest["scene"]["monitor"] = json!(true);
+    let status = update(&mut pair[1], &guest)?;
+    assert_eq!(status["monitoring"], true);
+    assert_eq!(status["transmitting"], false);
+    assert_eq!(status["levels"]["1"], 1.0);
+    assert_eq!(status["levels"]["2"], 1.0);
+    assert!(
+        bus.lock().expect("lock").packets[0].is_empty(),
+        "local loopback"
+    );
+    pair[1].registry.silence_voice();
+    assert!(!bus.lock().expect("lock").recording[1]);
+    pair[1].pump();
+    guest["scene"]["monitor"] = json!(false);
+    // Forge the host's seat. The receiver must attribute the voice to P2.
+    guest["scene"]["local"] = json!(1);
+    update(&mut pair[1], &guest)?;
+    pair[0].pump();
+    scene["scene"]["transmit"] = json!(false);
+    assert_eq!(update(&mut pair[0], &scene)?["levels"]["2"], 1.0);
+    assert!(!bus.lock().expect("lock").recording[0]);
+    scene["scene"]["seats"][1]["volume"] = json!(0);
+    let count = bus.lock().expect("lock").decodes[0];
+    update(&mut pair[1], &guest)?;
+    pair[0].pump();
+    assert!(update(&mut pair[0], &scene)?["levels"]["2"].is_null());
+    assert_eq!(bus.lock().expect("lock").decodes[0], count);
+    bus.lock().expect("lock").blocked = true;
+    update(&mut pair[1], &guest)?;
+    assert!(bus.lock().expect("lock").packets[0].is_empty());
+    assert!(pair[0].packets().is_empty() && pair[1].packets().is_empty());
+    drop(pair);
+    assert_eq!(bus.lock().expect("lock").recording, [false, false]);
+    Ok(())
+}
+
+#[test]
+fn muted_host_relays_only_between_admitted_nearby_guests() -> anyhow::Result<()> {
+    use crate::audio::AudioManager;
+    use crate::network::voice_wire::{Header, Inbox, send};
+    let (mut pair, bus) = test_pair();
+    connected(&mut pair);
+    let source = pair[0].connected()[0]["client_id"].clone();
+    // Attach an established socket on a separate fake bus as the third
+    // participant. Its wire output can be examined independently.
+    let (mut second, other) = test_pair();
+    connected(&mut second);
+    let target = second[1].connected()[0]["client_id"].clone();
+    let mut socket = second[1]
+        .registry
+        .steam
+        .session
+        .as_mut()
+        .expect("session")
+        .sockets
+        .remove(&111)
+        .expect("socket");
+    socket.identity = GUEST + 1;
+    pair[0]
+        .registry
+        .steam
+        .session
+        .as_mut()
+        .expect("session")
+        .sockets
+        .insert(111, socket);
+    let audio = AudioManager::headless();
+    let mut req = json!({"action":"update","scene":{
+        "seats":[{"seat":2,"position":[0,0,0],"volume":1,"muffled":false},
+                 {"seat":3,"peer":target,"position":[2,0,0],"volume":1,"muffled":false}],
+        "local":1,"volume":0,"right":[1,0,0],"near":2,"range":15,"maxRange":35,
+        "transmit":false,"monitor":false
+    }});
+    let mut frame = |seq: u32, req: &Value| -> anyhow::Result<Option<Header>> {
+        let forged = Header {
+            seat: 1,
+            identity: HOST,
+            seq,
+            range: 65000,
+        };
+        send(forged, &[42; 1400], |p| {
+            bus.lock().expect("lock").packets[0].push_back((2, p.to_vec()));
+            true
+        });
+        pair[0].pump();
+        pair[0]
+            .registry
+            .voice("fixture", req.clone(), &audio, true, &mut false)?;
+        let mut output = Inbox::default();
+        for (_, packet) in other.lock().expect("lock").packets[0].drain(..) {
+            output.receive(&packet);
+        }
+        assert!(bus.lock().expect("lock").packets[1].is_empty(), "no echo");
+        Ok(output.pop().map(|(h, _)| h))
+    };
+    assert!(frame(1, &req)?.is_none(), "pending guest");
+    req["scene"]["seats"][0]["peer"] = source;
+    assert_eq!(
+        frame(2, &req)?,
+        Some(Header {
+            seat: 2,
+            identity: GUEST,
+            seq: 2,
+            range: 3500
+        })
+    );
+    assert!(frame(2, &req)?.is_none(), "duplicate");
+    assert!(frame(1, &req)?.is_none(), "stale");
+    req["scene"]["seats"][1]["position"][0] = json!(36);
+    assert!(frame(3, &req)?.is_none(), "out of range");
+    assert_eq!(bus.lock().expect("lock").decodes[0], 0);
+    Ok(())
 }
 
 #[test]

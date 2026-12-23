@@ -34,7 +34,7 @@ bun run build:guest
 # Build native executables and stage their shared libraries
 bun run build:native
 
-# Run the client (or use core/meta.toml default_mode)
+# Run the client (or use core/mod.toml default_mode)
 cargo run
 
 # Run a headless server
@@ -44,7 +44,7 @@ cargo run -- --mode server
 cargo run -- --debug=all
 cargo run -- --debug=ipc,modloader
 
-# Load mods from a custom directory instead of mods/ and mods_user/
+# Load the base mods from a custom directory
 cargo run -- --mods /path/to/my/mods
 
 # Run tests
@@ -190,6 +190,8 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
       motion.rs         Fixed tick presentation, pose history and camera cuts
     physics/            Native Rapier configuration, state and lifecycle
     network/            QUIC, Steam lobbies and P2P, schemas/codecs, TLS and per-client data
+      steam_voice.rs    Steam voice consent, capture, spatial routing and playback
+      voice_wire.rs     Bounded voice datagram framing and assembly
       apple.rs          iPhone QUIC events and stream adapter
       spki.rs           Certificate public key extraction for saved server pins
     packing/plain_only.rs  iPhone rejection of protected packs
@@ -207,6 +209,7 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
       types.rs          VFS trait, paths, errors and handle type
     console/            Developer console, parser, completion and command registry
     audio/              Audio playback and handle management
+      voice.rs          Streaming positional voice sources
       iphone.rs         Stereo mixer for AVAudioEngine
       types.rs          Shared audio state, metadata and options
       web.rs            Browser Web Audio bridge
@@ -237,6 +240,7 @@ platform/               Native surfaces, storage paths, controllers, audio outpu
   src/gaming.rs         Provider interface for game services
   src/gaming/           Steam bridge loader, protocol and Game Center queue
   steam/                Optional Steamworks services and Networking Sockets bridge
+    src/voice.rs        Steam Voice capture, decompression and block checks
   src/consent.rs        Desktop microphone permission prompts
   src/services.rs       Platform interface implemented by windows.rs, linux.rs, macos.rs and xbox.rs
   src/discord.rs        Native named pipe and Unix socket discovery
@@ -318,10 +322,9 @@ dosstub/                Standalone DOS Snake source and Watcom linker directives
 wmod/                   CLI companion using the same shared project tooling
 games/                  Ordinary game mod collections
   test/                 Development/test game; default player project in source builds
-    whatever.wproject   Test project identity, mod selection and build settings
+    whatever.wproject   Test mod selection and build settings
     mods/               Its own core, debug, markbench and network_example mods
     mods/markbench/     Animated desktop scenes, headless workloads and scores
-    mods_user/          User-local development mods (gitignored)
   lane_duel/            Two-player lane shooter with a headless QUIC server and desktop/Xbox clients
   physics_demo/         Standalone Rapier playground with an authored startup scene
   coinwatch/            Starter-library FPS survival game with script navigation
@@ -450,17 +453,17 @@ with **GitHub Actions** as its source.
 
 Open **Project & build settings → Platforms** for Steamworks and Apple Game Center. Map one game key per achievement or leaderboard, then call `Achievements.unlock("first_win")` or `Leaderboards.submit("fastest", timeMs)` in the core client. For invite-only and friends-only multiplayer, see [Steam lobbies](docs/scripting/network.md#steam-lobbies-and-p2p). See [API examples](docs/scripting/game-services.md) and [store setup](docs/EXPORTS.md#steamworks-and-game-center).
 
-Run `bun run build:native`, then `cargo run -p whatever-editor -- games/test` to open the current mod collection. A project is a `whatever.wproject` manifest selecting ordinary mod directories. Scenes are versioned JSON `.wscene` files in each mod's `scenes/` folder; scripts instantiate them with `Scene.loadScene("my_mod://main")`.
+Run `bun run build:native`, then `cargo run -p whatever-editor -- games/test` to open the current mod collection. Core’s `mod.toml` defines the game ID and company in `[game]` and its name and version in `[mod]`. The optional `whatever.wproject` selects mod directories and stores build and platform settings. Scenes are versioned JSON `.wscene` files in each mod's `scenes/` folder; scripts instantiate them with `Scene.loadScene("my_mod://main")`.
 
 `wmod` creates projects and mods, validates collections and packages games through the same shared code as the editor. Deployed games contain a branded launcher, a `bin/` directory with the player and shared libraries, and ordinary mod sources. See [the editor and deployment guide](docs/EDITOR.md) for commands and the folder contract.
 
 In **Project & build settings → Build**, choose the host desktop, Windows x64, Linux x64, Apple silicon macOS, Android or iOS. Import a matching kit folder or ZIP, or let Build Game download the exact release from GitHub. On macOS, Standalone, Steam and App Store each generate `Game.xcodeproj`. Only App Store offers Game Center on Mac. See [desktop and mobile exports](docs/EXPORTS.md) for installing the Android APK and signing the Xcode project on a Mac.
 
-Choose **Build Game** and an output folder in the editor, or run `wmod package <project> --output <folder>`. The tools supply the player with its embedded VM and the branded launcher. Project settings control the game name, icon, company and version. Installed editor releases include their support binaries. A source checkout builds them when needed. On Windows choose **Xbox (UWP x64)** in project settings or pass `--target xbox` to export a Developer Mode MSIX and deployable layout. See [Xbox export and deployment](docs/XBOX_UWP.md).
+Choose **Build Game** and an output folder in the editor, or run `wmod package <project> --output <folder>`. The tools supply the player with its embedded VM and the branded launcher. Core supplies the name, company and version. Project settings control the icon. Installed editor releases include their support binaries. A source checkout builds them when needed. On Windows choose **Xbox (UWP x64)** in project settings or pass `--target xbox` to export a Developer Mode MSIX and deployable layout. See [Xbox export and deployment](docs/XBOX_UWP.md).
 
 ## Mod formatting
 
-Biome formats JavaScript, TypeScript and JSON source under `mods/`, `mods_user/` and `games/` with **2 spaces**, a **100-column** line width and LF endings. Assets, dependencies and `dist/` output are excluded. Gitignored local mods are included deliberately. The root `biome.json` is the shared configuration; `.editorconfig` provides matching editor indentation. Editors with Biome support can use this configuration for format-on-save.
+Biome formats JavaScript, TypeScript and JSON source under `mods/`, `games/` and `runtime/` with **2 spaces**, a **100-column** line width and LF endings. Assets, dependencies and `dist/` output are excluded. The root `biome.json` is the shared configuration; `.editorconfig` provides matching editor indentation. Editors with Biome support can use this configuration for format-on-save.
 
 ```sh
 bun run format        # Format mod sources
@@ -472,7 +475,7 @@ Biome is a pinned development dependency. Run `bun install --frozen-lockfile` af
 
 ## Mod System
 
-Each game owns its `mods/` and optional `mods_user/` (gitignored). The source checkout uses `games/test`. Each mod is a directory containing `mod.toml`.
+Each game ships its own `mods/`. On Windows, install user packages in `%LOCALAPPDATA%\<company>\<game-id>\mods`. The sibling `files\<mod-id>` directory holds File API data and PNG captures. See [user mods and upgrades](docs/MODDING.md). The source checkout uses `games/test`. Each mod is a directory containing `mod.toml`.
 
 ### mod.toml
 
@@ -494,7 +497,7 @@ Mods are loaded in topological dependency order. `core` always loads first.
 
 ### Client and server modes
 
-Set `default_mode = "client"` or `"server"` in the `[game]` section of core's `meta.toml`. The CLI `--mode client|server` overrides it; old metadata defaults to client mode.
+Set `default_mode = "client"` or `"server"` in the `[game]` section of core's `mod.toml`. The CLI `--mode client|server` overrides it. The default is client mode.
 
 The simulation owns ECS and mod VMs on a worker with independent tick deadlines. It samples input/events, executes synchronous mod callbacks in dependency order, applies editor commands, advances native physics, then publishes presentation/editor state. Later calls and mods see preceding writes immediately. Async hooks do not overlap their own pending invocation. See [tick semantics](docs/scripting/timing.md#tick-order-and-direct-calls).
 
@@ -558,10 +561,9 @@ my_game://textures/player.png
 
 ### Adding a mod
 
-1. Create `games/test/mods_user/<mod_id>/mod.toml`
-2. Add assets to `games/test/mods_user/<mod_id>/assets/`
-3. Optionally add `scripts/index.ts` and set `[script]` in `mod.toml`
-4. `cargo run` â€” the mod is discovered and loaded automatically
+1. Create a workspace outside the game with Studio or `wmod mod create`.
+2. Add assets and scripts, then preview with `--user-mod <workspace>`.
+3. Build the package and copy it to the game’s user mods folder. For the test game on Windows, use `%LOCALAPPDATA%\Gedanken Gespielt\bigbullshit\mods`. Restart the game.
 
 ## Scripting
 

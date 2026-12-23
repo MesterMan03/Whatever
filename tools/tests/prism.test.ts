@@ -12,14 +12,15 @@ test("Prism runs from source and as a WMOD on a packed Coinwatch install", async
     mod = join(root, "games/coinwatch_prism");
   const temp = mkdtempSync(join(root, "target/prism-"));
   const packed = join(temp, "game");
+  const env = { ...process.env, WHATEVER_BACKGROUND_TEST: "1", WHATEVER_TEST_STORAGE: temp };
   function cli(...args: string[]) {
-    const r = Bun.spawnSync([nativeBinary("wmod"), ...args]);
+    const r = Bun.spawnSync([nativeBinary("wmod"), ...args], { env });
     if (r.exitCode !== 0) throw Error(r.stderr.toString() + r.stdout.toString());
     return r.stdout.toString();
   }
   async function run(...args: string[]) {
     const p = spawnCaptured([nativeBinary("Whatever"), "--mode", "server", "--project", ...args], {
-      env: { ...process.env, RUST_LOG: "whatever_engine=info" },
+      env: { ...env, RUST_LOG: "whatever_engine=info" },
     });
     let out = "";
     const read = (async () => {
@@ -69,7 +70,7 @@ test("Prism runs from source and as a WMOD on a packed Coinwatch install", async
   }
   try {
     cli("pak", "pack", game, "--output", packed);
-    const dir = join(packed, "mods_user");
+    const dir = join(temp, "Gedanken Versichert/coinwatch/mods");
     mkdirSync(dir, { recursive: true });
     const file = join(dir, "prism.wmod");
     cli("mod", "build", mod, "--output", file);

@@ -95,7 +95,9 @@ pub unsafe fn call(s: *mut sys::ISteamNetworkingSockets, f: &mut Frame, data: &m
                 if n == 0 || n > data.len() || n > MAX_MESSAGE {
                     return ERROR;
                 }
-                let flags = if f.value == 0 {
+                let flags = if f.value == 2 {
+                    sys::k_nSteamNetworkingSend_UnreliableNoDelay
+                } else if f.value == 0 {
                     sys::k_nSteamNetworkingSend_ReliableNoNagle
                 } else {
                     sys::k_nSteamNetworkingSend_UnreliableNoNagle

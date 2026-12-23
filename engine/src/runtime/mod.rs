@@ -5,6 +5,7 @@ pub use startup::{StartupProgress, StartupView};
 mod config;
 mod mode;
 mod scheduler;
+pub(crate) use scheduler::TickClock;
 #[cfg(not(target_arch = "wasm32"))]
 mod server;
 mod simulation;

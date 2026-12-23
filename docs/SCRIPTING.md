@@ -33,6 +33,7 @@ Import the SDK from `@whatever-engine/api`. The [SDK quick reference](../runtime
 - [Keyboard, mouse, touch and controllers](scripting/input.md)
 - [Window, presentation and pointer modes](scripting/window.md)
 - [Audio playback and handles](scripting/audio.md)
+- [Steam proximity voice](scripting/voice.md)
 - [Microphone permissions and capture](scripting/microphone.md)
 
 ## Mods, storage and online services

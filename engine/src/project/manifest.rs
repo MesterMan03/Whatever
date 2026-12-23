@@ -1,6 +1,6 @@
 use crate::{
     debug::{DebugConfig, DebugLogger},
-    mods::{ModManifest, ModRegistry, discover_and_load},
+    mods::{GameInfo, ModManifest, ModRegistry, discover_and_load},
     runtime::RuntimeMode,
     vfs::LayeredVfs,
 };
@@ -14,10 +14,10 @@ use std::{
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Project {
-    pub version: u32,
-    pub name: String,
-    #[serde(default)]
-    pub id: String,
+    pub schema_version: u32,
+    /// Resolved from core at open time. Never written to the project file.
+    #[serde(skip)]
+    pub game: GameInfo,
     /// Paths to individual ordinary mod directories, relative to the project file.
     pub mods: Vec<String>,
     #[serde(default)]
@@ -241,8 +241,6 @@ pub struct BuildSettings {
     pub number: Option<u32>,
     pub exclude_mods: Vec<String>,
     pub icon: Option<String>,
-    pub company: String,
-    pub version: String,
 }
 impl Default for BuildSettings {
     fn default() -> Self {
@@ -258,8 +256,6 @@ impl Default for BuildSettings {
             number: None,
             exclude_mods: Vec::new(),
             icon: None,
-            company: String::new(),
-            version: "0.1.0".into(),
         }
     }
 }
@@ -278,6 +274,33 @@ impl Project {
         true
     }
 
+    fn parse(text: &str) -> anyhow::Result<Self> {
+        let mut document: toml::Table = toml::from_str(text)?;
+        // Accept v1 workspaces, but ignore all old copies of game identity.
+        if document.get("version").and_then(toml::Value::as_integer) == Some(1)
+            && !document.contains_key("schema_version")
+        {
+            document.remove("version");
+            document.remove("id");
+            document.remove("name");
+            if let Some(build) = document
+                .get_mut("build")
+                .and_then(toml::Value::as_table_mut)
+            {
+                build.remove("version");
+                build.remove("company");
+            }
+            document.insert("schema_version".into(), toml::Value::Integer(2));
+        }
+        let project: Self = toml::Value::Table(document).try_into()?;
+        ensure!(
+            project.schema_version == 2,
+            "unsupported project schema {}",
+            project.schema_version
+        );
+        Ok(project)
+    }
+
     pub fn open(path: &Path) -> anyhow::Result<Self> {
         let path = crate::sandbox::resolved_path(path)
             .with_context(|| format!("open {}", path.display()))?;
@@ -287,26 +310,17 @@ impl Project {
             path
         };
         if path.is_file() {
-            let mut project: Self =
-                toml::from_str(&std::fs::read_to_string(&path)?).context("parse .wproject")?;
+            let mut project =
+                Self::parse(&std::fs::read_to_string(&path)?).context("parse .wproject")?;
             project.migrate_ios_counter();
             project.path = path;
-            if project.id.is_empty() {
-                project.id = project.game_id();
-            }
-            ensure!(
-                project.version == 1,
-                "unsupported project version {}",
-                project.version
-            );
+            project.refresh_game()?;
             return Ok(project);
         }
         let root = path.parent().context("project directory")?;
         let mut mods = Vec::new();
-        for directory in [root.join("mods"), root.join("mods_user")] {
-            if !directory.is_dir() {
-                continue;
-            }
+        let directory = root.join("mods");
+        if directory.is_dir() {
             for entry in std::fs::read_dir(directory)? {
                 let entry = entry?;
                 if entry.path().join("mod.toml").is_file() {
@@ -325,23 +339,33 @@ impl Project {
             !mods.is_empty(),
             "no whatever.wproject or mod collection found"
         );
-        Ok(Self {
-            version: 1,
-            id: String::new(),
-            name: root
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into(),
+        let mut project = Self {
+            schema_version: 2,
+            game: Default::default(),
             mods,
-            build: BuildSettings::default(),
+            build: BuildSettings {
+                packed: root.join("packs/manifest.json").is_file(),
+                ..Default::default()
+            },
             platform: Default::default(),
             path,
-        })
+        };
+        project.refresh_game()?;
+        Ok(project)
+    }
+
+    pub fn refresh_game(&mut self) -> anyhow::Result<()> {
+        let (root, core) = self
+            .manifests()?
+            .into_iter()
+            .find(|(_, m)| m.meta.id == "core")
+            .context("project is missing core")?;
+        self.game = core.game_info(&root)?;
+        Ok(())
     }
 
     pub fn roots(&self) -> anyhow::Result<Vec<PathBuf>> {
-        ensure!(self.version == 1, "unsupported project version");
+        ensure!(self.schema_version == 2, "unsupported project schema");
         ensure!(!self.mods.is_empty(), "project has no mods");
         let parent = self.path.parent().context("project path has no parent")?;
         self.mods
@@ -428,21 +452,7 @@ impl Project {
     }
 
     pub fn game_id(&self) -> String {
-        if !self.id.is_empty() {
-            return self.id.clone();
-        }
-        let id: String = self
-            .name
-            .to_ascii_lowercase()
-            .chars()
-            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-            .collect();
-        let id = id.trim_matches('_');
-        if id.is_empty() {
-            "game".into()
-        } else {
-            id.into()
-        }
+        self.game.id.clone()
     }
     pub fn for_build(&self) -> anyhow::Result<Self> {
         ensure!(
@@ -459,6 +469,11 @@ impl Project {
             );
         }
         let mut result = self.clone();
+        let (root, core) = manifests
+            .iter()
+            .find(|(_, m)| m.meta.id == "core")
+            .context("project is missing core")?;
+        result.game = core.game_info(root)?;
         result.mods = self
             .mods
             .iter()
@@ -474,7 +489,7 @@ impl Project {
         self.roots()?
             .into_iter()
             .map(|root| {
-                let manifest = toml::from_str(&std::fs::read_to_string(root.join("mod.toml"))?)?;
+                let manifest = ModManifest::read(&root)?;
                 Ok((root, manifest))
             })
             .collect()
@@ -582,34 +597,6 @@ impl Project {
     pub fn registry(&self, mode: RuntimeMode) -> anyhow::Result<(ModRegistry, LayeredVfs)> {
         self.registry_with_mod(mode, None)
     }
-    /// Studio's workspace view and the player must discover the same installed
-    /// dependency mods. Game projects and exports still use base mods alone.
-    pub(crate) fn add_installed_mods(
-        &self,
-        roots: &mut Vec<PathBuf>,
-        registry: &mut ModRegistry,
-    ) -> anyhow::Result<()> {
-        let directory = self
-            .path
-            .parent()
-            .context("missing game root")?
-            .join("mods_user");
-        if directory.is_dir() {
-            for entry in std::fs::read_dir(directory)? {
-                let path = entry?.path();
-                if path.extension().is_some_and(|e| e == "wmod")
-                    || path.join("mod.wproject").is_file()
-                {
-                    let path = path.canonicalize()?;
-                    if !roots.contains(&path) {
-                        registry.installed.insert(path.clone());
-                        roots.push(path);
-                    }
-                }
-            }
-        }
-        Ok(())
-    }
     pub fn registry_with_mod(
         &self,
         mode: RuntimeMode,
@@ -671,7 +658,8 @@ impl Project {
         let mut registry = ModRegistry::new();
         if let Some(path) = user {
             roots.push(path.canonicalize()?);
-            self.add_installed_mods(&mut roots, &mut registry)?;
+            self.game
+                .add_installed_mods(self.path.parent(), &mut roots, &mut registry)?;
         }
         let sink = whatever_platform::tooling::null_file()?;
         let mut debug = DebugLogger::new(
@@ -683,7 +671,7 @@ impl Project {
         }
         registry.capture_patch = capture_patch;
         registry.build_number = Some(self.build_number());
-        registry.game = Some((self.game_id(), self.build.version.clone()));
+        registry.game = Some((self.game_id(), self.game.version.clone()));
         registry.packs = self.pack_catalog()?;
         let mut vfs = LayeredVfs::new();
         discover_and_load(
@@ -816,12 +804,10 @@ impl Project {
             return self.save();
         }
         let mut text = std::fs::read_to_string(&self.path)?;
-        let mut current = toml::from_str::<Self>(&text)?;
+        let mut current = Self::parse(&text)?;
         let migrated = current.migrate_ios_counter();
         current.path = self.path.clone();
-        if current.id.is_empty() {
-            current.id = current.game_id();
-        }
+        current.refresh_game()?;
         ensure!(
             current.next_number(target)? == number,
             "Project build number changed during export"
@@ -850,12 +836,9 @@ impl Project {
             ));
         }
         // Inline or dotted tables may require reformatting with the normal writer.
-        let Ok(mut parsed) = toml::from_str::<Self>(&text) else {
+        let Ok(parsed) = Self::parse(&text) else {
             return self.save();
         };
-        if parsed.id.is_empty() {
-            parsed.id = parsed.game_id();
-        }
         if toml::to_string(&parsed)? != toml::to_string(self)? {
             return self.save();
         }

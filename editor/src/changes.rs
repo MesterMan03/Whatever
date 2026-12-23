@@ -325,7 +325,7 @@ fn empty_list(ui: &mut Ui, studio: &studio::Studio) {
     ui.strong("Universal mod");
     ui.weak("Edit your scripts in Files. Use Mod settings for dependencies and a public SDK.");
     if let Some(game) = &studio.target {
-        ui.label(format!("Testing with {}", game.name));
+        ui.label(format!("Testing with {}", game.game.name));
         ui.weak("The test game is only used locally. Your package stays universal.");
     } else {
         ui.weak("Choose a local game to check your mod and discover installed SDKs. Your package stays universal.");

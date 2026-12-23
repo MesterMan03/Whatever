@@ -608,9 +608,12 @@ mod tests {
         let mut editor = Editor::new(None, None);
         editor.theme();
         editor.project = Some(Project {
-            version: 1,
-            name: "Frame test".into(),
-            id: "probe".into(),
+            schema_version: 2,
+            game: engine::mods::GameInfo {
+                name: "Frame test".into(),
+                id: "probe".into(),
+                ..Default::default()
+            },
             mods: vec![],
             build: Default::default(),
             platform: Default::default(),

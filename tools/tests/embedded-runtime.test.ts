@@ -32,18 +32,14 @@ async function run(source: string, files: Record<string, string> = {}, expected 
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, value);
   };
-  put("mods/core/mod.toml", '[mod]\nid="core"\nname="Portable"\nversion="1.0.0"\n[script]\nentry="scripts/index.ts"\n');
-  put("mods/core/meta.toml", '[game]\nid="portable_vm"\nname="Portable"\ntick_rate=60\n');
+  put("mods/core/mod.toml", '[game]\nid="portable_vm"\ncompany="Portable Co"\n[mod]\nid="core"\nname="Portable"\nversion="' + (gameVersion ?? "1.0.0") + '"\n[script]\nentry="scripts/index.ts"\n');
   put("mods/core/scripts/index.ts", source);
-  put("mods/observer/mod.toml", '[mod]\nid="observer"\nname="Observer"\nversion="1.0.0"\n[dependencies]\ncore="*"\n[script]\nentry="index.ts"\n');
+  put("mods/observer/mod.toml", '[mod]\nid="observer"\nname="Observer"\nversion="1.0.0"\n[dependencies]\ncore="' + (gameVersion ? "=" + gameVersion : "*") + '"\n[script]\nentry="index.ts"\n');
   put("mods/observer/index.ts", observer ?? "import {Engine} from '@whatever-engine/api';let first=true;Engine.on('tick',()=>{if(first){first=false;Engine.log('info','HEALTHY_RUNNING');}});");
   for (const [name, value] of Object.entries(files)) put("mods/core/" + name, value);
-  if (gameVersion) put("whatever.wproject", `version=1
-id="portable_vm"
-name="Portable"
+  if (gameVersion) put("whatever.wproject", `schema_version=2
 mods=["mods/core","mods/observer"]
 [build]
-version="${gameVersion}"
 number=37
 ${discordApplicationId ? `[platform.discord]\napplication_id="${discordApplicationId}"` : ""}
 `);
@@ -381,6 +377,8 @@ test("an embedded mod can atomically replace a save and read empty server input"
   await run(`import {Engine,File,Input} from "@whatever-engine/api";
     Engine.on("init",async()=>{
       const text = JSON.stringify({value:"hé 🪁 水".repeat(4096)});
+      try { await File.write("../../mods/forbidden.wmod",text); throw Error("escaped storage"); }
+      catch (e) { if (String(e).includes("escaped storage")) throw e; }
       await File.write("checks/atomic.txt",text);
       if(await File.read("checks/atomic.txt")!==text)throw Error("UTF-8 file round trip");
       await File.writeAtomic("checks/atomic.txt","two");
@@ -652,7 +650,7 @@ Message.onRequest(async({message,sourceModId,requestId})=>{
 });`);
 });
 
-test("init reports the project build version separately from the mod and engine", async () => {
+test("init reports the core version and the project build number", async () => {
   await run(`import {Engine} from "@whatever-engine/api";
 Engine.on("init", ({gameVersion, engineVersion, buildNumber}) => {
   if (buildNumber !== 37 || gameVersion !== "12.4.0-rc.3" || !engineVersion || gameVersion === engineVersion)
@@ -666,7 +664,7 @@ test("camelCase engine fields round trip without renaming mod data or exposing p
 export class Score extends Component {player_score = 3}
 let initialized = false;
 Engine.on("init", ({modId, engineVersion, gameVersion, buildNumber}) => {
-  initialized = buildNumber === undefined && modId === "core" && !!engineVersion && gameVersion === undefined;
+  initialized = buildNumber === undefined && modId === "core" && !!engineVersion && gameVersion === "1.0.0";
 });
 const off = Engine.on("tick", event => {
   off();

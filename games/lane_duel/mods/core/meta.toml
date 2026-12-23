@@ -1,5 +1,0 @@
-[game]
-id = "lane_duel"
-name = "Lane Duel"
-default_mode = "client"
-tick_rate = 60

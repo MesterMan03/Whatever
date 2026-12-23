@@ -6,10 +6,18 @@ import ts from "typescript";
 import { spawnCaptured } from "../process.ts";
 import { nativeBinary } from "./native.ts";
 
-function cli(...args: string[]) {
-  const result = Bun.spawnSync([nativeBinary("wmod"), ...args], { windowsHide: true });
-  if (result.exitCode) throw Error(args.join(" ") + "\n" + result.stderr + result.stdout);
-  return result.stdout.toString();
+function testEnv(temp: string) {
+  return { ...process.env, WHATEVER_BACKGROUND_TEST: "1", WHATEVER_TEST_STORAGE: temp };
+}
+function cliFor(temp: string) {
+  return (...args: string[]) => {
+    const result = Bun.spawnSync([nativeBinary("wmod"), ...args], {
+      windowsHide: true,
+      env: testEnv(temp),
+    });
+    if (result.exitCode) throw Error(args.join(" ") + "\n" + result.stderr + result.stdout);
+    return result.stdout.toString();
+  };
 }
 function put(path: string, source: string) {
   mkdirSync(dirname(path), { recursive: true });
@@ -52,7 +60,7 @@ async function play(root: string, args: string[], expected: string) {
   const child = spawnCaptured(
     [nativeBinary("Whatever"), "--mode", "server", "--project", root, ...args],
     {
-      env: { ...process.env, RUST_LOG: "whatever_engine=info", NO_COLOR: "1" },
+      env: { ...testEnv(dirname(root)), RUST_LOG: "whatever_engine=info", NO_COLOR: "1" },
       timeout: 25000,
     },
   );
@@ -74,6 +82,7 @@ async function play(root: string, args: string[], expected: string) {
 
 test("SDKs retain executable TypeScript, named completions and direct-dependency scope in loose and packed projects", async () => {
   const temp = mkdtempSync(resolve(import.meta.dirname, "../../target/sdk-test-"));
+  const cli = cliFor(temp);
   const game = join(temp, "game"),
     packed = join(temp, "packed"),
     consumer = join(temp, "overlay");
@@ -82,7 +91,7 @@ test("SDKs retain executable TypeScript, named completions and direct-dependency
     const core = join(game, "mods/core");
     put(
       join(core, "mod.toml"),
-      '[mod]\nid="core"\nname="Game"\nversion="1.0.0"\n[script]\nentry="scripts/index.ts"\nsdk="public.ts"\n',
+      '[game]\nid="sdk_game"\n[mod]\nid="core"\nname="Game"\nversion="1.0.0"\n[script]\nentry="scripts/index.ts"\nsdk="public.ts"\n',
     );
     put(
       join(core, "public.ts"),
@@ -145,8 +154,9 @@ import {scale} from "@mods/board";
     // Cached consumers must follow a change to an imported source file.
     put(join(board, "scripts/public.ts"), api.replace("times(value)", "times(value)+1"));
     cli("pak", "pack", game, "--output", packed, "--script-cache");
-    mkdirSync(join(packed, "mods_user"));
-    const wmod = join(packed, "mods_user/board.wmod");
+    const installed = join(temp, "Whatever Games/sdk_game/mods");
+    mkdirSync(installed, { recursive: true });
+    const wmod = join(installed, "board.wmod");
     cli("mod", "build", board, "--output", wmod);
     expect(cli("pak", "list", wmod)).toContain("scripts/public.ts");
     put(join(consumer, ".whatever/game.path"), join(packed, "whatever.wproject"));
@@ -158,7 +168,7 @@ import {scale} from "@mods/board";
     checkTypes(consumer, script);
     const generated = join(consumer, ".whatever/sdks/node_modules/@mods/board/index.ts");
     expect(readFileSync(generated, "utf8")).toEqual(api.replace("times(value)", "times(value)+1"));
-    cli("mod", "build", consumer, "--output", join(packed, "mods_user/overlay.wmod"));
+    cli("mod", "build", consumer, "--output", join(installed, "overlay.wmod"));
     await play(packed, [], "SDK_OK 43 overlay scripts/public.ts");
     put(script, readFileSync(script, "utf8").replace("SDK_OK", "EDITED"));
     cli("project", "bind-sdk", consumer);
@@ -171,6 +181,7 @@ import {scale} from "@mods/board";
 
 test("SDK publication, dependency scoping and re-binding are checked before running a project", () => {
   const temp = mkdtempSync(resolve(import.meta.dirname, "../../target/sdk-validation-"));
+  const cli = cliFor(temp);
   const game = join(temp, "game");
   try {
     cli("project", "create", game, "--id", "sdk_game");

@@ -5,7 +5,7 @@ use anyhow::Result;
 use std::{fs, path::Path};
 
 pub(super) fn write_project(p: &Project, root: &Path) -> Result<()> {
-    let version = semver::Version::parse(&p.build.version)?;
+    let version = semver::Version::parse(&p.game.version)?;
     let bundle = if p.platform.macos.bundle_id.is_empty() {
         p.platform.apple.identifier(&p.game_id())
     } else {
@@ -59,6 +59,7 @@ sign_library "$host"
         ("", "", "")
     };
     let name = p
+        .game
         .name
         .replace('&', "&amp;")
         .replace('<', "&lt;")

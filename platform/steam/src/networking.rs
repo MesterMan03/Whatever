@@ -67,6 +67,7 @@ impl Hub {
         }
         let lobby = LobbyId::from_raw(frame.id);
         match frame.op {
+            VOICE_RATE..=VOICE_ALLOWED => return crate::voice::call(frame, bytes),
             STATUS => {
                 let user = client.user();
                 frame.id = user.steam_id().raw();

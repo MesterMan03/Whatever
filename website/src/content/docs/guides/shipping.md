@@ -12,21 +12,15 @@ wmod project check ./hello-game
 The project manifest selects the mod collection and optional build settings:
 
 ```toml title="hello-game/whatever.wproject"
-version = 1
-id = "hello_mod"
-name = "Hello Game"
+schema_version = 2
 mods = ["mods/core"]
-
-[build]
-company = "My Studio"
-version = "0.1.0"
 ```
 
-Add optional `icon = "branding/icon.png"` only after adding that file. Build settings also support `exclude_mods` for development-only mods; exclusions must preserve required dependencies and the startup scene.
+Add optional `icon = "branding/icon.png"` under `[build]` only after adding that file. Build settings also support `exclude_mods` for development-only mods; exclusions must preserve required dependencies and the startup scene.
 
 ## Build in the editor
 
-Set the name, company, version, and optional icon in **Project & Build Settings**. Choose the OS and architecture under **Build → Platform**. For desktop builds select **Standalone** or **Steam**. Windows x64 also offers **Microsoft Store**. Install the October 2026 GDK or newer to generate a PC package in the output's `Store` folder. Leave identity fields empty for local tests or copy the listing's identity from Partner Center. macOS ARM64 also offers **App Store**. All three Mac options create an Xcode project. Only **App Store** offers Game Center on Mac. On Windows, **Xbox x64** creates a Developer Mode MSIX and a loose layout.
+In **Project & build settings → Project**, set the optional icon. Choose **Edit game details in core…** to change the company, game ID, display name or version in `mods/core/mod.toml`. Choose the OS and architecture under **Build → Platform**. For desktop builds select **Standalone** or **Steam**. Windows x64 also offers **Microsoft Store**. Install the October 2026 GDK or newer to generate a PC package in the output's `Store` folder. Leave identity fields empty for local tests or copy the listing's identity from Partner Center. macOS ARM64 also offers **App Store**. All three Mac options create an Xcode project. Only **App Store** offers Game Center on Mac. On Windows, **Xbox x64** creates a Developer Mode MSIX and a loose layout.
 
 A successful export increments the platform's counter in `[build.numbers]`. Sub-platforms share a counter. The iOS and Android counters supply the bundle version and version code. Use **Home screen name** on iOS to give the icon a shorter caption. Check the game, build and engine versions in the player with the `version` command.
 

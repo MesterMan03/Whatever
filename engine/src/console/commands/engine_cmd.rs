@@ -36,11 +36,9 @@ pub fn version() -> CommandNode {
         |_, ctx| {
             let game = ctx.mod_registry.game.as_ref().map_or_else(
                 || "Loose mods".to_string(),
-                |(id, v)| {
-                    format!(
-                        "{id} v{v} · build {}",
-                        ctx.mod_registry.build_number.unwrap_or_default()
-                    )
+                |(id, v)| match ctx.mod_registry.build_number {
+                    Some(number) => format!("{id} v{v} · build {number}"),
+                    None => format!("{id} v{v}"),
                 },
             );
             Ok(vec![format!(

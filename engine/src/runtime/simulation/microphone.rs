@@ -124,7 +124,7 @@ impl Capture {
 #[derive(Default)]
 pub(super) struct Microphone {
     pub(super) grants: HashSet<String>,
-    focused: bool,
+    pub(super) focused: bool,
     capture: Option<Capture>,
 }
 impl Microphone {

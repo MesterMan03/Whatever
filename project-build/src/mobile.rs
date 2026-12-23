@@ -30,7 +30,7 @@ pub(super) fn export(
         whatever_engine::sandbox::valid_storage_id(&id),
         "invalid game ID"
     );
-    let version = semver::Version::parse(&project.build.version).context("invalid game version")?;
+    let version = semver::Version::parse(&project.game.version).context("invalid game version")?;
     let android = (target == BuildTarget::Android)
         .then(|| crate::android::Metadata::new(project, &version))
         .transpose()?;
@@ -89,7 +89,7 @@ pub(super) fn export(
         include_bytes!("../../engine/resources/RUNTIME-LICENSES.md"),
     )?;
     let mut info = serde_json::json!({
-        "target":target.os(), "id":id, "name":project.name, "build_number":project.build_number(),"version":project.build.version,
+        "target":target.os(), "id":id, "name":project.game.name, "build_number":project.build_number(),"version":project.game.version,
         "entry":entry, "engine_version":kits::VERSION,"script_vm":project.build.script_vm.id()
     });
     let identifier = if let Some(metadata) = android {

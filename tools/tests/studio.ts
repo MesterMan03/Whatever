@@ -52,6 +52,8 @@ async function play(
     cwd: dirname(game),
     env: {
       ...process.env,
+      WHATEVER_BACKGROUND_TEST: "1",
+      WHATEVER_TEST_STORAGE: join(dirname(game), "profile"),
       WHATEVER_SCRIPT_VM: vm,
       RUST_LOG: "whatever_engine=info",
       NO_COLOR: "1",
@@ -210,8 +212,8 @@ export async function verify(game: string, out: string) {
   cpSync(game, clean, { recursive: true });
   const loose = await play(clean, workspace);
   writeFileSync(join(out, "workspace-player.log"), loose.output);
-  const installed = join(clean, "mods_user");
-  mkdirSync(installed);
+  const installed = join(sandbox, "profile/Gedanken Versichert/coinwatch/mods");
+  mkdirSync(installed, { recursive: true });
   copyFileSync(mod, join(installed, "pulse_lab.wmod"));
   const packaged = await play(clean);
   writeFileSync(join(out, "package-player.log"), packaged.output);
@@ -252,6 +254,8 @@ if (import.meta.main) {
   const libdir = run(["rustc", "--print", "target-libdir"]).trim();
   const env = {
     ...process.env,
+    WHATEVER_BACKGROUND_TEST: "1",
+    WHATEVER_TEST_STORAGE: join(root, "profile"),
     WHATEVER_STUDIO_GAME: game,
     WHATEVER_STUDIO_EDITOR: nativeBinary("whatever-editor"),
     WHATEVER_STUDIO_EVIDENCE: out,

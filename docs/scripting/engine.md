@@ -4,7 +4,7 @@ Use [Input](input.md) for controls, [Time](timing.md) for simulation timing and 
 
 ## `Engine.mode`
 
-Read-only `"client" | "server"`, available during top-level mod evaluation as well as event handlers. The VM bootstrap sets it before importing the mod. `init` includes the same `mode` alongside `modId` and `engineVersion`. When a project is loaded, `gameVersion` gives the project’s `[build].version` on desktop, server and Xbox. The numeric `buildNumber` (wire field `build_number`) is fixed in an export. Studio and source runs report the latest successful host build, or 0 before the first build. Loose `--mods` runs omit both fields. The console command `version` reports these values alongside the engine version.
+Read-only `"client" | "server"`, available during top-level mod evaluation as well as event handlers. The VM bootstrap sets it before importing the mod. `init` includes the same `mode` alongside `modId` and `engineVersion`. `gameVersion` gives the core mod’s `[mod].version`, including in loose games. The numeric `buildNumber` (wire field `build_number`) is fixed in an export. Studio and source runs report the latest successful host build, or 0 before the first build. Loose `--mods` runs omit `buildNumber`. Runs without core also omit `gameVersion`. The console command `version` reports these values alongside the engine version.
 
 Simulation ticks run on a separate engine worker. Mods execute directly in dependency order; native calls take effect before returning. The server runs this worker without a window, GPU or audio output device. FPS and vsync affect presentation only. Invalid tick rates (nonpositive, nonfinite or unrepresentable) are logged and ignored.
 
@@ -74,7 +74,7 @@ Override the game tick rate at runtime. Takes effect on the next tick.
 Engine.setTickRate(60); // 60 ticks per second
 ```
 
-The default tick rate is set by `tick_rate` in `core/meta.toml` (default: 60).
+The default tick rate is set by `[game].tick_rate` in `core/mod.toml` (default: 60).
 
 ## `Engine.setFpsCap(fps)`
 

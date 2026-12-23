@@ -690,7 +690,7 @@ impl ApplicationHandler for Editor {
             ));
             self.theme();
             if let Some(project) = &self.project {
-                window.set_title(&format!("{} — Whatever Editor", project.name));
+                window.set_title(&format!("{} — Whatever Editor", project.game.name));
             }
             if self.studio.root.is_some() {
                 window.set_title(&format!("{} — Whatever Editor", self.studio.name));

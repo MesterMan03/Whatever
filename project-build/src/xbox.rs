@@ -50,19 +50,19 @@ fn trusted_runtime(meta: &serde_json::Value, requested: bool) -> Result<bool> {
 
 fn manifest(p: &Project, framework: &str, trusted: bool) -> Result<String> {
     ensure!(
-        !p.name.trim().is_empty(),
+        !p.game.name.trim().is_empty(),
         "Xbox display name cannot be empty"
     );
-    let company = if p.build.company.trim().is_empty() {
+    let company = if p.game.company.trim().is_empty() {
         "Whatever Development"
     } else {
-        &p.build.company
+        &p.game.company
     };
     Ok(format!(
         include_str!("../resources/xbox-manifest.xml"),
         identity = identity(&p.game_id()),
-        version = version(&p.build.version)?,
-        title = xml(&p.name),
+        version = version(&p.game.version)?,
+        title = xml(&p.game.name),
         company = xml(company),
         framework = xml(framework),
         code_generation = if trusted {

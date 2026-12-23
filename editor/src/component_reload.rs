@@ -236,9 +236,12 @@ mod tests {
 
     fn project(name: &str) -> Project {
         Project {
-            version: 1,
-            name: name.into(),
-            id: name.into(),
+            schema_version: 2,
+            game: engine::mods::GameInfo {
+                name: name.into(),
+                id: name.into(),
+                ..Default::default()
+            },
             mods: vec![],
             build: Default::default(),
             platform: Default::default(),
@@ -274,15 +277,15 @@ mod tests {
                 egui::Context::default(),
                 |project, progress| {
                     progress(Progress {
-                        label: format!("Inspecting {}", project.name),
+                        label: format!("Inspecting {}", project.game.name),
                         completed: 0,
                         total: 1,
                     });
-                    started.send(project.name.clone())?;
-                    if project.name == "first" {
+                    started.send(project.game.name.clone())?;
+                    if project.game.name == "first" {
                         receive_release.recv_timeout(Duration::from_secs(5))?;
                     }
-                    Ok(types(&project.name))
+                    Ok(types(&project.game.name))
                 },
             );
         });

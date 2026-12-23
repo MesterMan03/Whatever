@@ -308,7 +308,7 @@ section{padding:26px 0;border-top:1px solid var(--line);margin-top:22px}.tests{d
 <a href="runtime.json">Runtime results</a><a href="workspace-player.log">Workspace log</a><a href="package-player.log">Installed log</a>
 <a href="sdk-player.log">Combined log</a>${report.vms.length > 1 ? '<a href="jsc-player.log">JavaScriptCore log</a>' : ""}</div>
 </section>
-<section><h2>Try it locally</h2><p>Put pulse_lab.wmod in the mods_user folder beside Coinwatch’s mods folder, then restart Coinwatch. Press Q or the west controller button to switch. Remove the package to uninstall. The Beacon and Receiver SDK example is optional. Install those two together.</p>
+<section><h2>Try it locally</h2><p>Put pulse_lab.wmod in %LOCALAPPDATA%/Gedanken Versichert/coinwatch/mods, then restart Coinwatch. Press Q or the west controller button to switch. Remove the package to uninstall. The Beacon and Receiver SDK example is optional. Install those two together.</p>
 <div class="downloads"><a class="primary" href="pulse_lab.wmod" download>Pulse Lab</a><a href="pulse_lab/changes/mixin/core/scripts/ProjectileWeapon.ts" download>Mixin source</a><a href="beacon.wmod" download>Beacon</a><a href="receiver.wmod" download>Receiver</a><a href="beacon/scripts/sdk.ts" download>SDK source</a></div>
 <p class="note">Pulse Lab SHA-256 &nbsp;<code>${report.sha256}</code></p>
 <p class="note">The client test used synthetic device states and silent audio. It checked the HUD text and live entities without drawing 3D frames. The headless player used its normal command interface. Native OS dialogs, physical devices, display output and audio still need a desktop playtest.</p>

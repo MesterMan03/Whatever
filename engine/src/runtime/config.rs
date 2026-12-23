@@ -2,7 +2,7 @@ use super::RuntimeMode;
 use crate::{
     debug::{DebugConfig, DebugLogger},
     logging::SharedLogWriter,
-    mods::{GameMeta, ModRegistry, discover_and_load},
+    mods::{GameInfo, GameMeta, ModManifest, ModRegistry, discover_and_load},
     vfs::{LayeredVfs, VfsHandle},
 };
 use anyhow::{Context, bail};
@@ -24,6 +24,7 @@ pub fn installation_root() -> anyhow::Result<PathBuf> {
     {
         let resources = contents.join("Resources");
         if resources.join("whatever.wproject").is_file()
+            || resources.join("mods/core/mod.toml").is_file()
             || resources.join("distribution.json").is_file()
         {
             return Ok(resources);
@@ -155,6 +156,30 @@ pub struct GameSource {
     directories: Vec<PathBuf>,
     network: crate::network::NetworkSettings,
 }
+/// Loose games can be launched with a collection or a single mod directory.
+fn loose_game(root: &Path) -> anyhow::Result<GameInfo> {
+    if !root.is_dir() {
+        return Ok(GameInfo::default());
+    }
+    let roots = if root.join("mod.toml").is_file() {
+        vec![root.to_owned()]
+    } else {
+        std::fs::read_dir(root)?
+            .map(|e| e.map(|e| e.path()))
+            .collect::<Result<Vec<_>, _>>()?
+    };
+    for path in roots {
+        if path.join("mod.toml").is_file() && !path.join("mod.wproject").exists() {
+            let manifest = ModManifest::read(&path)?;
+            if manifest.meta.id == "core" {
+                return manifest.game_info(&path);
+            }
+        }
+    }
+    // Standalone utility mods can also run without any game.
+    Ok(GameInfo::default())
+}
+
 impl GameSource {
     pub fn open(options: &LaunchOptions, cwd: &Path) -> anyhow::Result<Self> {
         let project = if let Some(path) = &options.project {
@@ -164,25 +189,14 @@ impl GameSource {
         } else {
             None
         };
-        let identity = project
-            .as_ref()
-            .map(|project| (project.game_id(), project.name.clone()));
-        let (mut directories, meta_path) = if let Some(project) = &project {
-            let directories = project.roots()?;
-            let core = project
-                .manifests()?
-                .into_iter()
-                .find(|(_, manifest)| manifest.meta.id == "core")
-                .context("project is missing core")?
-                .0;
-            (directories, core.join("meta.toml"))
+        let (mut directories, game) = if let Some(project) = &project {
+            (project.roots()?, project.game.clone())
         } else if let Some(root) = &options.mods {
-            (vec![root.clone()], root.join("core/meta.toml"))
+            (vec![root.clone()], loose_game(root)?)
         } else {
-            (
-                vec![cwd.join("mods"), cwd.join("mods_user")],
-                cwd.join("mods/core/meta.toml"),
-            )
+            let root = cwd.join("mods");
+            let game = loose_game(&root)?;
+            (vec![root], game)
         };
         for path in &options.user_mods {
             anyhow::ensure!(
@@ -193,21 +207,8 @@ impl GameSource {
             );
             directories.push(path.canonicalize()?);
         }
-        let mut meta = if meta_path.exists() {
-            toml::from_str::<GameMeta>(
-                &std::fs::read_to_string(&meta_path)
-                    .with_context(|| format!("reading {}", meta_path.display()))?,
-            )
-            .context("parse core/meta.toml")?
-        } else {
-            GameMeta::default()
-        };
-        if let Some((id, name)) = identity {
-            meta.game.id = id;
-            meta.game.name = name;
-        }
+        let meta = GameMeta { game };
         let mode = options.mode.unwrap_or(meta.game.default_mode);
-        super::scheduler::TickClock::new(meta.game.tick_rate)?;
         // Steam's overlay needs initialization before the desktop creates the GPU device.
         let services = match &project {
             Some(p) => crate::game_services::GameServices::new(mode, &p.platform),
@@ -241,11 +242,20 @@ impl GameSource {
         } else {
             "Opening asset packs"
         });
-        let packs = project
-            .as_ref()
-            .map(|p| p.pack_catalog())
-            .transpose()?
-            .unwrap_or_default();
+        let packs = if let Some(project) = &project {
+            project.pack_catalog()?
+        } else if let Some(root) = self
+            .directories
+            .first()
+            .and_then(|path| path.parent().filter(|_| path.ends_with("mods")))
+            && root.join("packs/manifest.json").is_file()
+            && !root.join("whatever.wproject").is_file()
+        {
+            // A relocated export can still mount its catalog without a workspace.
+            crate::packing::Catalog::open(root, password, false)?
+        } else {
+            Default::default()
+        };
         tracing::info!(%mode, game=%meta.game.id, "loading game");
         let mut vfs = LayeredVfs::new();
         vfs.set_log(
@@ -254,11 +264,22 @@ impl GameSource {
             debug.shared_switches(),
         );
         let mut registry = ModRegistry::new();
+        if !meta.game.version.is_empty() {
+            registry.game = Some((meta.game.id.clone(), meta.game.version.clone()));
+        }
         let mut directories = self.directories.clone();
         if let Some(p) = &project {
             registry.build_number = Some(p.build_number());
-            registry.game = Some((p.game_id(), p.build.version.clone()));
-            p.add_installed_mods(&mut directories, &mut registry)?;
+        }
+        if registry.game.is_some() {
+            let install = project.as_ref().and_then(|p| p.path.parent()).or_else(|| {
+                self.directories
+                    .first()
+                    .filter(|p| p.ends_with("mods"))
+                    .and_then(|p| p.parent())
+            });
+            meta.game
+                .add_installed_mods(install, &mut directories, &mut registry)?;
         }
         registry.packs = packs;
         let roots: Vec<&Path> = directories.iter().map(PathBuf::as_path).collect();
@@ -353,12 +374,8 @@ mod tests {
     fn metadata_default_and_flag_select_mods_before_dependency_checks() {
         let fixture = Fixture::new();
         fixture.put(
-            "core/meta.toml",
-            "[game]\nid='fixture'\nname='Fixture'\ndefault_mode='server'\n",
-        );
-        fixture.put(
             "core/mod.toml",
-            "[mod]\nid='core'\nname='Core'\nversion='1.0.0'\n",
+            "[game]\nid='fixture'\ndefault_mode='server'\n[mod]\nid='core'\nname='Fixture'\nversion='1.0.0'\n",
         );
         fixture.put("client/mod.toml","[mod]\nid='client'\nname='Client'\nversion='1.0.0'\nsides=['client']\n[dependencies]\nmissing='*'\n");
         fixture.put(
@@ -369,10 +386,114 @@ mod tests {
             .load(None)
             .expect("server skips client dependencies");
         assert_eq!(game.mode, RuntimeMode::Server);
+        assert_eq!(game.meta.game.name, "Fixture");
+        assert_eq!(game.meta.game.tick_rate, 60.0);
+        assert_eq!(game.registry.game, Some(("fixture".into(), "1.0.0".into())));
         assert!(game.registry.get("core").is_some());
         assert!(game.registry.get("server").is_some());
         assert!(game.registry.get("client").is_none());
         assert!(fixture.load(Some(RuntimeMode::Client)).is_err());
+    }
+    #[test]
+    fn core_overrides_stale_project_fields() -> anyhow::Result<()> {
+        let fixture = Fixture::new();
+        // Look up core by manifest ID, independent of its directory name.
+        fixture.put("mods/base/mod.toml", "[mod]\nid='core'\nname='Orbit'\nversion='2.1.3'\n[game]\nid='orbit'\ncompany='Night Studio'\ntick_rate=30\ndefault_mode='server'\n");
+        fixture.put("mods/base/meta.toml", "invalid stale file");
+        // Resolve an actual changes tree, including on Windows where canonical
+        // paths and regular absolute paths use different prefixes.
+        fixture.put("mods/base/changes/original/core/scripts/test.ts", "");
+        for (id, version) in [("matches", "^2.1"), ("outdated", "^1")] {
+            fixture.put(
+                &format!("preview/{id}/mod.toml"),
+                &format!(
+                    "[mod]\nid='{id}'\nname='{id}'\nversion='0.1.0'\n[dependencies]\ncore='^2'\n"
+                ),
+            );
+            fixture.put(
+                &format!("preview/{id}/mod.wproject"),
+                &format!("version=1\ngame='orbit'\ngame_version='{version}'\n"),
+            );
+        }
+        let load = || -> anyhow::Result<LoadedGame> {
+            let log = std::fs::File::create(fixture.0.join("game.log"))?;
+            LoadedGame::load(
+                &LaunchOptions {
+                    user_mods: ["matches", "outdated"]
+                        .map(|id| fixture.0.join("preview").join(id))
+                        .to_vec(),
+                    ..Default::default()
+                },
+                &DebugConfig::from_args(&[]),
+                &fixture.0,
+                Arc::new(std::sync::Mutex::new(std::io::BufWriter::new(log))),
+            )
+        };
+        let loose = load()?;
+        assert_eq!(loose.mode, RuntimeMode::Server);
+        assert_eq!(loose.meta.game.name, "Orbit");
+        assert_eq!(loose.meta.game.company, "Night Studio");
+        assert_eq!(loose.meta.game.id, "orbit");
+        assert_eq!(loose.meta.game.version, "2.1.3");
+        assert_eq!(loose.meta.game.tick_rate, 30.0);
+        assert_eq!(loose.registry.build_number, None);
+        assert!(loose.registry.get("matches").is_some());
+        assert!(loose.registry.get("outdated").is_none());
+        let project = crate::project::Project::open(&fixture.0)?;
+        assert_eq!(project.game, loose.meta.game);
+        assert!(!project.path.exists());
+
+        fixture.put("whatever.wproject", "version=1\nid='stale'\nname='Old'\nmods=['mods/base']\n[build]\nversion='1.0.0'\ncompany='Old Studio'\nnumber=17\n");
+        let selected = load()?;
+        assert_eq!(selected.meta.game, loose.meta.game);
+        assert_eq!(selected.registry.game, loose.registry.game);
+        assert_eq!(selected.registry.build_number, Some(17));
+        assert!(selected.registry.get("matches").is_some());
+        assert!(selected.registry.get("outdated").is_none());
+        let project = crate::project::Project::open(&fixture.0)?;
+        project.save()?;
+        let saved: toml::Table = toml::from_str(&std::fs::read_to_string(&project.path)?)?;
+        assert_eq!(saved["schema_version"].as_integer(), Some(2));
+        for key in ["game", "id", "name", "version"] {
+            assert!(!saved.contains_key(key));
+        }
+        assert!(saved["build"].get("version").is_none());
+        assert!(saved["build"].get("company").is_none());
+        assert_eq!(load()?.meta.game, loose.meta.game);
+        Ok(())
+    }
+
+    #[test]
+    fn core_settings_validate_before_launch() {
+        let fixture = Fixture::new();
+        for (id, name, version, rate) in [
+            ("../escape", "Game", "1.0.0", "60"),
+            ("test", " ", "1.0.0", "60"),
+            ("test", "Game", "invalid", "60"),
+            ("test", "Game", "1.0.0", "0"),
+        ] {
+            fixture.put("core/mod.toml", &format!("[mod]\nid='core'\nname='{name}'\nversion='{version}'\n[game]\nid='{id}'\ntick_rate={rate}\n"));
+            assert!(fixture.load(None).is_err());
+        }
+    }
+
+    #[test]
+    fn legacy_core_can_still_start_without_a_project() -> anyhow::Result<()> {
+        let fixture = Fixture::new();
+        fixture.put(
+            "core/mod.toml",
+            "[mod]\nid='core'\nname='Orbit'\nversion='2.0.0'\n",
+        );
+        fixture.put(
+            "core/meta.toml",
+            "[game]\nid='orbit'\nname='Old title'\ntick_rate=40\n",
+        );
+        let game = fixture.load(None)?;
+        assert_eq!(game.mode, RuntimeMode::Client);
+        assert_eq!(game.meta.game.name, "Orbit");
+        assert_eq!(game.meta.game.tick_rate, 40.0);
+        assert_eq!(game.registry.game, Some(("orbit".into(), "2.0.0".into())));
+        Ok(())
     }
     #[test]
     fn dependencies_on_an_excluded_side_are_reported() {

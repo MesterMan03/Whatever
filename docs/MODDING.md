@@ -1,5 +1,17 @@
 # Modding a Whatever game
 
+On Windows, install `.wmod` packages in `%LOCALAPPDATA%\<company>\<game-id>\mods`.
+Studio shows the resolved folder after building a package. Restart the game to load changes.
+For Coinwatch, the folder is `%LOCALAPPDATA%\Gedanken Versichert\coinwatch\mods`.
+The sibling `files` folder holds each mod’s private data. Game updates and exports leave both folders alone.
+
+The first native launch copies existing saves from `Whatever/<game-id>/<mod-id>` and
+packages and workspaces from the installation’s old `mods_user` or `user_mods` directory.
+Existing destination files take priority. Originals remain as backups. Remove packages
+from the new folder to uninstall them. Later launches ignore the old folders.
+
+## Create a workspace
+
 Choose **Create a mod…** on the Studio welcome screen. Give it a name and
 check the suggested mod ID. Choose **Game specific** and paste the installed
 game folder or browse for its `whatever.wproject`. Check the game name and
@@ -96,7 +108,7 @@ export const formatScore = ({ points }: Score) => points.toString();
 ```
 
 The other mod declares `scores` as a direct dependency with a compatible version.
-If the provider is a user mod, install its `.wmod` in the game's `mods_user`
+If the provider is a user mod, install its `.wmod` in the game's user mods
 folder before opening the consumer. Set a compatible runtime side for both.
 
 ```toml
@@ -141,7 +153,7 @@ In Beacon, go to **Mod settings → Scripts & SDK**. Select **Create SDK
 template**, then **Save settings**. Keep the generated `scripts/sdk.ts`.
 Copy this handler into Beacon's `scripts/index.ts`, replacing the starter
 comment. Save it, then use **Build mod** and **Build package**. Put
-`beacon.wmod` in the test game's `mods_user` folder before opening Receiver.
+`beacon.wmod` in the test game's user mods folder before opening Receiver.
 
 ```ts
 import { Message } from "@whatever-engine/api";
@@ -204,8 +216,8 @@ waits until its first tick so the provider can register the handler.
    precedence over an installed user mod with the same ID. Leave only one
    installed copy of each mod for ordinary play.
 7. Choose **Build mod**, review the changes and output path, then click
-   **Build package**. Copy the resulting `.wmod` into `mods_user/` beside
-   the game's `mods/`. Remove that file to uninstall. **Build log** opens
+   **Build package**. Copy the resulting `.wmod` into the user mods folder
+   shown by Studio. Remove that file to uninstall. **Build log** opens
    the detailed output in Console.
 
 | Action | What is applied |

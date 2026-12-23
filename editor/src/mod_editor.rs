@@ -223,7 +223,7 @@ impl ModDraft {
                 changed = true;
             }
         });
-        ui.weak("Use * for any version or ^1.2 for compatible updates. Install dependencies in the game's mods_user folder to test them.");
+        ui.weak("Use * for any version or ^1.2 for compatible updates. Install dependencies in the game's user mods folder to test them.");
         changed
     }
 
@@ -466,10 +466,27 @@ impl ModDraft {
                     .unwrap_or_default()
                     .to_owned();
                 let changed = match self.tab {
-                    0 => root
-                        .get_mut("mod")
-                        .and_then(Value::as_table_mut)
-                        .is_some_and(|meta| self.details(ui, meta)),
+                    0 => {
+                        let mut changed = false;
+                        if core
+                            && let Some(game) = root.get_mut("game").and_then(Value::as_table_mut)
+                        {
+                            egui::Grid::new("core_game")
+                                .min_col_width(108.)
+                                .spacing([14., 10.])
+                                .show(ui, |ui| {
+                                    changed |= field(ui, game, "id", "Game ID");
+                                    ui.end_row();
+                                    changed |= field(ui, game, "company", "Company");
+                                    ui.end_row();
+                                });
+                        }
+                        changed |= root
+                            .get_mut("mod")
+                            .and_then(Value::as_table_mut)
+                            .is_some_and(|meta| self.details(ui, meta));
+                        changed
+                    }
                     1 => root
                         .entry("dependencies")
                         .or_insert_with(|| Value::Table(Table::new()))
@@ -511,8 +528,11 @@ impl Editor {
     }
 
     pub(super) fn edit_mod(&mut self) -> Result<()> {
+        self.edit_mod_at(self.editing_root()?)
+    }
+
+    pub(super) fn edit_mod_at(&mut self, root: PathBuf) -> Result<()> {
         ensure!(self.job.is_none(), "Wait for the current job to finish");
-        let root = self.editing_root()?;
         ensure!(
             !self.studio.tabs.dirty_path(&root, "mod.toml"),
             "Save your mod.toml tab before opening Mod settings"
@@ -722,8 +742,8 @@ impl Editor {
         self.job_label = "Validating mod settings and component types…".into();
         std::thread::spawn(move || {
             let result = (|| -> Result<()> {
-                let check = if let Some(game) = project {
-                    game.validate()
+                let check = if let Some(mut game) = project {
+                    game.refresh_game().and_then(|_| game.validate())
                 } else if let (Some(game), Some(root)) = (target, workspace.as_deref()) {
                     studio::inspect(&game, Some(root)).map(|_| ())
                 } else {
@@ -753,11 +773,17 @@ impl Editor {
             }
             return;
         }
-        self.mod_draft = None;
+        let Some(draft) = self.mod_draft.take() else {
+            return;
+        };
         let result = (|| -> Result<()> {
-            let root = self.editing_root()?;
-            self.studio.tabs.invalidate_path(&root, "mod.toml");
-            if let Some(project) = &self.project {
+            let root = draft.path.parent().context("missing mod folder")?;
+            self.studio.tabs.invalidate_path(root, "mod.toml");
+            if let Some(project) = &mut self.project {
+                project.refresh_game()?;
+                if let Some(window) = &self.window {
+                    window.set_title(&format!("{} — Whatever Editor", project.game.name));
+                }
                 project.bind_sdks()?;
                 self.vfs = project.editing_registry()?.1;
                 self.refresh_resources()?;

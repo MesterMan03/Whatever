@@ -1261,7 +1261,14 @@ mod argument_tests {
             std::fs::create_dir(&root).expect("mod directory");
             std::fs::write(
                 root.join("mod.toml"),
-                format!("[mod]\nid='{name}'\nname='{name}'\nversion='1.0.0'\nsides={sides}\n"),
+                format!(
+                    "[mod]\nid='{name}'\nname='{name}'\nversion='1.0.0'\nsides={sides}\n{}",
+                    if name == "core" {
+                        "[game]\nid='console_fixture'\n"
+                    } else {
+                        ""
+                    }
+                ),
             )
             .expect("manifest");
         }

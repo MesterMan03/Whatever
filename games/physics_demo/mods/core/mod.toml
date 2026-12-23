@@ -2,7 +2,7 @@ initial_scene = "core://playground"
 
 [mod]
 id = "core"
-name = "Rapier Physics Playground"
+name = "Physics Playground"
 version = "0.1.0"
 description = "Components-first physics playground: a bean, orbit camera, cubes and a hinged gate"
 
@@ -11,3 +11,8 @@ client = "scripts/client.ts"
 
 [assets]
 root = "assets"
+
+[game]
+default_mode = "client"
+id = "physics_demo"
+tick_rate = 60

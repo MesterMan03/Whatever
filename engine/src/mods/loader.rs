@@ -60,6 +60,9 @@ pub fn discover_and_load(
             if !toml_path.exists() {
                 continue;
             }
+            // Content paths are resolved before walking changes/. Keep their
+            // base in the same form for relative and Windows --mods paths.
+            let mod_root = crate::sandbox::resolved_path(&mod_root)?;
             let user = mod_root.join("mod.wproject").is_file();
             if user {
                 let info = crate::packing::ModProject::parse(&std::fs::read(
@@ -70,10 +73,7 @@ pub fn discover_and_load(
                     continue;
                 }
             }
-            let src = std::fs::read_to_string(&toml_path)
-                .with_context(|| format!("reading {}", toml_path.display()))?;
-            let manifest: ModManifest =
-                toml::from_str(&src).with_context(|| format!("parsing {}", toml_path.display()))?;
+            let manifest = ModManifest::read(&mod_root)?;
             if user {
                 if !registry.installed.contains(&mod_root) {
                     workspaces.insert(manifest.meta.id.clone());

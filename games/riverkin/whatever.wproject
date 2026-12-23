@@ -1,8 +1,5 @@
-version = 1
-name = "Riverkin"
-id = "riverkin"
+schema_version = 2
 mods = ["mods/core"]
 
 [build]
 icon = "branding/game-icon.png"
-version = "1.0.0"

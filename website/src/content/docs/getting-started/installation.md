@@ -74,7 +74,6 @@ hello-game/
   mods/
     core/
       mod.toml
-      meta.toml
       assets/
       package.json
       scripts/index.ts

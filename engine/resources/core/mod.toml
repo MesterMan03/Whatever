@@ -6,3 +6,8 @@ description = "Game core mod template"
 
 [assets]
 root = "assets"
+
+[game]
+id = "whatever"
+default_mode = "client"
+tick_rate = 60

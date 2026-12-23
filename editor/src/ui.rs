@@ -16,7 +16,7 @@ fn microsoft_store(ui: &mut egui::Ui, project: &mut Project) -> bool {
         ui.strong("Microsoft Store");
         match project
             .next_number(BuildTarget::Windows)
-            .and_then(|number| store::package_version(&project.build.version, number))
+            .and_then(|number| store::package_version(&project.game.version, number))
         {
             Ok(version) => {
                 ui.weak(format!("PC package {version}"));
@@ -148,7 +148,7 @@ fn apple_app(
                     .add(
                         egui::TextEdit::singleline(&mut settings.apple.label)
                             .desired_width(283.)
-                            .hint_text(&project.name)
+                            .hint_text(&project.game.name)
                             .min_size(egui::vec2(283., 22.)),
                     )
                     .changed();
@@ -376,7 +376,11 @@ fn android_metadata(ui: &mut egui::Ui, project: &mut engine::project::Project) -
                     &mut android.package_name,
                     AndroidSettings::default_package(&game_id),
                 ),
-                ("Launcher label", &mut android.label, project.name.clone()),
+                (
+                    "Launcher label",
+                    &mut android.label,
+                    project.game.name.clone(),
+                ),
             ] {
                 ui.label(name);
                 changed |= ui
@@ -955,10 +959,17 @@ impl Editor {
                 if self.studio.settings==1{
                     egui::Grid::new("branding").min_col_width(138.).spacing([12.,13.]).show(ui,|ui|{
                         ui.spacing_mut().text_edit_width=270.;
-                        for (label,value) in [("Game ID",&mut project.id),("Display name",&mut project.name),("Version",&mut project.build.version),("Company",&mut project.build.company)]{
-                            ui.label(label);changed|=ui.text_edit_singleline(value).changed();ui.end_row();
+                        for (label,value) in [("Game ID",&project.game.id),("Display name",&project.game.name),("Version",&project.game.version),("Company",&project.game.company)]{
+                            ui.label(label);ui.label(value);ui.end_row();
                         }
                     });
+                    if ui.button("Edit game details in core…").clicked()
+                        && let Some((_,root))=self.mod_roots.iter().find(|(id,_)| id=="core") {
+                        match self.edit_mod_at(root.clone()) {
+                            Ok(())=>open=false,
+                            Err(error)=>self.status=format!("{error:#}"),
+                        }
+                    }
                 ui.separator();ui.label("Executable icon");
                 ui.horizontal(|ui|{ui.label(project.build.icon.as_deref().and_then(|path|Path::new(path).file_name()).map(|name|name.to_string_lossy().into_owned()).unwrap_or("Whatever icon".into()));
                     if ui.button("Choose…").clicked()&&let Some(path)=self.file_dialog("Choose game icon").add_filter("Game icon",&["png","ico"]).pick_file(){
@@ -1012,7 +1023,7 @@ impl Editor {
                     if previous_vm != project.build.script_vm {
                         self.jsc_play_trusted = project.build.script_vm == ScriptVm::JscTrusted;
                     }
-                    if let Some(window)=&self.window{window.set_title(&format!("{} — Whatever Editor",project.name));}self.project=Some(project);},Err(error)=>self.status=format!("{error:#}")}}
+                    if let Some(window)=&self.window{window.set_title(&format!("{} — Whatever Editor",project.game.name));}self.project=Some(project);},Err(error)=>self.status=format!("{error:#}")}}
             }
             });
             ui.separator();

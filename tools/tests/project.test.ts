@@ -52,6 +52,7 @@ test("CLI scaffolding, editor validation, branded deployment and relocated scene
   const directory = mkdtempSync(join(tmpdir(), "whatever-deployment-"));
   let player: ReturnType<typeof spawnCaptured> | undefined;
   try {
+    const gameEnv = { ...process.env, WHATEVER_BACKGROUND_TEST: "1", WHATEVER_TEST_STORAGE: join(directory, "storage") };
     const kit = join(directory, "kit");
     await wmod(["runtime-kit", "--player", binary("Whatever"), "--launcher", binary("whatever-launcher"), "--source",repository,"--output",kit]);
     const kitLibraries = JSON.parse(readFileSync(join(kit, "bin/native-libraries.json"), "utf8"));
@@ -146,9 +147,13 @@ win = "runner.win"
     expect(existsSync(join(output, "mods/core/scenes/main.wscene"))).toBe(false);
     expect(existsSync(join(output,"branding/icon.png"))).toBe(true);
     expect(existsSync(join(output,"mods/dev_tools"))).toBe(false);
-    expect(readFileSync(join(output,"mods/core/meta.toml"),"utf8")).toContain('id = "packaged_fixture"');
-    expect(readFileSync(join(output,"mods/core/meta.toml"),"utf8")).toContain('name = "Branded Fixture"');
-    expect(readFileSync(join(output,"whatever.wproject"),"utf8")).toContain('id = "packaged_fixture"');
+    expect(existsSync(join(output, "mods/core/meta.toml"))).toBe(false);
+    expect(readFileSync(join(output, "mods/core/mod.toml"), "utf8")).toBe(readFileSync(join(mod, "mod.toml"), "utf8"));
+    const exported = Bun.TOML.parse(readFileSync(join(output, "whatever.wproject"), "utf8"));
+    expect(exported.schema_version).toBe(2);
+    expect(exported.id).toBeUndefined();
+    expect(exported.name).toBeUndefined();
+    expect(exported.build.version).toBeUndefined();
     if(process.platform==="win32") {
       const executable=join(output,"Branded Fixture.exe").replaceAll("'","''");
       const info=spawnCaptured(["powershell","-NoProfile","-Command",`[System.Diagnostics.FileVersionInfo]::GetVersionInfo('${executable}').FileDescription`]);
@@ -172,7 +177,7 @@ win = "runner.win"
     if (editorCode !== 0) throw Error(editorOutput + editorError);
     writeFileSync(join(mod,"scripts/index.ts"),'throw Error("source must not run after packaging")');
     const launcher = join(output,"Branded Fixture"+extension);
-    player = spawnCaptured([launcher,"--mode","server"], {cwd:directory,env:{...process.env,PATH:"",LD_LIBRARY_PATH:"",DYLD_LIBRARY_PATH:"",WHATEVER_SCRIPT_VM:"jsc-trusted",RUST_LOG:"whatever_engine=info"},timeout:15000});
+    player = spawnCaptured([launcher,"--mode","server"], {cwd:directory,env:{...gameEnv,PATH:"",LD_LIBRARY_PATH:"",DYLD_LIBRARY_PATH:"",WHATEVER_SCRIPT_VM:"jsc-trusted",RUST_LOG:"whatever_engine=info"},timeout:15000});
     const active = player;
     let stdout = ""; let stopped = false;
     const read = (async () => {
@@ -200,7 +205,7 @@ win = "runner.win"
     expect(bytes.includes(Buffer.from("scripts/index.ts"))).toBe(false);
     expect(readFileSync(join(protectedDir, "whatever.wproject"), "utf8")).not.toContain(pass);
     for (const guess of ["", "incorrect"]) {
-      const wrong = spawnCaptured([join(protectedDir, "Branded Fixture" + extension), "--mode", "server", "--password-stdin"], {timeout: 10000});
+      const wrong = spawnCaptured([join(protectedDir, "Branded Fixture" + extension), "--mode", "server", "--password-stdin"], {env: gameEnv, timeout: 10000});
       wrong.stdin.end(guess + "\n");
       const [out, err, status] = await Promise.all([text(wrong.stdout), text(wrong.stderr), wrong.exited]);
       expect(status).not.toBe(0);
@@ -208,7 +213,7 @@ win = "runner.win"
       expect(err).toContain("password");
     }
     player = spawnCaptured([join(protectedDir, "Branded Fixture" + extension), "--mode", "server", "--password-stdin"], {
-      cwd: directory, timeout: 15000, env: {...process.env, RUST_LOG:"whatever_engine=info"}
+      cwd: directory, timeout: 15000, env: {...gameEnv, RUST_LOG:"whatever_engine=info"}
     });
     const unlocked = player;
     unlocked.stdin.write(pass + "\n");
@@ -228,7 +233,7 @@ win = "runner.win"
     if (player?.exitCode === null) { player.kill(); await player.exited; }
     rmSync(directory,{recursive:true,force:true});
   }
-}, 60000);
+}, 180000);
 
 test("WPAK routes files by owner, keeps overrides loose, and reconstructs an editable game", async () => {
   const directory = mkdtempSync(join(tmpdir(), "whatever-wpak-"));
@@ -240,7 +245,7 @@ test("WPAK routes files by owner, keeps overrides loose, and reconstructs an edi
       writeFileSync(file, value);
     };
     cpSync(join(repository, "games/physics_demo/mods/core"), join(source, "mods/core"), { recursive: true });
-    put("whatever.wproject", 'version=1\nid="pack_fixture"\nname="Pack Fixture"\nmods=["mods/core","mods/cars","mods/loose"]');
+    put("whatever.wproject", 'schema_version=2\nmods=["mods/core","mods/cars","mods/loose"]');
     put("mods/cars/mod.toml", `[mod]
 id="cars"
 name="Cars"

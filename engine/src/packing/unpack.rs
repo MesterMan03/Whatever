@@ -108,11 +108,11 @@ pub fn pack_project(project: &Project, out: &Path) -> Result<()> {
     pack_project_options(project, out, false)
 }
 pub fn pack_project_options(project: &Project, out: &Path, script_cache: bool) -> Result<()> {
-    pack_content(project, out, script_cache, false)
+    pack_content(project, out, script_cache)
 }
 
 pub fn pack_game_content(project: &Project, out: &Path) -> Result<()> {
-    pack_content(project, out, !project.build.encrypt_packs, true)
+    pack_content(project, out, !project.build.encrypt_packs)
 }
 
 /// Compile the shipped sources with the same linked SDKs and edits as the
@@ -145,7 +145,7 @@ pub(crate) fn bake_script_cache(selected: &Project, out: &Path) -> Result<()> {
     Ok(())
 }
 
-fn pack_content(project: &Project, out: &Path, script_cache: bool, brand: bool) -> Result<()> {
+fn pack_content(project: &Project, out: &Path, script_cache: bool) -> Result<()> {
     let source = project.path.parent().context("project root")?;
     let selected = project.for_build()?;
     ensure!(
@@ -181,9 +181,6 @@ fn pack_content(project: &Project, out: &Path, script_cache: bool, brand: bool) 
             let rel = format!("branding/icon.{ext}");
             crate::project::copy_export_tree(&input, &out.join(&rel))?;
             p.build.icon = Some(rel);
-        }
-        if brand {
-            crate::project::write_game_meta(&p, out)?;
         }
         super::pack_stage(&p)?;
         p.build.packed = true;

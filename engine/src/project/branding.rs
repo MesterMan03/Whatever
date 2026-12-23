@@ -73,8 +73,6 @@ pub fn game_icon(project: &Project) -> anyhow::Result<DynamicImage> {
 }
 
 pub(super) fn brand(project: &Project, executable: &Path, output: &Path) -> anyhow::Result<()> {
-    semver::Version::parse(&project.build.version)
-        .context("invalid game version in Build Settings")?;
     let image = game_icon(project)?;
     let image = image.resize_exact(256, 256, image::imageops::FilterType::Lanczos3);
     std::fs::create_dir_all(output.join("branding"))?;
@@ -85,9 +83,9 @@ pub(super) fn brand(project: &Project, executable: &Path, output: &Path) -> anyh
     }
     whatever_platform::tooling::brand_executable(
         &whatever_platform::tooling::ExecutableBrand {
-            name: &project.name,
-            company: &project.build.company,
-            version: &project.build.version,
+            name: &project.game.name,
+            company: &project.game.company,
+            version: &project.game.version,
         },
         executable,
         &image,

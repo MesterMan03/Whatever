@@ -2,7 +2,7 @@
   "$schema": "https://biomejs.dev/schemas/2.6.4/schema.json",
   "files": {
     "includes": [
-      "{mods,mods_user,games,runtime}/**/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts,json,jsonc}",
+      "{mods,games,runtime}/**/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts,json,jsonc}",
       "!!**/assets",
       "!!**/node_modules",
       "!!**/dist",

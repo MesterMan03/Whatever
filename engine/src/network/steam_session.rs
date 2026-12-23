@@ -32,12 +32,13 @@ pub(super) struct Session {
     port: SocketPort,
     goal: Goal,
     game: String,
-    local: u64,
+    pub(super) local: u64,
+    pub(super) voice: super::steam_voice::Voice,
     owner: u64,
     since: Instant,
     last_check: Instant,
     offline: Option<Instant>,
-    sockets: HashMap<u32, Socket>,
+    pub(super) sockets: HashMap<u32, Socket>,
     buffer: Vec<u8>,
 }
 impl Session {
@@ -48,6 +49,10 @@ impl Session {
         attempt: u64,
         goal: Goal,
     ) -> Result<Self> {
+        ensure!(
+            binding.specification.packets.len() <= u16::MAX as usize,
+            "Steam reserves packet ID 65535 for voice"
+        );
         let mut status = Frame::new(STATUS);
         ensure!(
             port.call(&mut status, &mut []) == OK && status.value != 0 && status.id != 0,
@@ -93,6 +98,7 @@ impl Session {
             goal,
             game: game.into(),
             local: status.id,
+            voice: super::steam_voice::Voice::new(port),
             owner: 0,
             since: now,
             last_check: now,
@@ -122,7 +128,7 @@ impl Session {
         );
         self.listener = listen.listener;
         let mut data = serde_json::to_vec(
-            &json!({"protocol":1,"game":self.game,"wire":self.binding.specification.fingerprint,"host":self.local.to_string(),"port":virtual_port}),
+            &json!({"protocol":2,"game":self.game,"wire":self.binding.specification.fingerprint,"host":self.local.to_string(),"port":virtual_port}),
         )?;
         let mut publish = Frame {
             id: lobby,
@@ -170,7 +176,7 @@ impl Session {
             .context("oversized lobby data")?;
         let info: Value = serde_json::from_slice(bytes).context("invalid Steam lobby data")?;
         ensure!(
-            info["protocol"] == 1 && info["game"] == self.game,
+            info["protocol"] == 2 && info["game"] == self.game,
             "This lobby belongs to a different game or protocol"
         );
         ensure!(
@@ -310,6 +316,7 @@ impl Session {
         Ok(true)
     }
     pub fn pump(&mut self, events: &mut VecDeque<Event>) -> Result<()> {
+        self.voice.expire();
         let Some(lobby) = self.lobby else {
             ensure!(
                 self.since.elapsed() < Duration::from_secs(20),
