@@ -376,6 +376,8 @@ pub enum ScriptMessage {
         path: String,
     },
     FileList {
+        #[serde(default)]
+        directories: bool,
         request_id: String,
         path: String,
     },

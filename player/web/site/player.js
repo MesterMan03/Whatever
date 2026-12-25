@@ -68,6 +68,12 @@ function createStorage() {
     if (op === "list") {
       const prefix = key.endsWith("/") ? key : key + "/";
       const names = store ? Object.keys(store) : [...memory.keys()];
+      if (data === "directories") {
+        const folders = names.filter(name => name.startsWith(prefix))
+          .map(name => name.slice(prefix.length)).filter(name => name.includes("/"))
+          .map(name => name.split("/")[0]);
+        return JSON.stringify([...new Set(folders)]);
+      }
       return JSON.stringify(names.filter(name => name.startsWith(prefix))
         .map(name => name.slice(prefix.length)).filter(name => name && !name.includes("/")));
     }

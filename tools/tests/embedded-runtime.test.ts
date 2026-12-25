@@ -385,6 +385,7 @@ test("an embedded mod can atomically replace a save and read empty server input"
       if(await File.read("checks/atomic.txt")!=="two" || Input.gamepads.length)throw Error("save or input");
       await File.writeAtomic("checks/nested/other.txt","three");
       if(JSON.stringify(await File.list("checks")) !== '["atomic.txt"]') throw Error("non-recursive list");
+      if(JSON.stringify(await File.list("checks",true)) !== '["nested"]') throw Error("directory list");
       await File.delete("checks/atomic.txt");
       await File.delete("checks/nested/other.txt");
       if((await File.list("checks")).length || (await File.list("absent")).length) throw Error("empty list");

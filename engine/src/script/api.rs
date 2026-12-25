@@ -353,8 +353,8 @@ pub fn dispatch(mod_id: &str, msg: ScriptMessage, ctx: EngineContext) -> Dispatc
                 debug,
             );
         }
-        ScriptMessage::FileList { request_id, path } => {
-            let result = super::storage::list(game, mod_id, &path);
+        ScriptMessage::FileList { request_id, path, directories } => {
+            let result = super::storage::list(game, mod_id, &path, directories);
             script_host.send(
                 mod_id,
                 &EngineMessage::FileResponse {

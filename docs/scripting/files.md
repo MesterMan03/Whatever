@@ -29,14 +29,15 @@ file does not exist.
 const data = await File.read("save.json");
 ```
 
-## `File.list(directory)` → `Promise<string[]>`
+## `File.list(directory, directories = false)` → `Promise<string[]>`
 
 List regular files directly under a relative directory in the mod's private storage.
-Names are sorted, omit the directory prefix and skip links, subdirectories and
-non-portable names. A missing directory gives an empty array. Invalid paths
+Pass `true` as the second argument to list immediate subdirectories instead.
+Names are sorted, omit the directory prefix and skip links and non-portable names. A missing directory gives an empty array. Invalid paths
 and other I/O errors reject the promise.
 
 ```ts
+const worlds = await File.list("saves", true);
 const files = await File.list("saves");
 for (const name of files) {
   if (name.endsWith(".json")) await File.read("saves/" + name);

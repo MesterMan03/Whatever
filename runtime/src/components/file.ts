@@ -37,8 +37,8 @@ export const File = {
     });
   },
 
-  /** Sorted file names directly under a directory in this mod's storage. */
-  list(path: string): Promise<string[]> {
+  /** Sorted immediate file names, or directory names when directories is true. */
+  list(path: string, directories = false): Promise<string[]> {
     return new Promise((resolve, reject) => {
       const request_id = nextReqId();
       _fileCallbacks.set(request_id, {
@@ -51,7 +51,7 @@ export const File = {
         },
         reject,
       });
-      _send({ type: "FileList", request_id, path });
+      _send({ type: "FileList", request_id, path, directories });
     });
   },
 

@@ -2,7 +2,7 @@ use crate::mods::GameInfo;
 use base64::Engine as _;
 
 /// The directory has already gone through the same containment check as reads.
-fn list_regular_files(folder: &std::path::Path) -> anyhow::Result<Vec<String>> {
+fn list_entries(folder: &std::path::Path, directories: bool) -> anyhow::Result<Vec<String>> {
     let dir = match std::fs::read_dir(folder) {
         Ok(entries) => entries,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -11,7 +11,8 @@ fn list_regular_files(folder: &std::path::Path) -> anyhow::Result<Vec<String>> {
     let mut files = Vec::new();
     for entry in dir {
         let entry = entry?;
-        if entry.file_type()?.is_file()
+        let kind = entry.file_type()?;
+        if (if directories { kind.is_dir() } else { kind.is_file() })
             && let Ok(name) = entry.file_name().into_string()
             && !name.contains(['\\', ':'])
         {
@@ -72,9 +73,9 @@ pub(super) fn read(game: &GameInfo, mod_id: &str, path: &str) -> anyhow::Result<
     Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
 }
 
-pub(super) fn list(game: &GameInfo, mod_id: &str, path: &str) -> anyhow::Result<String> {
+pub(super) fn list(game: &GameInfo, mod_id: &str, path: &str, directories: bool) -> anyhow::Result<String> {
     let folder = resolve_mod_data_path(game, mod_id, path)?;
-    let names = list_regular_files(&folder)?;
+    let names = list_entries(&folder, directories)?;
     Ok(base64::engine::general_purpose::STANDARD.encode(serde_json::to_vec(&names)?))
 }
 

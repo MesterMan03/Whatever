@@ -55,8 +55,8 @@ pub(super) fn write_bytes(
 pub(super) fn read(game: &crate::mods::GameInfo, owner: &str, path: &str) -> Result<String> {
     call("read", game, owner, path, "")
 }
-pub(super) fn list(game: &crate::mods::GameInfo, owner: &str, path: &str) -> Result<String> {
-    let mut names: Vec<String> = serde_json::from_str(&call("list", game, owner, path, "")?)?;
+pub(super) fn list(game: &crate::mods::GameInfo, owner: &str, path: &str, directories: bool) -> Result<String> {
+    let mut names: Vec<String> = serde_json::from_str(&call("list", game, owner, path, if directories { "directories" } else { "" })?)?;
     names.sort_unstable();
     Ok(STANDARD.encode(serde_json::to_vec(&names)?))
 }
