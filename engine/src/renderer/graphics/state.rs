@@ -300,7 +300,13 @@ impl Owner {
                 }
                 (Spec::Texture(image), Binding::TextureArray) => image.layers > 1,
                 (Spec::Target(image), Binding::Depth) => image.format == Format::Depth32Float,
-                (Spec::Sampler { .. }, Binding::Sampler) => true,
+                (Spec::Sampler { compare: None, .. }, Binding::Sampler)
+                | (
+                    Spec::Sampler {
+                        compare: Some(_), ..
+                    },
+                    Binding::ComparisonSampler,
+                ) => true,
                 _ => false,
             };
             ensure!(valid, "wrong resource or buffer size at binding {n}");
@@ -376,7 +382,7 @@ impl Owner {
             "surface requires a color image"
         );
         ensure!(
-            matches!(self.spec(sampler)?, Spec::Sampler { .. }),
+            matches!(self.spec(sampler)?, Spec::Sampler { compare: None, .. }),
             "surface requires a sampler"
         );
         Ok(())

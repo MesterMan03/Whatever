@@ -163,6 +163,7 @@ impl Program {
                     }
                     AddressSpace::Handle => match module.types[var.ty].inner {
                         TypeInner::Sampler { comparison: false } => Binding::Sampler,
+                        TypeInner::Sampler { comparison: true } => Binding::ComparisonSampler,
                         TypeInner::Image {
                             dim: naga::ImageDimension::D2,
                             arrayed: false,

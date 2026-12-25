@@ -73,6 +73,9 @@ impl Compiled {
                         }
                     }
                     Binding::Sampler => BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    Binding::ComparisonSampler => {
+                        BindingType::Sampler(wgpu::SamplerBindingType::Comparison)
+                    }
                     Binding::Texture | Binding::TextureArray | Binding::Depth => {
                         BindingType::Texture {
                             sample_type: if kind == Binding::Depth {
@@ -191,7 +194,11 @@ impl Compiled {
                 wgpu::ColorTargetState {
                     format,
                     blend,
-                    write_mask: wgpu::ColorWrites::ALL,
+                    write_mask: if p.color_write.unwrap_or(true) {
+                        wgpu::ColorWrites::ALL
+                    } else {
+                        wgpu::ColorWrites::empty()
+                    },
                 },
             )
         });

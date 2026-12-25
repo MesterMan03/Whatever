@@ -109,7 +109,8 @@ export namespace Graphics {
     | "texture"
     | "textureArray"
     | "depth"
-    | "sampler";
+    | "sampler"
+    | "comparisonSampler";
   export type Attribute = {
     location: number;
     offset: number;
@@ -137,8 +138,10 @@ export namespace Graphics {
     topology?: "triangle-list" | "triangle-strip" | "line-list" | "line-strip" | "point-list";
     cull?: "none" | "front" | "back";
     blend?: "opaque" | "alpha" | "add";
+    /** Disable color writes for depth prepasses, including alpha-tested geometry. */
+    colorWrite?: boolean;
     depthWrite?: boolean;
-    depthCompare?: "less" | "less-equal" | "greater" | "always";
+    depthCompare?: "less" | "less-equal" | "greater" | "greater-equal" | "equal" | "always";
     buffers?: readonly Layout[];
     bindings?: readonly BindingType[];
   };
@@ -263,6 +266,8 @@ export namespace Graphics {
       filter?: "nearest" | "linear";
       address?: "clamp" | "repeat" | "mirror";
       anisotropy?: number;
+      /** Creates a comparison sampler for depth textures. */
+      compare?: PipelineOptions["depthCompare"];
     } = {},
   ): Sampler {
     return create("sampler", options);

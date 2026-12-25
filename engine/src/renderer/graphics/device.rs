@@ -51,6 +51,7 @@ impl Asset {
                 filter,
                 address,
                 anisotropy,
+                compare,
             } => {
                 let mode = address.unwrap_or(Address::ClampToEdge).into();
                 let filter = filter.unwrap_or(Filter::Nearest).into();
@@ -61,6 +62,7 @@ impl Asset {
                     mag_filter: filter,
                     mipmap_filter: filter,
                     anisotropy_clamp: anisotropy.unwrap_or(1),
+                    compare: compare.map(Into::into),
                     ..Default::default()
                 }))
             }
@@ -245,12 +247,13 @@ fn group(
     })
 }
 impl Cache {
-    fn batch(
+    fn batch<'a>(
         &mut self,
         device: &wgpu::Device,
         owner: &Owner,
-        draw: &Draw,
+        draw: &'a Draw,
         target: Target,
+        groups: &mut std::collections::HashMap<(Id, &'a [Id]), wgpu::BindGroup>,
     ) -> Result<Batch> {
         let Spec::Pipeline(p) = owner.rows[&draw.pipeline].spec.as_ref() else {
             anyhow::bail!("invalid draw")
@@ -265,7 +268,14 @@ impl Cache {
             target,
             draw.indices.as_ref().map(Indices::format),
         )?;
-        let group = group(device, program, &self.assets, &draw.bindings)?;
+        // Draws often vary only in their geometry. Share immutable groups
+        // within this preparation so the cache cannot outlive an asset.
+        let group = match groups.entry((draw.pipeline, &draw.bindings)) {
+            std::collections::hash_map::Entry::Occupied(entry) => entry.get().clone(),
+            std::collections::hash_map::Entry::Vacant(entry) => entry
+                .insert(group(device, program, &self.assets, &draw.bindings)?)
+                .clone(),
+        };
         let buffer = |id: &Id| match self.assets.get(id) {
             Some(Asset::Buffer(b)) => Ok(b.clone()),
             _ => anyhow::bail!("missing graphics buffer"),
@@ -353,10 +363,11 @@ impl Cache {
                         samples: p.samples,
                     }
                 };
+                let mut groups = std::collections::HashMap::new();
                 let mut batches = |target| {
                     p.draws
                         .iter()
-                        .map(|draw| self.batch(device, owner, draw, target))
+                        .map(|draw| self.batch(device, owner, draw, target, &mut groups))
                         .collect::<Result<Vec<_>>>()
                 };
                 let draws = batches(target)?;
@@ -434,18 +445,31 @@ impl Cache {
 
 fn draw(pass: &mut wgpu::RenderPass<'_>, camera: &wgpu::BindGroup, draws: &[Batch]) -> u32 {
     pass.set_bind_group(0, camera, &[]);
+    let mut previous: Option<&Batch> = None;
     for batch in draws {
-        pass.set_pipeline(&batch.pipeline);
-        pass.set_bind_group(1, &batch.group, &[]);
+        if previous.is_none_or(|last| last.pipeline != batch.pipeline) {
+            pass.set_pipeline(&batch.pipeline);
+        }
+        if previous.is_none_or(|last| last.group != batch.group) {
+            pass.set_bind_group(1, &batch.group, &[]);
+        }
         for (slot, buffer) in batch.buffers.iter().enumerate() {
-            pass.set_vertex_buffer(slot as u32, buffer.slice(..));
+            if previous.and_then(|last| last.buffers.get(slot)) != Some(buffer) {
+                pass.set_vertex_buffer(slot as u32, buffer.slice(..));
+            }
         }
         if let Some((buffer, format, base)) = &batch.indices {
-            pass.set_index_buffer(buffer.slice(..), *format);
+            if previous
+                .and_then(|last| last.indices.as_ref())
+                .is_none_or(|(last, kind, _)| last != buffer || kind != format)
+            {
+                pass.set_index_buffer(buffer.slice(..), *format);
+            }
             pass.draw_indexed(batch.elements.clone(), *base, batch.instances.clone());
         } else {
             pass.draw(batch.elements.clone(), batch.instances.clone());
         }
+        previous = Some(batch);
     }
     draws.len() as u32
 }

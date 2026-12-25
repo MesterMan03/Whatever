@@ -63,6 +63,15 @@ impl Vfs for Shaders {
       }
     "#
             }
+            "compare.wgsl" => {
+                r#"
+      @group(1) @binding(0) var shadow:texture_depth_2d;
+      @group(1) @binding(1) var pcf:sampler_comparison;
+      @fragment fn fs_main()->@location(0) vec4f {
+       return vec4f(textureSampleCompareLevel(shadow,pcf,vec2f(0.5),0.5));
+      }
+    "#
+            }
             "screen.wgsl" => {
                 r#"
       @group(1) @binding(0) var image:texture_2d<f32>;
@@ -149,6 +158,45 @@ fn setup(g: &mut Graphics) -> Result<()> {
         json!({"id":3,"region":{"x":1,"y":1,"width":1,"height":1}}),
         vec![0, 83, 127, 255],
     )?;
+    Ok(())
+}
+#[test]
+fn comparison_sampler_must_match_shader_and_resource() -> Result<()> {
+    let mut graphics = Graphics::default();
+    setup(&mut graphics)?;
+    let sampler = create(
+        &mut graphics,
+        json!({
+            "kind":"sampler","filter":"linear","compare":"less-equal"
+        }),
+    )?;
+    let descriptor = |kind: &str| {
+        json!({
+            "kind":"pipeline", "shader":"test://compare.wgsl", "bindings":["depth",kind],
+            "depthCompare":"equal", "depthWrite":false, "colorWrite":false
+        })
+    };
+    let pipeline = create(&mut graphics, descriptor("comparisonSampler"))?;
+    assert!(create(&mut graphics, descriptor("sampler")).is_err());
+    let pass = |id: u32| {
+        json!({
+            "kind":"renderPass","draws":[{"pipeline":pipeline,"bindings":[5,id],"vertexCount":3}]
+        })
+    };
+    assert!(create(&mut graphics, pass(4)).is_err());
+    create(&mut graphics, pass(sampler))?;
+    assert!(create(&mut graphics, json!({
+        "kind":"renderPass","draws":[{"pipeline":9,"bindings":[5,3,sampler],"vertexCount":4}]
+    })).is_err());
+    assert!(
+        create(
+            &mut graphics,
+            json!({
+                "kind":"surface","name":"test:wrong-sampler","texture":6,"sampler":sampler
+            })
+        )
+        .is_err()
+    );
     Ok(())
 }
 #[test]

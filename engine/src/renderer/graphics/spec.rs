@@ -13,6 +13,7 @@ pub enum Binding {
     TextureArray,
     Depth,
     Sampler,
+    ComparisonSampler,
 }
 
 macro_rules! options {
@@ -35,7 +36,7 @@ options!(AttributeType => VertexFormat {
 options!(Topology => PrimitiveTopology {
  "triangle-list"=>TriangleList,"triangle-strip"=>TriangleStrip,"line-list"=>LineList,"line-strip"=>LineStrip,"point-list"=>PointList
 });
-options!(Compare => CompareFunction { "less"=>Less, "less-equal"=>LessEqual, "greater"=>Greater, "always"=>Always });
+options!(Compare => CompareFunction { "less"=>Less, "less-equal"=>LessEqual, "greater"=>Greater, "greater-equal"=>GreaterEqual, "equal"=>Equal, "always"=>Always });
 options!(Index => IndexFormat { "uint16"=>Uint16, "uint32"=>Uint32 });
 options!(Step => VertexStepMode { "vertex"=>Vertex, "instance"=>Instance });
 options!(Address => AddressMode {"clamp"=>ClampToEdge,"repeat"=>Repeat,"mirror"=>MirrorRepeat});
@@ -168,6 +169,7 @@ pub struct Pipeline {
     pub topology: Option<Topology>,
     pub cull: Option<Cull>,
     pub blend: Option<Blend>,
+    pub color_write: Option<bool>,
     pub depth_write: Option<bool>,
     pub depth_compare: Option<Compare>,
     #[serde(default)]
@@ -253,6 +255,7 @@ pub enum Spec {
         filter: Option<Filter>,
         address: Option<Address>,
         anisotropy: Option<u16>,
+        compare: Option<Compare>,
     },
     Pipeline(Pipeline),
     ComputePipeline {
