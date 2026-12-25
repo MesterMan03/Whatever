@@ -152,7 +152,20 @@ impl SimulationRuntime {
                     },
                 })));
             }
-            Self::for_player(Some("jsc-trusted"))
+            let runtime = Self::for_player(Some("jsc-trusted"))?;
+            #[cfg(all(
+                windows,
+                target_arch = "x86_64",
+                any(not(target_vendor = "uwp"), feature = "xbox-jsc-trusted")
+            ))]
+            let runtime = {
+                let mut worker = runtime;
+                if let Backend::Jsc(vm) = &mut worker.0 {
+                    vm.worker = true;
+                }
+                worker
+            };
+            Ok(runtime)
         }
     }
 

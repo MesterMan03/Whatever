@@ -28,6 +28,8 @@ const BOOTSTRAP: &str = concat!(
 );
 
 pub(super) struct Runtime {
+    #[cfg(windows)]
+    pub(super) worker: bool,
     api: &'static Api,
     guests: HashMap<String, Guest>,
 }
@@ -35,6 +37,8 @@ impl Runtime {
     pub fn new() -> Result<Self> {
         Ok(Self {
             api: Api::load()?,
+            #[cfg(windows)]
+            worker: false,
             guests: HashMap::new(),
         })
     }
@@ -73,7 +77,18 @@ impl Runtime {
             started: guest.started,
         };
         guest.faulted = true;
-        let result = TURN.set(&turn, || guest.run(export, source));
+        // Isolated Orchestra jobs can span many frames. Give them the package
+        // loading deadline while keeping the simulation turn watchdog unchanged.
+        #[cfg(windows)]
+        let background = self.worker;
+        let result = TURN.set(&turn, || {
+            guest.run(
+                export,
+                source,
+                #[cfg(windows)]
+                background,
+            )
+        });
         if let Some(message) = turn.failure.into_inner() {
             anyhow::bail!("{message}")
         }
@@ -127,13 +142,17 @@ impl Guest {
         }
         Ok(guest)
     }
-    fn run(&self, export: &str, source: &str) -> Result<Value> {
+    fn run(&self, export: &str, source: &str, #[cfg(windows)] background: bool) -> Result<Value> {
         let ctx = self.ctx;
         // JSC drains promise jobs at the outermost API return. Keep both
         // the capability scope and the watchdog active through that return.
         #[cfg(windows)]
         {
-            let seconds = if export == "load_package" { 5.0 } else { 0.5 };
+            let seconds = if background || export == "load_package" {
+                5.0
+            } else {
+                0.5
+            };
             unsafe {
                 (ctx.api.JSContextGroupSetExecutionTimeLimit)(
                     (ctx.api.JSContextGetGroup)(ctx.raw),

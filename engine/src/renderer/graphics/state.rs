@@ -96,7 +96,10 @@ impl Graphics {
         let rows = Arc::make_mut(owners.entry(owner.into()).or_default());
         match action {
             Action::Create { descriptor } => {
-                ensure!(rows.rows.len() < 512, "graphics resource limit reached");
+                ensure!(
+                    trusted_native || rows.rows.len() < 512,
+                    "graphics resource limit reached"
+                );
                 let id = rows
                     .next
                     .checked_add(1)
@@ -136,7 +139,7 @@ impl Graphics {
                     Spec::ComputePass(p) => p.enabled,
                     _ => true,
                 };
-                rows.validate(id, &descriptor)?;
+                rows.validate(id, &descriptor, trusted_native)?;
                 if let Spec::ComputePass(p) = &descriptor {
                     let pipeline = rows.rows[&p.pipeline].spec.clone();
                     for (&i, &kind) in p.bindings.iter().zip(pipeline.bindings()) {
@@ -194,9 +197,16 @@ impl Graphics {
                 };
                 let spec = Spec::RenderPass(RenderPass {
                     draws,
-                    ..original.clone()
+                    color: original.color,
+                    depth: original.depth,
+                    visibility: original.visibility,
+                    samples: original.samples,
+                    clear_color: original.clear_color,
+                    clear_depth: original.clear_depth,
+                    update: original.update,
+                    enabled: original.enabled,
                 });
-                rows.validate(id, &spec)?;
+                rows.validate(id, &spec, trusted_native)?;
                 rows.pass(id)?.spec = Arc::new(spec);
             }
             Action::Enable { id, enabled } => rows.pass(id)?.enabled = enabled,
@@ -307,17 +317,35 @@ impl Owner {
         );
         Ok([image.width, image.height])
     }
-    fn validate(&self, id: Id, spec: &Spec) -> Result<()> {
+    fn validate(&self, id: Id, spec: &Spec, trusted_native: bool) -> Result<()> {
         match spec {
             Spec::ComputePass(p) => self.check_compute(p)?,
             Spec::RenderPass(p) => {
                 self.check_attachments(id, p)?;
-                ensure!(p.draws.len() <= 256, "too many draws");
-                let mut vertices = 0;
+                // Trusted native games stream variable-size batches. Keep the
+                // sandbox work quotas for Wasm and validate every buffer range.
+                ensure!(trusted_native || p.draws.len() <= 256, "too many draws");
+                let mut vertices = 0u64;
+                let mut previous: Option<(&Draw, &Pipeline)> = None;
                 for draw in &p.draws {
-                    vertices += self.check_draw(id, p, draw)?;
+                    // Binding and attachment checks depend only on the pass,
+                    // pipeline and binding IDs, all immutable during validation.
+                    let pipe = match previous {
+                        Some((last, pipe))
+                            if last.pipeline == draw.pipeline && last.bindings == draw.bindings =>
+                        {
+                            pipe
+                        }
+                        _ => self.check_draw(id, p, draw)?,
+                    };
+                    previous = Some((draw, pipe));
+                    let count = self.check_ranges(pipe, draw)?;
+                    if !trusted_native {
+                        ensure!(count <= 16 << 20, "draw exceeds vertex budget");
+                        vertices += count;
+                        ensure!(vertices <= 32 << 20, "pass exceeds vertex budget");
+                    }
                 }
-                ensure!(vertices <= 32 << 20, "pass exceeds vertex budget");
             }
             _ => return Ok(()),
         }
@@ -425,7 +453,7 @@ impl Owner {
         Ok(())
     }
 
-    fn check_draw(&self, id: Id, p: &RenderPass, draw: &Draw) -> Result<u64> {
+    fn check_draw(&self, id: Id, p: &RenderPass, draw: &Draw) -> Result<&Pipeline> {
         let Spec::Pipeline(pipe) = self.spec(draw.pipeline)? else {
             anyhow::bail!("expected render pipeline")
         };
@@ -455,7 +483,7 @@ impl Owner {
                 ensure!(!late_writer, "create the producer before its consumer");
             }
         }
-        self.check_ranges(pipe, draw)
+        Ok(pipe)
     }
 
     fn check_ranges(&self, pipe: &Pipeline, draw: &Draw) -> Result<u64> {
@@ -505,7 +533,6 @@ impl Owner {
             ensure!(end <= size / layout.stride, "draw reads past buffer end");
         }
         let vertices = u64::from(count) * u64::from(draw.instance_count);
-        ensure!(vertices <= 16 << 20, "draw exceeds vertex budget");
         Ok(vertices)
     }
 }
