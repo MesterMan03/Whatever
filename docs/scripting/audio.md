@@ -117,3 +117,30 @@ await sfx.play();
 // later...
 sfx.stop();
 ```
+
+## `Audio.sequence(options)` → `Promise<AudioHandle>`
+
+Schedule overlapping clips on the native playback clock. This supports interactive
+sound effects, dialogue and music. The mod controls the mapping from game data
+to clips. Native workers read and decode each handle's VFS files once before playback.
+The promise resolves after the simulation attaches the decoded source. Up to eight
+sequence loads may be in flight. A ninth concurrent request is rejected.
+
+```ts
+const sounds = await Audio.sequence({
+  clips: [{ path: "core://bell.ogg" }],
+  events: [
+    [0, 300, 0, 1, 0.6, -0.5, 120],
+    [400, 300, 0, 1.25, 0.6, 0.5, 120],
+  ],
+  durationMs: 1200,
+  play: true,
+});
+```
+
+- Each `AudioClip` has a `path` and optional `sustainMs` tuple of start, end and crossfade duration in integer milliseconds. The region must fit inside the decoded clip. The crossfade must span at least two frames and at most half the region. Playback repeats this region after the attack. Clips without a region play once.
+- Each `ClipEvent` contains start and gate in integer ms, zero-based clip index, source playback rate (0.125–4), gain (0–4), pan (−1 to 1) and release in integer ms (1–5000). Gates last 1–120000 ms. Sort events by start time.
+- `durationMs` (1–86400000) includes silence and tails. All gates must end inside it. The transport stops or loops at that point. Set `wet` (0–1) for room reverb. The default is dry. Output is 48 kHz stereo.
+- `speed` (0.125–4) scales event timing while each clip retains its rate and pitch. Release uses real time. Seeking restores held events at the current speed and clears room history. The other options are `play`, `volume`, `loop` and `closeStrategy` as for `Audio.load`.
+- One call accepts 1–1024 mono or stereo clips at 8–192 kHz with up to 33,554,432 decoded frames total and 1–200,000 events. Schedule at most 128 starts per 10 ms. At 192 concurrent voices a new voice replaces the one furthest into release.
+- The SDK sends `AudioSequence` and receives `AudioLoaded`. Available on native clients only.

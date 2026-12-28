@@ -9,3 +9,5 @@ pub(crate) mod voice;
 #[allow(unused_imports)]
 pub use manager::AudioMetadata;
 pub use manager::{AudioManager, CloseStrategy};
+#[cfg(not(target_arch = "wasm32"))]
+mod sequence;

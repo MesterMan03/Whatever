@@ -84,7 +84,15 @@ export { Mods, Message } from "./components/mods.ts";
 export { Console } from "./components/console.ts";
 export type { ArgType, ArgSpec, CommandSpec } from "./components/console.ts";
 export { Audio } from "./components/audio.ts";
-export type { AudioHandle, AudioMetadata, AudioState, CloseStrategy } from "./components/audio.ts";
+export type {
+  AudioHandle,
+  AudioMetadata,
+  AudioState,
+  CloseStrategy,
+  SequenceOptions,
+  AudioClip,
+  ClipEvent,
+} from "./components/audio.ts";
 
 export { Network } from "./components/network.ts";
 

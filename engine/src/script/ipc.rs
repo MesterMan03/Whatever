@@ -489,6 +489,16 @@ pub enum ScriptMessage {
     SetWindowMode {
         mode: String,
     },
+    AudioSequence {
+        request_id: String,
+        audio_id: String,
+        program: serde_json::Value,
+        play: bool,
+        volume: f32,
+        speed: f32,
+        loop_: bool,
+        close_strategy: String,
+    },
     AudioLoad {
         #[serde(default)]
         seek_ms: u64,

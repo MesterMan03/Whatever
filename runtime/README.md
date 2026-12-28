@@ -472,6 +472,7 @@ Native Rapier 3D; see the [full physics reference](../docs/PHYSICS.md).
 Play audio files loaded from the VFS. Supported formats: WAV, OGG/Vorbis, MP3.
 
 - `Audio.play({ path, seekMs?, speed?, volume? })` — fire-and-forget; engine frees the handle automatically when playback ends
+- `Audio.sequence({ clips, events, durationMs, wet?, play?, speed?, volume?, loop?, closeStrategy? })` → `Promise<AudioHandle>` on native clients
 - `Audio.load({ path, play?, closeStrategy?, volume?, speed?, loop? })` → `Promise<AudioHandle>` — load and optionally start playback; returns a controllable handle
 
 `AudioHandle` methods:

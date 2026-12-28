@@ -9,7 +9,7 @@ use crate::ecs::{
     COMPONENT_TRANSFORM, EntityId, World,
 };
 use crate::mods::ModRegistry;
-use crate::vfs::{Vfs, VfsPath};
+use crate::vfs::{VfsHandle, VfsPath};
 
 // --- Return types ------------------------------------------------------------
 
@@ -37,7 +37,7 @@ pub struct EngineContext<'a> {
     pub debug: &'a mut DebugLogger,
     pub world: &'a mut World,
     pub physics: &'a mut crate::physics::PhysicsRegistry,
-    pub vfs: &'a dyn Vfs,
+    pub vfs: &'a VfsHandle,
     pub audio: &'a mut AudioManager,
 }
 
@@ -120,9 +120,9 @@ pub fn dispatch(mod_id: &str, msg: ScriptMessage, ctx: EngineContext) -> Dispatc
                     target.mod_id
                 );
                 if spawning_prefab {
-                    crate::scene::PrefabDocument::load_checked(vfs, &path, world, registry)
+                    crate::scene::PrefabDocument::load_checked(vfs.as_ref(), &path, world, registry)
                 } else {
-                    crate::scene::SceneDocument::load_checked(vfs, &path, world, registry)
+                    crate::scene::SceneDocument::load_checked(vfs.as_ref(), &path, world, registry)
                 }
             })();
             let render_cmds = result
@@ -852,6 +852,63 @@ pub fn dispatch(mod_id: &str, msg: ScriptMessage, ctx: EngineContext) -> Dispatc
                     render_cmds: vec![RenderCommand::RemoveMesh { entity_idx: idx }],
                     ..Default::default()
                 };
+            }
+        }
+        ScriptMessage::AudioSequence {
+            request_id,
+            audio_id,
+            program,
+            play,
+            volume,
+            speed,
+            loop_,
+            close_strategy,
+        } => {
+            debug.audio(mod_id, &format!("AudioSequence {audio_id} play={play}"));
+            #[cfg(not(target_arch = "wasm32"))]
+            let result = serde_json::from_value(program)
+                .map_err(anyhow::Error::from)
+                .and_then(|settings| {
+                    audio.queue_sequence(
+                        request_id.clone(),
+                        audio_id.clone(),
+                        mod_id.to_owned(),
+                        settings,
+                        vfs.clone(),
+                        LoadOpts {
+                            seek_ms: 0,
+                            play,
+                            volume,
+                            speed,
+                            loop_,
+                            close_strategy: if close_strategy == "Manual" {
+                                CloseStrategy::Manual
+                            } else {
+                                CloseStrategy::Auto
+                            },
+                        },
+                    )
+                });
+            #[cfg(target_arch = "wasm32")]
+            let result: anyhow::Result<()> = {
+                let _ = (program, play, volume, speed, loop_, close_strategy);
+                Err(anyhow::anyhow!(
+                    "sequence playback requires a native audio device"
+                ))
+            };
+            if let Err(e) = result {
+                script_host.send(
+                    mod_id,
+                    &EngineMessage::AudioLoaded {
+                        request_id,
+                        audio_id,
+                        duration_ms: None,
+                        sample_rate: 0,
+                        channels: 0,
+                        error: Some(format!("{e:#}")),
+                    },
+                    debug,
+                );
             }
         }
         ScriptMessage::AudioLoad {

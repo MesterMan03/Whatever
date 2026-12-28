@@ -200,7 +200,63 @@ export class LoadedAudio implements AudioHandle {
   }
 }
 
+/** A VFS audio asset with an optional crossfaded sustain region. */
+export type AudioClip = {
+  path: string;
+  sustainMs?: readonly [startMs: number, endMs: number, crossfadeMs: number];
+};
+export type ClipEvent = readonly [
+  startMs: number,
+  gateMs: number,
+  clip: number,
+  rate: number,
+  gain: number,
+  pan: number,
+  releaseMs: number,
+];
+export type SequenceOptions = {
+  clips: readonly AudioClip[];
+  events: readonly ClipEvent[];
+  durationMs: number;
+  wet?: number;
+  speed?: number;
+  volume?: number;
+  loop?: boolean;
+  play?: boolean;
+  closeStrategy?: CloseStrategy;
+};
+
 export const Audio = {
+  /** Schedule recorded clips on the native audio clock. Speed scales time independently of pitch. */
+  sequence(opts: SequenceOptions): Promise<AudioHandle> {
+    _requireClient("Audio");
+    const request_id = nextReqId();
+    const audio_id = request_id;
+    return new Promise((resolve, reject) => {
+      _audioLoadCallbacks.set(request_id, { resolve, reject });
+      try {
+        _send({
+          type: "AudioSequence",
+          request_id,
+          audio_id,
+          program: {
+            clips: opts.clips,
+            events: opts.events,
+            durationMs: opts.durationMs,
+            wet: opts.wet ?? 0,
+          },
+          play: opts.play ?? false,
+          close_strategy: opts.closeStrategy ?? "Auto",
+          speed: opts.speed ?? 1,
+          volume: opts.volume ?? 1,
+          loop_: opts.loop ?? false,
+        });
+      } catch (error) {
+        _audioLoadCallbacks.delete(request_id);
+        reject(error);
+      }
+    });
+  },
   /**
    * Fire-and-forget playback. The engine loads and plays the audio automatically,
    * freeing the handle when playback ends. No AudioHandle is returned.

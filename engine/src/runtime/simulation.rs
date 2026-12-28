@@ -585,7 +585,7 @@ impl Simulation {
                 debug: &mut self.debug,
                 world: &mut self.world,
                 physics: &mut self.physics,
-                vfs: self.vfs.as_ref(),
+                vfs: &self.vfs,
                 audio: &mut self.audio,
             },
         );
@@ -707,6 +707,8 @@ impl Simulation {
         for id in self.script_host.reap_exited() {
             #[cfg(not(target_arch = "wasm32"))]
             self.orchestra.remove(&id);
+            #[cfg(not(target_arch = "wasm32"))]
+            self.audio.cancel_sequences(&id);
             if id == "core" {
                 self.discord.shutdown();
                 #[cfg(not(target_arch = "wasm32"))]
@@ -736,6 +738,25 @@ impl Simulation {
         self.network_events();
         self.profile.mark("Network");
         self.watchdog.phase("audio", "");
+        #[cfg(not(target_arch = "wasm32"))]
+        for completed in self.audio.poll_sequences() {
+            let (duration_ms, sample_rate, channels, error) = match completed.result {
+                Ok(meta) => (meta.duration_ms, meta.sample_rate, meta.channels, None),
+                Err(e) => (None, 0, 0, Some(format!("{e:#}"))),
+            };
+            self.script_host.send(
+                &completed.mod_id,
+                &EngineMessage::AudioLoaded {
+                    request_id: completed.request_id,
+                    audio_id: completed.audio_id,
+                    duration_ms,
+                    sample_rate,
+                    channels,
+                    error,
+                },
+                &mut self.debug,
+            );
+        }
         for (mod_id, audio_id) in self.audio.poll_finished() {
             self.script_host.send(
                 &mod_id,
