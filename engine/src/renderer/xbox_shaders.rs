@@ -122,6 +122,38 @@ fn bake(
     Ok(())
 }
 
+// Scripted Graphics pipelines may use several layouts and entry points per
+// module. The exporter cannot infer unused bindings from WGSL reflection.
+// Each hint names the VS, PS and group 1 layout (U = CBV, R = SRV, S = sampler).
+const PIPELINE: &str = "// whatever:xbox-pipeline ";
+fn graphics_pipelines(items: &mut archive::Shaders, source: &str, hints: &str) -> Result<()> {
+    let code = super::expand_shader(source);
+    for (index, hint) in hints
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix(PIPELINE))
+        .enumerate()
+    {
+        ensure!(index < 32, "too many Xbox pipeline hints");
+        let fields = hint.split_whitespace().collect::<Vec<_>>();
+        let [vs, ps, bindings] = fields.as_slice() else {
+            anyhow::bail!("expected Xbox vertex, fragment and bindings");
+        };
+        ensure!(bindings.len() <= 16, "too many Xbox bindings");
+        let mut group = Vec::new();
+        for binding in bindings.bytes() {
+            group.push(match binding {
+                b'U' => Uniform,
+                b'R' => Resource,
+                b'S' => Sampler,
+                _ => anyhow::bail!("invalid Xbox binding in {hint}"),
+            });
+        }
+        bake(items, &code, &[&[Uniform], &group], vs, Some(ps))
+            .with_context(|| format!("precompiling {hint}"))?;
+    }
+    Ok(())
+}
+
 fn asset(items: &mut archive::Shaders, original: &str) -> Result<()> {
     if original.contains("camera_main") && !original.contains("@vertex") {
         return bake(
@@ -244,6 +276,7 @@ pub fn precompile_xbox_shaders(
     }
     for (owner, files) in catalog.owners {
         ensure!(!files.encrypted(), "cannot cache encrypted shaders");
+        let layer = crate::packing::PackedLayer::new(&owner, files.clone(), "", "");
         for path in files.paths().filter(|p| p.ends_with(".wgsl")) {
             if files.size(path).is_none_or(|size| size > 4 * 1024 * 1024) {
                 continue;
@@ -251,7 +284,17 @@ pub fn precompile_xbox_shaders(
             let bytes = files.read(path)?;
             let result = std::str::from_utf8(&bytes)
                 .context("invalid WGSL encoding")
-                .and_then(|src| asset(&mut items, src));
+                .and_then(|src| {
+                    if !src.lines().any(|line| line.trim().starts_with(PIPELINE)) {
+                        return asset(&mut items, src);
+                    }
+                    let root = crate::vfs::VfsPath {
+                        mod_id: owner.clone(),
+                        path: path.into(),
+                    };
+                    let source = super::graphics::includes::Source::read(&layer, &root)?;
+                    graphics_pipelines(&mut items, &source.text, src)
+                });
             if let Err(e) = result {
                 progress(format!("{owner}/{path} will compile on Xbox ({e:#})"));
             }
@@ -274,6 +317,21 @@ mod tests {
             options.sampler_buffer_binding_map[&hlsl::SamplerIndexBufferKey { group: 1 }].register,
             3
         );
+    }
+
+    #[test]
+    fn graphics_hint_compiles_both_stages() -> Result<()> {
+        let mut items = archive::Shaders::new();
+        let wgsl = "@group(1) @binding(0) var<uniform> pos: vec4f;
+            @vertex fn start() -> @builtin(position) vec4f { return pos; }
+            @fragment fn color() -> @location(0) vec4f { return vec4f(1.0); }";
+        graphics_pipelines(&mut items, wgsl, "// whatever:xbox-pipeline start color U")?;
+        assert_eq!(items.len(), 2);
+        assert!(
+            graphics_pipelines(&mut items, wgsl, "// whatever:xbox-pipeline start color X")
+                .is_err()
+        );
+        Ok(())
     }
 
     #[test]

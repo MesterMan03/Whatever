@@ -78,6 +78,11 @@ impl Simulation {
                     self.mode == RuntimeMode::Client,
                     "graphics requires a client"
                 );
+                if request["action"] == "pollCompute" {
+                    let output = self.world.graphics.poll_compute(owner)?;
+                    self.changed |= !output.is_empty();
+                    return Ok(output);
+                }
                 if request["action"] == "setMeshGeometry" {
                     let id = request["entity"]
                         .as_str()

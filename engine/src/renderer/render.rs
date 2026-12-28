@@ -974,6 +974,7 @@ impl Renderer {
         uploads.count += graphics_uploads.count;
         uploads.bytes += graphics_uploads.bytes;
         draws += self.graphics.encode(
+            &self.ctx.device,
             &mut encoder,
             &self.main_view.camera_bind_group,
             self.timestamps.as_ref(),
@@ -1330,6 +1331,7 @@ impl Renderer {
         self.ctx
             .queue
             .submit(egui_staging.into_iter().chain(std::iter::once(main_cmd)));
+        self.graphics.submitted();
         #[cfg(not(target_arch = "wasm32"))]
         self.graphics.exports(
             &self.ctx.device,
@@ -1350,6 +1352,7 @@ impl Renderer {
         if let (Some(timer), Some(pending)) = (self.timestamps.as_mut(), readback) {
             timer.submit(pending, self.timings.frame_number + 1, Submission::World);
             timer.collect(&self.ctx.queue, &mut self.scene_gpu_samples);
+            self.graphics.timings(&timer.completed);
             if let Some(sample) = timer
                 .completed
                 .iter()

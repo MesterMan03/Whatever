@@ -117,6 +117,19 @@ through [VirtualProtectFromApp](https://learn.microsoft.com/en-us/windows/win32/
 when the last writer finishes. WebKit's compiler uses Wasm types internally,
 but the native backend disables the WebAssembly API for scripts.
 
+All JavaScriptCore contexts in the Xbox player share an executable memory pool.
+While a worker patches code, its whole page loses execute permission. A simulation
+thread executing a different stub on that page can then fault. The player
+serializes JavaScriptCore calls across the simulation and Orchestra workers,
+including worker startup and idle teardown. Long compositions can delay a tick.
+Keep jobs small and measure cold starts on the console.
+
+To check this on hardware, warm up gameplay, submit three independent route
+searches together while the simulation keeps running, and check that all three
+finish. Repeat with warm workers and after more than 20 seconds of inactivity
+to exercise context recreation. Check the game log for continued ticks and
+the Dev Home crash reports for the package.
+
 Check `LocalState/logs/latest.log` for `JSC installed code blocks`. The process
 reports cumulative baseline, DFG and FTL code installations at tick 1 and every
 600 ticks. Counts can include SDK and game functions, recompilations and

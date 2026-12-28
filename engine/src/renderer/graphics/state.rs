@@ -2,7 +2,22 @@ use super::{memory::Memory, program::Program, spec::*};
 use crate::vfs::Vfs;
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    sync::{
+        Arc, OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
+};
+
+pub(super) struct DispatchJob {
+    pub steps: Vec<Dispatch>,
+    pub buffer: Id,
+    pub offset: u32,
+    pub length: u32,
+    pub submitted: OnceLock<()>,
+    pub result: OnceLock<Result<Vec<u8>, String>>,
+}
 
 #[derive(Clone, Default)]
 pub(crate) struct Graphics(pub(super) Arc<BTreeMap<String, Arc<Owner>>>);
@@ -12,6 +27,7 @@ pub(super) struct Owner {
     pub rows: BTreeMap<Id, Resource>,
     #[cfg(not(target_arch = "wasm32"))]
     pub export: Option<Arc<super::readback::Export>>,
+    pub job: Option<Arc<DispatchJob>>,
     next: Id,
     bytes: usize,
 }
@@ -23,6 +39,7 @@ pub(super) struct Resource {
     pub data: Arc<Memory>,
     pub enabled: bool,
     pub revision: u64,
+    pub timing: Arc<AtomicU64>,
     cost: usize,
     gpu_written: bool,
 }
@@ -35,6 +52,41 @@ fn byte_limit(trusted_native: bool) -> usize {
 }
 
 impl Graphics {
+    pub(crate) fn pass_time(&self, owner: &str, request: &Value) -> Result<Value> {
+        let id: Id = serde_json::from_value(request["id"].clone())?;
+        let row = self
+            .0
+            .get(owner)
+            .and_then(|o| o.rows.get(&id))
+            .context("unknown graphics resource")?;
+        let bits = row.timing.load(Ordering::Relaxed);
+        if bits == 0 {
+            return Ok(Value::Null);
+        }
+        Ok(json!({"frame":bits>>32, "ms": f64::from(bits as u32)/1e6}))
+    }
+
+    pub(crate) fn poll_compute(&mut self, owner: &str) -> Result<Vec<u8>> {
+        let Some(job) = self.0.get(owner).and_then(|o| o.job.as_ref()) else {
+            anyhow::bail!("no pending compute readback");
+        };
+        if job.result.get().is_none() {
+            return Ok(Vec::new());
+        }
+        let rows = Arc::make_mut(
+            Arc::make_mut(&mut self.0)
+                .get_mut(owner)
+                .context("unknown graphics owner")?,
+        );
+        let job = rows.job.take().context("missing compute job")?;
+        rows.bytes -= job.length as usize;
+        job.result
+            .get()
+            .context("incomplete compute result")?
+            .clone()
+            .map_err(anyhow::Error::msg)
+    }
+
     pub(crate) fn memory_usage(&self, owner: &str, trusted_native: bool) -> Value {
         let rows = self.0.get(owner);
         json!({
@@ -50,16 +102,17 @@ impl Graphics {
 
     pub(crate) fn static_inputs(&self) -> bool {
         self.0.values().all(|owner| {
-            owner.rows.values().all(|resource| {
-                !resource.enabled
-                    || match resource.spec.as_ref() {
-                        Spec::ComputePass(_) => false,
-                        Spec::RenderPass(pass) => {
-                            pass.main() || pass.update == Some(Update::Manual)
+            owner.job.is_none()
+                && owner.rows.values().all(|resource| {
+                    !resource.enabled
+                        || match resource.spec.as_ref() {
+                            Spec::ComputePass(_) => false,
+                            Spec::RenderPass(pass) => {
+                                pass.main() || pass.update == Some(Update::Manual)
+                            }
+                            _ => true,
                         }
-                        _ => true,
-                    }
-            })
+                })
         })
     }
 
@@ -95,6 +148,56 @@ impl Graphics {
         let owners = Arc::make_mut(&mut self.0);
         let rows = Arc::make_mut(owners.entry(owner.into()).or_default());
         match action {
+            Action::Dispatch {
+                steps,
+                buffer,
+                offset,
+                length,
+            } => {
+                ensure!(rows.job.is_none(), "compute readback still pending");
+                ensure!(steps.len() <= 64, "too many compute dispatches");
+                let Spec::Buffer { size } = rows.spec(buffer)? else {
+                    anyhow::bail!("expected readback buffer")
+                };
+                ensure!(
+                    length > 0
+                        && length % 4 == 0
+                        && offset % 4 == 0
+                        && offset.checked_add(length).is_some_and(|end| end <= *size),
+                    "invalid readback range"
+                );
+                ensure!(
+                    length <= if trusted_native { 8 << 20 } else { 64 << 10 },
+                    "readback size limit exceeded"
+                );
+                ensure!(
+                    (length as usize) <= byte_limit(trusted_native).saturating_sub(rows.bytes),
+                    "graphics allocation limit reached"
+                );
+                for step in &steps {
+                    let Spec::ComputePass(pass) = rows.spec(step.id)? else {
+                        anyhow::bail!("expected compute pass")
+                    };
+                    ensure!(
+                        !rows.rows[&step.id].enabled,
+                        "explicit dispatch requires a disabled compute pass"
+                    );
+                    rows.check_compute(&ComputePass {
+                        groups: step.groups,
+                        ..pass.clone()
+                    })?;
+                }
+                rows.bytes += length as usize;
+                rows.job = Some(Arc::new(DispatchJob {
+                    steps,
+                    buffer,
+                    offset,
+                    length,
+                    submitted: OnceLock::new(),
+                    result: OnceLock::new(),
+                }));
+                return Ok(json!(trusted_native));
+            }
             Action::Create { descriptor } => {
                 ensure!(
                     trusted_native || rows.rows.len() < 512,
@@ -159,6 +262,7 @@ impl Graphics {
                         data: Arc::default(),
                         enabled,
                         revision: 0,
+                        timing: Arc::default(),
                         cost,
                         gpu_written: false,
                     },
@@ -185,6 +289,13 @@ impl Graphics {
             }
             Action::Destroy { id } => {
                 ensure!(
+                    !rows
+                        .job
+                        .as_ref()
+                        .is_some_and(|j| j.buffer == id || j.steps.iter().any(|s| s.id == id)),
+                    "compute readback still pending"
+                );
+                ensure!(
                     !rows.rows.values().any(|r| r.spec.references(id)),
                     "destroy dependent passes or surfaces first"
                 );
@@ -209,7 +320,16 @@ impl Graphics {
                 rows.validate(id, &spec, trusted_native)?;
                 rows.pass(id)?.spec = Arc::new(spec);
             }
-            Action::Enable { id, enabled } => rows.pass(id)?.enabled = enabled,
+            Action::Enable { id, enabled } => {
+                ensure!(
+                    !rows
+                        .job
+                        .as_ref()
+                        .is_some_and(|j| j.steps.iter().any(|s| s.id == id)),
+                    "compute readback still pending"
+                );
+                rows.pass(id)?.enabled = enabled;
+            }
             Action::Invalidate { id } => rows.pass(id)?.revision += 1,
         }
         Ok(Value::Null)

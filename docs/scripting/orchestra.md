@@ -52,6 +52,8 @@ Pass plain objects, arrays, strings, booleans, finite numbers, null, undefined o
 
 The native player starts the pool on demand. A Musician creates its isolated VM on first use and releases it after 20 seconds without work. Keep reusable state in worker modules only as a cache.
 
+On Xbox with trusted JavaScriptCore, the simulation and Musicians take turns entering the [shared JavaScriptCore runtime](../XBOX_UWP.md#trusted-javascriptcore-development). Jobs still deliver results asynchronously. A long job can delay the next simulation tick, and a high Musician count does not imply parallel JavaScript execution on this target.
+
 One batch allows 256 jobs, 256 arguments per job, 4,096 encoded inputs and 4 MiB total encoded inputs plus results, including intermediate values. The queue holds up to eight batches per mod and 32 per simulation. Oversized or excess work fails. The SDK polls up to four completed batches per mod per tick without waiting. Submit chunks sized for your tick budget.
 
 ## Measuring worker time

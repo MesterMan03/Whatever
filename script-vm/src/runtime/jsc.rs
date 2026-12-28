@@ -1,5 +1,5 @@
 //! Trusted macOS, iOS, Windows, Xbox and Android backend. Each mod owns a separate JSC context
-//! group. Only the simulation thread can enter a group or dispatch a host call.
+//! group. Orchestra workers own separate groups and cannot access live services.
 mod api;
 use super::{HOST, HostReply, HostRequest, HostResponse, MAX_BUFFER};
 use anyhow::{Context, Result, ensure};
@@ -33,6 +33,28 @@ pub(super) struct Runtime {
     api: &'static Api,
     guests: HashMap<String, Guest>,
 }
+
+// Xbox JSC shares one executable allocator across context groups. Patching a
+// stub switches its entire page from RX to RW, even if a different VM is
+// executing another stub on that page. Disabling concurrent JIT compilation
+// within each VM does not prevent this. Cover creation, execution (including
+// promise jobs), inspection and teardown with the same process-wide gate.
+#[cfg(target_vendor = "uwp")]
+fn enter_jsc() -> std::sync::MutexGuard<'static, ()> {
+    static GATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    GATE.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+#[cfg(target_vendor = "uwp")]
+impl Drop for Runtime {
+    fn drop(&mut self) {
+        // Idle Orchestra workers also release their VM outside execute().
+        let _guard = enter_jsc();
+        self.guests.clear();
+    }
+}
+
 impl Runtime {
     pub fn new() -> Result<Self> {
         Ok(Self {
@@ -43,9 +65,13 @@ impl Runtime {
         })
     }
     pub fn reset(&mut self, id: &str) {
+        #[cfg(target_vendor = "uwp")]
+        let _guard = enter_jsc();
         self.guests.remove(id);
     }
     pub fn profile_memory(&self, id: &str) -> Option<Value> {
+        #[cfg(target_vendor = "uwp")]
+        let _guard = enter_jsc();
         self.guests.get(id)?.ctx.memory().ok()
     }
     #[cfg(target_vendor = "uwp")]
@@ -62,6 +88,8 @@ impl Runtime {
         source: &str,
         budget: usize,
     ) -> Result<Value> {
+        #[cfg(target_vendor = "uwp")]
+        let _guard = enter_jsc();
         if !self.guests.contains_key(id) {
             self.guests.insert(id.to_owned(), Guest::new(self.api)?);
         }
@@ -298,7 +326,8 @@ impl Turn {
         ensure!(data.len() <= MAX_BUFFER, "oversized engine response");
         match op {
             2 | 7 => Ok(ctx.string(std::str::from_utf8(&data)?)),
-            3 | 6 | 8 => Ok(undefined()),
+            8 if data.is_empty() => Ok(undefined()),
+            3 | 6 => Ok(undefined()),
             _ => ctx.bytes(&data),
         }
     }

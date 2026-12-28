@@ -966,6 +966,18 @@ impl Simulation {
                 }
                 return Ok(HostReply::Json(result));
             }
+            if request["action"] == "passTime" {
+                return self
+                    .world
+                    .graphics
+                    .pass_time(id, &request)
+                    .map(HostReply::Json);
+            }
+            if request["action"] == "pollCompute" {
+                let bytes = self.world.graphics.poll_compute(id)?;
+                self.changed |= !bytes.is_empty();
+                return Ok(HostReply::Json(serde_json::to_value(bytes)?));
+            }
             if request["action"] == "memoryUsage" {
                 return Ok(HostReply::Json(
                     self.world.graphics.memory_usage(id, trusted),

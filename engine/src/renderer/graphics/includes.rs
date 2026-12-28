@@ -11,7 +11,7 @@ const MAX_FILES: usize = 64;
 const MAX_DEPTH: usize = 16;
 
 #[derive(Default)]
-pub(super) struct Source {
+pub(in crate::renderer) struct Source {
     pub text: String,
     files: Vec<String>,
     /// One location per expanded line. Only retained until validation.

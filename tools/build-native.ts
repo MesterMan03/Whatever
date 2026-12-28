@@ -1,3 +1,4 @@
+import { windowsFxc } from "./windows-fxc";
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -36,6 +37,7 @@ process.env[loaderPath] =
 const options = release ? ["--release"] : [];
 run("cargo", [
   "build",
+  ...(process.platform === "win32" && process.arch === "x64" ? windowsFxc(target) : []),
   "--locked",
   ...(runtimeOnly ? ["-p", "Whatever", "-p", "whatever-steam"] : ["--workspace", "--exclude", "whatever-launcher"]),
   ...options,

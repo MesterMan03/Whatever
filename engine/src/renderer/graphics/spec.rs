@@ -333,14 +333,42 @@ impl Spec {
     }
 }
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Dispatch {
+    pub id: Id,
+    pub groups: [u32; 3],
+}
+
+#[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "camelCase")]
 pub enum Action {
-    LoadAsset { id: Id, path: String },
-    Create { descriptor: Spec },
-    Destroy { id: Id },
-    Enable { id: Id, enabled: bool },
-    Invalidate { id: Id },
-    Draws { id: Id, draws: Vec<Draw> },
+    LoadAsset {
+        id: Id,
+        path: String,
+    },
+    Create {
+        descriptor: Spec,
+    },
+    Destroy {
+        id: Id,
+    },
+    Enable {
+        id: Id,
+        enabled: bool,
+    },
+    Invalidate {
+        id: Id,
+    },
+    Dispatch {
+        steps: Vec<Dispatch>,
+        buffer: Id,
+        offset: u32,
+        length: u32,
+    },
+    Draws {
+        id: Id,
+        draws: Vec<Draw>,
+    },
 }
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]

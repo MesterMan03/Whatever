@@ -4,6 +4,14 @@ A client mod can keep data on the GPU and register work to run each frame. Creat
 
 `Graphics.available()` checks client mode. Servers return false and reject resource operations. A main pass needs an active [camera](engine.md#enginesetmaincameraentityorid). Graphics resources belong to the calling mod and world. They are transient and stay out of scene files and replication.
 
+## Ordered dispatch and readback
+
+Use disabled compute passes for explicit work. A call to `Graphics.submitCompute(steps, buffer, byteOffset = 0, byteLength = buffer.size - byteOffset)` schedules one transaction on the next rendered world snapshot. Each step is `{ pass, groups: [x, y, z] }`. It is legal to reuse a pass in multiple steps and change its dimensions each time. The engine executes up to 64 steps in array order with a real compute pass boundary between steps, copies the requested range, then runs the regular retained passes. An empty array just reads a buffer. The usual binding, per-dispatch and resource limits apply. Keep inputs stable until completion because snapshots can be skipped.
+
+Poll `Graphics.pollCompute()` on later ticks. Pending returns `undefined`. Completion transfers a private Uint8Array and releases the reservation. An invalid request, absent request or failed mapping throws. Allow one outstanding request per mod. Offsets and nonzero lengths must be four-byte aligned. Staging counts against the owner allocation limit, up to 64 KiB in sandboxed scripts and 8 MiB in trusted native scripts. Disabled passes and the result buffer must remain alive through completion. Polling never waits for GPU execution. A paused or headless renderer cannot service requests.
+
+With native profiling enabled, `pass.timing()` returns the latest completed `{ frame, ms }` for that pass, or null until a timestamp is available. If dispatched repeatedly in one frame it returns the last occurrence.
+
 ## Example with compute, instancing and cached depth
 
 Put this shader in the core mod at `assets/shaders/tiles.wgsl`. It generates two instance records on the GPU. Each record places a square in clip space. The last stage shows the nearer square in a lighter shade where the two overlap.

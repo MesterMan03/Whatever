@@ -5,7 +5,7 @@ use super::{
     memory::{Memory, PAGE},
     pipeline::{Compiled, Target, checked},
     spec::*,
-    state::{Owner, Resource},
+    state::{DispatchJob, Owner, Resource},
 };
 use crate::ecs::ViewVisibility;
 use crate::renderer::{GpuStage, Work as Metrics, gpu, scene::Uploads, timestamps::Timestamps};
@@ -27,7 +27,8 @@ impl Asset {
                 wgpu::BufferUsages::INDEX
                     | wgpu::BufferUsages::VERTEX
                     | wgpu::BufferUsages::UNIFORM
-                    | wgpu::BufferUsages::STORAGE,
+                    | wgpu::BufferUsages::STORAGE
+                    | wgpu::BufferUsages::COPY_SRC,
             )),
             Spec::Texture(i) | Spec::Target(i) => {
                 let size = [i.width, i.height];
@@ -96,25 +97,41 @@ impl Asset {
                         let width = (t.width() >> mip_level).max(1);
                         let height = (t.height() >> mip_level).max(1);
                         let end = offset + (bpp * width * height * layers) as usize;
-                        queue.write_texture(
-                            wgpu::TexelCopyTextureInfo {
-                                texture: t,
-                                mip_level,
-                                origin: wgpu::Origin3d::ZERO,
-                                aspect: wgpu::TextureAspect::All,
-                            },
-                            &bytes[offset..end],
-                            wgpu::TexelCopyBufferLayout {
-                                offset: 0,
-                                bytes_per_row: Some(bpp * width),
-                                rows_per_image: Some(height),
-                            },
-                            wgpu::Extent3d {
-                                width,
-                                height,
-                                depth_or_array_layers: layers,
-                            },
-                        );
+                        // On Xbox, the DX12 copy footprint for every array slice must
+                        // start on a 512-byte boundary. A 256-byte pitch and an odd
+                        // height (including the last mip) can violate that requirement.
+                        // Give those slices their own staging allocation at offset zero.
+                        let slices = if cfg!(target_vendor = "uwp") && height % 2 != 0 {
+                            1
+                        } else {
+                            layers
+                        };
+                        let chunk = ((end - offset) / layers as usize) * slices as usize;
+                        for (index, pixels) in bytes[offset..end].chunks_exact(chunk).enumerate() {
+                            queue.write_texture(
+                                wgpu::TexelCopyTextureInfo {
+                                    texture: t,
+                                    mip_level,
+                                    origin: wgpu::Origin3d {
+                                        x: 0,
+                                        y: 0,
+                                        z: index as u32 * slices,
+                                    },
+                                    aspect: wgpu::TextureAspect::All,
+                                },
+                                pixels,
+                                wgpu::TexelCopyBufferLayout {
+                                    offset: 0,
+                                    bytes_per_row: Some(bpp * width),
+                                    rows_per_image: Some(height),
+                                },
+                                wgpu::Extent3d {
+                                    width,
+                                    height,
+                                    depth_or_array_layers: slices,
+                                },
+                            );
+                        }
                         offset = end;
                     }
                 }
@@ -480,6 +497,7 @@ pub(crate) struct Backend {
     previous: Graphics,
     main: Option<Target>,
     owners: BTreeMap<String, Cache>,
+    pending: Vec<(Arc<DispatchJob>, wgpu::Buffer)>,
 }
 impl Backend {
     #[cfg(not(target_arch = "wasm32"))]
@@ -594,14 +612,106 @@ impl Backend {
         self.main = Some(main);
     }
 
+    pub(in crate::renderer) fn submitted(&mut self) {
+        for (job, buffer) in self.pending.drain(..) {
+            let staging = buffer.clone();
+            buffer
+                .slice(..)
+                .map_async(wgpu::MapMode::Read, move |result| {
+                    let output = result.map_err(|e| e.to_string()).map(|()| {
+                        let data = staging.slice(..).get_mapped_range().to_vec();
+                        staging.unmap();
+                        data
+                    });
+                    let _ = job.result.set(output);
+                });
+        }
+    }
+
+    pub(in crate::renderer) fn timings(&self, samples: &[crate::renderer::GpuTimes]) {
+        for sample in samples {
+            for span in &sample.spans {
+                if !matches!(span.stage, GpuStage::Compute | GpuStage::Graphics) {
+                    continue;
+                }
+                let Some((name, number)) = span.label.rsplit_once(" #") else {
+                    continue;
+                };
+                let (Ok(id), Some(ms)) = (number.parse::<Id>(), span.ms) else {
+                    continue;
+                };
+                if let Some(row) = self
+                    .source
+                    .0
+                    .get(name)
+                    .and_then(|owner| owner.rows.get(&id))
+                {
+                    let bits = (sample.frame << 32) | u64::from((ms * 1e6) as u32);
+                    row.timing.store(bits, std::sync::atomic::Ordering::Relaxed);
+                }
+            }
+        }
+    }
+
     pub(in crate::renderer) fn encode(
         &mut self,
+        device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         camera: &wgpu::BindGroup,
         timer: Option<&Timestamps>,
     ) -> u32 {
         let mut count = 0;
         for (name, cache) in &mut self.owners {
+            // A snapshot can be skipped, or displayed several times. Claim the shared
+            // transaction exactly once and use a pass boundary between all dispatches.
+            if let Some(job) = self.source.0.get(name).and_then(|owner| owner.job.as_ref())
+                && job.submitted.set(()).is_ok()
+            {
+                let output = cache.assets.get(&job.buffer);
+                if let Some(Asset::Buffer(buffer)) = output
+                    && job.steps.iter().all(|step| {
+                        matches!(
+                            cache.tasks.get(&step.id).map(|t| &t.work),
+                            Some(Work::Compute(..))
+                        )
+                    })
+                {
+                    for step in &job.steps {
+                        if let Work::Compute(pipeline, group, _) = &cache.tasks[&step.id].work {
+                            let mut pass =
+                                encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                                    label: Some("graphics sequence"),
+                                    timestamp_writes: timer.and_then(|t| {
+                                        t.compute(
+                                            GpuStage::Compute,
+                                            &format!("{name} #{}", step.id),
+                                        )
+                                    }),
+                                });
+                            pass.set_pipeline(pipeline);
+                            pass.set_bind_group(0, group, &[]);
+                            let [x, y, z] = step.groups;
+                            pass.dispatch_workgroups(x, y, z);
+                        }
+                    }
+                    let staging = device.create_buffer(&wgpu::BufferDescriptor {
+                        label: Some("graphics readback"),
+                        size: u64::from(job.length),
+                        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                        mapped_at_creation: false,
+                    });
+                    encoder.copy_buffer_to_buffer(
+                        buffer,
+                        u64::from(job.offset),
+                        &staging,
+                        0,
+                        u64::from(job.length),
+                    );
+                    self.pending.push((job.clone(), staging));
+                } else {
+                    let _ = job.result.set(Err("compute resources unavailable".into()));
+                }
+            }
             for (id, task) in &mut cache.tasks {
                 if !task.enabled || task.manual && task.rendered == Some(task.revision) {
                     continue;

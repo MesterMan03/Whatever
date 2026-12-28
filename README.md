@@ -71,6 +71,12 @@ It builds three user mods through editor controls and produces a local HTML repo
 
 [Web builds](docs/WEB.md) run trusted client mods as JavaScript with access to the hosting page in a WebGPU browser. Each export contains a static site and an upload ZIP for itch.io. [Discord Rich Presence](docs/scripting/discord.md) is an opt-in desktop feature configured per project.
 
+### Windows shader cache
+
+Windows x64 builds made with `bun run build:native` stage a private copy of the pinned wgpu-hal source under the build target. The override caches FXC bytecode after WGSL validation and HLSL translation. Standard Cargo builds without the override retain the upstream behaviour.
+
+The player checks `fxc-v1` beside its executable first, then `%LOCALAPPDATA%/Whatever/fxc-v1`. The key covers the translated source, entry point, shader profile and flags. Invalid or missing entries fall back to compilation. The cache holds compiler output only. Each driver creates its own pipeline objects. Set `WHATEVER_TRACE_FXC=1` to print hits and compilations. To warm a distribution, run the renderer with isolated storage, then package the resulting DXBC records in `bin/fxc-v1`.
+
 ## Project Layout
 
 ```text
@@ -368,7 +374,7 @@ runtime/                @whatever-engine/api TypeScript package
     typed.ts            Private SDK bindings to typed guest operations
     profiler.ts         Native tick/frame measurements and monotonic clock
   dist/                 Built API, declarations and embedded Wasm guest (gitignored)
-tools/                  VM builds, generated assets and integration tests
+tools/                  VM builds, Windows shader caching, generated assets and integration tests
   riverkin.ts           Paired survival planning and pathfinding benchmark
   riverkin-client.ts    Desktop replay with complete simulation timings
   riverkin-render.ts    Frame, pose and draw comparisons with optional Auto stress run

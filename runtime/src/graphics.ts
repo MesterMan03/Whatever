@@ -61,6 +61,9 @@ function pass<K extends "renderPass" | "computePass">(kind: K, options: object) 
     setEnabled(enabled: boolean) {
       call("enable", { id: id(resource), enabled });
     },
+    timing(): { frame: number; ms: number } | null {
+      return call("passTime", { id: id(resource) });
+    },
     invalidate() {
       call("invalidate", { id: id(resource) });
     },
@@ -179,6 +182,8 @@ export namespace Graphics {
   export type Pass<K extends string> = Resource<K> & {
     setEnabled(enabled: boolean): void;
     invalidate(): void;
+    /** Latest measured GPU duration when native profiling is enabled. */
+    timing(): { frame: number; ms: number } | null;
   };
   export type RenderPass = Pass<"renderPass"> & { setDraws(draws: readonly Draw[]): void };
   export type ComputePass = Pass<"computePass">;
@@ -306,6 +311,29 @@ export namespace Graphics {
         call("draws", { id: id(handle), draws: draws(items) });
       },
     });
+  }
+  let binaryReadback = false;
+  /** Dispatch disabled compute passes in sequence, once, before retained passes.
+   * The returned range is sampled after the final dispatch. One outstanding request per mod. */
+  export function submitCompute(
+    steps: readonly { pass: ComputePass; groups: readonly [number, number, number] }[],
+    buffer: Buffer,
+    byteOffset = 0,
+    byteLength = buffer.size - byteOffset,
+  ): void {
+    binaryReadback = call("dispatch", {
+      steps: steps.map((step) => ({ id: id(step.pass), groups: step.groups })),
+      buffer: id(buffer),
+      offset: byteOffset,
+      length: byteLength,
+    });
+  }
+  /** Nonblocking. A completed result is consumed exactly once. */
+  export function pollCompute(): Uint8Array | undefined {
+    const bytes = binaryReadback
+      ? graphicsWrite('{"action":"pollCompute"}', new Uint8Array(0))
+      : new Uint8Array(call("pollCompute"));
+    return bytes?.length ? bytes : undefined;
   }
   /** Compute resources use group 0 in declaration order. */
   export function createComputePipeline(options: {

@@ -110,6 +110,45 @@ fn pipeline_includes_resolve_relative_paths_once_and_report_original_lines() -> 
     }
     Ok(())
 }
+#[test]
+fn explicit_compute_validates_ownership_limits_and_pending_lifetime() -> Result<()> {
+    let mut graphics = Graphics::default();
+    setup(&mut graphics)?;
+    let dispatch = |length: u32, groups: u32| json!({"action":"dispatch","buffer":1,"offset":4,"length":length,"steps":[{"id":11,"groups":[groups,1,1]}]});
+    assert!(graphics.command("test", &Shaders, dispatch(4, 1)).is_err());
+    graphics.command(
+        "test",
+        &Shaders,
+        json!({"action":"enable","id":11,"enabled":false}),
+    )?;
+    assert!(graphics.command("other", &Shaders, dispatch(4, 1)).is_err());
+    for (length, groups) in [(0, 1), (3, 1), (16, 1), (4, 65536), (4, 0)] {
+        assert!(
+            graphics
+                .command("test", &Shaders, dispatch(length, groups))
+                .is_err()
+        );
+    }
+    let before = graphics.memory_usage("test", false)["bytes"]
+        .as_u64()
+        .context("missing size")?;
+    graphics.command("test", &Shaders, dispatch(4, 2))?;
+    assert_eq!(graphics.memory_usage("test", false)["bytes"], before + 4);
+    assert!(graphics.command("test", &Shaders, dispatch(4, 1)).is_err());
+    assert!(graphics.poll_compute("other").is_err());
+    assert!(graphics.poll_compute("test")?.is_empty());
+    assert!(
+        graphics
+            .command("test", &Shaders, json!({"action":"destroy","id":11}))
+            .is_err()
+    );
+    let job = graphics.0["test"].job.as_ref().context("missing job")?;
+    assert!(job.result.set(Ok(vec![1, 2, 3, 4])).is_ok());
+    assert_eq!(graphics.poll_compute("test")?, [1, 2, 3, 4]);
+    assert!(graphics.poll_compute("test").is_err());
+    assert_eq!(graphics.memory_usage("test", false)["bytes"], before);
+    Ok(())
+}
 fn setup(g: &mut Graphics) -> Result<()> {
     let resources = [
         json!({"kind":"buffer","size":16}),
@@ -457,7 +496,7 @@ fn compute_to_instanced_shadow_to_color_to_scene() -> Result<()> {
         assert_eq!(stats.bytes, [(26 << 20) + 24, 4 + 80 + 128, 8, 0, 0][frame]);
         let mut encoder = device.create_command_encoder(&Default::default());
         assert_eq!(
-            backend.encode(&mut encoder, &camera, None),
+            backend.encode(&device, &mut encoder, &camera, None),
             [2, 1, 2, 1, 1][frame]
         );
         {

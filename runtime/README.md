@@ -13,6 +13,8 @@
 - `Graphics.createRenderPass({ draws, visibility?, color?, depth?, clearColor?, clearDepth?, enabled?, update? })` → `setDraws(draws)`
 - `Graphics.createComputePipeline({ shader, entry?, bindings })`
 - `Graphics.createComputePass({ pipeline, bindings, groups, enabled?, update? })`
+- `Graphics.submitCompute(steps, buffer, byteOffset?, byteLength?)` and `Graphics.pollCompute()` for ordered dispatch and asynchronous range reads
+- `pass.timing()` for the latest profiled GPU sample
 - `pass.setEnabled(enabled)`, `pass.invalidate()`, `resource.destroy()`
 
 See [Graphics and WGSL examples](../docs/scripting/graphics.md).

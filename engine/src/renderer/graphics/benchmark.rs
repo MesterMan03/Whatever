@@ -90,7 +90,7 @@ pub(crate) fn run(dir: &Path, mut tick: impl FnMut() -> Result<Graphics>) -> Res
             );
             let mut encoder = device.create_command_encoder(&Default::default());
             timer.begin();
-            let draws = backend.encode(&mut encoder, &camera, Some(&timer));
+            let draws = backend.encode(&device, &mut encoder, &camera, Some(&timer));
             let main = {
                 let mut pass = gpu::Pass {
                     color: Some((&view, wgpu::LoadOp::Clear(wgpu::Color::BLACK))),
