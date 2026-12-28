@@ -86,8 +86,9 @@ microtasks and infinite loops exhaust fuel. Unhandled rejections and traps fault
 the affected mod; remaining mods and engine shutdown continue. Reaping releases
 its VM and native network registrations.
 
-ABI source/results are at most 64 MiB. Mod sources are at most 4 MiB per file,
-32 MiB total and 10,000 source files; traversal is bounded by depth and entry count.
+ABI source/results are at most 64 MiB. Scripts and JSON share one budget per mod.
+A single module can use the full 32 MiB. The file count is capped at 10,000.
+Traversal has depth and entry limits. Assets are outside this source budget.
 Pending per-mod delivery queues have at most 4,096 messages. Native operations
 also validate schemas, references, scene limits, ownership and subsystem bounds.
 Wasm fuel does not meter Rust host work, and guest memory limits do not cap native

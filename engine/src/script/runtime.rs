@@ -10,6 +10,17 @@ pub struct ScriptPackage {
     pub sdk_imports: BTreeMap<String, Vec<String>>,
 }
 
+pub(super) const MOD_SOURCE_BYTES: usize = 32 * 1024 * 1024;
+
+fn source_budget(used: usize, size: u64) -> anyhow::Result<usize> {
+    let remaining = MOD_SOURCE_BYTES.saturating_sub(used);
+    ensure!(
+        size <= remaining as u64,
+        "mod sources exceed 32 MiB ({remaining} bytes remaining, {size} requested)"
+    );
+    Ok(remaining)
+}
+
 fn source_name(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
@@ -84,24 +95,18 @@ pub fn source_files(root: &Path) -> anyhow::Result<BTreeMap<String, String>> {
                 continue;
             }
             let metadata = entry.metadata()?;
-            ensure!(
-                metadata.len() <= 4 * 1024 * 1024,
-                "source file exceeds 4 MiB: {}",
-                path.display()
-            );
+            let limit = source_budget(*bytes, metadata.len())
+                .with_context(|| format!("reading {}", path.display()))?;
             let canonical = crate::sandbox::resolved_path(&path)?;
             ensure!(canonical.starts_with(root), "source escapes mod root");
             use std::io::Read;
             let mut source = String::new();
             std::fs::File::open(canonical)?
-                .take(4 * 1024 * 1024 + 1)
+                .take(limit as u64 + 1)
                 .read_to_string(&mut source)?;
-            ensure!(source.len() <= 4 * 1024 * 1024, "source file exceeds 4 MiB");
+            ensure!(source.len() <= limit, "source exceeds {limit} bytes");
             *bytes += source.len();
-            ensure!(
-                *bytes <= 32 * 1024 * 1024 && files.len() < 10000,
-                "mod sources exceed file/byte limits"
-            );
+            ensure!(files.len() < 10000, "mod sources exceed file/byte limits");
             files.insert(
                 path.strip_prefix(root)?
                     .to_string_lossy()
@@ -225,11 +230,11 @@ fn collect_sources(
             }
             let size = packed.size(name).context("packed source missing")?;
             ensure!(
-                size <= 4 * 1024 * 1024 && files.len() < 10000,
-                "mod source exceeds limits: {name}"
+                files.len() < 10000,
+                "mod source count exceeds limit: {name}"
             );
+            source_budget(total, size).with_context(|| format!("reading {name}"))?;
             total += size as usize;
-            ensure!(total <= 32 * 1024 * 1024, "mod sources exceed byte limit");
             ensure!(
                 files
                     .insert(name.into(), String::from_utf8(packed.read(name)?)?)
@@ -262,8 +267,7 @@ fn apply_edits(
         }
         ensure!(
             files.len() <= 10000
-                && files.values().all(|v| v.len() <= 4 * 1024 * 1024)
-                && files.values().map(String::len).sum::<usize>() <= 32 * 1024 * 1024,
+                && files.values().map(String::len).sum::<usize>() <= MOD_SOURCE_BYTES,
             "modified script sources exceed limits"
         );
     }
@@ -423,4 +427,20 @@ pub fn load_component_types(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn source_budget_allows_large_modules_and_bounds_the_combined_size() -> anyhow::Result<()> {
+        let first = 6 * 1024 * 1024;
+        let remaining = MOD_SOURCE_BYTES - first;
+        assert_eq!(source_budget(0, first as u64)?, MOD_SOURCE_BYTES);
+        assert_eq!(source_budget(first, remaining as u64)?, remaining);
+        assert!(source_budget(first, remaining as u64 + 1).is_err());
+        assert!(source_budget(0, u64::MAX).is_err());
+        Ok(())
+    }
 }

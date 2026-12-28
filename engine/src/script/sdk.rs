@@ -11,7 +11,7 @@ use std::{
 };
 
 const VIRTUAL: &str = "__whatever_sdks__/";
-const MAX_SOURCE: usize = 4 * 1024 * 1024;
+use super::runtime::MOD_SOURCE_BYTES;
 
 impl ModManifest {
     /// Validate the local publication even if a universal mod has no test game.
@@ -58,7 +58,10 @@ pub(crate) fn read_sdk(
             info.len()
         }
     };
-    ensure!(size <= MAX_SOURCE as u64, "{id}: SDK {name} exceeds 4 MiB");
+    ensure!(
+        size <= MOD_SOURCE_BYTES as u64,
+        "{id}: SDK {name} exceeds 32 MiB"
+    );
     let source = String::from_utf8(Content::new(root, packed).read(name)?)
         .with_context(|| format!("{id}: expected UTF-8 TypeScript in {name}"))?;
     Ok(Some(source))
@@ -84,9 +87,12 @@ impl ModRegistry {
             {
                 text.clone_from(src);
             }
-            ensure!(text.len() <= MAX_SOURCE, "{id}: edited SDK exceeds 4 MiB");
+            ensure!(
+                text.len() <= MOD_SOURCE_BYTES,
+                "{id}: edited SDK exceeds 32 MiB"
+            );
             total += text.len();
-            ensure!(total <= 32 * 1024 * 1024, "Published SDKs exceed 32 MiB");
+            ensure!(total <= MOD_SOURCE_BYTES, "Published SDKs exceed 32 MiB");
             sdks.insert(id.clone(), text);
         }
         self.sdks = sdks;
