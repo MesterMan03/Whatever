@@ -278,12 +278,23 @@ impl Graphics {
                     "expected buffer or texture"
                 );
                 let size = resource.size()?;
-                let path = crate::vfs::VfsPath::parse(&path).context("expected mod://path.bin")?;
+                let uri = crate::vfs::VfsPath::parse(&path).context("expected mod://path")?;
                 ensure!(
-                    path.mod_id == owner && path.path.ends_with(".bin"),
-                    "graphics assets must be .bin files in the calling mod"
+                    uri.mod_id == owner,
+                    "graphics assets must belong to the calling mod"
                 );
-                let bytes = vfs.read(&path)?;
+                let bytes = if uri.path.to_ascii_lowercase().ends_with(".wmat") {
+                    let Spec::Texture(image) = resource else {
+                        anyhow::bail!("materials require a texture")
+                    };
+                    image.load_material(vfs, owner, &path)?
+                } else {
+                    ensure!(
+                        uri.path.ends_with(".bin"),
+                        "expected a .bin file or texture .wmat"
+                    );
+                    vfs.read(&uri)?
+                };
                 ensure!(bytes.len() == size, "graphics asset size mismatch");
                 self.upload(owner, json!({"id":id}), bytes)?;
             }

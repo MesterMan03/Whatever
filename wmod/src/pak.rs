@@ -8,7 +8,7 @@ use whatever_engine::{
     packing::{self, Archive},
     project::Project,
 };
-const HELP: &str = "wmod pak plan <project>\nwmod pak pack <project> --output <new-directory> [--script-cache]\nwmod pak info|mods|list|verify <file.wpak>\nwmod pak list <file.wpak> [--mod <id>]\nwmod pak extract <file.wpak> --output <new-directory> [--mod <id>]\nwmod pak unpack <built-project> --output <new-directory>\nUse --encrypt with plan or pack. Use --password-stdin to supply a password through a pipe.\nUse wmod package for a full game export.\n";
+const HELP: &str = "wmod pak plan <project>\nwmod pak pack <project> --output <new-directory> [--script-cache] [--pre-cook]\nwmod pak info|mods|list|verify <file.wpak>\nwmod pak list <file.wpak> [--mod <id>]\nwmod pak extract <file.wpak> --output <new-directory> [--mod <id>]\nwmod pak unpack <built-project> --output <new-directory>\nUse --encrypt with plan or pack. Use --password-stdin to supply a password through a pipe.\nUse wmod package for a full game export.\n";
 pub fn run(args: &[String]) -> Result<()> {
     let mut stdout = io::stdout().lock();
     let Some((action, tail)) = args.split_first() else {
@@ -23,7 +23,13 @@ pub fn run(args: &[String]) -> Result<()> {
         "plan" => &["encrypt"],
         "info" | "verify" | "mods" => &["password-stdin"],
         "list" => &["mod", "password-stdin"],
-        "pack" => &["encrypt", "output", "password-stdin", "script-cache"],
+        "pack" => &[
+            "encrypt",
+            "output",
+            "password-stdin",
+            "script-cache",
+            "pre-cook",
+        ],
         "unpack" => &["output", "password-stdin"],
         "extract" => &["output", "mod", "password-stdin"],
         _ => bail!("unknown pak command; use wmod pak --help"),
@@ -55,6 +61,7 @@ pub fn run(args: &[String]) -> Result<()> {
         "pack" => {
             let mut project = Project::open(path)?;
             super::build_password(&mut project, &args)?;
+            project.build.pre_cook |= args.options.contains_key("pre-cook");
             packing::pack_project_options(
                 &project,
                 Path::new(args.required("output")?),

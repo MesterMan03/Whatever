@@ -367,3 +367,61 @@ fn lighting_is_an_editable_mod_asset_and_abort_preserves_the_previous_bake() {
         assert!(bake(&scene, &BakeControl::default()).is_err(), "{invalid}");
     }
 }
+
+#[test]
+fn asset_moves_preserve_recipe_comments_and_rebase_relative_model_inputs() -> anyhow::Result<()> {
+    let fixture = Fixture::new();
+    let project = fixture.project();
+    let root = project.roots()?[0].join("assets");
+    std::fs::create_dir_all(root.join("parts"))?;
+    std::fs::create_dir_all(root.join("kit/models"))?;
+    std::fs::write(root.join("parts/wood.png"), b"pixels")?;
+    std::fs::write(root.join("parts/wood.bin"), b"bytes")?;
+    let material = "# keep core://parts/wood.png\nversion = 1\n[[layers]]\nname = 'core://parts/wood.png'\ntexture = 'core://parts/wood.png' # keep this\n";
+    std::fs::write(root.join("palette.wmat"), material)?;
+    std::fs::write(
+        root.join("grid.wmat"),
+        "version=1\n[grid]\ntiles=[\"core://parts/wood.png\", 'core://parts/wood.png']\n",
+    )?;
+    std::fs::write(
+        root.join("tiles.wmat"),
+        "version=1\n[slots]\nWood='core://parts/wood.png'\n",
+    )?;
+    std::fs::write(
+        root.join("cook.toml"),
+        "version=1\n[[textures]]\ninclude=['parts/*.png','extras/*.png'] # order\n",
+    )?;
+    let model = json!({"asset":{"version":"2.0"},"buffers":[{"uri":"parts/wood.bin"}],"images":[{"uri":"parts/wood.png"},{"uri":"data:image/png;base64,xxxx"}]});
+    std::fs::write(root.join("object.gltf"), serde_json::to_vec(&model)?)?;
+    let mv = |from: &str, to: &str| project.move_resource("core", from, to, &Default::default());
+    mv("assets/parts", "assets/My Parts")?;
+    mv("assets/object.gltf", "assets/kit/models/moved.gltf")?;
+    mv("assets/My Parts/wood.png", "assets/My Parts/new.png")?;
+    let doc: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(root.join("kit/models/moved.gltf"))?)?;
+    assert_eq!(doc["images"][0]["uri"], "../../My%20Parts/new.png");
+    assert_eq!(doc["images"][1]["uri"], model["images"][1]["uri"]);
+    assert_eq!(doc["buffers"][0]["uri"], "../../My%20Parts/wood.bin");
+    assert_eq!(
+        std::fs::read_to_string(root.join("palette.wmat"))?,
+        material.replace(
+            "texture = 'core://parts/wood.png'",
+            "texture = 'core://My Parts/new.png'"
+        )
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("grid.wmat"))?
+            .matches("core://My Parts/new.png")
+            .count(),
+        2
+    );
+    assert!(
+        std::fs::read_to_string(root.join("tiles.wmat"))?
+            .contains("Wood='core://My Parts/new.png'")
+    );
+    assert!(
+        std::fs::read_to_string(root.join("cook.toml"))?
+            .contains("include=['My Parts/*.png','extras/*.png'] # order")
+    );
+    Ok(())
+}

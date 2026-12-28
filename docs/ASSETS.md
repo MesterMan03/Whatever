@@ -1,5 +1,7 @@
 # Asset libraries and prefabs
 
+For source images, models, materials and automatic sprite atlases see [Runtime asset cooking](COOKING.md). Imported library assets use the same cooking rules as the rest of the mod.
+
 For the storage format used by game exports, see [WPAK game content](PACKING.md).
 
 

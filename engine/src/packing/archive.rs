@@ -47,6 +47,14 @@ pub(super) struct InputFile {
     pub compress: bool,
 }
 impl Entry {
+    pub(super) fn fingerprint(&self) -> [u8; 32] {
+        let mut hash = Sha256::new();
+        for chunk in &self.chunks {
+            hash.update(chunk.sha256.as_bytes());
+        }
+        hash.finalize().into()
+    }
+
     pub fn deflated_chunks(&self) -> usize {
         self.chunks.iter().filter(|c| c.deflated).count()
     }

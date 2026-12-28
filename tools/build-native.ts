@@ -35,9 +35,12 @@ const loaderPath =
 process.env[loaderPath] =
   runtime + (process.platform === "win32" ? ";" : ":") + (process.env[loaderPath] ?? "");
 const options = release ? ["--release"] : [];
+// Cargo tests also relink the shared engine DLL. Keep the same wgpu backend
+// or a successful test run can leave wmod and the player unable to start.
+const backend = process.platform === "win32" && process.arch === "x64" ? windowsFxc(target) : [];
 run("cargo", [
   "build",
-  ...(process.platform === "win32" && process.arch === "x64" ? windowsFxc(target) : []),
+  ...backend,
   "--locked",
   ...(runtimeOnly ? ["-p", "Whatever", "-p", "whatever-steam"] : ["--workspace", "--exclude", "whatever-launcher"]),
   ...options,
@@ -97,8 +100,8 @@ for (const file of readdirSync(runtime)) {
   }
 }
 if (process.argv.includes("--test")) {
-  run("cargo", ["test", "--workspace", "--locked", ...options, "--", "--include-ignored"]);
+  run("cargo", ["test", ...backend, "--workspace", "--locked", ...options, "--", "--include-ignored"]);
 }
 if (process.argv.includes("--test-vm")) {
-  run("cargo", ["test", "-p", "whatever-script-vm", "--locked", ...options]);
+  run("cargo", ["test", ...backend, "-p", "whatever-script-vm", "--locked", ...options]);
 }

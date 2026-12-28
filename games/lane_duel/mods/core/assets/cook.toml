@@ -1,0 +1,6 @@
+version = 1
+
+[[textures]]
+include = ["*.png"]
+strategy = "atlas"
+preload = true

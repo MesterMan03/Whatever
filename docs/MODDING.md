@@ -1,5 +1,7 @@
 # Modding a Whatever game
 
+To reskin a model or change one tile in a sprite sheet, start with [Replace one asset](COOKING.md#replace-one-asset). The cooker sees your final replacement before assembling texture arrays and sprite pages.
+
 On Windows, install `.wmod` packages in `%LOCALAPPDATA%\<company>\<game-id>\mods`.
 Studio shows the resolved folder after building a package. Restart the game to load changes.
 For Coinwatch, the folder is `%LOCALAPPDATA%\Gedanken Versichert\coinwatch\mods`.

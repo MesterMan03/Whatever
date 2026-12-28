@@ -285,6 +285,18 @@ impl GameSource {
         let roots: Vec<&Path> = directories.iter().map(PathBuf::as_path).collect();
         progress.set("Discovering and mounting mods");
         discover_and_load(&roots, mode, &mut vfs, &mut registry, &mut debug)?;
+        if mode == RuntimeMode::Client {
+            let root = project.as_ref().and_then(|p| p.path.parent()).or_else(|| {
+                self.directories
+                    .first()
+                    .filter(|p| p.ends_with("mods"))
+                    .and_then(|p| p.parent())
+            });
+            vfs.configure_cooking(&registry, &meta.game, root);
+            if let Some(assets) = &vfs.cooking {
+                assets.startup(&vfs, &registry, progress)?;
+            }
+        }
         let mut network = self.network.clone();
         if network.directory.as_os_str().is_empty() {
             network.directory = crate::network::NetworkSettings::for_game(&meta.game.id)?.directory;

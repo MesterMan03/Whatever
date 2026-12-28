@@ -16,6 +16,22 @@ Scenes use their mod's `scenes/` directory. `core://main`, `core://main.wscene`,
 
 The game owns `mods/core`. **Scene > Instantiate Prefab** opens project and official templates. Choosing an official template imports its editable asset library under `libraries/`; empty projects contain no required starter assets. A scene may reference another mod's assets or custom components only when its owning mod declares a direct dependency on that mod. Missing referenced assets and undeclared dependencies reject saving, loading and game packaging.
 
+## Replace a texture or model
+
+For a player texture at `core://textures/player.png`, put your new PNG in
+`changes/replace/core/textures/player.png` in a [mod workspace](/reference/modding/#create-a-workspace).
+A replacement for `core://models/player.glb` goes in `changes/replace/core/models/player.glb`.
+Run the following command against the game and your workspace.
+
+```sh
+wmod cook ./hello-game --mod ./repaint --verify --explain
+```
+
+The player resolves changes before building the assets. Restart to see your edit.
+If the game packs sprites into a page or combines textures into a material, you
+can still replace one image. See [runtime asset cooking](/reference/cooking/)
+for material names, shader requirements and cache behavior.
+
 ## Asset libraries and prefabs
 
 Share authoring content as `.wasset` ZIPs with creator/license metadata. Import them through **Project > Import Asset Library**. Prefabs are `.wprefab` JSON documents with one entity tree; use **Save Selected as Prefab** to author one. Every placed or spawned hierarchy is an independent copy. Imported scripts remain inside the normal mod sandbox. See the [library format and workflows](/reference/assets/) for namespace remapping, export and the official starter catalog.

@@ -35,6 +35,14 @@ impl PackedLayer {
     }
 }
 impl Vfs for PackedLayer {
+    fn fingerprint(&self, path: &VfsPath) -> Option<[u8; 32]> {
+        let (archive, index) = self.files.entries().get(&self.key(path)?)?;
+        Some(archive.entries[*index].fingerprint())
+    }
+    fn size(&self, path: &VfsPath) -> Option<u64> {
+        self.files.size(&self.key(path)?)
+    }
+
     fn read(&self, path: &VfsPath) -> Result<Vec<u8>, VfsError> {
         let key = self
             .key(path)

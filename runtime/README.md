@@ -2,6 +2,8 @@
 
 ## Graphics
 
+Texture `loadAsset` accepts same-mod [layered and grid materials](../docs/COOKING.md#custom-graphics-uploads) and raw `.bin` data. A buffer accepts raw `.bin` data.
+
 - `Graphics.available()`
 - `Graphics.memoryUsage()` → `{ bytes, limit, resources }`
 - `Graphics.createBuffer({ size, data? })` → `write(data, byteOffset?)`, `loadAsset(path)`

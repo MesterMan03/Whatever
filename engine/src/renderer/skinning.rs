@@ -9,21 +9,22 @@ use anyhow::{Context, Result, ensure};
 use glam::{Affine3A, Mat3A, Mat4, Quat, Vec3A};
 use std::{collections::HashMap, sync::Arc};
 
-struct Joint {
-    name: String,
-    offset: Affine3A,
+pub(super) struct Joint {
+    pub(super) name: String,
+    pub(super) offset: Affine3A,
 }
 
-#[derive(Clone, Copy)]
-struct Influence {
-    indices: [u16; 4],
-    weights: [f32; 4],
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+pub(super) struct Influence {
+    pub(super) indices: [u16; 4],
+    pub(super) weights: [f32; 4],
 }
 
 pub(super) struct Skin {
-    first: usize,
-    joints: Vec<Joint>,
-    influences: Vec<Influence>,
+    pub(super) first: usize,
+    pub(super) joints: Vec<Joint>,
+    pub(super) influences: Vec<Influence>,
 }
 
 impl Skin {

@@ -194,13 +194,16 @@ impl Editor {
                 .extension()
                 .and_then(|v| v.to_str())
                 .unwrap_or_default()
+                .to_ascii_lowercase()
+                .as_str()
             {
                 "wscene" => scene = true,
                 "wgsl" => shaders = true,
                 "ts" | "js" | "tsx" | "mjs" => types = true,
+                "toml" if path.file_name().is_some_and(|s| s == "cook.toml") => visual = true,
                 "toml" | "wproject" => manifest = true,
-                "glb" | "gltf" | "png" | "jpeg" | "jpg" | "webp" | "wlight" | "bin" | "ttf"
-                | "otf" | "wasset" => visual = true,
+                "wmat" | "obj" | "glb" | "gltf" | "png" | "jpeg" | "jpg" | "webp" | "wlight"
+                | "bin" | "json" | "ico" | "ttf" | "otf" | "wasset" => visual = true,
                 _ => {}
             }
         }
@@ -234,10 +237,12 @@ impl Editor {
                 if let (Some(p), Some(w)) = (&self.project, &self.window) {
                     w.set_title(&format!("{} — Whatever Editor", p.game.name));
                 }
-            } else if self
-                .mod_roots
-                .iter()
-                .any(|(_, r)| r.join("changes").is_dir())
+            } else if visual
+                || shaders
+                || self
+                    .mod_roots
+                    .iter()
+                    .any(|(_, r)| r.join("changes").is_dir())
             {
                 self.vfs = current.editing_registry()?.1;
             }

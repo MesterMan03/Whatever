@@ -1,0 +1,9 @@
+version = 1
+shader = "core://libraries/whatever_starter/shaders/mesh_lit.wgsl"
+texture = "core://libraries/whatever_starter/textures/grass_tile.png"
+preload = true
+
+[settings]
+mipmaps = true
+filter = "anisotropic"
+wrap = "repeat"

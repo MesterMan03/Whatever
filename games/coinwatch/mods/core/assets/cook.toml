@@ -1,0 +1,5 @@
+version = 1
+
+[[meshes]]
+include = ["libraries/whatever_starter/meshes/*.obj"]
+optimize = true

@@ -37,6 +37,13 @@ impl GameInfo {
         directory(&directory(base, company)?, &self.id)
     }
 
+    pub(crate) fn asset_cache(&self) -> Result<PathBuf> {
+        directory(
+            &directory(&self.profile(&local_data()?)?, "cache")?,
+            "assets",
+        )
+    }
+
     pub fn user_mods_dir(&self) -> Result<PathBuf> {
         directory(&self.profile(&local_data()?)?, "mods")
     }

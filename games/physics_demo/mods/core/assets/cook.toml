@@ -1,0 +1,7 @@
+version = 1
+
+# Rendering may weld vertices. Shapes continue to use the original topology.
+[[meshes]]
+include = ["meshes/*.obj"]
+optimize = true
+preload = true

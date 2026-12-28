@@ -1,5 +1,5 @@
 use super::scene::Vertex;
-use crate::vfs::{Vfs, VfsPath};
+use crate::{cooking::Source, vfs::Vfs};
 use anyhow::Context;
 use serde::Deserialize;
 
@@ -28,6 +28,7 @@ pub struct MeshPrimitive {
 }
 
 pub struct MeshMaterial {
+    pub name: Option<String>,
     pub color: image::RgbaImage,
     pub double_sided: bool,
     pub wrap: [wgpu::AddressMode; 2],
@@ -70,6 +71,7 @@ impl CpuMesh {
                 material: 0,
             }],
             materials: vec![MeshMaterial {
+                name: None,
                 color: image::RgbaImage::from_pixel(1, 1, image::Rgba([255; 4])),
                 double_sided: false,
                 wrap: [wgpu::AddressMode::ClampToEdge; 2],
@@ -85,25 +87,73 @@ impl CpuMesh {
 /// Supported formats:
 /// - `.json`        — `{"vertices":[[x,y,z,u,v],...], "indices":[...]}`
 /// - `.obj`         — Wavefront OBJ; materials are silently ignored
-/// - Self-contained glTF 2.0 scenes with triangle geometry, skin weights and base colors.
+/// - GLB and glTF 2.0 scenes with triangle geometry, skin weights and base colors.
 pub fn load_mesh_from_vfs(vfs: &dyn Vfs, path: &str) -> anyhow::Result<CpuMesh> {
     load_mesh_scene(vfs, path, None)
 }
 
 pub fn load_mesh_scene(vfs: &dyn Vfs, path: &str, scene: Option<&str>) -> anyhow::Result<CpuMesh> {
+    import(vfs, path, scene, false)
+}
+
+/// Vertex fetch optimization is render-only. Physics, inspectors and scripts
+/// always see the source mesh's original index and vertex numbering.
+pub(crate) fn render_mesh(
+    vfs: &dyn Vfs,
+    path: &str,
+    scene: Option<&str>,
+) -> anyhow::Result<CpuMesh> {
+    if let Some(mesh) = vfs.cooking().and_then(|a| a.ready_mesh(path, scene)) {
+        return Ok(mesh);
+    }
+    let optimize = vfs
+        .cooking()
+        .and_then(|a| a.meshes.get(path))
+        .copied()
+        .unwrap_or(false);
+    import(vfs, path, scene, optimize)
+}
+
+fn import(
+    vfs: &dyn Vfs,
+    path: &str,
+    scene: Option<&str>,
+    optimize: bool,
+) -> anyhow::Result<CpuMesh> {
     let ext = path.rsplit('.').next().unwrap_or("").to_lowercase();
     anyhow::ensure!(
         scene.is_none() || matches!(ext.as_str(), "glb" | "gltf"),
         "scene selection requires a glTF asset"
     );
-    match ext.as_str() {
-        "json" => load_json(vfs, path),
-        "obj" => load_obj(vfs, path),
-        "glb" | "gltf" => super::model::load(&read_vfs(vfs, path)?, scene)
-            .with_context(|| format!("importing model {path}")),
-        other => {
-            anyhow::bail!("unsupported mesh format '.{other}'; supported: .json, .obj, .glb, .gltf")
+    anyhow::ensure!(
+        matches!(ext.as_str(), "json" | "obj" | "glb" | "gltf"),
+        "unsupported mesh format '.{ext}'; supported: .json, .obj, .glb, .gltf"
+    );
+    let source = Source::open(vfs, path)?;
+    if ext == "gltf" {
+        return super::model_inputs::cook(vfs, path, source, scene, optimize)
+            .with_context(|| format!("importing model {path}"));
+    }
+    let id = source.id;
+    let build = || {
+        let data = source.read(vfs)?;
+        let mut mesh = match ext.as_str() {
+            "json" => parse_json(&data, path)?,
+            "obj" => parse_obj(&data, path)?,
+            _ => super::model::load(&data, scene)
+                .with_context(|| format!("importing model {path}"))?,
+        };
+        if optimize {
+            mesh.optimize()?;
         }
+        Ok(mesh)
+    };
+    if let Some(assets) = vfs.cooking() {
+        assets
+            .store
+            .get(path, "mesh-v1", (&ext, scene, optimize), &[id], build)
+    } else {
+        build()
     }
 }
 
@@ -117,11 +167,6 @@ struct MeshJson {
     indices: Vec<u32>,
     #[serde(default, rename = "doubleSided")]
     double_sided: bool,
-}
-
-fn load_json(vfs: &dyn Vfs, path: &str) -> anyhow::Result<CpuMesh> {
-    let bytes = read_vfs(vfs, path)?;
-    parse_json(&bytes, path)
 }
 
 fn parse_json(bytes: &[u8], path: &str) -> anyhow::Result<CpuMesh> {
@@ -154,8 +199,7 @@ fn parse_json(bytes: &[u8], path: &str) -> anyhow::Result<CpuMesh> {
 
 // --- OBJ ---------------------------------------------------------------------
 
-fn load_obj(vfs: &dyn Vfs, path: &str) -> anyhow::Result<CpuMesh> {
-    let bytes = read_vfs(vfs, path)?;
+fn parse_obj(bytes: &[u8], path: &str) -> anyhow::Result<CpuMesh> {
     let cursor = std::io::Cursor::new(bytes);
     let load_options = tobj::LoadOptions {
         triangulate: true,
@@ -227,15 +271,6 @@ fn load_obj(vfs: &dyn Vfs, path: &str) -> anyhow::Result<CpuMesh> {
 
     anyhow::ensure!(!vertices.is_empty(), "OBJ '{path}' contains no geometry");
     CpuMesh::plain(vertices, indices)
-}
-
-// --- helpers -----------------------------------------------------------------
-
-fn read_vfs(vfs: &dyn Vfs, path: &str) -> anyhow::Result<Vec<u8>> {
-    let vfs_path =
-        VfsPath::parse(path).ok_or_else(|| anyhow::anyhow!("invalid VFS path: '{path}'"))?;
-    vfs.read(&vfs_path)
-        .with_context(|| format!("reading mesh '{path}'"))
 }
 
 #[cfg(test)]

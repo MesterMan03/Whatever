@@ -115,9 +115,24 @@ impl SceneDocument {
         let owner = registry
             .get(&target.mod_id)
             .context("scene-owning mod is unavailable")?;
-        let document = Self::parse(&vfs.read(&target)?)?;
-        super::validate_references(&document, owner, vfs, &world.component_types)
-            .with_context(|| format!("scene '{path}'"))?;
+        let prepared = vfs
+            .cooking()
+            .and_then(|a| a.prepared_scene(&target.as_string()));
+        let parsed;
+        let document = if let Some(scene) = prepared {
+            scene
+        } else {
+            parsed = Self::parse(&vfs.read(&target)?)?;
+            &parsed
+        };
+        super::references::validate_fields(
+            document,
+            owner,
+            vfs,
+            &world.component_types,
+            prepared.is_some(),
+        )
+        .with_context(|| format!("scene '{path}'"))?;
         let mut loaded = document.instantiate(world)?;
         loaded.path = path.into();
         loaded.load_time = start.elapsed().as_secs_f64() * 1000.0;

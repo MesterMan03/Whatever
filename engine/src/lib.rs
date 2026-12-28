@@ -9,6 +9,7 @@ use whatever_render_deps as _;
 
 pub mod audio;
 pub mod console;
+pub mod cooking;
 pub mod debug;
 mod discord;
 pub mod ecs;

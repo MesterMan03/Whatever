@@ -1,5 +1,7 @@
 # Custom Shaders
 
+See [Runtime asset cooking](COOKING.md) for two optional shader contracts. Use `// whatever:sprite-atlas` for sprites that use local UVs and `// whatever:materials` for a layered mesh material. Keep an instancing directive on line one. The atlas and material declarations belong within the first eight lines.
+
 The engine owns the rendering *frame structure* — camera uniform, texture bindings,
 vertex layout, and render pass setup.  Mods supply the WGSL shaders that decide
 what pixels look like.  As long as a shader satisfies the contract below, the
@@ -330,7 +332,7 @@ The format is detected automatically from the file extension.
 
 ### `.glb` / `.gltf` — glTF 2.0
 
-- Export a self-contained model with embedded buffers and PNG or JPEG base-color images.
+- Keep GLB models self-contained. A `.gltf` can also reference [relative .bin buffers and PNG or JPEG base-color images](COOKING.md#model-dependencies) in the same mod.
 - The importer traverses the default scene (or the first scene if none is designated). Set the mesh renderer's `scene` field to select a glTF scene by name.
 - Node matrices compose through the hierarchy. Mesh instances preserve their placement, including reflections. Triangle lists, strips and fans support indexed and non-indexed geometry.
 - Each primitive retains its material. The starter shaders combine the embedded base-color texture, linear base-color factor and `COLOR_0`. The importer uses the material's UV set and wrap modes, respects double-sided materials and generates flat normals where needed.
@@ -417,9 +419,9 @@ fn vs_main(in: VertexInput) -> VertexOutput {
 
 ## Limitations
 
-- **No custom bind groups** beyond group 2. There are no per-entity uniforms, no
-  time uniform, and no material parameters accessible from WGSL. Workarounds: bake
-  constants into the shader source; use the texture to carry parameter data.
+- **No custom bind groups** beyond group 2. There are no per-entity uniforms or
+  time uniform. [Layered materials](COOKING.md#layered-materials) provide one
+  `vec4f` of parameters per surface through `weMaterials`.
 - The legacy uniform provides four directional and eight point lights. The
   [clustered iterator](LIGHTING.md#custom-materials) considers up to 1,024
   visible point and spot lights per view. Overflow is visible in the profiler.

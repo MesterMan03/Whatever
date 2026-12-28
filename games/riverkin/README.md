@@ -1,5 +1,7 @@
 # Riverkin
 
+The ground samples a standalone valley image. Other sprites share padded pages built from individual PNGs. See [the recipe](mods/core/assets/cook.toml) and [instanced settler shader](mods/core/assets/settler.wgsl).
+
 Start with an empty square kilometre of grassland and ten rivers. Try to get a settlement through its first freezing night. You control what appears in the valley. The settlers decide where to go and what to do.
 
 Build and run from the repository root on Windows.

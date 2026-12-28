@@ -1,5 +1,7 @@
 # Lane Duel
 
+The client packs the source sprites into a shared page at startup. Edit a PNG under [assets](mods/core/assets) and restart. The server skips this work.
+
 Two ships face each other across five lanes. Move into the opponent’s lane and fire to score a point. Both ships can dodge. The server assigns seats, limits movement and firing rates, resolves hits, and sends the same beam and score to both clients. A new pairing starts at 0–0.
 
 | Action | Keyboard | Xbox |

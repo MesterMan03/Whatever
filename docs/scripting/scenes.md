@@ -169,6 +169,7 @@ const entity = Scene.spawnSprite(
 
 `Scene.listMeshes("demo://models")` recursively lists full, sorted VFS paths to
 `.glb`, `.gltf`, `.obj` and `.json` candidates under a folder of the calling mod.
+For split glTF files, keep [external buffers and base-colour images](../COOKING.md#model-dependencies) in their relative locations.
 Listing checks extensions only. A single query is limited to 4,096 names and 512 KiB
 of path strings. Use narrower folders for larger libraries.
 

@@ -174,9 +174,14 @@ fn asset(items: &mut archive::Shaders, original: &str) -> Result<()> {
 fn material(items: &mut archive::Shaders, original: &str, instanced: bool) -> Result<()> {
     let vertex = if instanced { "vs_instanced" } else { "vs_main" };
     let src = MaterialSource::new(original, instanced);
+    let material: &[Binding] = if super::materials::uses_array(original.as_bytes()) {
+        &[Resource, Sampler, Resource, Uniform]
+    } else {
+        &[Resource, Sampler]
+    };
     let mut groups: Vec<&[Binding]> = vec![
         &[Uniform],
-        &[Resource, Sampler],
+        material,
         &[
             Uniform, Resource, Resource, Resource, Resource, Sampler, Uniform,
         ],

@@ -128,9 +128,48 @@ struct AssetChecks<'a> {
     owner: &'a ModManifest,
     vfs: &'a dyn Vfs,
     checked: std::collections::HashSet<String>,
+    shaders: BTreeMap<String, (bool, bool)>,
+    native_checked: bool,
 }
 
 impl AssetChecks<'_> {
+    fn binding(&mut self, kind: &str, data: &Value) -> anyhow::Result<()> {
+        // Headless registries never plan rendering work.
+        if self.vfs.cooking().is_none()
+            || !matches!(kind, "core:mesh_renderer" | "core:sprite_renderer")
+        {
+            return Ok(());
+        }
+        let Some(shader) = data["shader"].as_str().filter(|s| !s.is_empty()) else {
+            return Ok(());
+        };
+        let (array, atlas) = if let Some(&flags) = self.shaders.get(shader) {
+            flags
+        } else {
+            let bytes = self
+                .vfs
+                .read(&VfsPath::parse(shader).context("invalid shader path")?)?;
+            let flags = (
+                crate::cooking::uses_array(&bytes),
+                crate::cooking::uses_atlas(&bytes),
+            );
+            self.shaders.insert(shader.into(), flags);
+            flags
+        };
+        let texture = data["texture"].as_str();
+        if kind == "core:mesh_renderer" {
+            ensure!(!atlas, "shader '{shader}' is marked for sprite atlases");
+            ensure!(
+                !array || data["cameraFeed"].is_null(),
+                "camera feeds require a 2D material"
+            );
+            crate::cooking::resolve_material(self.vfs, texture, shader, array)?;
+        } else {
+            crate::cooking::validate_sprite(self.vfs, texture, shader, array)?;
+        }
+        Ok(())
+    }
+
     fn validate(&mut self, value: &str) -> anyhow::Result<()> {
         if !self.checked.contains(value) {
             validate_asset(self.owner, value, self.vfs)?;
@@ -194,6 +233,19 @@ pub fn validate_references(
     vfs: &dyn Vfs,
     definitions: &BTreeMap<String, ComponentDefinition>,
 ) -> anyhow::Result<()> {
+    validate_fields(scene, owner, vfs, definitions, false)
+}
+
+// Prepared scene documents are immutable and their native references were
+// checked against this registry at startup. Script-defined asset fields still
+// require the component schemas registered by the current world.
+pub(super) fn validate_fields(
+    scene: &SceneDocument,
+    owner: &ModManifest,
+    vfs: &dyn Vfs,
+    definitions: &BTreeMap<String, ComponentDefinition>,
+    native_checked: bool,
+) -> anyhow::Result<()> {
     fn walk(
         entities: &[SceneEntity],
         owner: &ModManifest,
@@ -222,6 +274,9 @@ pub fn validate_references(
                             )?;
                         }
                     }
+                    if assets.native_checked {
+                        return Ok(());
+                    }
                     let fields = native_assets(kind);
                     for field in fields {
                         if let Some(path) = data[*field].as_str() {
@@ -230,7 +285,7 @@ pub fn validate_references(
                                 .with_context(|| format!("field '{field}'"))?;
                         }
                     }
-                    Ok(())
+                    assets.binding(kind, data)
                 })();
                 check.with_context(|| {
                     format!(
@@ -247,6 +302,8 @@ pub fn validate_references(
         owner,
         vfs,
         checked: Default::default(),
+        shaders: Default::default(),
+        native_checked,
     };
     walk(&scene.entities, owner, &mut assets, definitions)
 }

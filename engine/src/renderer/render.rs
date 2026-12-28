@@ -103,7 +103,19 @@ impl MaterialSource {
         }
         if instanced {
             code.push('\n');
-            code.push_str(include_str!("instance.wgsl"));
+            let template = include_str!("instance.wgsl");
+            if super::materials::uses_atlas(original.as_bytes()) {
+                code.push_str(
+                    &template
+                        .replace("/*atlas_parameter*/", ", @location(7) weRect: vec4f")
+                        .replace(
+                            "/*atlas_uv*/",
+                            "world.tex_coords = weRect.xy + local.tex_coords * weRect.zw;",
+                        ),
+                );
+            } else {
+                code.push_str(template);
+            }
         }
         Self {
             kind,
@@ -316,9 +328,13 @@ impl MaterialCompiler {
                 source: wgpu::ShaderSource::Wgsl(src.into()),
             });
 
+        let array_layout = super::materials::uses_array(original.as_bytes())
+            .then(|| super::materials::layout(&self.device));
         let mut groups = vec![
             &self.camera_bind_group_layout,
-            &self.texture_bind_group_layout,
+            array_layout
+                .as_ref()
+                .unwrap_or(&self.texture_bind_group_layout),
             &self.lighting_bind_group_layout,
         ];
         if glass {
@@ -1671,6 +1687,29 @@ mod tests {
                     instanced
                 );
             }
+        }
+    }
+
+    #[test]
+    fn instanced_sprite_uv_and_layered_mesh_variants_validate() {
+        use wgpu::naga::{
+            front::wgsl,
+            valid::{Capabilities, ValidationFlags, Validator},
+        };
+        let sprite = format!(
+            "// whatever:instanced\n// whatever:sprite-atlas\n{}",
+            super::BASIC_REFLECTION
+        );
+        let mesh=format!("// whatever:instanced\n// whatever:materials\n{}",super::BASIC_REFLECTION
+            .lines().filter(|line|!line.starts_with("@group(1)")).collect::<Vec<_>>().join("\n")
+            .replace("textureSample(paint,paint_sampler,v.uv)", "textureSample(weSurfaces,weSurfaceSampler,v.uv,weLayer(v.tint.r))*weMaterials[0]"));
+        for (src, rect) in [(&sprite, true), (&mesh, false)] {
+            let material = super::MaterialSource::new(src, true);
+            assert_eq!(material.code.contains("@location(7) weRect"), rect);
+            let module = wgsl::parse_str(&material.code).expect("cooked WGSL");
+            Validator::new(ValidationFlags::all(), Capabilities::empty())
+                .validate(&module)
+                .expect("valid cooked ABI");
         }
     }
 

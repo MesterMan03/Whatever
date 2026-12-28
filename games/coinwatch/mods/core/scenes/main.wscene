@@ -158,7 +158,7 @@
         "core:mesh_renderer": {
           "mesh": "core://libraries/whatever_starter/meshes/cube.obj",
           "shader": "core://libraries/whatever_starter/shaders/mesh_lit.wgsl",
-          "texture": "core://libraries/whatever_starter/textures/grass_tile.png"
+          "texture": "core://grass.wmat"
         },
         "core:rigid_body": {
           "type": "fixed",

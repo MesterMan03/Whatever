@@ -57,6 +57,7 @@ pub(super) fn kind(name: &str) -> (&'static str, egui::Color32) {
         .to_ascii_lowercase()
         .as_str()
     {
+        "wmat" => ("MATERIAL", [224, 172, 102]),
         "wgsl" => ("SHADER", [177, 135, 235]),
         "ttf" | "otf" => ("Aa", [229, 177, 117]),
         "json" => ("JSON", [231, 191, 98]),
@@ -544,6 +545,7 @@ impl Editor {
                                                     | "cjs"
                                                     | "json"
                                                     | "toml"
+                                                    | "wmat"
                                                     | "wgsl"
                                                     | "glsl"
                                                     | "txt"

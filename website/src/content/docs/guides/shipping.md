@@ -38,6 +38,15 @@ wmod package ./hello-game --output ./Hello-Game-build
 
 Override the saved runtime for a single build with `--script-vm wasm` or `--script-vm jsc-trusted`. From a source checkout, use `cargo run -p wmod -- package ...`.
 
+## Include prepared assets
+
+Run `wmod cook ./hello-game --verify` to test the source assets before export.
+For native games, **Include cooked assets** in Studio or `--pre-cook` on
+`wmod package` can reduce first-launch work. The extra files increase download
+size. Test the export with a fresh profile and compare startup time and package
+size. See [verification and distribution](/reference/cooking/#verification-and-distribution)
+and [WPAK content](/reference/packing/) for details.
+
 ## Share the whole output
 
 The output contains a branded launcher at the root, `bin/` with the native player and shared libraries, a project manifest, and mod sources and assets. Keep the whole folder together. Each private library ships once. The game resolves its data beside the installation.

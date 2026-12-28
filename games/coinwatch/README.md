@@ -1,5 +1,9 @@
 # Coinwatch
 
+The arena floor uses a [material](mods/core/assets/grass.wmat) with repeating,
+mipmapped grass. Replacing the starter library's `grass_tile.png` keeps the
+sampler and texture settings and updates the next time the game starts.
+
 Session fields reference `RunSession` components directly. The Inspector filters compatible
 targets, and gameplay callbacks invoke the linked session behavior. Coinwatch
 works with QuickJS Wasm and the trusted JavaScriptCore backend.

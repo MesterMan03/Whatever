@@ -35,6 +35,10 @@ pub struct GpuLightingData {
 /// Keep the first line available for the independent instancing opt-in.
 pub fn expand_shader(source: &str) -> std::borrow::Cow<'_, str> {
     let mut expanded = std::borrow::Cow::Borrowed(source);
+    if super::materials::uses_array(source.as_bytes()) {
+        expanded.to_mut().push('\n');
+        expanded.to_mut().push_str(include_str!("materials.wgsl"));
+    }
     if source
         .lines()
         .take(8)

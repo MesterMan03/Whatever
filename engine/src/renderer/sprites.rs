@@ -25,6 +25,7 @@ pub(super) struct Draw<'a> {
     pub material: &'a wgpu::BindGroup,
     mode: Mode,
     pose: &'a Transform,
+    uv_rect: [f32; 4],
     pub offset: u64,
     pub range: Range<u32>,
 }
@@ -58,6 +59,11 @@ impl Stream {
                     .unwrap_or(&quad.bind_group),
                 mode: quad.mode,
                 pose: &quad.transform,
+                uv_rect: if quad.feed_material.is_some() || surfaces.material(id).is_some() {
+                    [0., 0., 1., 1.]
+                } else {
+                    quad.uv_rect
+                },
                 offset: 0,
                 range: 0..1,
             })
@@ -88,12 +94,19 @@ impl Stream {
         self.transforms.clear();
         for draw in &mut draws {
             if draw.instanced() {
-                self.transforms.push(Instance::from(draw.pose));
+                let mut instance = Instance::from(draw.pose);
+                instance.data = draw.uv_rect;
+                self.transforms.push(instance);
                 let end = u32::try_from(self.transforms.len())?;
                 draw.range = end - 1..end;
             } else {
                 draw.offset = std::mem::size_of_val(self.quads.as_slice()) as u64;
-                self.quads.push(build_vertices(draw.pose));
+                let mut vertices = build_vertices(draw.pose);
+                let [x, y, w, h] = draw.uv_rect;
+                for v in &mut vertices {
+                    v.tex_coords = [x + w * v.tex_coords[0], y + h * v.tex_coords[1]];
+                }
+                self.quads.push(vertices);
             }
         }
         draws.dedup_by(|next, first| {

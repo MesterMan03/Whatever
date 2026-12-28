@@ -2,13 +2,17 @@ mod camera;
 mod camera_pass;
 mod clusters;
 mod context;
+mod cooked_mesh;
 mod gpu;
 pub(crate) mod graphics;
 mod instancing;
 mod lighting;
+mod materials;
 mod mesh;
 pub(crate) mod mesh_info;
 mod model;
+mod model_inputs;
+pub(crate) use model_inputs::relative as model_dependency;
 #[cfg(not(target_arch = "wasm32"))]
 mod opening;
 mod planar;
@@ -34,6 +38,7 @@ pub use clusters::{FrameLights, LIGHT_LIMIT, LightStats, LocalLight};
 pub use context::AcquiredFrame;
 pub use context::WgpuContext;
 pub use lighting::{GpuDirectionalLight, GpuLightingData, GpuPointLight, expand_shader};
+pub(crate) use mesh::render_mesh;
 pub use mesh::{
     CpuMesh, MeshMaterial, MeshPrimitive, ModelNode, load_mesh_from_vfs, load_mesh_scene,
 };

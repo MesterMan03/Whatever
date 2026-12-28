@@ -512,6 +512,7 @@ pub(super) fn methods(ui: &mut egui::Ui, file: &Asset) -> Option<&'static str> {
         || matches!(
             ext,
             "wgsl"
+                | "wmat"
                 | "txt"
                 | "csv"
                 | "obj"
@@ -1009,6 +1010,7 @@ impl Editor {
                 | "toml"
                 | "txt"
                 | "wgsl"
+                | "wmat"
                 | "wproject"
                 | "md"
                 | "csv"

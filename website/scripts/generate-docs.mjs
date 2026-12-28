@@ -12,6 +12,9 @@ const read = (name) => readFile(path.join(root, name), "utf8").then((s) => s.rep
 const scripting = await scriptingSources(root);
 const docRoutes = new Map([
   ["docs/ASSETS.md", "reference/assets/"],
+  ["docs/COOKING.md", "reference/cooking/"],
+  ["docs/MODDING.md", "reference/modding/"],
+  ["docs/PACKING.md", "reference/packing/"],
   ["docs/EDITOR.md", "reference/editor/"],
   ["docs/WEB.md", "reference/web/"],
   ["docs/PROFILING.md", "reference/profiling/"],
@@ -46,7 +49,8 @@ async function page(route, title, body, source, order) {
 
 let order = 0;
 for (const [source, route] of docRoutes) {
-  const markdown = await read(source);
+  // The packing fixture uses a base64 fence for the native interoperability test.
+  const markdown = (await read(source)).replace(/^```base64$/gm, "```text");
   const title = markdown.match(/^# (.+)$/m)?.[1];
   if (!title) throw new Error(`Missing title in ${source}`);
   const position = scripting.has(source) ? ++order : undefined;

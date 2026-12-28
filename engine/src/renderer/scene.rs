@@ -1,9 +1,9 @@
 use super::instancing::Mode;
-use super::mesh::load_mesh_scene;
-use super::planar;
+use super::mesh::render_mesh;
 use super::skinning::gpu;
 use super::texture::{GpuTexture, load_from_vfs, upload_rgba};
 use super::visibility::{self, Bounds};
+use super::{materials, planar};
 use crate::ecs::{MeshRenderer, SpriteRenderer, Transform, ViewVisibility};
 use crate::vfs::{Vfs, VfsPath};
 use bytemuck::{Pod, Zeroable};
@@ -45,6 +45,7 @@ pub struct TexturedQuad {
 }
 
 pub struct SpriteDrawable {
+    pub(super) uv_rect: [f32; 4],
     pub(super) feed: Option<String>,
     pub(super) feed_material: Option<wgpu::BindGroup>,
     pub(super) visibility: ViewVisibility,
@@ -83,6 +84,7 @@ fn caster_stamp(casts: bool) -> u64 {
 }
 
 pub struct MeshDrawable {
+    pub(super) array: Option<Arc<materials::Array>>,
     pub(super) instance_data: [f32; 4],
     pub(super) reflection: planar::Kind,
     pub(super) receiver: Option<Box<planar::Receiver>>,
@@ -151,6 +153,7 @@ pub struct MeshBatch {
 }
 
 struct CachedMesh {
+    names: Vec<Option<String>>,
     bind_pose: Option<gpu::Input>,
     geometry: Arc<planar::Source>,
     bounds: Option<Bounds>,
@@ -161,7 +164,19 @@ struct CachedMesh {
     materials: Arc<[wgpu::BindGroup]>,
 }
 
+#[derive(Clone, Copy)]
+struct ShaderFlags {
+    mode: Mode,
+    cull: bool,
+    reflection: planar::Kind,
+    atlas: bool,
+    array: bool,
+}
+
+type MeshKey = (String, Option<String>, Option<String>);
+
 pub struct Scene {
+    cooked: materials::Resources,
     deformation: Option<gpu::Pipeline>,
     // Shader variants only change when drawables enter, leave or switch
     // visibility. The sample count and active feeds still vary at draw time.
@@ -173,11 +188,11 @@ pub struct Scene {
     /// Entity index → GPU mesh resources.
     pub entity_meshes: HashMap<u32, MeshDrawable>,
     /// VFS path → parsed CPU-side mesh (avoids re-parsing on every transform change).
-    mesh_cpu_cache: HashMap<(String, Option<String>), CachedMesh>,
+    mesh_cpu_cache: HashMap<MeshKey, CachedMesh>,
     mesh_uploads: wgpu::util::StagingBelt,
     // Identical overrides must bind the same material to share a draw.
     overrides: HashMap<String, std::sync::Weak<wgpu::BindGroup>>,
-    modes: HashMap<String, (Mode, bool, planar::Kind)>,
+    modes: HashMap<String, ShaderFlags>,
     allow_culling: bool,
     allow_instancing: bool,
 }
@@ -210,6 +225,7 @@ impl Scene {
             entity_sprites: HashMap::new(),
             entity_meshes: HashMap::new(),
             mesh_cpu_cache: HashMap::new(),
+            cooked: Default::default(),
             overrides: HashMap::new(),
             modes: HashMap::new(),
             allow_culling: std::env::var_os("WHATEVER_DISABLE_FRUSTUM_CULLING").is_none(),
@@ -218,11 +234,7 @@ impl Scene {
         }
     }
 
-    fn shader_flags(
-        &mut self,
-        vfs: &dyn Vfs,
-        shader: &str,
-    ) -> anyhow::Result<(Mode, bool, planar::Kind)> {
+    fn shader_flags(&mut self, vfs: &dyn Vfs, shader: &str) -> anyhow::Result<ShaderFlags> {
         if let Some(flags) = self.modes.get(shader) {
             return Ok(*flags);
         }
@@ -233,11 +245,13 @@ impl Scene {
         } else {
             Mode::Cpu
         };
-        let flags = (
+        let flags = ShaderFlags {
             mode,
-            self.allow_culling && visibility::enabled(&src),
-            planar::Kind::from_source(&src),
-        );
+            cull: self.allow_culling && visibility::enabled(&src),
+            reflection: planar::Kind::from_source(&src),
+            atlas: materials::uses_atlas(&src),
+            array: materials::uses_array(&src),
+        };
         self.modes.insert(shader.to_owned(), flags);
         Ok(flags)
     }
@@ -268,8 +282,24 @@ impl Scene {
             quad.bounds = sprite_bounds(transform, quad.cull || quad.feed.is_some());
             return Ok(());
         }
-        let (mode, cull, _) = self.shader_flags(vfs, &sprite.shader)?;
-        let bind_group = if let Some(binding) = self
+        let ShaderFlags {
+            mode,
+            cull,
+            atlas,
+            array,
+            ..
+        } = self.shader_flags(vfs, &sprite.shader)?;
+        crate::cooking::validate_sprite(vfs, Some(&sprite.texture), &sprite.shader, array)?;
+        let region = if atlas {
+            self.cooked.sprite(&ctx, vfs, &sprite.texture)?
+        } else {
+            None
+        };
+        let mut uv_rect = [0., 0., 1., 1.];
+        let bind_group = if let Some((binding, uv)) = region {
+            uv_rect = uv;
+            binding
+        } else if let Some(binding) = self
             .overrides
             .get(&sprite.texture)
             .and_then(std::sync::Weak::upgrade)
@@ -285,6 +315,7 @@ impl Scene {
         self.entity_sprites.insert(
             entity_idx,
             SpriteDrawable {
+                uv_rect,
                 feed: sprite.camera_feed.clone(),
                 feed_material: None,
                 visibility: sprite.visibility,
@@ -321,7 +352,18 @@ impl Scene {
             mesh_renderer,
         } = target;
 
-        let (mode, culling, reflection) = self.shader_flags(vfs, &mesh_renderer.shader)?;
+        let ShaderFlags {
+            mode,
+            cull: culling,
+            reflection,
+            array,
+            atlas,
+        } = self.shader_flags(vfs, &mesh_renderer.shader)?;
+        anyhow::ensure!(!atlas, "sprite atlas directive used on a mesh");
+        anyhow::ensure!(
+            !array || mesh_renderer.camera_feed.is_none(),
+            "camera feeds require a 2D material"
+        );
         let mirrored = transform.scale.iter().product::<f32>() < 0.0;
         let casts = mesh_renderer.cast_shadows && mesh_renderer.visibility == ViewVisibility::Both;
         if let Some(drawable) = self.entity_meshes.get_mut(&entity_idx)
@@ -349,7 +391,15 @@ impl Scene {
             if let (Some(old), Some(new)) = (&drawable.inline, &mesh_renderer.geometry)
                 && !Arc::ptr_eq(old, new)
             {
-                drawable.source = Arc::new(super::mesh::inline_vertices(new));
+                let mut vertices = super::mesh::inline_vertices(new);
+                if array {
+                    // Inline geometry supplies positions/UVs/normals only. Preserve
+                    // the layer chosen for this same material on the first frame.
+                    for (dst, src) in vertices.iter_mut().zip(drawable.source.iter()) {
+                        dst.color = src.color;
+                    }
+                }
+                drawable.source = Arc::new(vertices);
                 drawable.geometry = Arc::new(planar::Source::new(new.indices.clone(), Vec::new()));
                 drawable.inline = Some(new.clone());
                 drawable.source_bounds = Bounds::from_vertices(&drawable.source);
@@ -389,13 +439,28 @@ impl Scene {
 
         // Procedural objects have an entity lifetime. Never put successive edits
         // into the VFS asset cache or alias two objects that share a fallback.
-        let key = (mesh_renderer.mesh.clone(), mesh_renderer.scene.clone());
+        let material = materials::resolve(
+            vfs,
+            mesh_renderer.texture.as_deref(),
+            &mesh_renderer.shader,
+            array,
+        )?;
+        // Arrays may encode glTF slot indices and merge compatible batches.
+        // Ordinary image and slot swaps share the original geometry buffers.
+        let variant = material
+            .filter(|m| m.array())
+            .and(mesh_renderer.texture.clone());
+        let key = (
+            mesh_renderer.mesh.clone(),
+            mesh_renderer.scene.clone(),
+            variant,
+        );
         let mut transient = None;
         if mesh_renderer.geometry.is_some() || !self.mesh_cpu_cache.contains_key(&key) {
-            let cpu = if let Some(data) = &mesh_renderer.geometry {
+            let mut cpu = if let Some(data) = &mesh_renderer.geometry {
                 super::mesh::CpuMesh::inline(data)?
             } else {
-                load_mesh_scene(vfs, &mesh_renderer.mesh, mesh_renderer.scene.as_deref())
+                render_mesh(vfs, &mesh_renderer.mesh, mesh_renderer.scene.as_deref())
                     .map_err(|e| anyhow::anyhow!("load mesh '{}': {e:#}", mesh_renderer.mesh))?
             };
             let limit = device.limits().max_buffer_size;
@@ -405,7 +470,9 @@ impl Scene {
                 "model geometry exceeds device buffer limit"
             );
             let mut materials = Vec::new();
-            for m in &cpu.materials {
+            // Array draws (including their basic reflection) never bind the
+            // model's separate base-color images. Avoid one GPU allocation per slot.
+            for m in cpu.materials.iter().filter(|_| !array) {
                 let (width, height) = m.color.dimensions();
                 anyhow::ensure!(
                     width.max(height) <= device.limits().max_texture_dimension_2d,
@@ -422,16 +489,12 @@ impl Scene {
                 );
                 materials.push(texture.bind_group(device, bgl));
             }
-            let batches = cpu
-                .primitives
-                .iter()
-                .map(|p| MeshBatch {
-                    indices: p.indices.clone(),
-                    material: p.material,
-                    back_cull: !cpu.materials[p.material].double_sided,
-                })
-                .collect();
+            if let Some(mat) = material {
+                materials::map_layers(&mut cpu, mat)?;
+            }
+            let batches = materials::batches(&cpu, array);
             let entry = CachedMesh {
+                names: cpu.materials.iter().map(|m| m.name.clone()).collect(),
                 bind_pose: None,
                 bounds: Bounds::from_vertices(&cpu.vertices),
                 vertices: Arc::new(cpu.vertices),
@@ -507,7 +570,18 @@ impl Scene {
                 })
             })
             .clone();
-        let texture_override = if let Some(path) = &mesh_renderer.texture {
+        let mut bindings = cached.materials.clone();
+        let mut array_binding = None;
+        let texture_override = if let (Some(mat), Some(path)) = (material, &mesh_renderer.texture) {
+            if mat.array() {
+                array_binding = Some(self.cooked.array(&ctx, vfs, path, mat)?);
+            } else {
+                bindings =
+                    self.cooked
+                        .slots(&ctx, vfs, path, mat, &cached.names, &cached.materials)?;
+            }
+            None
+        } else if let Some(path) = &mesh_renderer.texture {
             if let Some(binding) = self.overrides.get(path).and_then(std::sync::Weak::upgrade) {
                 Some(binding)
             } else {
@@ -571,7 +645,8 @@ impl Scene {
                 vertex_buffer,
                 index_buffer,
                 batches: cached.batches.clone(),
-                materials: cached.materials.clone(),
+                array: array_binding,
+                materials: bindings,
                 texture_override,
                 panel_material: None,
                 feed: mesh_renderer.camera_feed.clone(),

@@ -132,6 +132,55 @@ pub struct Image {
     pub history: bool,
 }
 impl Image {
+    /// Match the existing mip-major Graphics upload contract without exposing
+    /// any host paths or relaxing the owner-only file rule for raw GPU reads.
+    pub(super) fn load_material(
+        &self,
+        vfs: &dyn crate::vfs::Vfs,
+        owner: &str,
+        uri: &str,
+    ) -> Result<Vec<u8>> {
+        use crate::cooking::Color;
+        self.bytes()?;
+        let assets = vfs.cooking().context("missing material registry")?;
+        let mat = assets
+            .materials
+            .get(uri)
+            .with_context(|| format!("unknown material {uri}"))?;
+        ensure!(
+            (mat.grid.is_some() && self.layers == 1)
+                || (mat.array() && mat.layers.len() == self.layers as usize),
+            "material layer count mismatch"
+        );
+        let recipe = mat.settings;
+        let format = match recipe.color {
+            Color::Srgb => Format::Rgba8UnormSrgb,
+            Color::Linear => Format::Rgba8Unorm,
+        };
+        ensure!(
+            self.format == format,
+            "material color space or format mismatch"
+        );
+        let [w, h] = if let Some(grid) = &mat.grid {
+            grid.size()?
+        } else {
+            recipe.size.context("array material requires dimensions")?
+        };
+        let levels = if recipe.mipmaps {
+            w.max(h).ilog2() + 1
+        } else {
+            1
+        };
+        let first = levels
+            .checked_sub(self.mip_levels)
+            .context("missing material mip levels")?;
+        ensure!(
+            (w >> first).max(1) == self.width && (h >> first).max(1) == self.height,
+            "material dimensions or mip count mismatch"
+        );
+        assets.material_bytes(vfs, uri, Some(owner), first)
+    }
+
     pub fn bpp(&self) -> u32 {
         match self.format {
             Format::R8Unorm => 1,

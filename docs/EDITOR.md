@@ -1,5 +1,7 @@
 # Editor, projects and deployment
 
+Pick a `.wmat` or an image under **Material or texture** on a mesh renderer. Studio opens material recipes as text and refreshes the preview after disk changes. **Build → Include cooked assets** adds a reusable native cache to unencrypted exports. See [Runtime asset cooking](COOKING.md).
+
 Use **Hide UI** in the viewport toolbar to hide game screen panels while
 inspecting a scene. Click again to restore them. This setting belongs to
 the editor session and leaves the scene, player window and gizmos intact.
@@ -628,7 +630,7 @@ The repository's test project lives in `games/test`; `cargo run` selects it by
 default in source builds. Open it with `cargo run -p whatever-editor -- games/test`.
 The engine's project-independent minimal core template lives in `engine/resources/core`; its editor starter asset library lives in `engine/resources/starter`.
 
-Assets and Log share one resizable panel height and padded headers. Assets displays scenes, scripts, ordinary assets and mod configuration in one folder browser, including empty folders. Create adds folders/scripts/scenes; the context menu moves, renames or deletes files and folders. Operations stay within their owning mod and run in the background. Moves update authored scene VFS references and manifest script/initial-scene entry points, preserve edited files and reject collisions; JS/TS imports and string literals need manual updates. Deletion moves items into ignored local `.whatever/trash`; managed root folders and mod configuration are protected.
+Assets and Log share one resizable panel height and padded headers. Assets displays scenes, scripts, ordinary assets and mod configuration in one folder browser, including empty folders. Create adds folders/scripts/scenes; the context menu moves, renames or deletes files and folders. Operations stay within their owning mod and run in the background. Moves update authored scene and prefab references, manifest entry points, material inputs and relative glTF buffers and images. A file or folder rename also updates matching literal paths and directory prefixes in `cook.toml`. Check glob patterns after moving a file between folders. Studio preserves unrelated material comments and rejects collisions. JS/TS imports and string literals need manual updates. Deletion moves items into ignored local `.whatever/trash`; managed root folders and mod configuration are protected.
 
 Mod Settings exposes sides, direct dependencies and semver requirements, initial scene, script entries, asset root and load order. Asset/custom-component selectors respect the scene-owning mod's dependencies. Shared validation checks authored scene references on save, runtime load and packaging, including schema-defined nested asset fields. Build exclusions cannot remove a dependency of any included mod; the settings UI explains which mods require it. Raw TOML remains available for advanced configuration.
 

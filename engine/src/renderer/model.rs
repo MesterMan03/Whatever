@@ -13,8 +13,49 @@ mod tests;
 /// Import the static scene into model space once. Empty nodes and primitive ranges
 /// remain addressable even though the renderer can use a single pair of buffers.
 pub(super) fn load(bytes: &[u8], scene_name: Option<&str>) -> Result<CpuMesh> {
-    let gltf::Gltf { document, blob } = gltf::Gltf::from_slice(bytes)?;
-    let buffers = gltf::import_buffers(&document, None, blob)?;
+    import(
+        gltf::Gltf::from_slice(bytes)?,
+        scene_name,
+        &Default::default(),
+    )
+}
+
+pub(super) fn import(
+    gltf: gltf::Gltf,
+    scene_name: Option<&str>,
+    external: &std::collections::BTreeMap<String, Vec<u8>>,
+) -> Result<CpuMesh> {
+    let gltf::Gltf { document, mut blob } = gltf;
+    let mut buffers = Vec::new();
+    let mut bytes = 0usize;
+    for buffer in document.buffers() {
+        let data = match buffer.source() {
+            buffer::Source::Uri(uri) if !uri.starts_with("data:") => {
+                let src = external
+                    .get(uri)
+                    .with_context(|| format!("missing glTF buffer '{uri}'"))?;
+                ensure!(
+                    src.len() >= buffer.length(),
+                    "buffer {} is too short",
+                    buffer.index()
+                );
+                ensure!(
+                    buffer.length() <= (256 << 20) - bytes,
+                    "model buffers exceed 256 MiB"
+                );
+                buffer::Data(src[..buffer.length()].to_vec())
+            }
+            source => buffer::Data::from_source_and_blob(source, None, &mut blob)?,
+        };
+        ensure!(
+            data.len() >= buffer.length(),
+            "buffer {} is too short",
+            buffer.index()
+        );
+        bytes = bytes.saturating_add(data.len());
+        ensure!(bytes <= 256 << 20, "model buffers exceed 256 MiB");
+        buffers.push(data);
+    }
     for view in document.views() {
         let end = view
             .offset()
@@ -60,6 +101,7 @@ pub(super) fn load(bytes: &[u8], scene_name: Option<&str>) -> Result<CpuMesh> {
     }
 
     let mut importer = Importer {
+        external,
         buffers: &buffers,
         mesh: CpuMesh::default(),
         materials: HashMap::new(),
@@ -141,6 +183,7 @@ pub(super) fn load(bytes: &[u8], scene_name: Option<&str>) -> Result<CpuMesh> {
 }
 
 struct Importer<'a> {
+    external: &'a std::collections::BTreeMap<String, Vec<u8>>,
     buffers: &'a [buffer::Data],
     mesh: CpuMesh,
     materials: HashMap<Option<usize>, usize>,
@@ -334,6 +377,11 @@ impl Importer<'_> {
                     &self.buffers[view.buffer().index()].0
                         [view.offset()..view.offset() + view.length()]
                 }
+                Source::Uri { uri, .. } if !uri.starts_with("data:") => self
+                    .external
+                    .get(uri)
+                    .with_context(|| format!("missing glTF base-color image '{uri}'"))?
+                    .as_slice(),
                 Source::Uri { uri, .. } => {
                     let (header, data) = uri
                         .split_once(',')
@@ -346,9 +394,8 @@ impl Importer<'_> {
                     embedded.as_slice()
                 }
             };
-            image::load_from_memory(bytes)
+            crate::cooking::Pixels::decode_image(bytes)
                 .with_context(|| format!("decoding base-color image {}", source.index()))?
-                .to_rgba8()
         } else {
             image::RgbaImage::from_pixel(1, 1, image::Rgba([255; 4]))
         };
@@ -382,6 +429,7 @@ impl Importer<'_> {
         }
         let id = self.mesh.materials.len();
         self.mesh.materials.push(MeshMaterial {
+            name: m.name().map(str::to_owned),
             color,
             double_sided: m.double_sided(),
             wrap,

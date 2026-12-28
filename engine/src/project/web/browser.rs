@@ -14,8 +14,17 @@ use std::{
 
 // Bound expanded data as well as downloaded bytes and never extract to disk.
 #[derive(Default)]
-struct WebVfs(BTreeMap<String, BTreeMap<String, Vec<u8>>>);
+struct WebVfs(
+    BTreeMap<String, BTreeMap<String, Vec<u8>>>,
+    Option<crate::cooking::Assets>,
+);
 impl Vfs for WebVfs {
+    fn cooking(&self) -> Option<&crate::cooking::Assets> {
+        self.1.as_ref()
+    }
+    fn size(&self, p: &VfsPath) -> Option<u64> {
+        Some(self.0.get(&p.mod_id)?.get(&p.path)?.len() as u64)
+    }
     fn read(&self, p: &VfsPath) -> Result<Vec<u8>, VfsError> {
         self.0
             .get(&p.mod_id)
@@ -140,6 +149,10 @@ pub(crate) async fn load_web_bundle(
         });
     }
     ensure!(registry.get("core").is_some(), "missing core mod");
+    vfs.1 = Some(crate::cooking::Assets::discover(&registry, &vfs)?);
+    if let Some(assets) = vfs.cooking() {
+        assets.startup_web(&vfs, &registry, &loading).await?;
+    }
     Ok(LoadedGame {
         services: Default::default(),
         platform: Default::default(),

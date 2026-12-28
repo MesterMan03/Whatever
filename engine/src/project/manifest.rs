@@ -226,6 +226,8 @@ pub struct BuildSettings {
     pub packed: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub encrypt_packs: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub pre_cook: bool,
     /// Set only on a transient build or validation request.
     #[serde(skip)]
     pub password: Option<crate::packing::PackPassword>,
@@ -570,7 +572,10 @@ impl Project {
         let mut errors = Vec::new();
         for mode in self.modes()? {
             match self.registry_with_mod(mode, user) {
-                Ok(pair) => return Ok(pair),
+                Ok((registry, mut vfs)) => {
+                    vfs.configure_cooking(&registry, &self.game, self.path.parent());
+                    return Ok((registry, vfs));
+                }
                 Err(e) => errors.push(format!("{mode}: {e:#}")),
             }
         }

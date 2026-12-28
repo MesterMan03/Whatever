@@ -6,6 +6,7 @@ use std::io::Write;
 use std::sync::{Arc, Mutex};
 
 pub struct LayeredVfs {
+    pub(crate) cooking: Option<crate::cooking::Assets>,
     modified: HashMap<String, Vec<u8>>,
     layers: Vec<Box<dyn Vfs>>,
     overrides: HashMap<String, VfsPath>,
@@ -18,6 +19,7 @@ pub struct LayeredVfs {
 impl LayeredVfs {
     pub fn new() -> Self {
         LayeredVfs {
+            cooking: None,
             modified: HashMap::new(),
             layers: Vec::new(),
             overrides: HashMap::new(),
@@ -61,6 +63,20 @@ impl LayeredVfs {
         self.overrides.insert(from.as_string(), to);
     }
 
+    fn source<'a>(&'a self, path: &'a VfsPath) -> Option<(&'a dyn Vfs, &'a VfsPath)> {
+        let key = path.as_string();
+        if self.override_dests.contains(&key) || self.modified.contains_key(&key) {
+            return None;
+        }
+        let resolved = self.overrides.get(&key).unwrap_or(path);
+        let layer = self
+            .layers
+            .iter()
+            .rev()
+            .find(|layer| layer.exists(resolved))?;
+        Some((layer.as_ref(), resolved))
+    }
+
     fn vfs_log(&self, msg: &str) {
         if !self.switches.vfs() {
             return;
@@ -79,6 +95,23 @@ impl LayeredVfs {
 }
 
 impl Vfs for LayeredVfs {
+    fn cooking(&self) -> Option<&crate::cooking::Assets> {
+        self.cooking.as_ref()
+    }
+
+    fn fingerprint(&self, path: &VfsPath) -> Option<[u8; 32]> {
+        let (layer, resolved) = self.source(path)?;
+        layer.fingerprint(resolved)
+    }
+
+    fn size(&self, path: &VfsPath) -> Option<u64> {
+        if let Some(data) = self.modified.get(&path.as_string()) {
+            return Some(data.len() as u64);
+        }
+        let (layer, resolved) = self.source(path)?;
+        layer.size(resolved)
+    }
+
     fn read(&self, path: &VfsPath) -> Result<Vec<u8>, VfsError> {
         if self.override_dests.contains(&path.as_string()) {
             self.vfs_log(&format!(

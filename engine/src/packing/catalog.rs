@@ -161,6 +161,14 @@ pub(crate) fn pack_stage(project: &Project) -> Result<()> {
     let root = project.path.parent().context("project root")?;
     let dir = root.join("packs");
     fs::create_dir(&dir)?;
+    if project.build.pre_cook && !project.build.encrypt_packs {
+        let options = crate::cooking::CookOptions {
+            output: Some(dir.join("cooked")),
+            ..Default::default()
+        };
+        let report = crate::cooking::cook_project(project, &options)?;
+        tracing::info!("Exported asset cache: {report}");
+    }
     for (mod_root, _) in project.manifests()? {
         ensure!(
             mod_root.canonicalize()?.starts_with(root.canonicalize()?),

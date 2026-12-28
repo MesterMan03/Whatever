@@ -13,6 +13,14 @@ A barebones game engine where every game is just a mod. The engine owns the wind
 
 This enables the core philosophy of "you can do whatever": both developers and players are allowed to freely dissect and modify every part of the engine.
 
+## Runtime asset cooking in 0.19.1
+
+Keep sprites, models and surface images editable. The player resolves mods before
+building the resources used by each shader. Run `wmod cook . --verify --explain`
+inside a project to see what changed. The [cooking guide](docs/COOKING.md) covers
+automatic caching, `cook.toml`, named material slots, sprite atlases, mipmapped
+texture arrays and optional pre-cooked exports.
+
 ## Prerequisites
 
 | Tool | Purpose |
@@ -113,6 +121,18 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
     scene/              Versioned scene documents and atomic instantiation
       prefab.rs         Named single-root templates and independent runtime spawning
       references.rs     Scene asset ownership and direct mod dependency validation
+    cooking/            Runtime asset import and offline preparation
+      plan.rs           Rules and material validation against the resolved VFS
+      bindings.rs       Shader and renderer contracts
+      usage.rs          Static scene and prefab checks for full cooks
+      prepare.rs        Startup workers, distribution and verification
+      cache.rs          Content keys and atomic artifact storage
+      ready.rs          Bounded handoff to the renderer
+      image.rs          Texture import, mips and array uploads
+      resize.rs         Linear-light resampling with bounded temporary memory
+      scenes.rs         Immutable scene documents prepared before script startup
+      atlas.rs          Sprite page layout and padding
+      grid.rs           Fixed-cell sprite sheets
     packing/            WPAK routing, archives, build catalogs and VFS mounts
       user.rs           User mod workspaces, compatibility and WMOD packaging
     project/            Mod collections, scaffolding and managed game builds
@@ -125,6 +145,7 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
       installation.rs   Distribution paths and private native-library manifests
       branding.rs       Game icon selection and launcher branding
       files.rs          Contained file operations, reference updates and local trash
+      asset_moves.rs    Material, rule and glTF reference updates for Studio moves
       sdk.rs            Local TypeScript bindings to the installed editor SDK
       starter.rs        On-demand imports from the editor starter asset library
       library.rs        Asset library metadata, atomic imports and namespace remapping
@@ -144,6 +165,9 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
       export.rs         CSV, JSON, HTML and Perfetto writers
       viewer.html       Offline timeline and material inspector
     renderer/           wgpu, mesh inspection, camera feeds, instancing, panel surfaces and GPU timestamp queries
+      cooked_mesh.rs    Portable CPU meshes, skin data and render-only vertex optimization
+      materials.rs      Mesh texture slots, parameterized arrays and sprite pages
+      materials.wgsl    Array shader interface for group 1
       gpu.rs            Shared buffer, image, pipeline and render pass builders
       graphics.rs       Retained graphics API for mods
       graphics/         WGSL and draw validation, snapshot data, GPU residency and pass execution
@@ -176,6 +200,7 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
       camera_pass.rs    Optional camera effects after multisample resolve
       camera_pass.wgsl  Shared full-screen triangle and camera sampling helpers
       model.rs          glTF geometry, skin and base-color material import
+      model_inputs.rs   Loose glTF dependencies resolved inside the mod
       skinning.rs       Joint binding and deformation of skinned meshes
       skinning/         Shared GPU bind poses, per-instance palettes and compute deformation
       surfaces.rs       Cached render targets for panels mapped onto mesh and sprite UVs
@@ -420,6 +445,7 @@ docs/
   MODDING.md            Base and user mods, patches, mixins and packaging
   PACKING.md            Built-game archive format, routing and wmod commands
   XBOX_UWP.md           Xbox Developer Mode export, deployment and player source
+  COOKING.md            Runtime asset import, authoring, caching and pre-cooked exports
   ASSETS.md             .wasset libraries, independent prefabs and official starter content
   EXPORTS.md            Desktop player kits, Android APKs and iPhone builds
   WEB.md                Building, hosting and embedding a WebGPU game

@@ -32,7 +32,7 @@ pub(super) struct Instance {
     rotation: [f32; 4],
     position: [f32; 3],
     scale: [f32; 3],
-    data: [f32; 4],
+    pub(super) data: [f32; 4],
 }
 
 impl From<&Transform> for Instance {
@@ -72,6 +72,13 @@ pub(super) struct Draw<'a> {
 }
 impl<'a> Draw<'a> {
     pub fn material(&self) -> &'a wgpu::BindGroup {
+        if let Some(array) = &self.mesh.array {
+            return if self.shader.is_empty() {
+                &array.basic_reflection
+            } else {
+                &array.main
+            };
+        }
         self.mesh
             .feed_material
             .as_ref()

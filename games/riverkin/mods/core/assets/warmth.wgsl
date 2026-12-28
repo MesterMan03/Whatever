@@ -1,5 +1,6 @@
 // whatever:instanced
 // whatever:frustum-cull
+// whatever:sprite-atlas
 struct CameraUniform {
     view_proj: mat4x4<f32>,
 }

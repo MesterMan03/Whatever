@@ -661,7 +661,14 @@ impl Editor {
                     }
                 }
                 changed |= self.resource_field(ui, data, "shader", "Shader", &["wgsl"], false);
-                changed |= self.resource_field(ui, data, "texture", "Texture", &["png"], true);
+                changed |= self.resource_field(
+                    ui,
+                    data,
+                    "texture",
+                    "Material or texture",
+                    &["wmat", "png", "jpg", "jpeg"],
+                    true,
+                );
                 changed |= boolean(ui, data, "bakeOccluder", "Cast baked shadows", false);
                 changed |= boolean(ui, data, "castShadows", "Cast live shadows", false);
                 changed |= camera_feed(ui, data);
@@ -695,7 +702,14 @@ impl Editor {
                 }
             }
             "core:sprite_renderer" => {
-                changed |= self.resource_field(ui, data, "texture", "Texture", &["png"], false);
+                changed |= self.resource_field(
+                    ui,
+                    data,
+                    "texture",
+                    "Material or texture",
+                    &["wmat", "png", "jpg", "jpeg"],
+                    false,
+                );
                 changed |= self.resource_field(ui, data, "shader", "Shader", &["wgsl"], false);
                 changed |= camera_feed(ui, data);
             }

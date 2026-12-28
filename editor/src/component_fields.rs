@@ -174,8 +174,8 @@ impl Editor {
                     "asset",
                     "Asset",
                     &[
-                        "png", "jpg", "jpeg", "obj", "gltf", "glb", "wgsl", "ttf", "otf", "wav",
-                        "ogg", "mp3", "json",
+                        "wmat", "png", "jpg", "jpeg", "obj", "gltf", "glb", "wgsl", "ttf", "otf",
+                        "wav", "ogg", "mp3", "json",
                     ],
                     false,
                 ) {

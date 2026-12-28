@@ -1,0 +1,13 @@
+version = 1
+
+# The terrain shader transforms UVs across the whole valley.
+[[textures]]
+include = ["valley.png"]
+
+# All other sprites use regular UVs and can share a page.
+[[textures]]
+include = ["*.png"]
+strategy = "atlas"
+padding = 2
+page_size = 4096
+preload = true

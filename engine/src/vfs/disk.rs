@@ -27,6 +27,15 @@ impl DiskLayer {
 }
 
 impl Vfs for DiskLayer {
+    fn size(&self, path: &VfsPath) -> Option<u64> {
+        if path.mod_id != self.mod_id {
+            return None;
+        }
+        let relative = path.path.strip_prefix(&self.prefix)?;
+        let file = crate::sandbox::resolve_contained(&self.root, relative).ok()?;
+        Some(std::fs::metadata(file).ok()?.len())
+    }
+
     fn read(&self, path: &VfsPath) -> Result<Vec<u8>, VfsError> {
         if path.mod_id != self.mod_id {
             return Err(VfsError::NotFound(path.as_string()));

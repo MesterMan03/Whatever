@@ -279,6 +279,9 @@ pub fn discover_and_load(
     }
 
     registry.resolve_changes(vfs)?;
+    if mode == crate::runtime::RuntimeMode::Client {
+        vfs.cooking = Some(crate::cooking::Assets::discover(registry, vfs)?);
+    }
     registry.load_sdks()?;
     // Warn about dangling overrides: source asset doesn't physically exist
     for (source_str, declaring_mod) in &first_overriders {

@@ -91,7 +91,7 @@ fn editable(manifest: &ModManifest, relative: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn replace_prefix(value: &str, old: &str, new: &str) -> String {
+pub(super) fn replace_prefix(value: &str, old: &str, new: &str) -> String {
     if value == old {
         return new.into();
     }
@@ -249,6 +249,7 @@ impl Project {
                     "libraries".into(),
                 ]);
                 for folder in folders {
+                    let mount = folder.clone();
                     let folder = if folder == "." {
                         mod_root.clone()
                     } else {
@@ -262,6 +263,35 @@ impl Project {
                             .split('/')
                             .any(|part| [".git", ".whatever", "node_modules"].contains(&part))
                         {
+                            continue;
+                        }
+                        let ext = relative.rsplit('.').next().unwrap_or_default();
+                        let is_rules = mount == item.assets.root && relative == "cook.toml";
+                        if is_rules
+                            || ext.eq_ignore_ascii_case("wmat")
+                            || ext.eq_ignore_ascii_case("gltf")
+                        {
+                            let path = folder.join(&relative);
+                            if edits.iter().any(|(p, _, _)| p == &path) {
+                                continue;
+                            }
+                            let name = if mount == "." {
+                                relative
+                            } else {
+                                format!("{}/{relative}", mount.trim_end_matches('/'))
+                            };
+                            let Some(uri) = resource_uri(item, &name) else {
+                                continue;
+                            };
+                            let original = std::fs::read(&path)?;
+                            let changed =
+                                super::asset_moves::rewrite(&original, &uri, is_rules, old, new)
+                                    .with_context(|| {
+                                        format!("updating references in {}", path.display())
+                                    })?;
+                            if let Some(changed) = changed {
+                                edits.push((path, original, changed));
+                            }
                             continue;
                         }
                         if relative.ends_with(".wasset-import.json") {

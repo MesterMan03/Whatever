@@ -117,3 +117,63 @@ fn corrupt_indices_report_the_node_and_primitive() {
         "{msg}"
     );
 }
+
+#[test]
+fn cooked_named_scene_preserves_slots_hierarchy_and_joint_bindings() -> anyhow::Result<()> {
+    use crate::cooking::{Artifact, Material};
+    use crate::renderer::{
+        CpuMesh, materials,
+        skinning::{Influence, Joint, Skin},
+    };
+    let (mut doc, bin) = fixture();
+    doc["materials"][0]["name"] = json!("pine");
+    let mut mesh = load(&pack(&doc, &bin), Some("main"))?;
+    mesh.optimize()?;
+    assert_eq!(mesh.vertices.len(), 6);
+    let offset = glam::Affine3A::from_translation(glam::vec3(3., -4., 5.));
+    mesh.skins.push(Skin {
+        first: 0,
+        joints: vec![Joint {
+            name: "arm".into(),
+            offset,
+        }],
+        influences: vec![
+            Influence {
+                indices: [0; 4],
+                weights: [1., 0., 0., 0.]
+            };
+            3
+        ],
+    });
+    let bytes = mesh.encode()?.expect("portable mesh");
+    let mut cached = CpuMesh::decode(&bytes)?;
+    assert_eq!(cached.nodes[1].parent, Some(0));
+    assert_eq!(
+        cached.nodes[1].local_transform,
+        mesh.nodes[1].local_transform
+    );
+    assert_eq!(cached.materials[0].name.as_deref(), Some("pine"));
+    assert_eq!(cached.skins[0].joints[0].offset, offset);
+    assert_eq!(cached.skins[0].joints[0].name, "arm");
+    assert_eq!(cached.skins[0].influences[2].weights, [1., 0., 0., 0.]);
+    let mat: Material = toml::from_str(
+        "version=1\nlayer_channel=2\n[settings]\nsize=[4,4]\n[[layers]]\nname='birch'\ntexture='tree://a.png'\n[[layers]]\nname='pine'\ntexture='tree://b.png'\n",
+    )?;
+    assert_eq!(cached.vertices[3].color, mesh.vertices[3].color);
+    // The unnamed primitive has white vertices. Its reserved channel must
+    // resolve to layer zero unless the author supplied a valid layer ID.
+    materials::map_layers(&mut cached, &mat)?;
+    assert_eq!(cached.vertices[0].color[2], 1. / 255.);
+    assert_eq!(cached.vertices[3].color, [1., 1., 0., 1.]);
+    for v in &mut cached.vertices[3..] {
+        v.color[2] = 1. / 255.;
+    }
+    materials::map_layers(&mut cached, &mat)?;
+    assert_eq!(cached.vertices[3].color, [1., 1., 1. / 255., 1.]);
+    assert!(CpuMesh::decode(&bytes[..bytes.len() - 1]).is_err());
+    let mut bad = bytes;
+    let end = bad.len();
+    bad[end - 4..].copy_from_slice(&f32::NAN.to_le_bytes());
+    assert!(CpuMesh::decode(&bad).is_err());
+    Ok(())
+}

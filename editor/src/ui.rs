@@ -933,6 +933,13 @@ impl Editor {
                     });
         }
 
+        if target != BuildTarget::Web && !project.build.encrypt_packs {
+            changed |= ui.checkbox(&mut project.build.pre_cook, "Include cooked assets")
+                .on_hover_text("Ship a ready-to-use cache alongside editable assets. Increases download size and reduces first-launch cooking.")
+                .changed();
+        } else if project.build.pre_cook {
+            ui.weak("Web and encrypted exports omit the disk cache.");
+        }
         changed
     }
 

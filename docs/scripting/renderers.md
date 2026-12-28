@@ -11,7 +11,7 @@ Live components and mutable drafts for `editComponent("core:sprite_renderer")`.
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `texture` | `string` | — | VFS path `mod_id://path/to/texture` |
+| `texture` | `string` | — | VFS path to an image, single-texture material or [fixed grid](../COOKING.md#fixed-grids) |
 | `shader` | `string` | `"core://shaders/sprite.wgsl"` | VFS path to a WGSL shader; see the [shader reference](../SHADER.md) |
 
 | Method | Returns | Description |
@@ -77,7 +77,7 @@ Live components and mutable drafts for `editComponent("core:mesh_renderer")`. Re
 | `mesh` | `string` | `""` | VFS path to mesh file (`.json`, `.obj`, `.glb`, `.gltf`) when inline geometry is absent |
 | `geometry` | `BuiltInComponents.MeshGeometry` | omitted | Local vertices, triangle indices and optional double-sided rendering |
 | `shader` | `string` | `"core://shaders/mesh_lit.wgsl"` | VFS path to a WGSL shader |
-| `texture` | `string \| null` | `null` | Optional base-color override for every primitive. Clear to use the model's materials. |
+| `texture` | `string \| null` | `null` | Image or [material](../COOKING.md#2d-materials) path. Clear to use the model's imported materials. |
 | `scene` | `string \| null` | `null` | Named glTF scene. The default loads the asset's default scene, or its first scene. |
 
 | Method | Returns | Description |

@@ -32,6 +32,17 @@ pub enum VfsError {
 }
 
 pub trait Vfs: Send + Sync {
+    /// Resolved source files stay readable even when the renderer has a cooked view.
+    fn cooking(&self) -> Option<&crate::cooking::Assets> {
+        None
+    }
+    /// Immutable archives can identify content without decompressing the entry.
+    fn fingerprint(&self, _path: &VfsPath) -> Option<[u8; 32]> {
+        None
+    }
+    fn size(&self, _path: &VfsPath) -> Option<u64> {
+        None
+    }
     fn read(&self, path: &VfsPath) -> Result<Vec<u8>, VfsError>;
     fn exists(&self, path: &VfsPath) -> bool;
     fn list(&self, mod_id: &str, prefix: &str) -> Result<Vec<String>, VfsError>;

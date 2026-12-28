@@ -12,8 +12,11 @@ fn list_entries(folder: &std::path::Path, directories: bool) -> anyhow::Result<V
     for entry in dir {
         let entry = entry?;
         let kind = entry.file_type()?;
-        if (if directories { kind.is_dir() } else { kind.is_file() })
-            && let Ok(name) = entry.file_name().into_string()
+        if (if directories {
+            kind.is_dir()
+        } else {
+            kind.is_file()
+        }) && let Ok(name) = entry.file_name().into_string()
             && !name.contains(['\\', ':'])
         {
             files.push(name);
@@ -73,7 +76,12 @@ pub(super) fn read(game: &GameInfo, mod_id: &str, path: &str) -> anyhow::Result<
     Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
 }
 
-pub(super) fn list(game: &GameInfo, mod_id: &str, path: &str, directories: bool) -> anyhow::Result<String> {
+pub(super) fn list(
+    game: &GameInfo,
+    mod_id: &str,
+    path: &str,
+    directories: bool,
+) -> anyhow::Result<String> {
     let folder = resolve_mod_data_path(game, mod_id, path)?;
     let names = list_entries(&folder, directories)?;
     Ok(base64::engine::general_purpose::STANDARD.encode(serde_json::to_vec(&names)?))

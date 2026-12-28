@@ -11,6 +11,8 @@ use whatever_engine::project::{self, ModOptions, Project};
 const HELP: &str = "Whatever development companion\n\n\
 Usage:\n\
   wmod --version                                  Print the shared release version\n\
+  wmod cook <project> [--mod <workspace>] [--explain] [--verify] [--clean] [--preload-only] [--output <new-directory>] [--password-stdin]\n\
+  wmod cook <project> --material <mod://material.wmat> --output <new-file.bin> [--mod <workspace>]\n\
   wmod create <directory>                         Interactive mod creation\n\
   wmod mod build <directory> --output <filename.wmod>\n\
   wmod mod create <directory> --id <id> [--name <name>] [--project <project>] [--no-scripts]\n\
@@ -19,7 +21,7 @@ Usage:\n\
   wmod project check <project-or-directory>\n\
   wmod project bind-sdk <project-or-directory>\n\
   wmod project add <project-or-directory> <mod-directory>\n\
-  wmod package <project-or-directory> --output <build-directory> [--target desktop|windows|linux|macos|android|ios|xbox|web] [--sub-platform standalone|steam|microsoft-store|app-store] [--script-vm wasm|jsc-trusted] [--runtime <kit>] [--encrypt] [--password-stdin]\n\
+  wmod package <project-or-directory> --output <build-directory> [--target desktop|windows|linux|macos|android|ios|xbox|web] [--sub-platform standalone|steam|microsoft-store|app-store] [--script-vm wasm|jsc-trusted] [--runtime <kit>] [--pre-cook] [--encrypt] [--password-stdin]\n\
   wmod pak --help                                 Plan, build, inspect, verify and unpack WPAK files\n\
   wmod library pack <folder> --output <file.wasset>\n\
   wmod library inspect <file.wasset>\n\
@@ -42,7 +44,15 @@ impl Arguments {
                 ensure!(allowed.contains(&key), "unknown option --{key}");
                 let value = if matches!(
                     key,
-                    "no-scripts" | "encrypt" | "password-stdin" | "script-cache"
+                    "no-scripts"
+                        | "encrypt"
+                        | "password-stdin"
+                        | "script-cache"
+                        | "explain"
+                        | "verify"
+                        | "clean"
+                        | "preload-only"
+                        | "pre-cook"
                 ) {
                     String::new()
                 } else {
@@ -157,6 +167,82 @@ fn main() -> anyhow::Result<()> {
         ("", &args[1..])
     };
     match (action, subcommand) {
+        ("cook", "") => {
+            use std::io::Write;
+            use whatever_engine::cooking::{CookOptions, cook_project};
+            if tail.is_empty()
+                || matches!(tail, [flag] if matches!(flag.as_str(),"--help"|"-h"|"help"))
+            {
+                std::io::stdout().write_all(
+                    b"wmod cook <project> [options]
+wmod cook <project> --material <mod://material.wmat> --output <new-file.bin> [--mod <workspace>]
+
+Resolve replacements and patches, then prepare client assets. By default the
+full cook also checks scene and prefab references. Sources stay editable.
+
+  --mod <workspace>         Preview changes from this mod
+  --verify                  Read back and validate newly written objects
+  --explain                 List each product, cache result and short content key
+  --preload-only            Prepare only rules marked preload = true
+  --clean                   Evict local cook products before rebuilding
+  --output <new-directory>  Write a portable cache instead of the game cache
+  --material <uri>          Export a grid or array as raw RGBA8 in mip order
+  --password-stdin          Read an encrypted project's password from stdin
+
+Use wmod package --pre-cook to ship the cache with the source assets.
+Encrypted projects can be checked in memory only.
+",
+                )?;
+                return Ok(());
+            }
+            let args = Arguments::parse(
+                tail,
+                &[
+                    "material",
+                    "mod",
+                    "output",
+                    "explain",
+                    "verify",
+                    "clean",
+                    "preload-only",
+                    "password-stdin",
+                ],
+            )?;
+            args.count(1)?;
+            let mut project = Project::open(Path::new(args.at(0, "project")?))?;
+            let options = CookOptions {
+                output: args.options.get("output").map(PathBuf::from),
+                workspace: args.options.get("mod").map(PathBuf::from),
+                clean: args.options.contains_key("clean"),
+                explain: args.options.contains_key("explain"),
+                verify: args.options.contains_key("verify"),
+                preload_only: args.options.contains_key("preload-only"),
+            };
+            if let Some(uri) = args.options.get("material") {
+                ensure!(
+                    !options.clean && !options.explain && !options.verify && !options.preload_only,
+                    "--material accepts only --output, --mod and --password-stdin"
+                );
+                return with_unlock(&args, |password| {
+                    project.build.password = password.cloned();
+                    whatever_engine::cooking::export_material(
+                        &project,
+                        uri,
+                        Path::new(args.required("output")?),
+                        options.workspace.as_deref(),
+                    )
+                });
+            }
+            let report = with_unlock(&args, |password| {
+                project.build.password = password.cloned();
+                cook_project(&project, &options)
+            })?;
+            let mut out = std::io::stdout().lock();
+            for detail in &report.details {
+                writeln!(out, "{detail}")?;
+            }
+            writeln!(out, "{report}")?;
+        }
         ("mod", "build") => {
             let args = Arguments::parse(tail, &["output"])?;
             args.count(1)?;
@@ -312,6 +398,7 @@ fn main() -> anyhow::Result<()> {
                     "runtime",
                     "output",
                     "target",
+                    "pre-cook",
                     "sub-platform",
                     "script-vm",
                     "encrypt",
@@ -320,6 +407,7 @@ fn main() -> anyhow::Result<()> {
             )?;
             args.count(1)?;
             let mut collection = Project::open(Path::new(args.at(0, "project")?))?;
+            collection.build.pre_cook |= args.options.contains_key("pre-cook");
             if let Some(target) = args.options.get("target") {
                 collection.build.target = target.parse()?;
             }

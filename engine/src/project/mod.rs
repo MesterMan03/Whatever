@@ -2,6 +2,7 @@ mod bake;
 mod branding;
 mod deployment;
 pub(crate) use deployment::copy_tree as copy_export_tree;
+mod asset_moves;
 mod files;
 mod installation;
 pub use files::resource_uri;

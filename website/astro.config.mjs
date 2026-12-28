@@ -37,6 +37,10 @@ export default defineConfig({
         { label: "Scripting API", items: [{ autogenerate: { directory: "reference/api" } }] },
         { label: "Engine reference", items: [
           { slug: "reference/editor" },
+          { slug: "reference/modding" },
+          { slug: "reference/assets" },
+          { slug: "reference/cooking", label: "Runtime asset cooking" },
+          { slug: "reference/packing" },
           { slug: "reference/web" },
           { slug: "reference/profiling" },
           { slug: "reference/physics" },

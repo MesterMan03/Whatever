@@ -1,5 +1,7 @@
 # WPAK game content
 
+`wmod pak pack` and `wmod package` accept `--pre-cook`. The optional [cooked asset cache](COOKING.md#verification-and-distribution) lives under `packs/cooked/` next to the ordinary WPAK files. The game can regenerate it from the resolved sources. Encrypted exports omit this directory.
+
 A WPAK file stores distributed mod files. Packing changes their physical location. Mod IDs, VFS URIs, dependency order, explicit overrides and script import paths stay the same. For example, an entry owned by `core` with path `assets/meshes/bean.obj` still resolves as `core://meshes/bean.obj` when the asset root is `assets`. Scripts remain raw source and use the embedded compiler. A `.wasset` is a separate format for importing editable asset libraries.
 
 ## Export and routing

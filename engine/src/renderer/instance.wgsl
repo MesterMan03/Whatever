@@ -6,8 +6,9 @@ fn whatever_rotate(q: vec4f, v: vec3f) -> vec3f {
 
 @vertex
 fn vs_instanced(local: VertexInput, @location(4) rotation: vec4f,
-                @location(5) origin: vec3f, @location(6) scale: vec3f) -> VertexOutput {
+                @location(5) origin: vec3f, @location(6) scale: vec3f/*atlas_parameter*/) -> VertexOutput {
     var world = local;
+    /*atlas_uv*/
     world.position = origin + whatever_rotate(rotation, local.position * scale);
     world.normal = vec3f(0.0);
     if all(scale != vec3f(0.0)) {
