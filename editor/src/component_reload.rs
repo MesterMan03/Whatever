@@ -89,8 +89,11 @@ impl ComponentReload {
             match self.events.as_ref()?.try_recv() {
                 Ok(Event::Progress(generation, progress)) if generation == self.generation => {
                     self.label = progress.label;
-                    self.progress = (progress.total > 0)
-                        .then(|| progress.completed as f32 / progress.total as f32);
+                    self.progress = if progress.total > 0 {
+                        Some(progress.completed as f32 / progress.total as f32)
+                    } else {
+                        None
+                    };
                 }
                 Ok(Event::Finished(generation, result)) if generation == self.generation => {
                     self.busy = false;

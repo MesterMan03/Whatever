@@ -3,259 +3,6 @@ use anyhow::Result;
 use engine::{packing::ModProject, runtime::RuntimeMode};
 use std::{collections::BTreeMap, fs};
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use engine::project::{ModOptions, create_mod, create_project, default_core};
-
-    #[test]
-    fn visual_patches_survive_reopening_and_packaging_without_copying_the_base() -> Result<()> {
-        let dir = std::env::temp_dir().join(format!(
-            "studio-visual-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)?
-                .as_nanos()
-        ));
-        fs::create_dir(&dir)?;
-        let game = create_project(
-            &dir.join("source"),
-            "visual_game",
-            "Visual",
-            &default_core()?,
-        )?;
-        let source = dir.join("source/mods/core/scenes/main.wscene");
-        let original = fs::read(&source)?;
-        let root = dir.join("add_on");
-        ModProject::create(&root, "add_on", "Add-on", Some(&game))?;
-        fs::create_dir(root.join("scenes"))?;
-        fs::write(root.join("scenes/own.wscene"), &original)?;
-        fs::create_dir_all(root.join("assets"))?;
-        fs::copy(
-            engine::project::starter_library()?.join("meshes/cube.obj"),
-            root.join("assets/sample.obj"),
-        )?;
-        fs::create_dir_all(root.join("prefabs"))?;
-        let prefab = serde_json::json!({"version":1,"name":"Display","entity":{"name":"Display","children":[{"name":"Part"}]}});
-        fs::write(
-            root.join("prefabs/sample.wprefab"),
-            serde_json::to_vec(&prefab)?,
-        )?;
-        let mut editor = Editor::new(None, None);
-        editor.studio.root = Some(root.canonicalize()?);
-        editor.studio.target = Some(game.clone());
-        editor.refresh_workspace()?;
-        editor.reload_mod_scene()?;
-        assert!(editor.scene_readonly());
-        editor.open_local(&root, "scenes/own.wscene")?;
-        assert!(!editor.scene_readonly());
-        editor.action(Action::AddEntity)?;
-        let original_camera = (editor.target, editor.distance);
-        editor.open_local(&root, "assets/sample.obj")?;
-        assert!(editor.scene_readonly());
-        let doc = editor.document.as_ref().context("preview")?;
-        assert!(
-            doc.scene.entities[0]
-                .components
-                .contains_key("core:mesh_renderer")
-        );
-        let mut world = World::new();
-        doc.scene.instantiate(&mut world)?;
-        editor.world = world;
-        editor.viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640., 480.));
-        editor.document.as_mut().context("model")?.selected = vec![0];
-        assert!(editor.frame_group());
-        editor.open_local(&root, "prefabs/sample.wprefab")?;
-        assert_eq!(
-            editor.document.as_ref().context("prefab")?.scene.entities[0].children[0].name,
-            "Part"
-        );
-        editor.restore_preview();
-        assert_eq!((editor.target, editor.distance), original_camera);
-        assert!(editor.unsaved());
-        editor.save_scene()?;
-        assert_eq!(
-            Document::open(&root.join("scenes/own.wscene"))?
-                .scene
-                .entities
-                .len(),
-            3
-        );
-        let asset = Asset {
-            owner: "core".into(),
-            name: "scenes/main.wscene".into(),
-            target: Some("core://scenes/main.wscene".into()),
-        };
-        editor.select_asset(asset.clone(), "preview")?;
-        assert!(editor.scene_readonly());
-        editor.select_asset(asset, "json")?;
-        assert!(!editor.scene_readonly());
-        editor.select(vec![0])?;
-        editor.inspector_entity.as_mut().context("camera")?.name = "New camera".into();
-        editor.inspector_dirty = true;
-        editor.save_scene()?;
-        let name = "changes/patch/core/scenes/main.wscene";
-        assert!(fs::metadata(root.join(name))?.len() < original.len() as u64);
-        assert!(!root.join("changes/original").exists());
-        assert_eq!(fs::read(&source)?, original);
-        editor.open_local(&root, name)?;
-        assert_eq!(
-            editor.document.as_ref().context("scene")?.scene.entities[0].name,
-            "New camera"
-        );
-        let package = dir.join("add_on.wmod");
-        engine::packing::build_mod(&root, &package)?;
-        let (_, vfs) = game.editing_registry_with_mod(Some(&package))?;
-        let data = vfs.read(&engine::scene::scene_path("core://main")?)?;
-        assert_eq!(SceneDocument::parse(&data)?.entities[0].name, "New camera");
-        drop(vfs);
-        drop(editor);
-        fs::remove_dir_all(dir)?;
-        Ok(())
-    }
-
-    #[test]
-    fn studio_edits_a_packed_base_mod_without_touching_the_game() -> Result<()> {
-        let dir = std::env::temp_dir().join(format!(
-            "studio-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)?
-                .as_nanos()
-        ));
-        fs::create_dir(&dir)?;
-        let source = dir.join("source");
-        let mut game = create_project(&source, "studio_game", "Test", &default_core()?)?;
-        let base = create_mod(
-            &source.join("mods/other"),
-            &ModOptions::new("other", "Other"),
-        )?;
-        game.mods.push("mods/other".into());
-        game.save()?;
-        let greeting = source.join("mods/core/assets/greeting.txt");
-        fs::write(&greeting, "hello\nworld\n")?;
-        let key = "core://greeting.txt";
-        let edited = engine::mods::begin_change(&base, "text", key, &fs::read(&greeting)?)?;
-        fs::write(&edited, "hello\nearth\n")?;
-        let packed = dir.join("packed");
-        engine::packing::pack_project(&game, &packed)?;
-        let target = Project::open(&packed)?;
-        let root = dir.join("add_on");
-        ModProject::create(&root, "add_on", "Add-on", Some(&target))?;
-        let mut editor = Editor::new(None, None);
-        editor.studio.root = Some(root.clone());
-        editor.studio.target = Some(target);
-        editor.refresh_workspace()?;
-        editor.reload_mod_scene()?;
-        assert!(editor.document.is_some());
-        let tree = editor.catalog()?;
-        let file = tree.folders["core"].folders["assets"]
-            .files
-            .iter()
-            .find(|f| f.name == "assets/greeting.txt")
-            .context("missing packed asset")?;
-        editor.select_asset(file.clone(), "preview")?;
-        assert_eq!(editor.studio.tabs.text(), Some("hello\nearth\n"));
-        let work = engine::mods::begin_change(
-            &root,
-            "text",
-            key,
-            editor.studio.tabs.text().context("preview")?.as_bytes(),
-        )?;
-        fs::write(work, "welcome\nearth\n")?;
-        editor.refresh_workspace()?;
-        let relative = "changes/text/core/greeting.txt";
-        editor.open_local(&root, relative)?;
-        assert_eq!(editor.studio.tabs.text(), Some("welcome\nearth\n"));
-        let (_, merged) = editor
-            .compatible_game()?
-            .editing_registry_with_mod(Some(&root))?;
-        assert_eq!(
-            merged.read(&engine::vfs::VfsPath::parse(key).context("key")?)?,
-            b"welcome\nearth\n"
-        );
-        let ctx = editor.ctx.clone();
-        // Exercise the real quick editor with a text event and Save shortcut.
-        // A tab switch through the scene must preserve the unsaved buffer.
-        let script = "quick.ts";
-        fs::write(root.join(script), "// sample")?;
-        editor.open_local(&root, script)?;
-        let frame = |editor: &mut Editor, events: Vec<egui::Event>| {
-            let _ = ctx.run(
-                egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(1280., 720.),
-                    )),
-                    events,
-                    ..Default::default()
-                },
-                |ctx| editor.ui(ctx),
-            );
-        };
-        frame(&mut editor, vec![]);
-        let text_id = editor
-            .studio
-            .tabs
-            .active_editor_id()
-            .context("missing file editor")?;
-        ctx.memory_mut(|mem| mem.request_focus(text_id));
-        frame(&mut editor, vec![egui::Event::Text("!".into())]);
-        assert!(editor.studio.tabs.dirty());
-        editor.studio.show_scene();
-        frame(&mut editor, vec![]);
-        editor.open_local(&root, script)?;
-        frame(
-            &mut editor,
-            vec![egui::Event::Key {
-                key: egui::Key::S,
-                physical_key: None,
-                pressed: true,
-                repeat: false,
-                modifiers: egui::Modifiers::COMMAND,
-            }],
-        );
-        assert!(!editor.studio.tabs.dirty());
-        assert!(fs::read_to_string(root.join(script))?.contains('!'));
-        editor.open_local(&root, relative)?;
-        frame(&mut editor, vec![]);
-        assert!(!editor.viewport.is_positive());
-        for tab in [0, 1, 2] {
-            editor.studio.show_scene();
-            editor.studio.tab = tab;
-            let frame = ctx.run(
-                egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        egui::vec2(1280., 720.),
-                    )),
-                    ..Default::default()
-                },
-                |ctx| editor.ui(ctx),
-            );
-            assert!(!frame.shapes.is_empty());
-            assert!(editor.viewport.is_positive());
-        }
-        let (sender, receiver) = mpsc::channel();
-        editor.job = Some(receiver);
-        sender.send(JobEvent::Line("test diagnostic".into()))?;
-        sender.send(JobEvent::Player(
-            ScriptVm::Wasm,
-            Err("Preparation failed".into()),
-        ))?;
-        editor.poll_jobs();
-        assert!(editor.browser_tab == browser::BrowserTab::Log);
-        assert!(editor.logs.ends_with(&[
-            "test diagnostic".to_string(),
-            "Preparation failed".to_string()
-        ]));
-        assert_eq!(fs::read_to_string(greeting)?, "hello\nworld\n");
-        assert_eq!(fs::read_to_string(edited)?, "hello\nearth\n");
-        fs::remove_dir_all(dir)?;
-        Ok(())
-    }
-}
-
 /// Match the Studio toolbar controls even for shorter monospace fonts.
 pub(super) fn input(text: &mut String) -> egui::TextEdit<'_> {
     egui::TextEdit::singleline(text)
@@ -2158,5 +1905,258 @@ impl Editor {
                     });
                 });
             });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use engine::project::{ModOptions, create_mod, create_project, default_core};
+
+    #[test]
+    fn visual_patches_survive_reopening_and_packaging_without_copying_the_base() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!(
+            "studio-visual-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_nanos()
+        ));
+        fs::create_dir(&dir)?;
+        let game = create_project(
+            &dir.join("source"),
+            "visual_game",
+            "Visual",
+            &default_core()?,
+        )?;
+        let source = dir.join("source/mods/core/scenes/main.wscene");
+        let original = fs::read(&source)?;
+        let root = dir.join("add_on");
+        ModProject::create(&root, "add_on", "Add-on", Some(&game))?;
+        fs::create_dir(root.join("scenes"))?;
+        fs::write(root.join("scenes/own.wscene"), &original)?;
+        fs::create_dir_all(root.join("assets"))?;
+        fs::copy(
+            engine::project::starter_library()?.join("meshes/cube.obj"),
+            root.join("assets/sample.obj"),
+        )?;
+        fs::create_dir_all(root.join("prefabs"))?;
+        let prefab = serde_json::json!({"version":1,"name":"Display","entity":{"name":"Display","children":[{"name":"Part"}]}});
+        fs::write(
+            root.join("prefabs/sample.wprefab"),
+            serde_json::to_vec(&prefab)?,
+        )?;
+        let mut editor = Editor::new(None, None);
+        editor.studio.root = Some(root.canonicalize()?);
+        editor.studio.target = Some(game.clone());
+        editor.refresh_workspace()?;
+        editor.reload_mod_scene()?;
+        assert!(editor.scene_readonly());
+        editor.open_local(&root, "scenes/own.wscene")?;
+        assert!(!editor.scene_readonly());
+        editor.action(Action::AddEntity)?;
+        let original_camera = (editor.target, editor.distance);
+        editor.open_local(&root, "assets/sample.obj")?;
+        assert!(editor.scene_readonly());
+        let doc = editor.document.as_ref().context("preview")?;
+        assert!(
+            doc.scene.entities[0]
+                .components
+                .contains_key("core:mesh_renderer")
+        );
+        let mut world = World::new();
+        doc.scene.instantiate(&mut world)?;
+        editor.world = world;
+        editor.viewport = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640., 480.));
+        editor.document.as_mut().context("model")?.selected = vec![0];
+        assert!(editor.frame_group());
+        editor.open_local(&root, "prefabs/sample.wprefab")?;
+        assert_eq!(
+            editor.document.as_ref().context("prefab")?.scene.entities[0].children[0].name,
+            "Part"
+        );
+        editor.restore_preview();
+        assert_eq!((editor.target, editor.distance), original_camera);
+        assert!(editor.unsaved());
+        editor.save_scene()?;
+        assert_eq!(
+            Document::open(&root.join("scenes/own.wscene"))?
+                .scene
+                .entities
+                .len(),
+            3
+        );
+        let asset = Asset {
+            owner: "core".into(),
+            name: "scenes/main.wscene".into(),
+            target: Some("core://scenes/main.wscene".into()),
+        };
+        editor.select_asset(asset.clone(), "preview")?;
+        assert!(editor.scene_readonly());
+        editor.select_asset(asset, "json")?;
+        assert!(!editor.scene_readonly());
+        editor.select(vec![0])?;
+        editor.inspector_entity.as_mut().context("camera")?.name = "New camera".into();
+        editor.inspector_dirty = true;
+        editor.save_scene()?;
+        let name = "changes/patch/core/scenes/main.wscene";
+        assert!(fs::metadata(root.join(name))?.len() < original.len() as u64);
+        assert!(!root.join("changes/original").exists());
+        assert_eq!(fs::read(&source)?, original);
+        editor.open_local(&root, name)?;
+        assert_eq!(
+            editor.document.as_ref().context("scene")?.scene.entities[0].name,
+            "New camera"
+        );
+        let package = dir.join("add_on.wmod");
+        engine::packing::build_mod(&root, &package)?;
+        let (_, vfs) = game.editing_registry_with_mod(Some(&package))?;
+        let data = vfs.read(&engine::scene::scene_path("core://main")?)?;
+        assert_eq!(SceneDocument::parse(&data)?.entities[0].name, "New camera");
+        drop(vfs);
+        drop(editor);
+        fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn studio_edits_a_packed_base_mod_without_touching_the_game() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!(
+            "studio-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_nanos()
+        ));
+        fs::create_dir(&dir)?;
+        let source = dir.join("source");
+        let mut game = create_project(&source, "studio_game", "Test", &default_core()?)?;
+        let base = create_mod(
+            &source.join("mods/other"),
+            &ModOptions::new("other", "Other"),
+        )?;
+        game.mods.push("mods/other".into());
+        game.save()?;
+        let greeting = source.join("mods/core/assets/greeting.txt");
+        fs::write(&greeting, "hello\nworld\n")?;
+        let key = "core://greeting.txt";
+        let edited = engine::mods::begin_change(&base, "text", key, &fs::read(&greeting)?)?;
+        fs::write(&edited, "hello\nearth\n")?;
+        let packed = dir.join("packed");
+        engine::packing::pack_project(&game, &packed)?;
+        let target = Project::open(&packed)?;
+        let root = dir.join("add_on");
+        ModProject::create(&root, "add_on", "Add-on", Some(&target))?;
+        let mut editor = Editor::new(None, None);
+        editor.studio.root = Some(root.clone());
+        editor.studio.target = Some(target);
+        editor.refresh_workspace()?;
+        editor.reload_mod_scene()?;
+        assert!(editor.document.is_some());
+        let tree = editor.catalog()?;
+        let file = tree.folders["core"].folders["assets"]
+            .files
+            .iter()
+            .find(|f| f.name == "assets/greeting.txt")
+            .context("missing packed asset")?;
+        editor.select_asset(file.clone(), "preview")?;
+        assert_eq!(editor.studio.tabs.text(), Some("hello\nearth\n"));
+        let work = engine::mods::begin_change(
+            &root,
+            "text",
+            key,
+            editor.studio.tabs.text().context("preview")?.as_bytes(),
+        )?;
+        fs::write(work, "welcome\nearth\n")?;
+        editor.refresh_workspace()?;
+        let relative = "changes/text/core/greeting.txt";
+        editor.open_local(&root, relative)?;
+        assert_eq!(editor.studio.tabs.text(), Some("welcome\nearth\n"));
+        let (_, merged) = editor
+            .compatible_game()?
+            .editing_registry_with_mod(Some(&root))?;
+        assert_eq!(
+            merged.read(&engine::vfs::VfsPath::parse(key).context("key")?)?,
+            b"welcome\nearth\n"
+        );
+        let ctx = editor.ctx.clone();
+        // Exercise the real quick editor with a text event and Save shortcut.
+        // A tab switch through the scene must preserve the unsaved buffer.
+        let script = "quick.ts";
+        fs::write(root.join(script), "// sample")?;
+        editor.open_local(&root, script)?;
+        let frame = |editor: &mut Editor, events: Vec<egui::Event>| {
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280., 720.),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| editor.ui(ctx),
+            );
+        };
+        frame(&mut editor, vec![]);
+        let text_id = editor
+            .studio
+            .tabs
+            .active_editor_id()
+            .context("missing file editor")?;
+        ctx.memory_mut(|mem| mem.request_focus(text_id));
+        frame(&mut editor, vec![egui::Event::Text("!".into())]);
+        assert!(editor.studio.tabs.dirty());
+        editor.studio.show_scene();
+        frame(&mut editor, vec![]);
+        editor.open_local(&root, script)?;
+        frame(
+            &mut editor,
+            vec![egui::Event::Key {
+                key: egui::Key::S,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::COMMAND,
+            }],
+        );
+        assert!(!editor.studio.tabs.dirty());
+        assert!(fs::read_to_string(root.join(script))?.contains('!'));
+        editor.open_local(&root, relative)?;
+        frame(&mut editor, vec![]);
+        assert!(!editor.viewport.is_positive());
+        for tab in [0, 1, 2] {
+            editor.studio.show_scene();
+            editor.studio.tab = tab;
+            let frame = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280., 720.),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| editor.ui(ctx),
+            );
+            assert!(!frame.shapes.is_empty());
+            assert!(editor.viewport.is_positive());
+        }
+        let (sender, receiver) = mpsc::channel();
+        editor.job = Some(receiver);
+        sender.send(JobEvent::Line("test diagnostic".into()))?;
+        sender.send(JobEvent::Player(
+            ScriptVm::Wasm,
+            Err("Preparation failed".into()),
+        ))?;
+        editor.poll_jobs();
+        assert!(editor.browser_tab == browser::BrowserTab::Log);
+        assert!(editor.logs.ends_with(&[
+            "test diagnostic".to_string(),
+            "Preparation failed".to_string()
+        ]));
+        assert_eq!(fs::read_to_string(greeting)?, "hello\nworld\n");
+        assert_eq!(fs::read_to_string(edited)?, "hello\nearth\n");
+        fs::remove_dir_all(dir)?;
+        Ok(())
     }
 }

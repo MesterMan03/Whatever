@@ -5,110 +5,6 @@ use egui::{Color32, Ui, vec2};
 use std::fs;
 use studio::{BLUE, DIM};
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn new_script_patches_keep_only_the_delta_on_disk() -> Result<()> {
-        let dir = std::env::temp_dir().join(format!(
-            "studio-text-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)?
-                .as_nanos()
-        ));
-        fs::create_dir(&dir)?;
-        let mut game = engine::project::create_project(
-            &dir.join("source"),
-            "text_game",
-            "Text",
-            &engine::project::default_core()?,
-        )?;
-        let root = engine::project::create_mod(
-            &dir.join("source/mods/addon"),
-            &engine::project::ModOptions::new("addon", "Addon"),
-        )?;
-        game.mods.push("mods/addon".into());
-        game.save()?;
-        let path = dir.join("source/mods/core/scripts/index.ts");
-        let original = (0..100)
-            .map(|i| format!("// line {i}\n"))
-            .collect::<String>();
-        fs::write(&path, &original)?;
-        let mut editor = Editor::new(None, None);
-        editor.project = Some(game);
-        editor.mod_roots.push(("addon".to_string(), root.clone()));
-        let target = "core://scripts/index.ts";
-        editor.create_working_copy(&root, "text", target, original.as_bytes())?;
-        let expected = format!("{original}export {{}};\n");
-        let tab = editor.studio.tabs.items.first_mut().context("patch tab")?;
-        tab.content = Content::Text(expected.clone());
-        tab.save()?;
-        let name = "changes/patch/core/scripts/index.ts";
-        assert!(!root.join("changes/original").exists());
-        assert_eq!(fs::read_to_string(path)?, original);
-        assert!(fs::metadata(root.join(name))?.len() < original.len() as u64);
-        editor.studio.tabs.remove(0);
-        editor.open_local(&root, name)?;
-        assert_eq!(editor.studio.tabs.text(), Some(expected.as_str()));
-        fs::remove_dir_all(dir)?;
-        Ok(())
-    }
-
-    #[test]
-    fn tab_switches_keep_edits_and_saves_detect_external_changes() -> Result<()> {
-        let dir = std::env::temp_dir().join(format!("studio-files-{}", std::process::id()));
-        fs::create_dir(&dir)?;
-        let path = dir.join("test.ts");
-        let original = "// long file\r\n".repeat(5300);
-        fs::write(&path, &original)?;
-        let mut editor = Editor::new(None, None);
-        editor.open_local(&dir, "test.ts")?;
-        let tabs = &mut editor.studio.tabs;
-        if let Content::Text(s) = &mut tabs.items[0].content {
-            s.push_str("// more\n");
-        }
-        assert!(tabs.dirty());
-        tabs.open_game(
-            &editor.ctx,
-            studio::Asset {
-                owner: "core".into(),
-                name: "test.ts".into(),
-                target: None,
-            },
-            b"// readonly".to_vec(),
-        );
-        assert_eq!(tabs.items.len(), 2);
-        assert!(tabs.items[1].save().is_err());
-        assert_eq!(tabs.text(), Some("// readonly"));
-        tabs.scene();
-        editor.open_local(&dir, "test.ts")?;
-        let tabs = &mut editor.studio.tabs;
-        assert_eq!(tabs.items.len(), 2);
-        tabs.items[0].save()?;
-        assert_eq!(fs::read_to_string(&path)?, format!("{original}// more\r\n"));
-        fs::write(&path, "// external")?;
-        if let Content::Text(s) = &mut tabs.items[0].content {
-            s.push_str("edited");
-        }
-        assert!(tabs.items[0].save().is_err());
-        assert_eq!(fs::read_to_string(&path)?, "// external");
-        assert!(tabs.dirty());
-        assert_eq!(
-            editor.reload_changed_tabs(&[path.clone()].into_iter().collect()),
-            vec!["test.ts".to_owned()]
-        );
-        let tabs = &mut editor.studio.tabs;
-        assert!(tabs.dirty());
-        tabs.remove(0);
-        assert_eq!(tabs.text(), Some("// readonly"));
-        tabs.remove(0);
-        assert!(!tabs.active());
-        fs::remove_dir_all(dir)?;
-        Ok(())
-    }
-}
-
 #[derive(Default)]
 pub(super) struct Tabs {
     fields: Option<fields::Fields>,
@@ -1224,5 +1120,109 @@ impl Editor {
         };
         self.report(result);
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn new_script_patches_keep_only_the_delta_on_disk() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!(
+            "studio-text-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_nanos()
+        ));
+        fs::create_dir(&dir)?;
+        let mut game = engine::project::create_project(
+            &dir.join("source"),
+            "text_game",
+            "Text",
+            &engine::project::default_core()?,
+        )?;
+        let root = engine::project::create_mod(
+            &dir.join("source/mods/addon"),
+            &engine::project::ModOptions::new("addon", "Addon"),
+        )?;
+        game.mods.push("mods/addon".into());
+        game.save()?;
+        let path = dir.join("source/mods/core/scripts/index.ts");
+        let original = (0..100)
+            .map(|i| format!("// line {i}\n"))
+            .collect::<String>();
+        fs::write(&path, &original)?;
+        let mut editor = Editor::new(None, None);
+        editor.project = Some(game);
+        editor.mod_roots.push(("addon".to_string(), root.clone()));
+        let target = "core://scripts/index.ts";
+        editor.create_working_copy(&root, "text", target, original.as_bytes())?;
+        let expected = format!("{original}export {{}};\n");
+        let tab = editor.studio.tabs.items.first_mut().context("patch tab")?;
+        tab.content = Content::Text(expected.clone());
+        tab.save()?;
+        let name = "changes/patch/core/scripts/index.ts";
+        assert!(!root.join("changes/original").exists());
+        assert_eq!(fs::read_to_string(path)?, original);
+        assert!(fs::metadata(root.join(name))?.len() < original.len() as u64);
+        editor.studio.tabs.remove(0);
+        editor.open_local(&root, name)?;
+        assert_eq!(editor.studio.tabs.text(), Some(expected.as_str()));
+        fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
+    fn tab_switches_keep_edits_and_saves_detect_external_changes() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("studio-files-{}", std::process::id()));
+        fs::create_dir(&dir)?;
+        let path = dir.join("test.ts");
+        let original = "// long file\r\n".repeat(5300);
+        fs::write(&path, &original)?;
+        let mut editor = Editor::new(None, None);
+        editor.open_local(&dir, "test.ts")?;
+        let tabs = &mut editor.studio.tabs;
+        if let Content::Text(s) = &mut tabs.items[0].content {
+            s.push_str("// more\n");
+        }
+        assert!(tabs.dirty());
+        tabs.open_game(
+            &editor.ctx,
+            studio::Asset {
+                owner: "core".into(),
+                name: "test.ts".into(),
+                target: None,
+            },
+            b"// readonly".to_vec(),
+        );
+        assert_eq!(tabs.items.len(), 2);
+        assert!(tabs.items[1].save().is_err());
+        assert_eq!(tabs.text(), Some("// readonly"));
+        tabs.scene();
+        editor.open_local(&dir, "test.ts")?;
+        let tabs = &mut editor.studio.tabs;
+        assert_eq!(tabs.items.len(), 2);
+        tabs.items[0].save()?;
+        assert_eq!(fs::read_to_string(&path)?, format!("{original}// more\r\n"));
+        fs::write(&path, "// external")?;
+        if let Content::Text(s) = &mut tabs.items[0].content {
+            s.push_str("edited");
+        }
+        assert!(tabs.items[0].save().is_err());
+        assert_eq!(fs::read_to_string(&path)?, "// external");
+        assert!(tabs.dirty());
+        assert_eq!(
+            editor.reload_changed_tabs(&[path.clone()].into_iter().collect()),
+            vec!["test.ts".to_owned()]
+        );
+        let tabs = &mut editor.studio.tabs;
+        assert!(tabs.dirty());
+        tabs.remove(0);
+        assert_eq!(tabs.text(), Some("// readonly"));
+        tabs.remove(0);
+        assert!(!tabs.active());
+        fs::remove_dir_all(dir)?;
+        Ok(())
     }
 }
