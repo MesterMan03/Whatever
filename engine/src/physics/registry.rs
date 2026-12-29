@@ -1168,18 +1168,18 @@ impl PhysicsRegistry {
         let flags = TriMeshFlags::from_bits(flags).context("invalid triangle mesh flags")?;
         let (positions, indices) = bytes.split_at(vertex_count * 12);
         let mut vertices = Vec::with_capacity(vertex_count);
-        for triple in positions.chunks_exact(12) {
+        for triple in positions.as_chunks::<12>().0 {
             let mut xyz = [0.; 3];
-            for (dst, src) in xyz.iter_mut().zip(triple.chunks_exact(4)) {
-                *dst = f32::from_le_bytes(src.try_into()?);
+            for (dst, src) in xyz.iter_mut().zip(triple.as_chunks::<4>().0) {
+                *dst = f32::from_le_bytes(*src);
             }
             vertices.push(vec3(xyz)?);
         }
         let mut faces = Vec::with_capacity(triangle_count);
-        for triple in indices.chunks_exact(12) {
+        for triple in indices.as_chunks::<12>().0 {
             let mut face = [0; 3];
-            for (dst, src) in face.iter_mut().zip(triple.chunks_exact(4)) {
-                *dst = u32::from_le_bytes(src.try_into()?);
+            for (dst, src) in face.iter_mut().zip(triple.as_chunks::<4>().0) {
+                *dst = u32::from_le_bytes(*src);
                 ensure!(
                     (*dst as usize) < vertex_count,
                     "triangle index out of range"

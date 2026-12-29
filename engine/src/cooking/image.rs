@@ -136,7 +136,9 @@ fn reduce(src: &[u8], w: usize, h: usize, recipe: Recipe, out: &mut [u8]) {
 }
 
 fn coverage(data: &[u8], threshold: u8, scale: f64) -> f64 {
-    data.chunks_exact(4)
+    data.as_chunks::<4>()
+        .0
+        .iter()
         .filter(|p| p[3] as f64 * scale >= threshold as f64)
         .count() as f64
         * 4.
@@ -153,7 +155,7 @@ fn preserve_coverage(data: &mut [u8], threshold: u8, target: f64) {
             high = middle;
         }
     }
-    for p in data.chunks_exact_mut(4) {
+    for p in data.as_chunks_mut::<4>().0 {
         p[3] = (p[3] as f64 * high).round() as u8;
     }
 }
@@ -296,10 +298,10 @@ impl Assets {
             return grid.build(self, vfs, uri, recipe);
         }
         let source = Source::open(vfs, uri)?;
-        self.from_source(vfs, uri, recipe, source)
+        self.load_pixels(vfs, uri, recipe, source)
     }
 
-    pub(super) fn from_source(
+    pub(super) fn load_pixels(
         &self,
         vfs: &dyn Vfs,
         uri: &str,

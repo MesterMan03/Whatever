@@ -184,7 +184,7 @@ impl Assets {
                     let mut images = Vec::new();
                     let mut total = 0;
                     for (source, uri) in sources.into_iter().zip(&plan.inputs) {
-                        let image = self.from_source(vfs, uri, plan.recipe, source)?;
+                        let image = self.load_pixels(vfs, uri, plan.recipe, source)?;
                         total += image.data.len();
                         ensure!(
                             total <= 192 << 20,

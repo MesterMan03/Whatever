@@ -86,7 +86,13 @@ fn sprite_pages_extrude_gutters_and_round_trip_order() -> Result<()> {
     assert_eq!(atlas.pages.len(), 2);
     for (i, p) in atlas.pages.iter().enumerate() {
         assert_eq!(p.size, [5, 4]);
-        assert!(p.data.chunks_exact(4).all(|c| c[0] == [12, 59][i]));
+        assert!(
+            p.data
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|c| c[0] == [12, 59][i])
+        );
         assert_eq!(atlas.regions[i].uv(p.size), [0.2, 0.25, 0.6, 0.5]);
     }
     assert!(Atlas::decode(&bytes[..bytes.len() - 1]).is_err());

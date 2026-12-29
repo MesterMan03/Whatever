@@ -93,12 +93,12 @@ impl Clip {
             // Bake one equal-power overlap into the loop tail. Start after
             // that overlap on subsequent passes so the attack plays once.
             frames.truncate(end);
-            for j in 0..fade {
+            let (head, tail) = frames.split_at_mut(end - fade);
+            for (j, (out, input)) in tail.iter_mut().zip(&head[start..]).enumerate() {
                 let t = j as f32 / (fade - 1) as f32;
                 let (b, a) = (t * std::f32::consts::FRAC_PI_2).sin_cos();
-                for ch in 0..2 {
-                    frames[end - fade + j][ch] =
-                        frames[end - fade + j][ch] * a + frames[start + j][ch] * b;
+                for (sample, attack) in out.iter_mut().zip(input) {
+                    *sample = *sample * a + attack * b;
                 }
             }
             repeat = end - start - fade;
@@ -365,7 +365,7 @@ impl Sequence {
     }
     fn mix(&mut self) -> (f32, f32) {
         let ms = self.ms as u32;
-        if self.frame % 32 == 0 {
+        if self.frame.is_multiple_of(32) {
             self.step = f32::from_bits(self.clock.rate.load(Relaxed)) as f64 * 1000. / HZ as f64;
             self.clock.position.store(ms, Relaxed);
         }

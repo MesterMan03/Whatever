@@ -61,7 +61,7 @@ impl Grid {
                 let [w, h] = self.cell;
                 let mut data = vec![0; (size[0] * size[1] * 4) as usize];
                 for (i, (path, source)) in self.tiles.iter().zip(sources).enumerate() {
-                    let image = assets.from_source(vfs, path, tile_recipe, source)?;
+                    let image = assets.load_pixels(vfs, path, tile_recipe, source)?;
                     ensure!(
                         image.size == self.cell && image.levels == 1,
                         "unexpected tile dimensions for {path}"

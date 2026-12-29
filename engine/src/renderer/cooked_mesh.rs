@@ -120,7 +120,7 @@ fn stream<T: bytemuck::Pod>(data: &mut &[u8], count: usize) -> Result<Vec<T>> {
             .context("invalid mesh stream size")?,
     )?;
     Ok(bytes
-        .chunks_exact(size_of::<T>())
+        .chunks(size_of::<T>())
         .map(bytemuck::pod_read_unaligned)
         .collect())
 }
