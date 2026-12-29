@@ -65,5 +65,5 @@ runs:
       # The two live Spacewar probes need an interactive Steam account.
       # Compile both and run every offline Steam test on the hosted runners.
       run: >-
-        cargo test --workspace --release --locked -- --include-ignored
+        bun tools/build-native.ts --cargo-test --workspace --release --locked -- --include-ignored
         --skip private_lobby_and_p2p --skip private_spacewar_registry_roundtrip

@@ -38,6 +38,11 @@ const options = release ? ["--release"] : [];
 // Cargo tests also relink the shared engine DLL. Keep the same wgpu backend
 // or a successful test run can leave wmod and the player unable to start.
 const backend = process.platform === "win32" && process.arch === "x64" ? windowsFxc(target) : [];
+// CI tests an already staged build. Forward its profile, filters and harness flags unchanged.
+if (process.argv[2] === "--cargo-test") {
+  run("cargo", ["test", ...backend, ...process.argv.slice(3)]);
+  process.exit(0);
+}
 run("cargo", [
   "build",
   ...backend,
