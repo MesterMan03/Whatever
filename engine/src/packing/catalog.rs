@@ -10,9 +10,21 @@ use std::{collections::BTreeMap, fs, io::Read, path::Path, sync::Arc};
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Manifest {
+pub(crate) struct Manifest {
     version: u32,
     packs: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<RuntimeSettings>,
+}
+
+/// Only settings needed at launch belong here. The staged mod manifests define
+/// the game and its installed mods independently of any authoring workspace.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RuntimeSettings {
+    pub build_number: u32,
+    pub platform: crate::project::PlatformSettings,
+    pub encrypt_packs: bool,
 }
 #[derive(Default)]
 pub(crate) struct Catalog {
@@ -54,12 +66,8 @@ impl Files {
         Ok(data)
     }
 }
-impl Catalog {
-    pub fn open(
-        root: &Path,
-        password: Option<&super::PackPassword>,
-        require_encryption: bool,
-    ) -> Result<Self> {
+impl Manifest {
+    pub fn read(root: &Path) -> Result<Self> {
         let path = crate::sandbox::resolve_contained(root, "packs/manifest.json")?;
         let mut bytes = Vec::new();
         fs::File::open(&path)
@@ -69,14 +77,35 @@ impl Catalog {
         ensure!(bytes.len() <= 1024 * 1024, "pack catalog too large");
         let m: Manifest = serde_json::from_slice(&bytes)?;
         ensure!(m.version == 1, "unsupported pack catalog");
+        Ok(m)
+    }
+}
+impl Catalog {
+    pub fn open(
+        root: &Path,
+        password: Option<&super::PackPassword>,
+        require_encryption: bool,
+    ) -> Result<Self> {
+        Manifest::read(root)?.mount(root, password, require_encryption)
+    }
+}
+impl Manifest {
+    pub fn mount(
+        &self,
+        root: &Path,
+        password: Option<&super::PackPassword>,
+        require_encryption: bool,
+    ) -> Result<Catalog> {
+        let require_encryption =
+            require_encryption || self.runtime.as_ref().is_some_and(|r| r.encrypt_packs);
         let mut owners: BTreeMap<String, Files> = BTreeMap::new();
         let mut names = Names::default();
         ensure!(
-            !require_encryption || !m.packs.is_empty(),
+            !require_encryption || !self.packs.is_empty(),
             "protected build has no packs"
         );
-        for (name, expected) in m.packs {
-            pack_name(&name)?;
+        for (name, expected) in &self.packs {
+            pack_name(name)?;
             let path = crate::sandbox::resolve_contained(root, &format!("packs/{name}.wpak"))?;
             let a = Arc::new(Archive::unlock(&path, password)?);
             ensure!(
@@ -84,7 +113,7 @@ impl Catalog {
                 "expected encrypted pack {name}"
             );
             ensure!(
-                a.index_digest == expected,
+                &a.index_digest == expected,
                 "pack '{name}' does not match this build"
             );
             for (i, e) in a.entries.iter().enumerate() {
@@ -96,7 +125,7 @@ impl Catalog {
                     .insert(e.path.clone(), (a.clone(), i));
             }
         }
-        Ok(Self {
+        Ok(Catalog {
             owners: owners.into_iter().map(|(k, v)| (k, Arc::new(v))).collect(),
         })
     }
@@ -157,7 +186,7 @@ pub(super) fn prune_empty_children(root: &Path) -> Result<()> {
 }
 
 // Called only on a fresh export staging tree, after the loose manifests are written.
-pub(crate) fn pack_stage(project: &Project) -> Result<()> {
+pub(crate) fn pack_stage(project: &Project, game: bool) -> Result<()> {
     let root = project.path.parent().context("project root")?;
     let dir = root.join("packs");
     fs::create_dir(&dir)?;
@@ -211,7 +240,17 @@ pub(crate) fn pack_stage(project: &Project) -> Result<()> {
     prune_empty_children(&root.join("mods"))?;
     fs::write(
         dir.join("manifest.json"),
-        serde_json::to_vec_pretty(&Manifest { version: 1, packs })?,
+        serde_json::to_vec_pretty(&Manifest {
+            version: 1,
+            packs,
+            runtime: game.then(|| RuntimeSettings {
+                build_number: project.build_number(),
+                platform: project
+                    .platform
+                    .for_export(project.build.target, project.distribution()),
+                encrypt_packs: project.build.encrypt_packs,
+            }),
+        })?,
     )?;
     Ok(())
 }

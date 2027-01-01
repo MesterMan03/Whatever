@@ -150,7 +150,7 @@ for folder in mods packs branding script-cache; do
         rsync -a --delete "$folder/" "$res/$folder/"
     fi
 done
-cp whatever.wproject build.json LICENSE RUNTIME-LICENSES.md "$res/"
+cp build.json LICENSE RUNTIME-LICENSES.md "$res/"
 iconutil -c icns Game.iconset -o "$res/Game.icns"
 @GAME_CENTER@"#
         .replace("@GAME_CENTER@", host);

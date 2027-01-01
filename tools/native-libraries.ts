@@ -243,6 +243,18 @@ export function collectNativeLibraries(
   }
   const files = [...programs, ...[...staged.values()].map((file) => file.name)];
   const extensions: string[] = [];
+  if (process.platform === "win32" && programs.includes("whatever-editor.exe")) {
+    const shell = "whatever-explorer.dll";
+    const dll = join(sourceDirectory, shell);
+    for (const name of windowsImports(dll)) {
+      if (!/^(api-ms-win-|ext-ms-)/i.test(name) &&
+          (/^(vcruntime|msvcp|concrt)/i.test(name) ||
+           !lookup(join(process.env.SystemRoot ?? "C:/Windows", "System32"), name)))
+        throw Error(`Explorer extension requires a private dependency: ${name}`);
+    }
+    if (resolve(sourceDirectory) !== resolve(output)) copyFileSync(dll, join(output, shell));
+    extensions.push(shell);
+  }
   // The optional bridge has a separate lifetime. Only Steam exports supply
   // Valve's binary, so don't walk its imports or add it to the base closure.
   const bridge = process.platform === "win32" ? "whatever_steam.dll" : process.platform === "darwin" ? "libwhatever_steam.dylib" : "libwhatever_steam.so";

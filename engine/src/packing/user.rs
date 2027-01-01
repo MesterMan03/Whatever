@@ -106,7 +106,10 @@ impl ModProject {
     pub fn bind(root: &Path, game: &Project) -> Result<()> {
         let path = crate::sandbox::resolve_contained(root, ".whatever/game.path")?;
         fs::create_dir_all(path.parent().context("missing parent")?)?;
-        fs::write(path, game.path.canonicalize()?.to_string_lossy().as_bytes())?;
+        fs::write(
+            path,
+            game.location().canonicalize()?.to_string_lossy().as_bytes(),
+        )?;
         Ok(())
     }
 }

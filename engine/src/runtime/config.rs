@@ -23,7 +23,7 @@ pub fn installation_root() -> anyhow::Result<PathBuf> {
         && let Some(contents) = parent.parent()
     {
         let resources = contents.join("Resources");
-        if resources.join("whatever.wproject").is_file()
+        if resources.join("packs/manifest.json").is_file()
             || resources.join("mods/core/mod.toml").is_file()
             || resources.join("distribution.json").is_file()
         {
@@ -31,7 +31,7 @@ pub fn installation_root() -> anyhow::Result<PathBuf> {
         }
     }
     for directory in [Some(parent), parent.parent()].into_iter().flatten() {
-        if directory.join("whatever.wproject").is_file()
+        if directory.join("packs/manifest.json").is_file()
             || directory.join("mods/core/mod.toml").is_file()
         {
             return Ok(directory.to_path_buf());
@@ -152,7 +152,10 @@ pub struct GameSource {
     services: crate::game_services::GameServices,
     pub mode: RuntimeMode,
     pub meta: GameMeta,
-    project: Option<crate::project::Project>,
+    install: Option<PathBuf>,
+    catalog: Option<crate::packing::PackManifest>,
+    platform: crate::project::PlatformSettings,
+    build_number: Option<u32>,
     directories: Vec<PathBuf>,
     network: crate::network::NetworkSettings,
 }
@@ -182,21 +185,50 @@ fn loose_game(root: &Path) -> anyhow::Result<GameInfo> {
 
 impl GameSource {
     pub fn open(options: &LaunchOptions, cwd: &Path) -> anyhow::Result<Self> {
-        let project = if let Some(path) = &options.project {
-            Some(crate::project::Project::open(path)?)
-        } else if options.mods.is_none() && cwd.join("whatever.wproject").is_file() {
-            Some(crate::project::Project::open(cwd)?)
+        // A project is an explicit authoring input only. Even when an editor
+        // launches an export by path, use the installed content, never its workspace.
+        let root = if let Some(path) = &options.project {
+            if path.is_dir() {
+                path.as_path()
+            } else {
+                path.parent().context("missing game directory")?
+            }
         } else {
-            None
+            cwd
         };
-        let (mut directories, game) = if let Some(project) = &project {
-            (project.roots()?, project.game.clone())
-        } else if let Some(root) = &options.mods {
-            (vec![root.clone()], loose_game(root)?)
+        let collection = options.mods.clone().unwrap_or_else(|| root.join("mods"));
+        let install = collection
+            .parent()
+            .filter(|_| collection.ends_with("mods"))
+            .map(Path::to_owned);
+        let catalog = install
+            .as_deref()
+            .filter(|dir| dir.join("packs/manifest.json").is_file())
+            .map(crate::packing::PackManifest::read)
+            .transpose()?;
+        let (mut directories, game, install, platform, build_number) = if let Some(path) =
+            &options.project
+            && catalog.is_none()
+        {
+            let p = crate::project::Project::open(path)?;
+            let number = p.build_number();
+            (
+                p.roots()?,
+                p.game,
+                p.path.parent().map(Path::to_owned),
+                p.platform,
+                Some(number),
+            )
         } else {
-            let root = cwd.join("mods");
-            let game = loose_game(&root)?;
-            (vec![root], game)
+            let settings = catalog.as_ref().and_then(|m| m.runtime.as_ref());
+            let game = loose_game(&collection)?;
+            (
+                vec![collection],
+                game,
+                install,
+                settings.map(|r| r.platform.clone()).unwrap_or_default(),
+                settings.map(|r| r.build_number),
+            )
         };
         for path in &options.user_mods {
             anyhow::ensure!(
@@ -210,15 +242,15 @@ impl GameSource {
         let meta = GameMeta { game };
         let mode = options.mode.unwrap_or(meta.game.default_mode);
         // Steam's overlay needs initialization before the desktop creates the GPU device.
-        let services = match &project {
-            Some(p) => crate::game_services::GameServices::new(mode, &p.platform),
-            None => Default::default(),
-        };
+        let services = crate::game_services::GameServices::new(mode, &platform);
         Ok(Self {
             services,
             mode,
             meta,
-            project,
+            install,
+            catalog,
+            platform,
+            build_number,
             directories,
             network: options.network.clone(),
         })
@@ -233,28 +265,15 @@ impl GameSource {
         let mode = self.mode;
         let meta = self.meta.clone();
         let mut debug = DebugLogger::new(debug_config, writer);
-        let mut project = self.project.clone();
-        if let Some(p) = &mut project {
-            p.build.password = password.cloned();
-        }
         progress.set(if password.is_some() {
             "Unlocking asset packs"
         } else {
             "Opening asset packs"
         });
-        let packs = if let Some(project) = &project {
-            project.pack_catalog()?
-        } else if let Some(root) = self
-            .directories
-            .first()
-            .and_then(|path| path.parent().filter(|_| path.ends_with("mods")))
-            && root.join("packs/manifest.json").is_file()
-            && !root.join("whatever.wproject").is_file()
-        {
-            // A relocated export can still mount its catalog without a workspace.
-            crate::packing::Catalog::open(root, password, false)?
-        } else {
-            Default::default()
+        let root = self.install.as_deref();
+        let packs = match (&self.catalog, root) {
+            (Some(catalog), Some(dir)) => catalog.mount(dir, password, false)?,
+            _ => Default::default(),
         };
         tracing::info!(%mode, game=%meta.game.id, "loading game");
         let mut vfs = LayeredVfs::new();
@@ -268,30 +287,16 @@ impl GameSource {
             registry.game = Some((meta.game.id.clone(), meta.game.version.clone()));
         }
         let mut directories = self.directories.clone();
-        if let Some(p) = &project {
-            registry.build_number = Some(p.build_number());
-        }
+        registry.build_number = self.build_number;
         if registry.game.is_some() {
-            let install = project.as_ref().and_then(|p| p.path.parent()).or_else(|| {
-                self.directories
-                    .first()
-                    .filter(|p| p.ends_with("mods"))
-                    .and_then(|p| p.parent())
-            });
             meta.game
-                .add_installed_mods(install, &mut directories, &mut registry)?;
+                .add_installed_mods(root, &mut directories, &mut registry)?;
         }
         registry.packs = packs;
         let roots: Vec<&Path> = directories.iter().map(PathBuf::as_path).collect();
         progress.set("Discovering and mounting mods");
         discover_and_load(&roots, mode, &mut vfs, &mut registry, &mut debug)?;
         if mode == RuntimeMode::Client {
-            let root = project.as_ref().and_then(|p| p.path.parent()).or_else(|| {
-                self.directories
-                    .first()
-                    .filter(|p| p.ends_with("mods"))
-                    .and_then(|p| p.parent())
-            });
             vfs.configure_cooking(&registry, &meta.game, root);
             if let Some(assets) = &vfs.cooking {
                 assets.startup(&vfs, &registry, progress)?;
@@ -303,7 +308,7 @@ impl GameSource {
         }
         Ok(LoadedGame {
             services: std::mem::take(&mut self.services),
-            platform: project.map(|p| p.platform).unwrap_or_default(),
+            platform: self.platform.clone(),
             mode,
             network,
             meta,
@@ -459,7 +464,7 @@ mod tests {
         let selected = load()?;
         assert_eq!(selected.meta.game, loose.meta.game);
         assert_eq!(selected.registry.game, loose.registry.game);
-        assert_eq!(selected.registry.build_number, Some(17));
+        assert_eq!(selected.registry.build_number, None);
         assert!(selected.registry.get("matches").is_some());
         assert!(selected.registry.get("outdated").is_none());
         let project = crate::project::Project::open(&fixture.0)?;

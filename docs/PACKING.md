@@ -4,9 +4,25 @@
 
 A WPAK file stores distributed mod files. Packing changes their physical location. Mod IDs, VFS URIs, dependency order, explicit overrides and script import paths stay the same. For example, an entry owned by `core` with path `assets/meshes/bean.obj` still resolves as `core://meshes/bean.obj` when the asset root is `assets`. Scripts remain raw source and use the embedded compiler. A `.wasset` is a separate format for importing editable asset libraries.
 
+## Windows File Explorer
+
+Install the Windows editor MSI and double-click a `.wmod` or unencrypted `.wpak` in File Explorer. A mod opens at its root, alongside `mod.toml`. A game pack groups files by mod ID. For example, open `scripts.wpak` and follow `core → scripts` to find `index.ts`. Details view shows the uncompressed file sizes.
+
+Explorer uses the Windows icon for each file extension. Browsing reads only the archive index. Double-click a file to open a verified, read-only copy in its associated app. If there is no association, Windows asks which app to use. Right-click for **Open with…** or **Open as text**. The latter is useful for TypeScript when Windows treats `.ts` as video. Executable files and common script types get a `.txt` suffix for viewing.
+
+Drag files and folders into a Windows folder, press **Ctrl+C** and paste there, or right-click and choose **Copy** or **Copy to folder…**. Multi-selection keeps subfolders and original names. The destination copies are independent. Explorer refuses moves, cuts, renames, deletions and drops into the archive. For paths of 260 UTF-16 units or more, open a deeper folder before copying or use the CLI.
+
+Each open creates a separate folder under `%TEMP%\Whatever Archive Views`. Edits never go back to the archive. Use **Save As** outside the temporary folder to keep changes. Opening another file removes eligible copies older than a day.
+
+Close and reopen the archive after rebuilding it. Use [the CLI](#wmod-commands) to verify payloads, extract files, or open [password-protected packs](#password-protected-test-builds). Explorer also limits directory metadata to a 64 MiB budget for very large trees.
+
+The portable ZIP and game exports leave file associations alone. Uninstalling the editor MSI removes the extension.
+
 ## Export and routing
 
-The editor’s game build and `wmod package` pack the selected mods in the export staging directory. An exported `whatever.wproject` has `packed = true` under `[build]`. The player opens the required build catalog at `packs/manifest.json`. Every mod keeps its root `mod.toml` loose. The player reads game identity and launch settings from `mods/core/mod.toml` before opening any archive. When the project file is absent, a standard `mods/` layout can still load its sibling `packs/manifest.json`. Keep the project file in distributions for platform settings and the build number. Once the packer has written the archives, it drops empty directories under the staged `mods/` tree. Loose content keeps its original path. This step leaves the source project and the user’s local mods folder alone. The launcher, native libraries and branding retain their normal deployment paths. Source projects remain editable.
+The editor and `wmod package` stage only the selected mods. Native games discover them from `mods/*/mod.toml` and read game identity and launch settings from `mods/core/mod.toml`. The existing `packs/manifest.json` catalog carries pack digests, the build number, platform settings and the encryption requirement. Game exports omit `whatever.wproject` and ignore stray copies at launch. Source projects still use it for editor previews and build selection. The separate `wmod pak pack` command retains a project file for authoring and unpacking.
+
+Once the packer has written the archives, it drops empty directories under the staged `mods/` tree. Loose content keeps its original path. This step leaves the source project and the user’s local mods folder alone. The launcher, native libraries and branding retain their normal deployment paths. Source projects remain editable.
 
 Files with the same destination across mods share one archive. The built-in rules use the final extension, ignoring ASCII case. Empty categories produce no archive. A routing category does not add engine decoder support for its extensions.
 
@@ -74,7 +90,7 @@ From the CLI, use `wmod package <project> --encrypt --output <directory>` for a 
 
 The player detects encrypted archive headers when opening the catalog and asks once for the game's password before loading mods. Client builds open an animated loading screen while opening packs, preparing mod scripts and building the first scene. The Windows branded launcher uses a masked graphical dialog even when the child process has a hidden console. Gameplay and camera diagnostics start with the first simulation snapshot. Linux desktop dialogs use Zenity or KDialog. Terminal launches can use the masked terminal prompt. For automation or a headless server, pass `--password-stdin` and pipe one UTF-8 line from a secret provider. The remaining stdin stream is available for server commands. The same option works for package, pack, project check, and archive inspection, verification, extraction and unpacking. Avoid putting the password in command arguments or shell history.
 
-**What a leaked build reveals.** The encrypted files include scripts, scenes, models and other distributed mod content. The launcher, branding, project and mod manifests, pack names, sizes and directory layout remain visible. Use a long, unique passphrase and send it separately. Anyone with the build can guess passwords offline. Anyone who knows the password can unpack it, and an unlocked game has access to plaintext in memory. This feature provides neither DRM nor publisher authentication. It does not protect the source checkout, backups or the build machine's temporary staging tree. There is no password recovery. Rebuild from source to change the password.
+**What a leaked build reveals.** The encrypted files include scripts, scenes, models and other distributed mod content. The launcher, branding, pack catalog and mod manifests, pack names, sizes and directory layout remain visible. Use a long, unique passphrase and send it separately. Anyone with the build can guess passwords offline. Anyone who knows the password can unpack it, and an unlocked game has access to plaintext in memory. This feature provides neither DRM nor publisher authentication. It does not protect the source checkout, backups or the build machine's temporary staging tree. There is no password recovery. Rebuild from source to change the password.
 
 ## WPAK binary format v1
 
@@ -101,11 +117,13 @@ A one-file archive containing the three ASCII bytes `abc` at `core/hello.txt` ha
 [{"owner":"core","path":"hello.txt","size":3,"chunks":[{"offset":64,"stored":3,"raw":3,"deflated":false,"sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}]}]
 ```
 
-The index digest is `1016916c661889a011b74972248ad35c511e9a790cfc79db7d5ff033ab8c429d`. Total archive length is 250 bytes. A build containing this as its only pack would have the following catalog.
+The index digest is `1016916c661889a011b74972248ad35c511e9a790cfc79db7d5ff033ab8c429d`. Total archive length is 250 bytes. A content-only project from `wmod pak pack` with this single pack has the following catalog.
 
 ```json
 {"version":1,"packs":{"misc":"1016916c661889a011b74972248ad35c511e9a790cfc79db7d5ff033ab8c429d"}}
 ```
+
+A native game export also includes a top-level `runtime` object, for example `{"build_number":1,"platform":{},"encrypt_packs":false}`. Older catalogs without this object still mount using default platform settings and no build number.
 
 ### Reader and extractor requirements
 

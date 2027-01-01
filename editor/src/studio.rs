@@ -342,7 +342,7 @@ impl Editor {
         let saved = fs::read_to_string(root.join(".whatever/game.path"))
             .ok()
             .map(PathBuf::from)
-            .filter(|p| p.is_file());
+            .filter(|p| p.is_file() || p.is_dir());
         let game = if info.universal {
             saved.as_deref().map(target).transpose()?
         } else {
@@ -350,9 +350,8 @@ impl Editor {
                 Some(p) => p,
                 None => {
                     let Some(p) = self
-                        .file_dialog("Locate the target game's whatever.wproject")
-                        .add_filter("Game project", &["wproject"])
-                        .pick_file()
+                        .file_dialog("Locate the target game folder")
+                        .pick_folder()
                     else {
                         return Ok(());
                     };
@@ -605,7 +604,7 @@ impl Editor {
         {
             return self.preview_asset(&file.name.clone(), &uri, &[], Some(file), None);
         }
-        let game_path = game.path.clone();
+        let game_path = game.location().to_owned();
         let pair = game
             .modes()?
             .into_iter()

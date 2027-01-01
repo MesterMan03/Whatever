@@ -68,6 +68,60 @@ fn packed_core_launches_without_the_optional_project() -> anyhow::Result<()> {
 }
 
 #[test]
+fn game_export_ignores_any_project_file() -> anyhow::Result<()> {
+    let dir = Fixture::new();
+    let mut source = create_project(
+        &dir.0.join("game"),
+        "standalone",
+        "Standalone",
+        &crate::development_root().join("engine/resources/core"),
+    )?;
+    source.build.number = Some(27);
+    source.build.target = BuildTarget::Windows;
+    source.platform.discord.application_id = "123456789012345678".into();
+    let out = dir.0.join("installed");
+    crate::packing::pack_game_content(&source, &out)?;
+    let path = out.join("whatever.wproject");
+    assert!(!path.exists());
+    let reopened = Project::open(&out)?;
+    assert_eq!(reopened.build_number(), 27);
+    assert!(reopened.build.packed);
+    for contents in [
+        None,
+        Some("bad [toml"),
+        Some("schema_version=2\nmods=['../other']"),
+    ] {
+        if let Some(text) = contents {
+            std::fs::write(&path, text)?;
+        }
+        for project in [None, Some(out.clone()), Some(path.clone())] {
+            let options = crate::runtime::LaunchOptions {
+                project,
+                ..Default::default()
+            };
+            let log = std::fs::File::create(dir.0.join("installed.log"))?;
+            let game = crate::runtime::LoadedGame::load(
+                &options,
+                &crate::debug::DebugConfig::from_args(&[]),
+                &out,
+                std::sync::Arc::new(std::sync::Mutex::new(std::io::BufWriter::new(log))),
+            )?;
+            assert_eq!(game.meta.game, source.game);
+            assert_eq!(game.registry.build_number, Some(27));
+            assert_eq!(
+                game.platform.discord.application_id,
+                source.platform.discord.application_id
+            );
+            assert!(
+                game.vfs
+                    .exists(&VfsPath::parse("core://scenes/main.wscene").expect("scene"))
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn prerelease_game_creates_a_compatible_mod_workspace() -> anyhow::Result<()> {
     let dir = Fixture::new();
     let mut game = create_project(
@@ -409,7 +463,8 @@ fn macos_xcode_uses_the_macos_build_counter_and_shared_player() -> anyhow::Resul
     assert!(project.contains("bin/Whatever"));
     assert!(project.contains(r#"outputPaths = ("$(TARGET_BUILD_DIR)/$(EXECUTABLE_PATH)""#));
     // The installed-game marker routes logs out of the signed app.
-    assert!(project.contains("cp whatever.wproject build.json "));
+    assert!(project.contains("cp build.json "));
+    assert!(!project.contains("whatever.wproject"));
     assert!(project.contains(r#"cp bin/native-libraries.json \"$res/\""#));
     assert!(!project.contains(r#"cp bin/native-libraries.json \"$mac/\""#));
     #[cfg(target_os = "macos")]

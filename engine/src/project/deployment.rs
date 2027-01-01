@@ -183,7 +183,8 @@ pub fn export_files_with(
         );
         let empty = std::fs::read_dir(&destination)?.next().is_none();
         let owned = destination.join("build.json").is_file()
-            && destination.join("whatever.wproject").is_file()
+            && destination.join("packs/manifest.json").is_file()
+            && destination.join("mods/core/mod.toml").is_file()
             && (destination.join("bin").is_dir() || destination.join("engine").is_dir());
         ensure!(
             empty || owned,
@@ -274,9 +275,8 @@ pub fn export_files_with(
     }
     deployed.mods.sort();
     crate::packing::bake_script_cache(&project, &stage)?;
-    crate::packing::pack_stage(&deployed)?;
+    crate::packing::pack_stage(&deployed, true)?;
     deployed.build.packed = true;
-    deployed.save()?;
     deployed.validate()?;
     std::fs::write(
         stage.join("build.json"),

@@ -390,7 +390,7 @@ impl Editor {
                     .push(format!("SDK bindings could not be refreshed: {error:#}"));
             }
         }
-        self.preferences.remember(&project.path);
+        self.preferences.remember(project.location());
         self.component_handle = None;
         self.mesh_cache.clear();
         self.browser_path.clear();
@@ -971,7 +971,7 @@ impl Editor {
         }
         command
             .args(["--mode", "client", "--project"])
-            .arg(&project.path);
+            .arg(project.location());
         self.studio.show_scene();
         if let Some(root) = &self.studio.root {
             command.arg("--user-mod").arg(root);

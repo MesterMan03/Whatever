@@ -150,7 +150,7 @@ jobs:
           "$bin/whatever-editor" "$RUNNER_TEMP/game" --check
           "$bin/wmod" package "$RUNNER_TEMP/game" --target macos --output "$RUNNER_TEMP/export"
           test -f "$RUNNER_TEMP/export/Game.xcodeproj/project.pbxproj"
-          python3 tools/macos/check-player.py "$bin/Whatever" "$RUNNER_TEMP/game/whatever.wproject"
+          python3 tools/macos/check-player.py "$bin/Whatever" "$RUNNER_TEMP/game"
           cp tested/WhateverPlayer-macos-arm64.zip signed/
       - uses: actions/upload-artifact@v4
         id: signed

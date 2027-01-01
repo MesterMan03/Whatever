@@ -6,6 +6,7 @@ mod archive;
 mod catalog;
 #[cfg_attr(target_os = "ios", path = "plain_only.rs")]
 mod crypto;
+mod index;
 mod password;
 pub use password::{PackPassword, PasswordCancelled, PasswordRequired, PromptWindow, UnlockFailed};
 mod layer;
@@ -13,7 +14,7 @@ mod paths;
 mod routing;
 mod unpack;
 pub use archive::Archive;
-pub(crate) use catalog::{Catalog, Files, pack_stage};
+pub(crate) use catalog::{Catalog, Files, Manifest as PackManifest, pack_stage};
 pub use catalog::{Route, plan};
 pub(crate) use layer::PackedLayer;
 pub use routing::Packing;

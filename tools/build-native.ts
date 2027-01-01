@@ -38,16 +38,26 @@ const options = release ? ["--release"] : [];
 // Cargo tests also relink the shared engine DLL. Keep the same wgpu backend
 // or a successful test run can leave wmod and the player unable to start.
 const backend = process.platform === "win32" && process.arch === "x64" ? windowsFxc(target) : [];
+function testNative(args: string[]) {
+  // Keep the Explorer-only windows-rs COM features out of the engine DLLs.
+  // Cargo otherwise relinks them differently from the already staged executables.
+  if (process.platform === "win32" && args.includes("--workspace")) {
+    run("cargo", ["test", "-p", "whatever-explorer", "--locked", ...options]);
+    args = ["--exclude", "whatever-explorer", ...args];
+  }
+  run("cargo", ["test", ...backend, ...args]);
+}
 // CI tests an already staged build. Forward its profile, filters and harness flags unchanged.
 if (process.argv[2] === "--cargo-test") {
-  run("cargo", ["test", ...backend, ...process.argv.slice(3)]);
+  testNative(process.argv.slice(3));
   process.exit(0);
 }
 run("cargo", [
   "build",
   ...backend,
   "--locked",
-  ...(runtimeOnly ? ["-p", "Whatever", "-p", "whatever-steam"] : ["--workspace", "--exclude", "whatever-launcher"]),
+  ...(runtimeOnly ? ["-p", "Whatever", "-p", "whatever-steam"] :
+    ["--workspace", "--exclude", "whatever-launcher", "--exclude", "whatever-explorer"]),
   ...options,
 ]);
 // Cargo's configured rustflags follow `cargo rustc -- ...` arguments. Override the
@@ -76,6 +86,16 @@ run(
   false,
   launcherEnvironment,
 );
+if (process.platform === "win32" && !runtimeOnly) {
+  // Explorer can't depend on our private Rust or VC runtime DLLs. An explicit
+  // target keeps the static CRT flags off host build scripts and proc macros.
+  const host = run("rustc", ["-vV"], true).match(/^host: (\S+)/m)?.[1];
+  if (!host) throw Error("Could not identify Windows host");
+  run("cargo", ["build", "--locked", "--target", host, "-p", "whatever-explorer", ...options],
+    false, launcherEnvironment);
+  copyFileSync(join(target, host, profile, "whatever_explorer.dll"),
+    join(target, profile, "whatever-explorer.dll"));
+}
 const outputs = [join(target, profile), join(target, profile, "deps")];
 for (const directory of outputs) mkdirSync(directory, { recursive: true });
 // Optional, explicitly loaded backend. Keep the signed file byte-for-byte
@@ -105,7 +125,7 @@ for (const file of readdirSync(runtime)) {
   }
 }
 if (process.argv.includes("--test")) {
-  run("cargo", ["test", ...backend, "--workspace", "--locked", ...options, "--", "--include-ignored"]);
+  testNative(["--workspace", "--locked", ...options, "--", "--include-ignored"]);
 }
 if (process.argv.includes("--test-vm")) {
   run("cargo", ["test", ...backend, "-p", "whatever-script-vm", "--locked", ...options]);

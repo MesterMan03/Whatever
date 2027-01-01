@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "Whatever"
-version = "0.19.2"
+version = "0.19.3"
 dependencies = [
  "anyhow",
  "egui",
@@ -5478,7 +5478,7 @@ dependencies = [
 
 [[package]]
 name = "whatever-editor"
-version = "0.19.2"
+version = "0.19.3"
 dependencies = [
  "anyhow",
  "egui",
@@ -5502,7 +5502,7 @@ dependencies = [
 
 [[package]]
 name = "whatever-engine"
-version = "0.19.2"
+version = "0.19.3"
 dependencies = [
  "ab_glyph",
  "anyhow",
@@ -5556,12 +5556,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "whatever-explorer"
+version = "0.19.3"
+dependencies = [
+ "anyhow",
+ "flate2",
+ "serde",
+ "serde_json",
+ "sha2",
+ "windows 0.58.0",
+ "windows-core 0.58.0",
+]
+
+[[package]]
 name = "whatever-launcher"
-version = "0.19.2"
+version = "0.19.3"
 
 [[package]]
 name = "whatever-mobile"
-version = "0.19.2"
+version = "0.19.3"
 dependencies = [
  "anyhow",
  "egui",
@@ -5579,11 +5592,11 @@ dependencies = [
 
 [[package]]
 name = "whatever-orchestra"
-version = "0.19.2"
+version = "0.19.3"
 
 [[package]]
 name = "whatever-platform"
-version = "0.19.2"
+version = "0.19.3"
 dependencies = [
  "anyhow",
  "dirs",
@@ -5606,7 +5619,7 @@ dependencies = [
 
 [[package]]
 name = "whatever-project-build"
-version = "0.19.2"
+version = "0.19.3"
 dependencies = [
  "anyhow",
  "image",
@@ -5620,12 +5633,13 @@ dependencies = [
 
 [[package]]
 name = "whatever-render-deps"
-version = "0.19.2"
+version = "0.19.3"
 dependencies = [
  "cosmic-text",
  "egui",
  "egui-wgpu",
  "egui-winit",
+ "gltf",
  "wgpu",
  "whatever-platform",
  "whatever-script-vm",
@@ -5634,7 +5648,7 @@ dependencies = [
 
 [[package]]
 name = "whatever-script-vm"
-version = "0.19.2"
+version = "0.19.3"
 dependencies = [
  "anyhow",
  "js-sys",
@@ -5649,14 +5663,14 @@ dependencies = [
 
 [[package]]
 name = "whatever-steam"
-version = "0.19.2"
+version = "0.19.3"
 dependencies = [
  "steamworks",
 ]
 
 [[package]]
 name = "whatever-web-player"
-version = "0.19.2"
+version = "0.19.3"
 dependencies = [
  "anyhow",
  "egui",
@@ -5674,7 +5688,7 @@ dependencies = [
 
 [[package]]
 name = "whatever-xbox-player"
-version = "0.19.2"
+version = "0.19.3"
 dependencies = [
  "anyhow",
  "egui",
@@ -6190,7 +6204,7 @@ checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 
 [[package]]
 name = "wmod"
-version = "0.19.2"
+version = "0.19.3"
 dependencies = [
  "anyhow",
  "inquire",

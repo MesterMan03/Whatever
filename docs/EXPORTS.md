@@ -15,13 +15,14 @@ Steam uses `[platform.steam]`. Mac Standalone and Steam use the bundle ID and om
 Older `[platform.ios]` settings migrate on save. A distinct `[platform.macos].bundle_id`
 is preserved as a Mac override. Clear it to use the shared ID.
 Exporting keeps all settings in the source project and includes only the selected platform's
-settings and supported services in the packaged project.
+settings and supported services in the native game's `packs/manifest.json`.
+Native games discover installed mods under `mods/` and do not ship or read `whatever.wproject`.
 
 The release version comes from `[mod].version` in `mods/core/mod.toml`.
 Each successful export updates one counter under `[build.numbers]` in `whatever.wproject`.
 Commit these counters with the project. Each OS and architecture has its own sequence,
 starting at 1. Sub-platforms share the same sequence. Play and failed exports consume no number.
-The exported project records a fixed `[build].number` for the console command `version` and
+The native game catalog records a fixed `runtime.build_number` for the console command `version` and
 the `buildNumber` property of the script init event. iOS uses `ios-aarch64` in `[build.numbers]`.
 Older iOS build numbers move there on save or export, keeping the higher value.
 Android continues above any existing explicit version code. For a previously published app

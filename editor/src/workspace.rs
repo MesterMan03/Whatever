@@ -165,12 +165,7 @@ impl NewWorkspace {
         };
         let (changed, browse) = location(ui, &mut self.game_path, hint_path);
         let picked = browse
-            .then(|| {
-                editor
-                    .file_dialog("Choose the game's whatever.wproject")
-                    .add_filter("Game project", &["wproject"])
-                    .pick_file()
-            })
+            .then(|| editor.file_dialog("Choose the game folder").pick_folder())
             .flatten();
         if changed || picked.is_some() {
             if let Some(file) = picked {
@@ -179,7 +174,10 @@ impl NewWorkspace {
             self.error = None;
             self.target = None;
             let file = path(&self.game_path);
-            if file.is_file() || file.join("whatever.wproject").is_file() {
+            if file.is_file()
+                || file.join("whatever.wproject").is_file()
+                || file.join("mods").is_dir()
+            {
                 match studio::target(file) {
                     Ok(game) => self.target = Some(game),
                     Err(error) => self.error = Some(format!("{error:#}")),
@@ -201,10 +199,7 @@ impl NewWorkspace {
                 ),
             );
         } else if !self.game_path.trim().is_empty() && self.error.is_none() {
-            hint(
-                ui,
-                "Couldn't find whatever.wproject here. Look in the game's main folder.",
-            );
+            hint(ui, "Choose the main game folder containing mods.");
         }
         ui.separator();
         ui.strong("Workspace folder");

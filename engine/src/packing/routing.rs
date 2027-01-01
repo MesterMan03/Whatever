@@ -32,9 +32,7 @@ enum Destination {
     Loose(bool),
 }
 
-pub fn bootstrap(owner: &str, path: &str) -> bool {
-    path == "mod.toml" || (owner == "core" && path == "meta.toml")
-}
+pub(super) use super::index::bootstrap;
 
 pub fn default_pack(path: &str) -> &'static str {
     match Path::new(path)

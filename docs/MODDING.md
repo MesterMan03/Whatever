@@ -16,7 +16,7 @@ from the new folder to uninstall them. Later launches ignore the old folders.
 
 Choose **Create a mod…** on the Studio welcome screen. Give it a name and
 check the suggested mod ID. Choose **Game specific** and paste the installed
-game folder or browse for its `whatever.wproject`. Check the game name and
+game folder or browse to the folder containing `mods/`. Check the game name and
 version. Pick a workspace parent outside the installation and click **Create
 mod**. Studio creates a subfolder named after the mod ID.
 
@@ -370,6 +370,8 @@ so Coinwatch handles the shot. In instant mode it reuses the game's events
 and checks that the same run is still active before applying the ray hit.
 
 ## Command line
+
+With the Windows editor MSI installed, you can also [browse a built mod in File Explorer](PACKING.md#windows-file-explorer) by double-clicking its `.wmod` file.
 
 ```sh
 wmod mod build games/coinwatch_prism --output target/coinwatch_prism.wmod

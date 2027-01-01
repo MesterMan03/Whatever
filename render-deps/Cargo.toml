@@ -16,3 +16,4 @@ egui = "0.32"
 egui-wgpu = { version = "0.32", default-features = false }
 egui-winit = "0.32"
 cosmic-text = "0.12"
+gltf = { version = "1", default-features = false, features = ["utils", "import", "names"] }

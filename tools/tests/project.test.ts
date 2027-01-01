@@ -93,7 +93,11 @@ Engine.on("init", ({buildNumber}) => {
     expect(existsSync(join(output,"Branded Fixture"+extension))).toBe(true);
     expect(existsSync(join(output,"bin/Whatever"+extension))).toBe(true);
     expect(existsSync(join(output,"bin/native-libraries.json"))).toBe(true);
-    for (const name of ["whatever_steam.dll", "steam_api64.dll", "libwhatever_steam.so", "libsteam_api.so"]) {
+    if (process.platform === "win32") {
+      expect(existsSync(join(kit, "bin/whatever-explorer.dll"))).toBe(true);
+      expect(kitLibraries.player).not.toContain("whatever-explorer.dll");
+    }
+    for (const name of ["whatever-explorer.dll", "whatever_steam.dll", "steam_api64.dll", "libwhatever_steam.so", "libsteam_api.so"]) {
       expect(existsSync(join(output, "bin", name))).toBe(false);
     }
     if (process.arch === "x64" && ["win32", "linux"].includes(process.platform)) {
@@ -133,10 +137,10 @@ win = "runner.win"
       expect(readFileSync(join(steam, "bin", library), "utf8")).toBe("test redistributable");
       expect(readFileSync(join(steam,"steam_appid.txt"),"utf8").trim()).toBe("480");
       expect(existsSync(join(steam, "bin/steam_appid.txt"))).toBe(false);
-      const steamProject = readFileSync(join(steam, "whatever.wproject"), "utf8");
-      expect(steamProject).toContain("[platform.steam.achievements]");
+      const steamProject = readFileSync(join(steam, "packs/manifest.json"), "utf8");
+      expect(JSON.parse(steamProject).runtime.platform.steam.achievements).toBeDefined();
       expect(steamProject).toContain("ACH_WIN");
-      expect(steamProject).not.toContain("[platform.ios");
+      expect(JSON.parse(steamProject).runtime.platform.apple).toBeUndefined();
       expect(steamProject).not.toContain("runner.win");
       writeFileSync(join(project, "whatever.wproject"), before);
     }
@@ -149,11 +153,10 @@ win = "runner.win"
     expect(existsSync(join(output,"mods/dev_tools"))).toBe(false);
     expect(existsSync(join(output, "mods/core/meta.toml"))).toBe(false);
     expect(readFileSync(join(output, "mods/core/mod.toml"), "utf8")).toBe(readFileSync(join(mod, "mod.toml"), "utf8"));
-    const exported = Bun.TOML.parse(readFileSync(join(output, "whatever.wproject"), "utf8"));
-    expect(exported.schema_version).toBe(2);
-    expect(exported.id).toBeUndefined();
-    expect(exported.name).toBeUndefined();
-    expect(exported.build.version).toBeUndefined();
+    expect(existsSync(join(output, "whatever.wproject"))).toBe(false);
+    const exported = JSON.parse(readFileSync(join(output, "packs/manifest.json"), "utf8"));
+    expect(exported.runtime.build_number).toBe(JSON.parse(readFileSync(join(output, "build.json"), "utf8")).build_number);
+    expect(exported.runtime.mods).toBeUndefined();
     if(process.platform==="win32") {
       const executable=join(output,"Branded Fixture.exe").replaceAll("'","''");
       const info=spawnCaptured(["powershell","-NoProfile","-Command",`[System.Diagnostics.FileVersionInfo]::GetVersionInfo('${executable}').FileDescription`]);
@@ -176,6 +179,8 @@ win = "runner.win"
     ]);
     if (editorCode !== 0) throw Error(editorOutput + editorError);
     writeFileSync(join(mod,"scripts/index.ts"),'throw Error("source must not run after packaging")');
+    // A stray or damaged editor file cannot override game startup.
+    writeFileSync(join(output, "whatever.wproject"), "broken [");
     const launcher = join(output,"Branded Fixture"+extension);
     player = spawnCaptured([launcher,"--mode","server"], {cwd:directory,env:{...gameEnv,PATH:"",LD_LIBRARY_PATH:"",DYLD_LIBRARY_PATH:"",WHATEVER_SCRIPT_VM:"jsc-trusted",RUST_LOG:"whatever_engine=info"},timeout:15000});
     const active = player;
@@ -203,7 +208,8 @@ win = "runner.win"
     const bytes = readFileSync(archive);
     expect(bytes.readUInt32LE(4)).toBe(2);
     expect(bytes.includes(Buffer.from("scripts/index.ts"))).toBe(false);
-    expect(readFileSync(join(protectedDir, "whatever.wproject"), "utf8")).not.toContain(pass);
+    expect(existsSync(join(protectedDir, "whatever.wproject"))).toBe(false);
+    expect(readFileSync(join(protectedDir, "packs/manifest.json"), "utf8")).not.toContain(pass);
     for (const guess of ["", "incorrect"]) {
       const wrong = spawnCaptured([join(protectedDir, "Branded Fixture" + extension), "--mode", "server", "--password-stdin"], {env: gameEnv, timeout: 10000});
       wrong.stdin.end(guess + "\n");
@@ -360,7 +366,7 @@ test("macOS standalone, Steam and App Store generate Xcode projects with one sha
       const metadata = JSON.parse(readFileSync(join(out, "build.json"), "utf8"));
       expect(metadata.build_number).toBe(++number);
       expect(metadata.sub_platform).toBe(sub);
-      const game = readFileSync(join(out, "whatever.wproject"), "utf8");
+      const game = readFileSync(join(out, "packs/manifest.json"), "utf8");
       const store = sub === "app-store";
       const xcode = readFileSync(join(out, "Game.xcodeproj/project.pbxproj"), "utf8");
       const entitlements = readFileSync(join(out, "Game.entitlements"), "utf8");
@@ -379,10 +385,10 @@ test("macOS standalone, Steam and App Store generate Xcode projects with one sha
       expect(entitlements.includes("com.apple.developer.game-center")).toBe(store);
       expect(plist).toContain(`<key>CFBundleVersion</key><string>${number}</string>`);
       expect(plist.includes("ITSAppUsesNonExemptEncryption")).toBe(store);
-      expect(game.includes("[platform.apple]")).toBe(store);
+      expect(Boolean(JSON.parse(game).runtime.platform.apple)).toBe(store);
       expect(game.includes("game_center")).toBe(store);
       expect(game.includes("mac.win")).toBe(store);
-      expect(game.includes("[platform.steam]")).toBe(sub === "steam");
+      expect(Boolean(JSON.parse(game).runtime.platform.steam)).toBe(sub === "steam");
       expect(existsSync(join(out, "GameCenter.swift"))).toBe(store);
       if (store) {
         expect(plist).toContain("<key>ITSAppUsesNonExemptEncryption</key><false/>");
@@ -547,12 +553,13 @@ win = "ACH_WIN"
     expect(swift).toContain("GKLocalPlayer.local.authenticateHandler");
     expect(swift).toContain("GKAchievement.report");
     expect(swift).toContain("GKLeaderboard.submitScore");
-    const iosProject = readFileSync(join(output, "GameData/whatever.wproject"), "utf8");
-    expect(iosProject).toContain("[platform.apple.leaderboards]");
-    expect(iosProject).not.toContain("build_number");
-    expect(Bun.TOML.parse(iosProject).build).toMatchObject({ number: 4 });
+    expect(existsSync(join(output, "GameData/whatever.wproject"))).toBe(false);
+    const iosProject = readFileSync(join(output, "GameData/packs/manifest.json"), "utf8");
+    const { runtime } = JSON.parse(iosProject);
+    expect(runtime.platform.apple.leaderboards).toBeDefined();
+    expect(runtime.build_number).toBe(4);
     expect(iosProject).toContain("runner.lap");
-    expect(iosProject).not.toContain("[platform.steam");
+    expect(runtime.platform.steam).toBeUndefined();
     expect(iosProject).not.toContain("ACH_WIN");
     for (const file of ["build.json", "native-libraries.json"]) {
       expect(JSON.parse(readFileSync(join(output, file),"utf8")).script_vm).toBe("jsc-trusted");

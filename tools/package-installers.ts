@@ -49,6 +49,34 @@ function entries(root: string): string[] {
     });
 }
 
+function archiveAssociations(file: string): string {
+  const clsid = "{1E058DF4-D9FF-44CD-8CB2-640C06761A63}";
+  const progId = "WhateverEngine.Archive";
+  const value = (key: string, data: string, name?: string, type = "string") =>
+    `<RegistryValue Root="HKLM" Key="Software\\Classes\\${key}" ${name ? `Name="${name}"` : ""} Type="${type}" Value="${xml(data)}"/>`;
+  const server = `CLSID\\${clsid}`;
+  const open = `${progId}\\shell\\open\\command`;
+  return [
+    value(server, "Whatever archive"),
+    value(`${server}\\InprocServer32`, `[#${file}]`),
+    value(`${server}\\InprocServer32`, "Apartment", "ThreadingModel"),
+    value(`${server}\\ProgID`, progId),
+    // CATID_BrowsableShellExt lets the filesystem bind an archive as a folder.
+    value(`${server}\\Implemented Categories\\{00021490-0000-0000-C000-000000000046}`, ""),
+    value(`${server}\\ShellFolder`, String(0x20000000), "Attributes", "integer"), // SFGAO_FOLDER
+    value(progId, "Whatever archive"),
+    value(`${progId}\\CLSID`, clsid),
+    value(`${progId}\\DefaultIcon`, "[SystemFolder]shell32.dll,3"),
+    value(open, '"[WindowsFolder]explorer.exe" /idlist,%I,%L'),
+    value(open, "{11DBB47C-A525-400B-9E80-A54615A090C0}", "DelegateExecute"),
+    ...[".wmod", ".wpak"].flatMap((ext) => [
+      value(ext, progId),
+      value(`${ext}\\OpenWithProgids`, "", progId),
+      value(`SystemFileAssociations\\${ext}\\CLSID`, clsid),
+    ]),
+  ].join("\n");
+}
+
 export function windowsInstallerSource(source: string, version: string): string {
   const components: string[] = [];
   const editorFile = id("F", "bin/whatever-editor.exe");
@@ -73,7 +101,8 @@ export function windowsInstallerSource(source: string, version: string): string 
             </Extension>
           </ProgId>
           <RegistryValue Root="HKLM" Key="Software\\Classes\\WhateverEngine.Project\\DefaultIcon" Type="string" Value="&quot;[#${editorFile}]&quot;,0"/>
-          <RegistryValue Root="HKLM" Key="Software\\Classes\\.wproject\\OpenWithProgids" Name="WhateverEngine.Project" Type="string" Value=""/>` : "";
+          <RegistryValue Root="HKLM" Key="Software\\Classes\\.wproject\\OpenWithProgids" Name="WhateverEngine.Project" Type="string" Value=""/>` :
+          key === "bin/whatever-explorer.dll" ? archiveAssociations(fileId) : "";
         return `<Component Id="${component}" Guid="*"><File Id="${fileId}" Source="${xml(file)}" KeyPath="yes"/>${association}</Component>`;
       })
       .join("\n");

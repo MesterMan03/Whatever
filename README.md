@@ -71,6 +71,8 @@ libraries; keep binaries and libraries from the same build together.
 Windows and Xbox use Direct3D 12, Linux and Android use Vulkan, and macOS and iOS use Metal. The platform crate selects the wgpu backend at build time. Each player host provides a surface and drives the shared engine.
 
 See [Modding](docs/MODDING.md) to create a mod for an installed game or try Coinwatch Prism.
+
+The Windows editor MSI adds [read-only archive browsing](docs/PACKING.md#windows-file-explorer) to File Explorer. Double-click a `.wmod` or unencrypted `.wpak` to browse folders and open individual files as read-only temporary copies.
 After `bun run build:native`, run `bun run test:studio` for the
 [windowless Studio walkthrough](docs/EDITOR.md#replay-the-studio-walkthrough).
 It builds three user mods through editor controls and produces a local HTML report.
@@ -134,6 +136,7 @@ engine/                 Shared whatever-engine native library (own Cargo.toml)
       atlas.rs          Sprite page layout and padding
       grid.rs           Fixed-cell sprite sheets
     packing/            WPAK routing, archives, build catalogs and VFS mounts
+      index.rs          Shared archive index reader and path validation
       user.rs           User mod workspaces, compatibility and WMOD packaging
     project/            Mod collections, scaffolding and managed game builds
       macos.rs          macOS Xcode app project and signing resources
@@ -347,6 +350,7 @@ editor/                 Separate native editor application (own Cargo.toml)
   src/live.rs           Runtime hierarchy, live edits and temporary undo history
   src/hierarchy.rs      Tree, drag reordering and reparenting
   src/document.rs       Scene editing, undo/redo and safe saves
+explorer/               Standalone Windows Shell extension for WMOD and WPAK folders
 launcher/               Small branded game launcher; no engine dependencies
   build.rs              Builds and links the Snake stub for Windows MSVC
 dosstub/                Standalone DOS Snake source and Watcom linker directives
@@ -485,7 +489,7 @@ with **GitHub Actions** as its source.
 
 Open **Project & build settings → Platforms** for Steamworks and Apple Game Center. Map one game key per achievement or leaderboard, then call `Achievements.unlock("first_win")` or `Leaderboards.submit("fastest", timeMs)` in the core client. For invite-only and friends-only multiplayer, see [Steam lobbies](docs/scripting/network.md#steam-lobbies-and-p2p). See [API examples](docs/scripting/game-services.md) and [store setup](docs/EXPORTS.md#steamworks-and-game-center).
 
-Run `bun run build:native`, then `cargo run -p whatever-editor -- games/test` to open the current mod collection. Core’s `mod.toml` defines the game ID and company in `[game]` and its name and version in `[mod]`. The optional `whatever.wproject` selects mod directories and stores build and platform settings. Scenes are versioned JSON `.wscene` files in each mod's `scenes/` folder; scripts instantiate them with `Scene.loadScene("my_mod://main")`.
+Run `bun run build:native`, then `cargo run -p whatever-editor -- games/test` to open the current mod collection. Core’s `mod.toml` defines the game ID and company in `[game]` and its name and version in `[mod]`. The optional `whatever.wproject` selects mod directories and stores build and platform settings. Native exports discover mods from their shipped manifests and run without a project file. Scenes are versioned JSON `.wscene` files in each mod's `scenes/` folder; scripts instantiate them with `Scene.loadScene("my_mod://main")`.
 
 `wmod` creates projects and mods, validates collections and packages games through the same shared code as the editor. Deployed games contain a branded launcher, a `bin/` directory with the player and shared libraries, and ordinary mod sources. See [the editor and deployment guide](docs/EDITOR.md) for commands and the folder contract.
 

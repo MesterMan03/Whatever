@@ -282,7 +282,9 @@ branding/
 mods/
   core/
   my_game/
-whatever.wproject              Portable mod collection and build settings
+packs/
+  manifest.json                Pack digests and runtime settings
+  *.wpak                       Packed mod files
 build.json                     Format, engine version, target and mod versions
 LICENSE
 RUNTIME-LICENSES.md
@@ -291,7 +293,8 @@ RUNTIME-LICENSES.md
 Linux uses the same layout without `.exe`; PE icon/version resources apply to
 Windows launchers. The launcher resolves the engine beside itself, forwards
 arguments and returns its exit status. The player finds game data beside its
-installation, independently of the working directory. Its embedded compiler
+installation, independently of the working directory. It discovers installed mods from
+their manifests and ignores any stray `whatever.wproject`. Its embedded compiler
 loads distributed JS/TS/JSON sources without external build tools.
 
 The launcher filename sanitizes invalid filename characters and Windows reserved

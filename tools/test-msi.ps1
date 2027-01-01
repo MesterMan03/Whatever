@@ -14,6 +14,8 @@ $project = Join-Path $env:RUNNER_TEMP 'MSI upgrade project'
 $shortcut = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'Whatever Engine\Whatever Editor.lnk'
 $classes = 'HKLM:\Software\Classes'
 $projectType = 'WhateverEngine.Project'
+$archiveType = 'WhateverEngine.Archive'
+$archiveClass = '{1E058DF4-D9FF-44CD-8CB2-640C06761A63}'
 $uninstallKeys = @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
                    'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*')
 function Get-EditorEntries {
@@ -60,6 +62,17 @@ function Assert-Installation([string]$ExpectedVersion) {
     $target = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut).TargetPath
     if ($target -ne (Join-Path $bin 'whatever-editor.exe')) { throw "Unexpected shortcut target $target" }
     if ($ExpectedVersion -eq $Version) {
+        $server = (Get-Item "$classes\CLSID\$archiveClass\InprocServer32").GetValue('')
+        if ($server -ne (Join-Path $bin 'whatever-explorer.dll') -or
+            (Get-Item "$classes\$archiveType\CLSID").GetValue('') -ne $archiveClass) {
+            throw 'Invalid Explorer namespace registration'
+        }
+        foreach ($ext in '.wmod', '.wpak') {
+            if ((Get-Item "$classes\$ext").GetValue('') -ne $archiveType -or
+                (Get-Item "$classes\SystemFileAssociations\$ext\CLSID").GetValue('') -ne $archiveClass) {
+                throw "Missing $ext association"
+            }
+        }
         $extension = Get-Item -LiteralPath "$classes\.wproject"
         $open = (Get-Item -LiteralPath "$classes\$projectType\shell\open\command").GetValue('')
         $icon = (Get-Item -LiteralPath "$classes\$projectType\DefaultIcon").GetValue('')
@@ -121,6 +134,9 @@ try {
         $active = $RebuiltPackage
         Assert-Installation $Version
     }
+    # Release the in-process extension before MSI tries to remove it.
+    & pwsh -NoProfile -File (Join-Path $PSScriptRoot 'test-explorer.ps1') -Cli $cli -Project $project
+    if ($LASTEXITCODE) { throw 'Installed Explorer namespace test failed' }
 } finally {
     if ($active) { Invoke-Msi '/x' $active }
 }
@@ -128,6 +144,16 @@ if (@(Get-EditorEntries).Count -or (Test-Path $cli) -or (Test-Path $shortcut) -o
     throw 'Uninstall left editor registration, files, shortcut or PATH entry behind'
 }
 if (!(Test-Path $manifest)) { throw 'Uninstall removed the project' }
+if ((Test-Path "$classes\$archiveType") -or (Test-Path "$classes\CLSID\$archiveClass") -or
+    (Test-Path (Join-Path $bin 'whatever-explorer.dll'))) {
+    throw 'Uninstall left the Explorer extension behind'
+}
+foreach ($ext in '.wmod', '.wpak') {
+    if ((Test-Path "$classes\SystemFileAssociations\$ext\CLSID") -or
+        ((Test-Path "$classes\$ext") -and (Get-Item "$classes\$ext").GetValue('') -eq $archiveType)) {
+        throw "Uninstall left the $ext association behind"
+    }
+}
 if ((Test-Path "$classes\$projectType") -or
     ((Get-Item "$classes\.wproject" -ErrorAction SilentlyContinue) -and
      (Get-Item "$classes\.wproject").GetValue('') -eq $projectType)) {

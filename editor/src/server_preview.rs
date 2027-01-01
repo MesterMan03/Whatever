@@ -63,7 +63,7 @@ impl Editor {
         let mut command = Command::new(path);
         command
             .args(["--mode", "server", "--project"])
-            .arg(&project.path)
+            .arg(project.location())
             .env("WHATEVER_SCRIPT_VM", vm.id())
             .env("RUST_LOG", "whatever_engine=info")
             .env("NO_COLOR", "1")

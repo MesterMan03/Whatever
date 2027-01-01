@@ -324,19 +324,40 @@ impl Project {
             !mods.is_empty(),
             "no whatever.wproject or mod collection found"
         );
+        let packed = root.join("packs/manifest.json").is_file();
+        let runtime = if packed {
+            crate::packing::PackManifest::read(root)?.runtime
+        } else {
+            None
+        };
         let mut project = Self {
             schema_version: 2,
             game: Default::default(),
             mods,
             build: BuildSettings {
-                packed: root.join("packs/manifest.json").is_file(),
+                packed,
+                number: runtime.as_ref().map(|r| r.build_number),
+                encrypt_packs: runtime.as_ref().is_some_and(|r| r.encrypt_packs),
+                icon: root
+                    .join("branding/icon.png")
+                    .is_file()
+                    .then(|| "branding/icon.png".into()),
                 ..Default::default()
             },
-            platform: Default::default(),
+            platform: runtime.map(|r| r.platform).unwrap_or_default(),
             path,
         };
         project.refresh_game()?;
         Ok(project)
+    }
+
+    /// Installed games have a content directory but no project file.
+    pub fn location(&self) -> &Path {
+        if self.path.is_file() {
+            &self.path
+        } else {
+            self.path.parent().unwrap_or(&self.path)
+        }
     }
 
     pub fn refresh_game(&mut self) -> anyhow::Result<()> {

@@ -513,7 +513,7 @@ impl Editor {
             ui.heading("Your first mod");
             ui.add_space(1.);
             for (i,(title,help)) in [
-                ("Find the game","Choose Create a mod and select the folder containing whatever.wproject."),
+                ("Find the game","Choose Create a mod and select the game folder containing mods."),
                 ("Keep your own workspace","Save your mod outside the installation. Studio leaves the original game files alone."),
                 ("Explore Game Assets","Preview a file, then choose Modify. The Guide tab explains each patch type and the scripting API."),
             ].into_iter().enumerate(){

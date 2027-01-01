@@ -108,11 +108,11 @@ pub fn pack_project(project: &Project, out: &Path) -> Result<()> {
     pack_project_options(project, out, false)
 }
 pub fn pack_project_options(project: &Project, out: &Path, script_cache: bool) -> Result<()> {
-    pack_content(project, out, script_cache)
+    pack_content(project, out, script_cache, false)
 }
 
 pub fn pack_game_content(project: &Project, out: &Path) -> Result<()> {
-    pack_content(project, out, !project.build.encrypt_packs)
+    pack_content(project, out, !project.build.encrypt_packs, true)
 }
 
 /// Compile the shipped sources with the same linked SDKs and edits as the
@@ -145,7 +145,7 @@ pub(crate) fn bake_script_cache(selected: &Project, out: &Path) -> Result<()> {
     Ok(())
 }
 
-fn pack_content(project: &Project, out: &Path, script_cache: bool) -> Result<()> {
+fn pack_content(project: &Project, out: &Path, script_cache: bool, game: bool) -> Result<()> {
     let source = project.path.parent().context("project root")?;
     let selected = project.for_build()?;
     ensure!(
@@ -182,9 +182,11 @@ fn pack_content(project: &Project, out: &Path, script_cache: bool) -> Result<()>
             crate::project::copy_export_tree(&input, &out.join(&rel))?;
             p.build.icon = Some(rel);
         }
-        super::pack_stage(&p)?;
+        super::pack_stage(&p, game)?;
         p.build.packed = true;
-        p.save()?;
+        if !game {
+            p.save()?;
+        }
         p.validate()
     })
 }
