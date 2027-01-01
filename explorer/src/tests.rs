@@ -138,8 +138,14 @@ fn browses_with_the_windows_shell_interfaces() -> anyhow::Result<()> {
             let folder = Pidl(folder);
             root.GetDisplayNameOf(folder.0, SHGDN_FORPARSING, &mut name)?;
             let full = name.Anonymous.pOleStr;
-            assert_eq!(full.to_string()?, path.join(dir).to_string_lossy());
+            let parsed = full.to_string()?;
             CoTaskMemFree(Some(full.0.cast()));
+            // Explorer expands 8.3 aliases in TEMP on Windows runners. Only the
+            // archive itself exists on disk. Check the virtual suffix verbatim.
+            let archive_path = parsed
+                .strip_suffix(&format!("\\{dir}"))
+                .context("wrong virtual folder path")?;
+            assert_eq!(fs::canonicalize(archive_path)?, path.canonicalize()?);
             let assets: IShellFolder2 = root.BindToObject(folder.0, None).context("bind")?;
             let _current = Pidl(
                 assets
